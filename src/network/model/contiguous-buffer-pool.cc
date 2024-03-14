@@ -34,11 +34,12 @@ namespace ns3 {
   ContiguousBufferPool::ContiguousBufferPool()
     : m_offChipBuffer(nullptr),
       m_frontend(nullptr),
-      m_memorysystem(nullptr),
+      m_memory_system(nullptr)
   {
     NS_LOG_FUNCTION(this);
 
     m_free_buffer_pool.clear();
+    m_assigned_buffers.clear();
   }
 
   ContiguousBufferPool::~ContiguousBufferPool() {
@@ -52,6 +53,8 @@ namespace ns3 {
     for (size_t i = 0; i < m_buffer_num; i++) {
       m_free_buffer_pool.emplace_back(m_buffer_num - (i + 1), 0, nullptr);
     }
+
+    m_assigned_buffers.resize(m_buffer_num);
   }
   
   uint64_t
@@ -118,11 +121,12 @@ namespace ns3 {
 
     uint64_t buffer_id, op_num;
     Alloc(packet, buffer_id, op_num);
-
+    uint64_t base_addr = buffer_id * m_buffer_size;
+    
     for (size_t i = 0; i < op_num; i++) {
       //TODO: send write request
+      m_frontend->receive_external_requests(1, base_addr + i * HBM_ATOMIC_OPSIZE, buffer_id, nullptr);
     }
-    
   }
 
   void
@@ -133,9 +137,14 @@ namespace ns3 {
 
     uint64_t buffer_id, op_num;
     FindBuffer(packet, buffer_id, op_num);
-
+    uint64_t base_addr = packet->GetDramStoredAddr();
+    
     for (uint64_t i = 0; i < op_num; i++) {
       //TODO: send read request
+      m_frontend->receive_external_requests(0, base_addr + i * HBM_ATOMIC_OPSIZE, buffer_id, [this](Ramulator::Request& req){
+        uint64_t buffer_id = req.source_id;
+        Free(buffer_id);
+      });
     }
   }
 
@@ -143,23 +152,30 @@ namespace ns3 {
   ContiguousBufferPool::Alloc(Ptr<Packet> packet, uint64_t& buffer_id, uint64_t& ref_cnt) {
     NS_LOG_FUNCTION(this);
 
+    //Step 1, allocate a new buffer 
     auto buffer = m_free_buffer_pool.back();
     m_free_buffer_pool.pop_back();
 
+    //Step2, calculate number of operations
     uint64_t psize = packet->GetSize();
     uint64_t op_num = psize % HBM_ATOMIC_OPSIZE;
     if (psize % HBM_ATOMIC_OPSIZE != 0)
       op_num++;
 
+    //Step3, setup the return value
     ref_cnt = op_num;
     buffer_id = buffer.buffer_id;
-    
+
+    //Step4, set reference count equal to number of operations
+    //and set pointer to the packet
     buffer.ref_cnt = op_num;
     buffer.packet = packet;
 
+    //Step5, save the physical address within the packet
     packet->SetDramStoredAddr(buffer_id * m_buffer_size);
-    
-    m_assigned_buffers.insert({buffer_id, buffer});
+
+    //Step6, move the buffer from free buffer pool to assigned buffers
+    m_assigned_buffers[buffer_id] = buffer;
   }
 
   void
@@ -182,18 +198,20 @@ namespace ns3 {
   ContiguousBufferPool::Free(uint64_t buffer_id) {
     NS_LOG_FUNCTION(this);
 
-    auto it = m_assigned_buffers.find(buffer_id);
+    //Step1, search for the buffer with buffer id
+    auto buffer = m_assigned_buffers[buffer_id];
 
-    buffer_t& buffer = it->second;
+    //Step2, decrement reference count
     buffer.ref_cnt--;
+
+    //Step3, free the buffer when reference count reaches 0
     if (buffer.ref_cnt == 0) {
-      m_assigned_buffers.erase(it);
+      Ptr<Packet> packet = buffer.packet;
       buffer.packet = nullptr;
-      buffer.ref_cnt = 0;
-      m_free_buffer_pool.push_back(buffer);
-      //TODO: schedule a event
+      m_free_buffer_pool.emplace_back(buffer);
+      //TODO: read complete call back
+      m_offChipBuffer->ReadComplete(packet);
     }
-    
   }
   
 } //namespace ns3

@@ -1332,6 +1332,29 @@ OffChipBuffer::AttachBufferPool(Ptr<BufferPool> bufferPool) {
   //m_bufferPool->SetOffChipBuffer(this);
 }
 
+void
+OffChipBuffer::ReadComplete(Ptr<Packet> packet) {
+  NS_LOG_FUNCTION(this << packet);
+
+  // HBM clear
+  if (packet->GetDramStoredSize() == 0) {
+    m_nDramPackets -= 1;
+  }
+  // After Finished the Packet HBM Read Modify some counters
+  m_mmu->FetchComplete(packet);
+
+  // Add target netdevice enqueue to tell the netdevice that
+  // Packet has been Read from Buffer. It is Time to send it.
+  uint32_t port = packet->GetMmuUsedPort();
+  if (!m_node) {
+      m_node = m_mmu->GetObject<Node>();
+      NS_ASSERT_MSG(m_node, "Cannot find node aggregated to this mmu");
+  }
+  
+  Ptr<NetDevice> dev = m_node->GetDevice(port);
+  m_mmu->HandleRequest(dev);
+}
+
 /*
   void
   SetDramSystem(Ramulator::IFrontend* frontend, Ramulator::IMemorySystem* memorysystem) {

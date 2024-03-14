@@ -1,12 +1,9 @@
 #ifndef BUFFERPOOL_H
 #define BUFFERPOOL_H
 
-#include <vector>
-
 #include "ns3/object.h"
 #include "ns3/ptr.h"
 #include "ns3/packet.h"
-
 
 namespace ns3 {
   class BufferPool : public Object {

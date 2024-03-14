@@ -31,7 +31,7 @@ namespace ns3 {
 
     using buffer_t = struct buffer;
     using FreeBufferPool_t = std::vector<buffer_t>;
-    using AssignedBuffers_t = std::unordered_map<uint64_t, buffer_t>;
+    using AssignedBuffers_t = std::vector<buffer_t>;
 
     FreeBufferPool_t m_free_buffer_pool; //<! Free buffer pool
 
@@ -40,8 +40,6 @@ namespace ns3 {
     uint64_t m_buffer_size; //!< Size of one buffer(unit: byte)
 
     uint64_t m_buffer_num; //!< Number of total buffers
-    
-    //uint64_t m_buffer_used; //!< Number of used buffers
 
     static const uint64_t DEFAULT_BUFFER_SIZE = 2 << (10L); //<! Default buffer size is 2kB
 
@@ -55,8 +53,8 @@ namespace ns3 {
 
     Ptr<Node> m_node; //<! Ptr to node that this buffer pool attached to
     
-    Ramulator::IFrontEnd* m_frontend;
-    Ramulator::IMemorySystem* m_memorysystem;
+    Ramulator::IFrontEnd* m_frontend; //<! Ptr to frontend of HBM
+    Ramulator::IMemorySystem* m_memory_system; //<! Ptr to memory system of HBM
     
   public:
     static TypeId GetTypeId();

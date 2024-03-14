@@ -207,6 +207,9 @@ class OffChipBuffer : public Object
      */
     bool Read(Ptr<Packet> packet);
 
+
+  void ReadComplete(Ptr<Packet> pcaket);
+  
     /**
      * Set the SwitchMMU that owns this OffChipBuffer.
      *
@@ -441,12 +444,6 @@ class OffChipBuffer : public Object
 
 
     Ptr<BufferPool> m_bufferPool;
-  
-  
-  //Ramulator::IFrontend* m_frontend;
-
-
-  //Ramulator::IMemorySystem* m_memorysystem;
   
     /**
      * The working HBM W/R Arbitration Algo.
