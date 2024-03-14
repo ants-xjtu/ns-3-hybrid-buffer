@@ -83,7 +83,13 @@ namespace ns3 {
     return m_buffer_remain * m_buffer_size;
   }
   
-
+  uint64_t
+  ContiguousBufferPool::GetDramOpsize() const {
+    NS_LOG_FUNCTION(this);
+    
+    return HBM_ATOMIC_OPSIZE;
+  }
+  
   void
   ContiguousBufferPool::SetBufferSize(uint64_t buffer_size) {
     NS_LOG_FUNCTION(this << buffer_size);
@@ -199,7 +205,7 @@ namespace ns3 {
     NS_LOG_FUNCTION(this);
 
     //Step1, search for the buffer with buffer id
-    auto buffer = m_assigned_buffers[buffer_id];
+    auto& buffer = m_assigned_buffers[buffer_id];
 
     //Step2, decrement reference count
     buffer.ref_cnt--;
