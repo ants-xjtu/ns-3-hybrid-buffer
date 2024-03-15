@@ -56,7 +56,8 @@ namespace ns3 {
     Ramulator::IFrontEnd* m_frontend; //<! Ptr to frontend of HBM
     
     Ramulator::IMemorySystem* m_memory_system; //<! Ptr to memory system of HBM
-    
+
+    uint64_t m_clk; //<! System clock cycle, which should be equal to the underlying memory system's clock. 
   public:
     /**
      * \brief Get the TypeId.
@@ -146,6 +147,16 @@ namespace ns3 {
      * \param packet The packet to be read.
      */
     void Read(Ptr<Packet> packet) override;
+
+    /**
+     * \brief Tick the underlying memory_system, this method is a wrapper of tick() of the underlying
+     * memory system. Note: it invoke the tick() only once or does not invoke at all, based on whether
+     * the parameter max_clk is greater than (tick once) or equal to (do nothing) the system clk. 
+     * If max_clk is smaller than system clk, it is invalid.
+     *
+     * \param max_clk The max clock cycles that memory system can run ahead.
+     */
+    void Tick(uint64_t max_clk) override;
   private:
     /** 
      * \brief Allocate a new buffer from free buffer pool, calculate number of requests to be sent,

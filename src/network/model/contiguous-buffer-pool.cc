@@ -155,6 +155,18 @@ namespace ns3 {
   }
 
   void
+  ContiguousBufferPool::Tick(uint64_t max_clk) {
+    NS_LOG_FUNCTION(this << max_clk);
+
+    NS_ASSERT(max_clk >= m_clk);
+
+    if (max_clk > m_clk) {
+      m_memory_system->tick();
+      m_clk++;
+    }
+  }
+  
+  void
   ContiguousBufferPool::Alloc(Ptr<Packet> packet, uint64_t& buffer_id, uint64_t& ref_cnt) {
     NS_LOG_FUNCTION(this);
 

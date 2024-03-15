@@ -55,6 +55,16 @@ namespace ns3 {
      * \return Data width of one dram operation. 
      */
     virtual uint64_t GetDramOpsize() const = 0;
+
+    /**
+     * \brief Tick the underlying memory_system, this method is a wrapper of tick() of the underlying
+     * memory system. Note: it invoke the tick() only once or does not invoke at all, based on whether
+     * the parameter max_clk is greater than (tick once) or equal to (do nothing) the system clk. 
+     * If max_clk is smaller than system clk, it is invalid.
+     *
+     * \param max_clk The max clock cycles that memory system can run ahead.
+     */
+    virtual void Tick(uint64_t max_clk) = 0;
   };
 
 } //namespace ns3
