@@ -11,8 +11,6 @@
 #include "ns3/point-to-point-module.h"
 #include "ns3/traffic-control-module.h"
 
-
-
 #include <iostream>
 
 namespace ns3
@@ -106,7 +104,7 @@ class SimHelper : public Object
     virtual void SetupMmu() = 0;
     virtual void SetupOffChipBuffer() = 0;
     virtual void SetupBufferPool() = 0;
-  //virtual void SetupDramSystem() = 0;
+    virtual void SetupMemorySystem() = 0;
     virtual void SetupConfig(std::string config_path) = 0;
     virtual void SetupHostQueueDisc() = 0;
     virtual void SetupRouterQueueDisc() = 0;
@@ -182,6 +180,10 @@ class SimHelper : public Object
     ObjectFactory m_offChipBufferFactory;
     ObjectFactory m_bufferPoolFactory;
 
+    std::string m_config_path;                //!< Dram configuration
+    Ramulator::IFrontEnd* m_frontend;         //!< Dram frontend
+    Ramulator::IMemorySystem* m_memory_system; //!< Dram system
+  
     std::vector<FlowInfo> m_flows;
 };
 

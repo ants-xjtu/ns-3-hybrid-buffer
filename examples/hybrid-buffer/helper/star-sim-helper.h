@@ -42,7 +42,7 @@ class StarSimHelper : public SimHelper
     void SetupMmu() override;
     void SetupOffChipBuffer() override;
     void SetupBufferPool() override;
-  //void SetupDramSystem() override;
+    void SetupMemorySystem() override;
     void SetupConfig(std::string config_path) override;
     void SetupHostQueueDisc() override;
     void SetupRouterQueueDisc() override;
@@ -189,9 +189,6 @@ class StarSimHelper : public SimHelper
     Ptr<SwitchMmu> m_mmu;
     Ptr<OffChipBuffer> m_offChipBuffer;
     Ptr<BufferPool> m_bufferPool;
-    Ramulator::IFrontEnd* m_frontend;         //!< Dram frontend
-    Ramulator::IMemorySystem* m_memorysystem; //!< Dram system
-    std::string m_config_path;                //!< Dram configuration
     NetDeviceContainer m_hubDevices;          //!< Hub node NetDevices
     NodeContainer m_spokes;                   //!< Spoke nodes
     NetDeviceContainer m_spokeDevices;        //!< Spoke nodes NetDevices

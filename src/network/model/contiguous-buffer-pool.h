@@ -83,6 +83,14 @@ namespace ns3 {
     void Setup();
 
     /**
+     * \brief Setup underlying memory system.
+     * 
+     * \param frontend frontend of memory system
+     * \param memory_system actual memory system
+     */
+    void SetMemorySystem(Ramulator::IFrontEnd* frontend, Ramulator::IMemorySystem* memory_system);
+    
+    /**
      * \brief Set Dram size.
      *
      * \prarm size Dram size need to be set.

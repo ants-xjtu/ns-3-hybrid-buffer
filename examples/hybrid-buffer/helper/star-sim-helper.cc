@@ -19,7 +19,7 @@ StarSimHelper::StarSimHelper(std::string simName, Time start, Time stop)
     m_bufferPool = nullptr;
     
     m_frontend = nullptr;
-    m_memorysystem = nullptr;
+    m_memory_system = nullptr;
     
     m_routerFifoQdiscFactory.SetTypeId("ns3::FifoQueueDisc");
     // Set The FIFO leaf Max Size to be 100,000 packet to avoid unnecessary
@@ -222,29 +222,31 @@ StarSimHelper::SetupOffChipBuffer()
 void
 StarSimHelper::SetupBufferPool() {
   NS_LOG_FUNCTION(this);
+
   Ptr<ContiguousBufferPool> bufferPool = m_bufferPoolFactory.Create<ContiguousBufferPool>();
   bufferPool->Setup();
   bufferPool->SetOffChipBuffer(m_offChipBuffer);
+  bufferPool->SetMemorySystem(m_frontend, m_memory_system);
   m_offChipBuffer->AttachBufferPool(bufferPool);
+
   m_bufferPool = bufferPool;
 }
 
-/*
 void
-StarSimHelper::SetupDramSystem() {
+StarSimHelper::SetupMemorySystem() {
   NS_LOG_FUNCTION(this);
 
-  YAML::Node config = Ramulator::config::parse_config_file(m_config_path, {});
+  NS_ASSERT(!m_config_path.empty());
+  
+  YAML::Node config = Ramulator::Config::parse_config_file(m_config_path, {});
   
   m_frontend = Ramulator::Factory::create_frontend(config);
-  m_memorysystem = Ramulator::Factory::create_memory_system(config);
+  m_memory_system = Ramulator::Factory::create_memory_system(config);
 
-  m_frontend->connet_memory_system(m_memorysystem);
-  m_memorysystem->connect_frontend(m_frontend);
-  
-  m_offChipBuffer->SetDramSystem(m_frontend, m_memorysystem);
+  m_frontend->connect_memory_system(m_memory_system);
+  m_memory_system->connect_frontend(m_frontend);
 }
-*/
+
 void
 StarSimHelper::SetupConfig(std::string config_path) {
   NS_LOG_FUNCTION(this);

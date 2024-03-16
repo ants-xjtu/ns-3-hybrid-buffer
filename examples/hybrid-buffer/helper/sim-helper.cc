@@ -169,10 +169,10 @@ SimHelper::Setup()
 {
     NS_LOG_FUNCTION(this);
     CreateTopology();
+    SetupMemorySystem();
     SetupMmu();
     SetupOffChipBuffer();
     SetupBufferPool();
-    //SetupDramSystem();
     SetupHostQueueDisc();
     SetupRouterQueueDisc();
     SetupRouterPacketFilter();
@@ -201,8 +201,7 @@ SimHelper::Finish()
     std::stringstream flowMonitorFname;
     flowMonitorFname << "flow-monitor-" << m_simName << ".xml";
     m_flowMonitorHelper.GetMonitor()->SerializeToXmlFile(flowMonitorFname.str(), false, false);
-    //m_frontend->finalize();
-    //m_memorysystem->finalize();
+    m_memory_system->finalize();
 }
 
 } // namespace hb

@@ -59,6 +59,18 @@ namespace ns3 {
     //reserve room for assigned buffer pool
     m_assigned_buffers.resize(m_buffer_num);
   }
+
+  void
+  ContiguousBufferPool::SetMemorySystem(Ramulator::IFrontEnd* frontend, Ramulator::IMemorySystem* memory_system) {
+    NS_LOG_FUNCTION(this << frontend);
+    NS_LOG_FUNCTION(this << memory_system);
+
+    NS_ASSERT(frontend != nullptr);
+    NS_ASSERT(memory_system != nullptr);
+    
+    m_frontend = frontend;
+    m_memory_system = memory_system;
+  }
   
   uint64_t
   ContiguousBufferPool::GetDramSize() const {
