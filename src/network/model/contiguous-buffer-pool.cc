@@ -34,7 +34,8 @@ namespace ns3 {
   ContiguousBufferPool::ContiguousBufferPool()
     : m_offChipBuffer(nullptr),
       m_frontend(nullptr),
-      m_memory_system(nullptr)
+      m_memory_system(nullptr),
+      m_clk(0)
   {
     NS_LOG_FUNCTION(this);
 
@@ -50,10 +51,12 @@ namespace ns3 {
   ContiguousBufferPool::Setup() {
     NS_LOG_FUNCTION(this);
 
+    //initial free buffer pool
     for (size_t i = 0; i < m_buffer_num; i++) {
-      m_free_buffer_pool.emplace_back(m_buffer_num - (i + 1), 0, nullptr);
+      m_free_buffer_pool.emplace_front(i, 0, nullptr);
     }
 
+    //reserve room for assigned buffer pool
     m_assigned_buffers.resize(m_buffer_num);
   }
   
@@ -73,7 +76,6 @@ namespace ns3 {
     m_buffer_num = dram_size / m_buffer_size;
   }
   
-
   uint64_t
   ContiguousBufferPool::GetDramRemain() const {
     NS_LOG_FUNCTION(this);
@@ -118,6 +120,13 @@ namespace ns3 {
 
     m_node = m_offChipBuffer->GetObject<Node>();
   }
+
+  Ptr<OffChipBuffer>
+  ContiguousBufferPool::GetOffChipBuffer() const {
+    NS_LOG_FUNCTION(this);
+
+    return m_offChipBuffer;
+  }
   
   void
   ContiguousBufferPool::Write(Ptr<Packet> packet) {
@@ -127,11 +136,28 @@ namespace ns3 {
 
     uint64_t buffer_id, op_num;
     Alloc(packet, buffer_id, op_num);
-    uint64_t base_addr = buffer_id * m_buffer_size;
+    uint64_t base_addr = packet->GetDramStoredAddr();
     
     for (size_t i = 0; i < op_num; i++) {
       //TODO: send write request
-      m_frontend->receive_external_requests(1, base_addr + i * HBM_ATOMIC_OPSIZE, buffer_id, nullptr);
+      m_frontend->receive_external_requests(1, base_addr + i * HBM_ATOMIC_OPSIZE, buffer_id, [this](Ramulator::Request& req) {
+          m_offChipBuffer->SubtractWcacheUsed(HBM_ATOMIC_OPSIZE);
+
+          int buffer_id = req.source_id;
+          auto& buffer = m_assigned_buffers[buffer_id];
+          Ptr<Packet> packet = buffer.packet;
+
+          if (packet->GetLocation() == Packet::WCACHE) {
+            // One part of packet is successfully written into dram
+            packet->SetLocation(Packet::WRITINGTOOFFCHIPBUFFER);
+          }
+
+          //Note that the last request may write more bytes than the last piece of packet
+          if (packet->GetDramStoredSize() >= packet->GetSize()) {
+            //all write request has accessed dram, no one is canceled
+            packet->SetLocation(Packet::OFFCHIPBUFFER);
+          }
+        });
     }
   }
 
@@ -149,6 +175,12 @@ namespace ns3 {
       //TODO: send read request
       m_frontend->receive_external_requests(0, base_addr + i * HBM_ATOMIC_OPSIZE, buffer_id, [this](Ramulator::Request& req){
         uint64_t buffer_id = req.source_id;
+        
+        //this request hits at write buffer
+        if (req.depart - req.arrive == 1) {
+          m_offChipBuffer->SubtractWcacheUsed(HBM_ATOMIC_OPSIZE);
+        }
+        
         Free(buffer_id);
       });
     }
@@ -171,11 +203,11 @@ namespace ns3 {
     NS_LOG_FUNCTION(this);
 
     //Step 1, allocate a new buffer 
-    auto buffer = m_free_buffer_pool.back();
-    m_free_buffer_pool.pop_back();
+    auto buffer = m_free_buffer_pool.front();
+    m_free_buffer_pool.pop_front();
 
     //Step2, calculate number of operations
-    uint64_t psize = packet->GetSize();
+    uint64_t psize = packet->GetSize() + SwitchMmu::IPV4_INPUT_PKTSIZE_CORRECTION;
     uint64_t op_num = psize % HBM_ATOMIC_OPSIZE;
     if (psize % HBM_ATOMIC_OPSIZE != 0)
       op_num++;
@@ -218,15 +250,15 @@ namespace ns3 {
 
     //Step1, search for the buffer with buffer id
     auto& buffer = m_assigned_buffers[buffer_id];
-
+    Ptr<Packet> packet = buffer.packet;
+    
     //Step2, decrement reference count
     buffer.ref_cnt--;
 
     //Step3, free the buffer when reference count reaches 0
     if (buffer.ref_cnt == 0) {
-      Ptr<Packet> packet = buffer.packet;
       buffer.packet = nullptr;
-      m_free_buffer_pool.emplace_back(buffer);
+      m_free_buffer_pool.emplace_front(buffer);
       //TODO: read complete call back
       m_offChipBuffer->ReadComplete(packet);
     }

@@ -17,7 +17,8 @@
 namespace ns3 {
   class BufferPool;
   class OffChipBuffer;
-
+  class SwitchMmu;
+  
   class ContiguousBufferPool : public BufferPool {
   private:
     struct buffer {
@@ -30,7 +31,7 @@ namespace ns3 {
     };
 
     using buffer_t = struct buffer;
-    using FreeBufferPool_t = std::vector<buffer_t>;
+    using FreeBufferPool_t = std::list<buffer_t>;
     using AssignedBuffers_t = std::vector<buffer_t>;
 
     FreeBufferPool_t m_free_buffer_pool; //<! Free buffer pool
@@ -47,7 +48,7 @@ namespace ns3 {
 
     static const uint64_t DEFAULT_MAX_ADDR = 4L << 30L; //<! Default buffer pool size is 4GB
 
-    static const uint64_t HBM_ATOMIC_OPSIZE = 32;
+    static const uint32_t HBM_ATOMIC_OPSIZE = 32;
     
     Ptr<OffChipBuffer> m_offChipBuffer; //<! Ptr to off chip buffer owing this buffer pool
 
@@ -130,6 +131,13 @@ namespace ns3 {
      */
     void SetOffChipBuffer(Ptr<OffChipBuffer> offChipBuffer);
 
+    /**
+     * \brief Get the off chip buffer.
+     *
+     * \return The off chip buffer that this buffer pool has been attached to.
+     */
+    Ptr<OffChipBuffer> GetOffChipBuffer() const;
+    
     /**
      * \brief Write one packet to the dram. Buffer pool should take charge of allocating buffers, 
      * setting parameters of the buffer, moving it into assigned buffer pool and eventually sending

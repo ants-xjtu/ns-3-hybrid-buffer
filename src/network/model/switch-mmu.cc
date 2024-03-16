@@ -529,7 +529,7 @@ SwitchMmu::Show()
     if (m_memType == ONOFFCHIP)
     {
         NS_LOG_DEBUG("ONOFFCHIP");
-        m_offChipBuffer->Show();
+        // TODO: add code to show off chip counters
     }
     else
     {
@@ -568,8 +568,7 @@ SwitchMmu::ShowCounters()
         }
     }
 
-    // OffChipBuffer
-    m_offChipBuffer->ShowCounters();
+    // TODO: add code to show OffChipBuffer counters
 }
 
 SwitchMmu::BmResult
