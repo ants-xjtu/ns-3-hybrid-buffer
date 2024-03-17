@@ -6,7 +6,6 @@ set(source_files
     helper/packet-socket-helper.cc
     helper/simple-net-device-helper.cc
     helper/trace-helper.cc
-    helper/switch-mmu-helper.cc
     model/address.cc
     model/application.cc
     model/buffer.cc
@@ -27,10 +26,6 @@ set(source_files
     model/tag-buffer.cc
     model/tag.cc
     model/trailer.cc
-    model/switch-mmu.cc
-    model/off-chip-buffer.cc
-    model/buffer-pool.cc
-    model/contiguous-buffer-pool.cc
     utils/address-utils.cc
     utils/bit-deserializer.cc
     utils/bit-serializer.cc
@@ -83,7 +78,6 @@ set(header_files
     helper/packet-socket-helper.h
     helper/simple-net-device-helper.h
     helper/trace-helper.h
-    helper/switch-mmu-helper.h
     model/address.h
     model/application.h
     model/buffer.h
@@ -104,10 +98,6 @@ set(header_files
     model/tag-buffer.h
     model/tag.h
     model/trailer.h
-    model/switch-mmu.h
-    model/off-chip-buffer.h
-    model/buffer-pool.h
-    model/contiguous-buffer-pool.h
     test/header-serialization-test.h
     utils/address-utils.h
     utils/bit-deserializer.h
@@ -158,42 +148,12 @@ set(header_files
     utils/sll-header.h
 )
 
-set(NS3_WITH_RAMULATOR
-    "/home/tt/CS/switch-simulator/ramulator2" "/home/tt/CS/switch-simulator/ramulator2/ext/"
-    CACHE PATH
-          "Build with click support"
-)
-set(NS3_RAMULATOR
-    "OFF"
-    CACHE INTERNAL
-          "ON if Click is found in NS3_WITH_CLICK"
-)
-
-find_external_library(
-  DEPENDENCY_NAME ramulator
-  HEADER_NAMES base.h request.h config.h frontend.h memory_system.h spdlog.h yaml.h
-  LIBRARY_NAME ramulator
-  SEARCH_PATHS ${NS3_WITH_RAMULATOR}
-  PATH_SUFFIXES src/base src/frontend src/memory_system spdlog/include/spdlog ext/yaml-cpp/include/yaml-cpp
-)
-
-if(${ramulator_FOUND})
-  set(NS3_RAMULATOR
-    "ON"
-    CACHE INTERNAL
-          "ON if Click is found in NS3_WITH_CLICK"
-)
-endif()
-
-include_directories(${ramulator_INCLUDE_DIRS})
-
 build_lib(
   LIBNAME network
   SOURCE_FILES ${source_files}
   HEADER_FILES ${header_files}
   LIBRARIES_TO_LINK ${libcore}
-                    ${libstats}
-                    ${ramulator_LIBRARIES}                    
+                    ${libstats}                    
   TEST_SOURCES
     test/bit-serializer-test.cc
     test/buffer-test.cc
@@ -208,5 +168,4 @@ build_lib(
     test/pcap-file-test-suite.cc
     test/sequence-number-test-suite.cc
     test/test-data-rate.cc
-    test/switch-mmu-test-suite.cc
 )

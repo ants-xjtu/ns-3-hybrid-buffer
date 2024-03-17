@@ -138,6 +138,35 @@ else()
   )
 endif()
 
+set(NS3_WITH_RAMULATOR
+    "/home/tt/CS/switch-simulator/ramulator2" "/home/tt/CS/switch-simulator/ramulator2/ext/"
+    CACHE PATH
+          "Build with click support"
+)
+set(NS3_RAMULATOR
+    "OFF"
+    CACHE INTERNAL
+          "ON if Click is found in NS3_WITH_CLICK"
+)
+
+find_external_library(
+  DEPENDENCY_NAME ramulator
+  HEADER_NAMES base.h request.h config.h frontend.h memory_system.h spdlog.h yaml.h
+  LIBRARY_NAME ramulator
+  SEARCH_PATHS ${NS3_WITH_RAMULATOR}
+  PATH_SUFFIXES src/base src/frontend src/memory_system spdlog/include/spdlog ext/yaml-cpp/include/yaml-cpp
+)
+
+if(${ramulator_FOUND})
+  set(NS3_RAMULATOR
+    "ON"
+    CACHE INTERNAL
+          "ON if Click is found in NS3_WITH_CLICK"
+)
+endif()
+
+include_directories(${ramulator_INCLUDE_DIRS})
+
 # Define core lib sources
 set(source_files
     ${int64x64_sources}
@@ -353,5 +382,6 @@ build_lib(
   SOURCE_FILES ${source_files}
   HEADER_FILES ${header_files}
   LIBRARIES_TO_LINK ${libraries_to_link}
+                    ${ramulator_LIBRARIES}
   TEST_SOURCES ${test_sources}
 )

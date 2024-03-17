@@ -223,7 +223,7 @@ function(build_lib)
           "list of object files from module used by NS3_STATIC and NS3_MONOLIB"
     )
   endif()
-  #message(${ns3-external-libs})
+  
   # Write a module header that includes all headers from that module
   write_module_header("${BLIB_LIBNAME}" "${BLIB_HEADER_FILES}")
 
