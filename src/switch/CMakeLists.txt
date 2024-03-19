@@ -4,6 +4,7 @@ set (source_files
     model/contiguous-buffer-pool.cc
     model/off-chip-buffer.cc
     model/switch-mmu.cc
+    utils/net-device-queue-interface.cc
 )
 
 set (header_files
@@ -12,6 +13,7 @@ set (header_files
     model/off-chip-buffer.h
     model/buffer-pool.h
     model/contiguous-buffer-pool.h
+    utils/net-device-queue-interface.h
 )
 
 build_lib(

@@ -31,6 +31,7 @@
 
 
 #include <algorithm>
+#include <iostream>
 
 //using namespace Ramulator;
 
@@ -217,7 +218,8 @@ namespace ns3 {
                  << " Packet Priority: " << priority);
 
     WritetoWcache(packet);
-
+    
+    //std::cout << "HBM WRITE!" << " Pkt id: " << packet->GetUid() << " Pkt Size: " << packet->GetSize() << std::endl;
     m_bufferPool->Write(packet);
 
     return true;
@@ -247,6 +249,7 @@ namespace ns3 {
     NS_LOG_DEBUG("\tThe input Packet's Output port: " << port << " Queue Index: " << qIndex
                  << " Packet Priority: " << priority);
 
+    //std::cout << "HBM READ!" << " Pkt id: " << packet->GetUid() << " Pkt Size: " << packet->GetSize() << std::endl;
     m_bufferPool->Read(packet);
 
     return true;

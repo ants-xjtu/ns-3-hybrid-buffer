@@ -110,7 +110,7 @@ LogComponent::LogComponent(const std::string& name,
       m_file(file)
 {
     EnvVarCheck();
-
+    
     LogComponent::ComponentList* components = GetComponentList();
     for (LogComponent::ComponentList::const_iterator i = components->begin();
          i != components->end();

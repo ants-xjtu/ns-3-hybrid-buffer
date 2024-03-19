@@ -48,7 +48,7 @@ namespace ns3 {
 
     static const uint64_t DEFAULT_MAX_ADDR = 4L << 30L; //<! Default buffer pool size is 4GB
 
-    static const uint32_t HBM_ATOMIC_OPSIZE = 32;
+    static const uint32_t HBM_ATOMIC_OPSIZE = 32; //<! one atomic operation data size is 32B 
     
     Ptr<OffChipBuffer> m_offChipBuffer; //<! Ptr to off chip buffer owing this buffer pool
 

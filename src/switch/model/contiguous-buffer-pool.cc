@@ -14,19 +14,19 @@ namespace ns3 {
   ContiguousBufferPool::GetTypeId() {
     static TypeId tid = TypeId("ns3::ContiguousBufferPool")
       .SetParent<BufferPool>()
-      .SetGroupName("network")
-      .AddConstructor<OffChipBuffer>()
+      .SetGroupName("Network")
+      .AddConstructor<ContiguousBufferPool>()
       .AddAttribute("BufferSize",
                     "The size of one buffer that can be allocated",
-                    UintegerValue(static_cast<int64_t>(DEFAULT_BUFFER_SIZE)),
+                    UintegerValue(static_cast<uint64_t>(DEFAULT_BUFFER_SIZE)),
                     MakeUintegerAccessor(&ContiguousBufferPool::GetBufferSize,
                                         &ContiguousBufferPool::SetBufferSize),
-                    MakeUintegerChecker<int64_t>(0, DEFAULT_MAX_ADDR))
+                    MakeUintegerChecker<uint64_t>(0, DEFAULT_MAX_ADDR))
       .AddAttribute("BufferNum",
                     "The number of buffers in this buffer pool",
-                    UintegerValue(static_cast<int64_t>(DEFAULT_BUFFER_SIZE)),
+                    UintegerValue(static_cast<uint64_t>(DEFAULT_BUFFER_NUM)),
                     MakeUintegerAccessor(&ContiguousBufferPool::m_buffer_num),
-                    MakeUintegerChecker<int64_t>(0, DEFAULT_MAX_ADDR));
+                    MakeUintegerChecker<uint64_t>(0, DEFAULT_MAX_ADDR));
                    
     return tid;
   }
@@ -53,11 +53,12 @@ namespace ns3 {
 
     //initial free buffer pool
     for (size_t i = 0; i < m_buffer_num; i++) {
-      m_free_buffer_pool.emplace_front(i, 0, nullptr);
+      m_free_buffer_pool.emplace_back(i, 0, nullptr);
     }
-
+    
     //reserve room for assigned buffer pool
     m_assigned_buffers.resize(m_buffer_num);
+    
   }
 
   void
@@ -150,6 +151,8 @@ namespace ns3 {
     Alloc(packet, buffer_id, op_num);
     uint64_t base_addr = packet->GetDramStoredAddr();
     
+    //std::cout << "dram reqs: " << op_num << " buffer id: " << buffer_id << std::endl;
+    
     for (size_t i = 0; i < op_num; i++) {
       //TODO: send write request
       m_frontend->receive_external_requests(1, base_addr + i * HBM_ATOMIC_OPSIZE, buffer_id, [this](Ramulator::Request& req) {
@@ -182,6 +185,8 @@ namespace ns3 {
     uint64_t buffer_id, op_num;
     FindBuffer(packet, buffer_id, op_num);
     uint64_t base_addr = packet->GetDramStoredAddr();
+    
+    //std::cout << "dram reqs: " << op_num << " buffer id: " << buffer_id << std::endl;
     
     for (uint64_t i = 0; i < op_num; i++) {
       //TODO: send read request
@@ -220,7 +225,7 @@ namespace ns3 {
 
     //Step2, calculate number of operations
     uint64_t psize = packet->GetSize() + SwitchMmu::IPV4_INPUT_PKTSIZE_CORRECTION;
-    uint64_t op_num = psize % HBM_ATOMIC_OPSIZE;
+    uint64_t op_num = psize / HBM_ATOMIC_OPSIZE;
     if (psize % HBM_ATOMIC_OPSIZE != 0)
       op_num++;
 
@@ -249,7 +254,7 @@ namespace ns3 {
     buffer_id = addr / m_buffer_size;
     
     uint64_t psize = packet->GetSize();
-    uint64_t op_num = psize % HBM_ATOMIC_OPSIZE;
+    uint64_t op_num = psize / HBM_ATOMIC_OPSIZE;
     if (psize % HBM_ATOMIC_OPSIZE != 0)
       op_num++;
 

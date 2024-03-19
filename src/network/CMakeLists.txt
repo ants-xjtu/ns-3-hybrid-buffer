@@ -47,7 +47,6 @@ set(source_files
     utils/mac48-address.cc
     utils/mac64-address.cc
     utils/mac8-address.cc
-    utils/net-device-queue-interface.cc
     utils/output-stream-wrapper.cc
     utils/packet-burst.cc
     utils/packet-data-calculators.cc
@@ -122,7 +121,6 @@ set(header_files
     utils/mac48-address.h
     utils/mac64-address.h
     utils/mac8-address.h
-    utils/net-device-queue-interface.h
     utils/output-stream-wrapper.h
     utils/packet-burst.h
     utils/packet-data-calculators.h

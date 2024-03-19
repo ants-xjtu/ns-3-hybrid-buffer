@@ -10,6 +10,7 @@
 #include "ns3/point-to-point-layout-module.h"
 #include "ns3/point-to-point-module.h"
 #include "ns3/traffic-control-module.h"
+#include "ns3/switch-module.h"
 
 #include <iostream>
 
@@ -114,6 +115,8 @@ class SimHelper : public Object
 
     virtual void SetupTracing();
 
+    virtual void SetupSimulator() = 0;
+  
     virtual void TraceSocket() = 0;
     virtual void TraceMmu() = 0;
     virtual void TraceOffChipBuffer() = 0;
@@ -179,6 +182,7 @@ class SimHelper : public Object
     ObjectFactory m_mmuFactory;
     ObjectFactory m_offChipBufferFactory;
     ObjectFactory m_bufferPoolFactory;
+    ObjectFactory m_simulatorFactory;
 
     std::string m_config_path;                //!< Dram configuration
     Ramulator::IFrontEnd* m_frontend;         //!< Dram frontend

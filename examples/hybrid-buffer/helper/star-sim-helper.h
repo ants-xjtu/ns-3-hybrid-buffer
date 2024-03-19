@@ -48,6 +48,7 @@ class StarSimHelper : public SimHelper
     void SetupRouterQueueDisc() override;
     void SetupRouterPacketFilter() override;
     void CreateTraffic() override;
+    void SetupSimulator() override;
   
     void SetupRouterPacketFilterCS7();
     void SetupRouterPacketFilterBE();

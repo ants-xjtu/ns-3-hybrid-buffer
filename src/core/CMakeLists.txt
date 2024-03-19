@@ -188,6 +188,7 @@ set(source_files
     model/simulator.cc
     model/simulator-impl.cc
     model/default-simulator-impl.cc
+    model/switch-simulator-impl.cc
     model/timer.cc
     model/watchdog.cc
     model/synchronizer.cc
@@ -318,6 +319,7 @@ set(header_files
     model/simulator.h
     model/singleton.h
     model/string.h
+    model/switch-simulator-impl.h
     model/synchronizer.h
     model/system-path.h
     model/system-wall-clock-ms.h

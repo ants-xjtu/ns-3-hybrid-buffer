@@ -1,5 +1,6 @@
 #include "sim-helper.h"
 
+#include <ctime>
 
 namespace ns3
 {
@@ -23,6 +24,8 @@ SimHelper::SimHelper(std::string simName, Time start, Time stop)
 
     m_mmuFactory.SetTypeId("ns3::SwitchMmu");
     m_offChipBufferFactory.SetTypeId("ns3::OffChipBuffer");
+    m_bufferPoolFactory.SetTypeId("ns3::ContiguousBufferPool");
+    m_simulatorFactory.SetTypeId("ns3::SwitchSimulatorImpl");
 
     m_startTime = start;
     m_stopTime = stop;
@@ -168,8 +171,10 @@ void
 SimHelper::Setup()
 {
     NS_LOG_FUNCTION(this);
-    CreateTopology();
+    SetupConfig("switch_HBM_config.yaml");
     SetupMemorySystem();
+    SetupSimulator();
+    CreateTopology();
     SetupMmu();
     SetupOffChipBuffer();
     SetupBufferPool();
@@ -188,8 +193,11 @@ SimHelper::Run()
     Setup();
     Simulator::Stop(m_stopTime);
     std::cout << "Run Simulation." << std::endl;
+    time_t start = time(NULL);
     Simulator::Run();
+    time_t end = time(NULL);
     std::cout << "Simulation Done" << std::endl;
+    std::cout << "Real time: " << end - start << "s, " << (end - start) / 60 << "min" << std::endl;
     Simulator::Destroy();
     Finish();
 }

@@ -222,7 +222,8 @@ StarSimHelper::SetupOffChipBuffer()
 void
 StarSimHelper::SetupBufferPool() {
   NS_LOG_FUNCTION(this);
-
+  
+  NS_ASSERT(m_offChipBuffer != nullptr);
   Ptr<ContiguousBufferPool> bufferPool = m_bufferPoolFactory.Create<ContiguousBufferPool>();
   bufferPool->Setup();
   bufferPool->SetOffChipBuffer(m_offChipBuffer);
@@ -252,6 +253,17 @@ StarSimHelper::SetupConfig(std::string config_path) {
   NS_LOG_FUNCTION(this);
 
   m_config_path = config_path;
+}
+
+void
+StarSimHelper::SetupSimulator() {
+  NS_LOG_FUNCTION(this);
+
+  Ptr<SwitchSimulatorImpl> switch_sim = m_simulatorFactory.Create<SwitchSimulatorImpl>();
+
+  switch_sim->SetMemorySystem(m_memory_system);
+
+  Simulator::SetImplementation(switch_sim);
 }
 
 void

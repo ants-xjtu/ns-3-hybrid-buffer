@@ -38,6 +38,7 @@
 #include "ns3/network-module.h"
 #include "ns3/point-to-point-module.h"
 #include "ns3/traffic-control-module.h"
+#include "ns3/switch-module.h"
 
 using namespace ns3;
 

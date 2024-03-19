@@ -35,6 +35,7 @@ build_lib(
     model/point-to-point-reorder-net-device.h
   LIBRARIES_TO_LINK ${libnetwork}
                     ${mpi_libraries}
+                    ${libswitch}
   TEST_SOURCES
   test/point-to-point-test.cc
   test/point-to-point-reorder-test.cc
