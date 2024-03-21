@@ -6,9 +6,14 @@ set(source_files
     helper/packet-socket-helper.cc
     helper/simple-net-device-helper.cc
     helper/trace-helper.cc
+    helper/switch-mmu-helper.cc
     model/address.cc
     model/application.cc
     model/buffer.cc
+    model/buffer-pool.cc
+    model/contiguous-buffer-pool.cc
+    model/off-chip-buffer.cc
+    model/switch-mmu.cc
     model/byte-tag-list.cc
     model/channel-list.cc
     model/channel.cc
@@ -67,6 +72,7 @@ set(source_files
     utils/simple-channel.cc
     utils/simple-net-device.cc
     utils/sll-header.cc
+    utils/net-device-queue-interface.cc
 )
 
 set(header_files
@@ -77,9 +83,14 @@ set(header_files
     helper/packet-socket-helper.h
     helper/simple-net-device-helper.h
     helper/trace-helper.h
+    helper/switch-mmu-helper.h
     model/address.h
     model/application.h
     model/buffer.h
+    model/switch-mmu.h
+    model/off-chip-buffer.h
+    model/buffer-pool.h
+    model/contiguous-buffer-pool.h
     model/byte-tag-list.h
     model/channel-list.h
     model/channel.h
@@ -144,6 +155,7 @@ set(header_files
     utils/simple-channel.h
     utils/simple-net-device.h
     utils/sll-header.h
+    utils/net-device-queue-interface.h
 )
 
 build_lib(
@@ -166,4 +178,5 @@ build_lib(
     test/pcap-file-test-suite.cc
     test/sequence-number-test-suite.cc
     test/test-data-rate.cc
+    test/switch-mmu-test-suite.cc
 )

@@ -219,7 +219,7 @@ namespace ns3 {
 
     WritetoWcache(packet);
     
-    //std::cout << "HBM WRITE!" << " Pkt id: " << packet->GetUid() << " Pkt Size: " << packet->GetSize() << std::endl;
+    std::cout << "HBM WRITE!" << " Pkt id: " << packet->GetUid() << " at time "<< Simulator::Now().As(Time::MS) << std::endl;
     m_bufferPool->Write(packet);
 
     return true;
@@ -249,7 +249,7 @@ namespace ns3 {
     NS_LOG_DEBUG("\tThe input Packet's Output port: " << port << " Queue Index: " << qIndex
                  << " Packet Priority: " << priority);
 
-    //std::cout << "HBM READ!" << " Pkt id: " << packet->GetUid() << " Pkt Size: " << packet->GetSize() << std::endl;
+    std::cout << "HBM READ!" << " Pkt id: " << packet->GetUid() << " at time "<< Simulator::Now().As(Time::MS) << std::endl;
     m_bufferPool->Read(packet);
 
     return true;

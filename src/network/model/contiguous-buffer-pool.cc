@@ -34,8 +34,7 @@ namespace ns3 {
   ContiguousBufferPool::ContiguousBufferPool()
     : m_offChipBuffer(nullptr),
       m_frontend(nullptr),
-      m_memory_system(nullptr),
-      m_clk(0)
+      m_memory_system(nullptr)
   {
     NS_LOG_FUNCTION(this);
 
@@ -200,18 +199,6 @@ namespace ns3 {
         
         Free(buffer_id);
       });
-    }
-  }
-
-  void
-  ContiguousBufferPool::Tick(uint64_t max_clk) {
-    NS_LOG_FUNCTION(this << max_clk);
-
-    NS_ASSERT(max_clk >= m_clk);
-
-    if (max_clk > m_clk) {
-      m_memory_system->tick();
-      m_clk++;
     }
   }
   

@@ -42,7 +42,6 @@ build_lib(
     model/traffic-control-layer.h
   LIBRARIES_TO_LINK ${libnetwork}
                     ${libcore}
-                    ${libswitch}
   TEST_SOURCES
     test/adaptive-red-queue-disc-test-suite.cc
     test/cobalt-queue-disc-test-suite.cc

@@ -239,16 +239,16 @@ main(int argc, char* argv[])
     simHelper.AddFlow(1, 0, Seconds(0), Seconds(1));
     simHelper.AddFlow(2, 0, Seconds(0), Seconds(1));
 
-    simHelper.EnableHbmThroughputTracing();
-    simHelper.EnableBufferUsageTracing();
-    simHelper.EnableBmResultTracing();
+    //simHelper.EnableHbmThroughputTracing();
+    //simHelper.EnableBufferUsageTracing();
+    //simHelper.EnableBmResultTracing();
     simHelper.EnablePortThroughputTracing();
-    simHelper.EnableQueueThroughputTracing();
-    simHelper.EnableWCacheThroughputTracing();
-    simHelper.EnableSramThroughputTracing();
-    simHelper.EnableQueueWCacheTracing();
-    simHelper.EnableQueueSramTracing();
-    simHelper.EnableQueueHbmTracing();
+    //simHelper.EnableQueueThroughputTracing();
+    //simHelper.EnableWCacheThroughputTracing();
+    //simHelper.EnableSramThroughputTracing();
+    //simHelper.EnableQueueWCacheTracing();
+    //simHelper.EnableQueueSramTracing();
+    //simHelper.EnableQueueHbmTracing();
 
     simHelper.Run();
 

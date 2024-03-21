@@ -139,9 +139,9 @@ else()
 endif()
 
 set(NS3_WITH_RAMULATOR
-    "/home/tt/CS/switch-simulator/ramulator2" "/home/tt/CS/switch-simulator/ramulator2/ext/"
+    "/home/tt/CS/switch-backup/ramulator2" "/home/tt/CS/switch-backup/ramulator2/ext/"
     CACHE PATH
-          "Build with click support"
+          "Build with ramulator support"
 )
 set(NS3_RAMULATOR
     "OFF"
@@ -161,7 +161,7 @@ if(${ramulator_FOUND})
   set(NS3_RAMULATOR
     "ON"
     CACHE INTERNAL
-          "ON if Click is found in NS3_WITH_CLICK"
+          "ON if Click is found in NS3_WITH_RAMULATOR"
 )
 endif()
 

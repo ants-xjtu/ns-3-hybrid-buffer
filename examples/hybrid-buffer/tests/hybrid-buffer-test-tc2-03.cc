@@ -159,7 +159,7 @@ main(int argc, char* argv[])
     DataRate sendLinkCapacity = DataRate("120Gbps");
     Time sendLinkDelay = MicroSeconds(1);
 
-    hb::StarSimHelperTc203 simHelper("test-tc2-03", Seconds(0), Seconds(5));
+    hb::StarSimHelperTc203 simHelper("test-tc2-03", Seconds(0), Seconds(1));
 
     simHelper.ConfigTopology(numSpokes,
                              numReceivers,
@@ -173,24 +173,24 @@ main(int argc, char* argv[])
         uint32_t sendId = recvId + numReceivers;
         if (recvId == 4)
         {
-            simHelper.AddFlow(sendId, recvId, Seconds(3), Seconds(5));
+            simHelper.AddFlow(sendId, recvId, Seconds(0), Seconds(0.3));
         }
         else
         {
-            simHelper.AddFlow(sendId, recvId, Seconds(1), Seconds(5));
+            simHelper.AddFlow(sendId, recvId, Seconds(0.3), Seconds(0.7));
         }
     }
 
-    simHelper.EnableHbmThroughputTracing();
-    simHelper.EnableBufferUsageTracing();
-    simHelper.EnableBmResultTracing();
+    //simHelper.EnableHbmThroughputTracing();
+    //simHelper.EnableBufferUsageTracing();
+    //simHelper.EnableBmResultTracing();
     simHelper.EnablePortThroughputTracing();
-    simHelper.EnableQueueThroughputTracing();
-    simHelper.EnableWCacheThroughputTracing();
-    simHelper.EnableSramThroughputTracing();
-    simHelper.EnableQueueWCacheTracing();
-    simHelper.EnableQueueSramTracing();
-    simHelper.EnableQueueHbmTracing();
+    //simHelper.EnableQueueThroughputTracing();
+    //simHelper.EnableWCacheThroughputTracing();
+    //simHelper.EnableSramThroughputTracing();
+    //simHelper.EnableQueueWCacheTracing();
+    //simHelper.EnableQueueSramTracing();
+    //simHelper.EnableQueueHbmTracing();
 
     simHelper.Run();
 
