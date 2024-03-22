@@ -19,7 +19,7 @@ StarSimHelper::StarSimHelper(std::string simName, Time start, Time stop)
     m_bufferPool = nullptr;
     
     m_frontend = nullptr;
-    m_memory_system = nullptr;
+    m_memorySystem = nullptr;
     
     m_routerFifoQdiscFactory.SetTypeId("ns3::FifoQueueDisc");
     // Set The FIFO leaf Max Size to be 100,000 packet to avoid unnecessary
@@ -220,50 +220,54 @@ StarSimHelper::SetupOffChipBuffer()
 }
 
 void
-StarSimHelper::SetupBufferPool() {
-  NS_LOG_FUNCTION(this);
+StarSimHelper::SetupBufferPool() 
+{
+    NS_LOG_FUNCTION(this);
   
-  NS_ASSERT(m_offChipBuffer != nullptr);
-  Ptr<ContiguousBufferPool> bufferPool = m_bufferPoolFactory.Create<ContiguousBufferPool>();
-  bufferPool->Setup();
-  bufferPool->SetOffChipBuffer(m_offChipBuffer);
-  bufferPool->SetMemorySystem(m_frontend, m_memory_system);
-  m_offChipBuffer->AttachBufferPool(bufferPool);
+    NS_ASSERT(m_offChipBuffer != nullptr);
+    Ptr<ContiguousBufferPool> bufferPool = m_bufferPoolFactory.Create<ContiguousBufferPool>();
+    bufferPool->Setup();
+    bufferPool->SetOffChipBuffer(m_offChipBuffer);
+    bufferPool->SetMemorySystem(m_frontend, m_memorySystem);
+    m_offChipBuffer->AttachBufferPool(bufferPool);
 
-  m_bufferPool = bufferPool;
+    m_bufferPool = bufferPool;
 }
 
 void
-StarSimHelper::SetupMemorySystem() {
-  NS_LOG_FUNCTION(this);
+StarSimHelper::SetupMemorySystem() 
+{
+    NS_LOG_FUNCTION(this);
 
-  NS_ASSERT(!m_config_path.empty());
-  
-  YAML::Node config = Ramulator::Config::parse_config_file(m_config_path, {});
-  
-  m_frontend = Ramulator::Factory::create_frontend(config);
-  m_memory_system = Ramulator::Factory::create_memory_system(config);
+    NS_ASSERT(!m_config_path.empty());
+    
+    YAML::Node config = Ramulator::Config::parse_config_file(m_config_path, {});
+    
+    m_frontend = Ramulator::Factory::create_frontend(config);
+    m_memorySystem = Ramulator::Factory::create_memory_system(config);
 
-  m_frontend->connect_memory_system(m_memory_system);
-  m_memory_system->connect_frontend(m_frontend);
+    m_frontend->connect_memory_system(m_memorySystem);
+    m_memorySystem->connect_frontend(m_frontend);
 }
 
 void
-StarSimHelper::SetupConfig(std::string config_path) {
-  NS_LOG_FUNCTION(this);
+StarSimHelper::SetupConfig(std::string config_path) 
+{
+    NS_LOG_FUNCTION(this);
 
-  m_config_path = config_path;
+    m_config_path = config_path;
 }
 
 void
-StarSimHelper::SetupSimulator() {
-  NS_LOG_FUNCTION(this);
+StarSimHelper::SetupSimulator() 
+{
+    NS_LOG_FUNCTION(this);
 
-  Ptr<SwitchSimulatorImpl> switch_sim = m_simulatorFactory.Create<SwitchSimulatorImpl>();
+    Ptr<SwitchSimulatorImpl> switch_sim = m_simulatorFactory.Create<SwitchSimulatorImpl>();
 
-  switch_sim->SetMemorySystem(m_memory_system);
+    switch_sim->SetMemorySystem(m_memorySystem);
 
-  Simulator::SetImplementation(switch_sim);
+    Simulator::SetImplementation(switch_sim);
 }
 
 void

@@ -209,7 +209,7 @@ SimHelper::Finish()
     std::stringstream flowMonitorFname;
     flowMonitorFname << "flow-monitor-" << m_simName << ".xml";
     m_flowMonitorHelper.GetMonitor()->SerializeToXmlFile(flowMonitorFname.str(), false, false);
-    m_memory_system->finalize();
+    m_memorySystem->finalize();
 }
 
 } // namespace hb

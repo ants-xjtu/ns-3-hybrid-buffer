@@ -31,86 +31,86 @@
 #include "ns3/ptr.h"
 #include "ns3/traced-callback.h"
 
-
 #include <unordered_map>
 
 namespace ns3 {
 
-  class Packet;
-  class SwitchMmu;
-  class BufferPool;
-  
-  /**
-   *
-   * \ingroup point-to-point
-   *
-   * \brief An off chip memory model.
-   *
-   * - About OffChipBuffer Model Architecture:
-   * Simple schematic of typical hybrid off chip buffer model.
-   *
-   *      -----------------------------------
-   *      | Off-Chip-Buffer Model           |
-   *      |              -----------------  |
-   *      |             |                 | |
-   *      |  ------     | off-chip buffer | |
-   *      | |wcache|____|     (DRAM)      | |
-   *      | |______|    |                 | |
-   *      |             |_________________| |
-   *      -----------------------------------
-   *
-   * When it comes to write the data to the Off-Chip-Buffer.
-   * The data flow simple schematic should be as below:
-   *
-   *      -----------------------------------
-   *      | Off-Chip-Buffer Model           |
-   *      |              -----------------  |
-   *      |             |                 | |
-   * packe|t ------     | off-chip buffer | |
-   * -----|>|wcache|--->|     (DRAM)      | |
-   *      | |______|    |                 | |
-   *      |             |_________________| |
-   *      -----------------------------------
-   *
-   * The data goes into wcache (SRAM), before it goes into DRAM(HBM).
-   *
-   * When it comes to read the data from the Off-Chip-Buffer.
-   * The data flow simple schematic should be as below:
-   *
-   *      -----------------------------------
-   *      | Off-Chip-Buffer Model           |
-   *      |  ----                           |
-   *      | |Map |_________________         |
-   * -----|-|    |Check if in DRAM?|        |
-   *      | |____|                 ↓        |
-   *      | in|wcache?   -----------------  |
-   *      |   ↓         |                 | |
-   *      |  ------     | off-chip buffer | |
-   * <----|-|wcache|    |     (DRAM)      | |
-   *      | |______|    |                 | |
-   * <----|-------------|_________________| |
-   *      -----------------------------------
-   *
-   * If there is an Ask for fetching the data from Off-Chip-Buffer
-   * Model. The model first check the packet map to find out where
-   * the packet is(Wcache or DRAM). And then extract the data from
-   * the data place, the reading overhead should be different.
-   *
-   * - About DRAM/HBM Working Simulation Model:
-   * Compared with the network speed and the processing speed of the
-   * switch chip, the W/R speed of HBM is very slow. To prevent the
-   * slowest part of the system from slowing down the system speed.
-   * Asynchronous communication should be used between the switch and
-   * HBM. And To greatly improve the processing power and enhance
-   * the flexibility of W/R ability. The HBM W/R share a same engine
-   * and channel, and if there both request in Write and Read come in
-   * the same time, the engine can only choose one to satisfy, and the
-   * other one may need to be rescheduled to be finished.
-   *
-   * The detailed Working Model of OffChipBuffer in:
-   * https://comet-cross-085.notion.site/How-did-we-design-OffChipBuffer-9149cd91d2af48b78569be1eaed2c2d4
-   */
-  class OffChipBuffer : public Object {
+class Packet;
+class SwitchMmu;
+class BufferPool;
+
+/**
+*
+* \ingroup point-to-point
+*
+* \brief An off chip memory model.
+*
+* - About OffChipBuffer Model Architecture:
+* Simple schematic of typical hybrid off chip buffer model.
+*
+*      -----------------------------------
+*      | Off-Chip-Buffer Model           |
+*      |              -----------------  |
+*      |             |                 | |
+*      |  ------     | off-chip buffer | |
+*      | |wcache|____|     (DRAM)      | |
+*      | |______|    |                 | |
+*      |             |_________________| |
+*      -----------------------------------
+*
+* When it comes to write the data to the Off-Chip-Buffer.
+* The data flow simple schematic should be as below:
+*
+*      -----------------------------------
+*      | Off-Chip-Buffer Model           |
+*      |              -----------------  |
+*      |             |                 | |
+* packe|t ------     | off-chip buffer | |
+* -----|>|wcache|--->|     (DRAM)      | |
+*      | |______|    |                 | |
+*      |             |_________________| |
+*      -----------------------------------
+*
+* The data goes into wcache (SRAM), before it goes into DRAM(HBM).
+*
+* When it comes to read the data from the Off-Chip-Buffer.
+* The data flow simple schematic should be as below:
+*
+*      -----------------------------------
+*      | Off-Chip-Buffer Model           |
+*      |  ----                           |
+*      | |Map |_________________         |
+* -----|-|    |Check if in DRAM?|        |
+*      | |____|                 ↓        |
+*      | in|wcache?   -----------------  |
+*      |   ↓         |                 | |
+*      |  ------     | off-chip buffer | |
+* <----|-|wcache|    |     (DRAM)      | |
+*      | |______|    |                 | |
+* <----|-------------|_________________| |
+*      -----------------------------------
+*
+* If there is an Ask for fetching the data from Off-Chip-Buffer
+* Model. The model first check the packet map to find out where
+* the packet is(Wcache or DRAM). And then extract the data from
+* the data place, the reading overhead should be different.
+*
+* - About DRAM/HBM Working Simulation Model:
+* Compared with the network speed and the processing speed of the
+* switch chip, the W/R speed of HBM is very slow. To prevent the
+* slowest part of the system from slowing down the system speed.
+* Asynchronous communication should be used between the switch and
+* HBM. And To greatly improve the processing power and enhance
+* the flexibility of W/R ability. The HBM W/R share a same engine
+* and channel, and if there both request in Write and Read come in
+* the same time, the engine can only choose one to satisfy, and the
+* other one may need to be rescheduled to be finished.
+*
+* The detailed Working Model of OffChipBuffer in:
+* https://comet-cross-085.notion.site/How-did-we-design-OffChipBuffer-9149cd91d2af48b78569be1eaed2c2d4
+*/
+class OffChipBuffer : public Object 
+{
   public:
     /// \brief Structure that keeps the MMU statistics
     struct Stats {
@@ -294,7 +294,7 @@ namespace ns3 {
      * OffChipBuffer WCache Write Complete trace source.
      */
     TracedCallback<Ptr<const Packet>> m_traceWcacheWriteComplete;
-  };
+};
 } // namespace ns3
 
 #endif /* OFF_CHIP_BUFFER_H */

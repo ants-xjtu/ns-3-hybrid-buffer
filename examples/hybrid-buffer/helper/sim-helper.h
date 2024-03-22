@@ -185,7 +185,7 @@ class SimHelper : public Object
 
     std::string m_config_path;                //!< Dram configuration
     Ramulator::IFrontEnd* m_frontend;         //!< Dram frontend
-    Ramulator::IMemorySystem* m_memory_system; //!< Dram system
+    Ramulator::IMemorySystem* m_memorySystem; //!< Dram system
   
     std::vector<FlowInfo> m_flows;
 };

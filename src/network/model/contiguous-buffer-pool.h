@@ -14,33 +14,39 @@
 #include "ns3/node.h"
 #include "ns3/packet.h"
 
-namespace ns3 {
-  class BufferPool;
-  class OffChipBuffer;
-  class SwitchMmu;
+namespace ns3 
+{
+class BufferPool;
+class OffChipBuffer;
+class SwitchMmu;
   
-  class ContiguousBufferPool : public BufferPool {
+class ContiguousBufferPool : public BufferPool 
+{
   private:
-    struct buffer {
-      uint64_t buffer_id;
-      uint64_t ref_cnt;
-      Ptr<Packet> packet;
-      buffer(uint64_t id = 0, uint64_t ref = 0, Ptr<Packet> p = nullptr)
-        : buffer_id(id), ref_cnt(ref), packet(p)
-      {}
+    struct buffer 
+    {
+        uint64_t m_bufferId;
+        uint64_t m_refCnt;
+        Ptr<Packet> m_packet;
+        buffer(uint64_t bufferId = 0, uint64_t refCnt = 0, Ptr<Packet> packet = nullptr)
+            : m_bufferId(bufferId), 
+            m_refCnt(refCnt), 
+            m_packet(packet)
+        {
+        }
     };
 
     using buffer_t = struct buffer;
     using FreeBufferPool_t = std::list<buffer_t>;
     using AssignedBuffers_t = std::vector<buffer_t>;
 
-    FreeBufferPool_t m_free_buffer_pool; //<! Free buffer pool
+    FreeBufferPool_t m_freeBufferPool; //<! Free buffer pool
 
-    AssignedBuffers_t m_assigned_buffers; //<! Assigned buffers
+    AssignedBuffers_t m_assignedBuffers; //<! Assigned buffers
     
-    uint64_t m_buffer_size; //!< Size of one buffer(unit: byte)
+    uint64_t m_bufferSize; //!< Size of one buffer(unit: byte)
 
-    uint64_t m_buffer_num; //!< Number of total buffers
+    uint64_t m_bufferNum; //!< Number of total buffers
 
     static const uint64_t DEFAULT_BUFFER_SIZE = 2 << (10L); //<! Default buffer size is 2kB
 
@@ -56,7 +62,7 @@ namespace ns3 {
     
     Ramulator::IFrontEnd* m_frontend; //<! Ptr to frontend of HBM
     
-    Ramulator::IMemorySystem* m_memory_system; //<! Ptr to memory system of HBM 
+    Ramulator::IMemorySystem* m_memorySystem; //<! Ptr to memory system of HBM 
   public:
     /**
      * \brief Get the TypeId.
@@ -84,16 +90,16 @@ namespace ns3 {
      * \brief Setup underlying memory system.
      * 
      * \param frontend frontend of memory system
-     * \param memory_system actual memory system
+     * \param memorySystem actual memory system
      */
-    void SetMemorySystem(Ramulator::IFrontEnd* frontend, Ramulator::IMemorySystem* memory_system);
+    void SetMemorySystem(Ramulator::IFrontEnd* frontend, Ramulator::IMemorySystem* memorySystem);
     
     /**
      * \brief Set Dram size.
      *
      * \prarm size Dram size need to be set.
      */
-    void SetDramSize(uint64_t size) override;
+    void SetDramSize(uint64_t dramSize) override;
 
     /**
      * \brief Get Dram size.
@@ -107,7 +113,7 @@ namespace ns3 {
      *
      * \param size Buffer size need to be set.
      */
-    void SetBufferSize(uint64_t size);
+    void SetBufferSize(uint64_t bufferSize);
 
     /**
      * \brief Get size of one fixed buffer.
@@ -168,11 +174,11 @@ namespace ns3 {
      * and move this buffer finally to assigned buffer pool.
      *
      * \param[in] packet. The write-in packet.
-     * \param[out] buffer_id The unique id of new allocated buffer.
-     * \param[out] ref_cnt Reference count of new allocated buffer, it should be equal to the 
+     * \param[out] bufferId The unique id of new allocated buffer.
+     * \param[out] refCnt Reference count of new allocated buffer, it should be equal to the 
      * number of requests going to be sent that is calculated before.
      */
-    void Alloc(Ptr<Packet> packet, uint64_t& buffer_id, uint64_t& ref_cnt);
+    void Alloc(Ptr<Packet> packet, uint64_t& bufferId, uint64_t& refCnt);
 
     /**
      * \brief Free a buffer. First decrement the reference count of this buffer, when it reaches 0,
@@ -180,20 +186,19 @@ namespace ns3 {
      * of this buffer and move it to free buffer pool. Finally, make a callback to inform the upper
      * layer switch that a former packet read is complete.
      *
-     * \param[in] buffer_id The unique id of buffer need to be freed. 
+     * \param[in] bufferId The unique id of buffer need to be freed. 
      */ 
-    void Free(uint64_t buffer_id);
+    void Free(uint64_t bufferId);
 
     /**
      * \brief Find the buffer that a given packet related to.
      * 
      * \param[in] packet Related packet.
-     * \param[out] buffer_id The unique id of the buffer the given packet is stored.
-     * \param[out] ref_cnt Number of operations of this packet.
+     * \param[out] bufferId The unique id of the buffer the given packet is stored.
+     * \param[out] refCnt Number of operations of this packet.
      */
-    void FindBuffer(Ptr<Packet> packet, uint64_t& buffer_id, uint64_t& ref_cnt);
-  };
-  
+    void FindBuffer(Ptr<Packet> packet, uint64_t& bufferId, uint64_t& refCnt);
+};  
 } //namespace ns3
 
 #endif /* CONTIGUOUS_BUFFER_POOL_H */

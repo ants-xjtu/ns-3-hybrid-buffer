@@ -152,30 +152,33 @@ SwitchSimulatorImpl::ProcessOneEvent()
 }
 
 void
-SwitchSimulatorImpl::PreEventHook(const EventId& id) {
-  if (id.GetTs() == m_currentTs) {
-    return;
-  }
-  
-  //std::ofstream file("sim.txt", std::ios::app);
-  
-  //std::cout << "tick at " << TimeStep(m_currentTs).As(Time::NS) << " " << TimeStep(m_currentTs).As(Time::MS) << " " << id.GetTs() << std::endl;
+SwitchSimulatorImpl::PreEventHook(const EventId& id) 
+{
+    if (id.GetTs() == m_currentTs) 
+    {
+        return;
+    }
+    
+    //std::ofstream file("sim.txt", std::ios::app);
+    
+    std::cout << "tick at " << TimeStep(m_currentTs).As(Time::NS) << " " << TimeStep(m_currentTs).As(Time::MS) << " " << id.GetTs() << std::endl;
 
-  //file << m_memory_system->get_clk() << " " << m_currentTs << std::endl;
-   
-  uint64_t i = m_currentTs;
-  uint64_t ahead = id.GetTs();
-  
-  while (i < ahead) {
-    ++i;
-    m_memory_system->tick();
-    Scheduler::Event next = m_events->PeekNext();
-    ahead = std::min(next.key.m_ts, ahead);
-  }
-  
-  //file << "tick " << i - m_currentTs - 1 << " times" << std::endl;
-  
-  //file.close();
+    //file << m_memory_system->get_clk() << " " << m_currentTs << std::endl;
+    
+    uint64_t i = m_currentTs;
+    uint64_t ahead = id.GetTs();
+    
+    while (i < ahead) 
+    {
+        ++i;
+        m_memorySystem->tick();
+        Scheduler::Event next = m_events->PeekNext();
+        ahead = std::min(next.key.m_ts, ahead);
+    }
+    
+    //file << "tick " << i - m_currentTs - 1 << " times" << std::endl;
+    
+    //file.close();
 }
 
 bool
@@ -437,12 +440,12 @@ SwitchSimulatorImpl::GetEventCount() const
 }
 
 void
-SwitchSimulatorImpl::SetMemorySystem(Ramulator::IMemorySystem* memory_system) {
-  NS_LOG_FUNCTION(this << memory_system);
+SwitchSimulatorImpl::SetMemorySystem(Ramulator::IMemorySystem* memorySystem) 
+{
+    NS_LOG_FUNCTION(this << memorySystem);
 
-  NS_ASSERT(memory_system != nullptr);
-  
-  m_memory_system = memory_system;
+    NS_ASSERT(memorySystem != nullptr);
+    
+    m_memorySystem = memorySystem;
 }
-
 } // namespace ns3

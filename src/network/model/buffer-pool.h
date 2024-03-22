@@ -5,8 +5,10 @@
 #include "ns3/ptr.h"
 #include "ns3/packet.h"
 
-namespace ns3 {
-  class BufferPool : public Object {
+namespace ns3 
+{
+class BufferPool : public Object 
+{
   public:
     static TypeId GetTypeId();
     ~BufferPool() override;
@@ -40,7 +42,7 @@ namespace ns3 {
      *
      * \prarm size Dram size need to be set.
      */
-    virtual void SetDramSize(uint64_t size) = 0;
+    virtual void SetDramSize(uint64_t dramSize) = 0;
 
     /*
      * \brief Get unused dram size.
@@ -55,8 +57,7 @@ namespace ns3 {
      * \return Data width of one dram operation. 
      */
     virtual uint64_t GetDramOpsize() const = 0;
-  };
-
+};
 } //namespace ns3
 
 #endif /* BUFFERPOOL_H */

@@ -63,7 +63,7 @@ class SwitchSimulatorImpl : public SimulatorImpl
     void PreEventHook(const EventId& id); 
 
     //New
-    void SetMemorySystem(Ramulator::IMemorySystem* memory_system);
+    void SetMemorySystem(Ramulator::IMemorySystem* memorySystem);
   private:
     void DoDispose() override;
 
@@ -122,9 +122,8 @@ class SwitchSimulatorImpl : public SimulatorImpl
     /** Main execution thread. */
     std::thread::id m_mainThreadId;
 
-    Ramulator::IMemorySystem* m_memory_system;
+    Ramulator::IMemorySystem* m_memorySystem;
 };
-
 } // namespace ns3
 
 #endif /* SWITCH_SIMULATOR_IMPL_H */
