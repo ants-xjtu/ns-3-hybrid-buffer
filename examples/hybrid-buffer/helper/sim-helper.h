@@ -183,10 +183,10 @@ class SimHelper : public Object
     ObjectFactory m_bufferPoolFactory;
     ObjectFactory m_simulatorFactory;
 
-    std::string m_config_path;                //!< Dram configuration
+    std::string m_configPath;                //!< Dram configuration
     Ramulator::IFrontEnd* m_frontend;         //!< Dram frontend
     Ramulator::IMemorySystem* m_memorySystem; //!< Dram system
-  
+
     std::vector<FlowInfo> m_flows;
 };
 
@@ -218,10 +218,15 @@ TraceOffChipBufferRwComplete(uint64_t *pTotalBytes,
                              std::vector<std::vector<std::vector<uint64_t>>>* qTotalBytes,
                              RwType type, Ptr<const Packet> packet)
 {
+    // if (type == PacketRead) 
+    //     std::cout << "trace hbm read complete" << std::endl;
+    // else
+    //     std::cout << "trace hbm write complete" << std::endl;
     uint32_t port = packet->GetMmuUsedPort();
     uint32_t priority = packet->GetMmuUsedPriority();
     uint32_t qIndex = packet->GetMmuUsedQueueId();
-    uint32_t opsize = packet->GetDramStoredSize();
+    //uint32_t opsize = packet->GetDramStoredSize();
+    uint32_t opsize = 32;
 
     (*pTotalBytes) += opsize;
     (*qTotalBytes)[port][priority][qIndex] += opsize;
@@ -235,19 +240,18 @@ TraceWCacheRwComplete(uint64_t *pTotalBytes,
     uint32_t port = packet->GetMmuUsedPort();
     uint32_t priority = packet->GetMmuUsedPriority();
     uint32_t qIndex = packet->GetMmuUsedQueueId();
-    uint32_t dramSize = packet->GetDramStoredSize();
-    uint32_t psize = packet->GetSize();
-    uint32_t wcacheSize = psize - dramSize;
+    uint32_t psize = packet->GetSize() + 22;
+    uint32_t opsize = 32;
 
     if (type == PacketWrite)
     {
-        (*pTotalBytes) += psize + 22;
-        (*qTotalBytes)[port][priority][qIndex] += psize + 22;
+        (*pTotalBytes) += ((psize / opsize + ((psize % opsize == 0) ? 0 : 1)) * opsize);
+        (*qTotalBytes)[port][priority][qIndex] += ((psize / opsize + ((psize % opsize == 0) ? 0 : 1)) * opsize);
     }
     else if (type == PacketRead)
     {
-        (*pTotalBytes) += wcacheSize;
-        (*qTotalBytes)[port][priority][qIndex] += wcacheSize;
+        (*pTotalBytes) += opsize;
+        (*qTotalBytes)[port][priority][qIndex] += opsize;
     }
 }
 
@@ -288,7 +292,7 @@ TraceBufferUsage(Ptr<OutputStreamWrapper> stream,
         wcacheUsed = offChipBuffer->GetWcacheUsed();
         dramUsed = offChipBuffer->GetDramSize() - offChipBuffer->GetDramRemain();
     }
-    *stream->GetStream() << now.GetSeconds() << "," << onChipUsed << "," << wcacheUsed << ","
+    *stream->GetStream() << now.GetMilliSeconds() << "," << onChipUsed << "," << wcacheUsed << ","
                          << dramUsed << std::endl;
 }
 
@@ -302,37 +306,37 @@ TraceQueueUsage(Ptr<OutputStreamWrapper> stream,
     uint32_t priority = packet->GetMmuUsedPriority();
     uint32_t qIndex = packet->GetMmuUsedQueueId();
     uint64_t queueSize = mmu->GetQueueUsedBuffer(port, priority, qIndex);
-    *stream->GetStream() << now.GetSeconds() << "," << port << "," << priority << ","
+    *stream->GetStream() << now.GetMilliSeconds() << "," << port << "," << priority << ","
                          << qIndex << "," << queueSize << std::endl;
 }
 
 inline void
 TraceWCacheBufferUsage(Ptr<OutputStreamWrapper> stream,
+                       Ptr<BufferPool> bufferPool, 
                        std::vector<std::vector<std::vector<uint64_t>>>* qTotalBytes,
                        RwType type, Ptr<const Packet> packet)
 {
-    Time now = Simulator::Now();
+    Time now = bufferPool->GetCurrentTime();
     uint32_t port = packet->GetMmuUsedPort();
     uint32_t priority = packet->GetMmuUsedPriority();
     uint32_t qIndex = packet->GetMmuUsedQueueId();
-    uint32_t dramSize = packet->GetDramStoredSize();
-    uint32_t psize = packet->GetSize();
-    uint32_t wcacheSize = psize - dramSize;
+    uint32_t opsize = bufferPool->GetDramOpsize();
+    uint32_t psize = packet->GetSize() + 22;
 
     if (type == PacketWrite)
     {
-        (*qTotalBytes)[port][priority][qIndex] += psize + 22;
+        (*qTotalBytes)[port][priority][qIndex] += ((psize / opsize + ((psize % opsize == 0) ? 0 : 1)) * opsize);
     }
     else if (type == PacketRead)
     {
-        (*qTotalBytes)[port][priority][qIndex] -= wcacheSize;
+        (*qTotalBytes)[port][priority][qIndex] -= opsize;
     }
     else if (type == PacketReadWCache)
     {
-        (*qTotalBytes)[port][priority][qIndex] -= dramSize;
+        (*qTotalBytes)[port][priority][qIndex] -= opsize;
     }
 
-    *stream->GetStream() << now.GetSeconds() << ","
+    *stream->GetStream() << now.GetMilliSeconds() << ","
                          << port << ","
                          << priority << ","
                          << qIndex << ","
@@ -360,7 +364,7 @@ TraceSramBufferUsage(Ptr<OutputStreamWrapper> stream,
         (*qTotalBytes)[port][priority][qIndex] -= psize;
     }
 
-    *stream->GetStream() << now.GetSeconds() << ","
+    *stream->GetStream() << now.GetMilliSeconds() << ","
                          << port << ","
                          << priority << ","
                          << qIndex << ","
@@ -370,14 +374,19 @@ TraceSramBufferUsage(Ptr<OutputStreamWrapper> stream,
 
 inline void
 TraceHbmBufferUsage(Ptr<OutputStreamWrapper> stream,
+                    Ptr<BufferPool> bufferPool,
                     std::vector<std::vector<std::vector<uint64_t>>>* qTotalBytes,
                     RwType type, Ptr<const Packet> packet)
 {
-    Time now = Simulator::Now();
+    // uint64_t raw_time = (uint64_t)(m_memorySystem->get_clk() * m_memorySystem->get_tCK());
+    // Time now = TimeStep(raw_time);
+    // Time now = Simulator::Now();
+    Time now = bufferPool->GetCurrentTime();
     uint32_t port = packet->GetMmuUsedPort();
     uint32_t priority = packet->GetMmuUsedPriority();
     uint32_t qIndex = packet->GetMmuUsedQueueId();
-    uint32_t opsize = packet->GetDramStoredSize();
+    uint32_t opsize = bufferPool->GetDramOpsize();
+    uint64_t dramUsed = bufferPool->GetDramSize() - bufferPool->GetDramRemain();
 
     if (type == PacketWrite)
     {
@@ -388,11 +397,15 @@ TraceHbmBufferUsage(Ptr<OutputStreamWrapper> stream,
         (*qTotalBytes)[port][priority][qIndex] -= opsize;
     }
 
-    *stream->GetStream() << now.GetSeconds() << ","
+    double utilize = (*qTotalBytes)[port][priority][qIndex] / (double) dramUsed;
+
+    *stream->GetStream() << now.GetMilliSeconds() << ","
                          << port << ","
                          << priority << ","
                          << qIndex << ","
-                         << (*qTotalBytes)[port][priority][qIndex]
+                         << (*qTotalBytes)[port][priority][qIndex] << ","
+                         << dramUsed << ","
+                         << utilize
                          << std::endl;
 }
 
@@ -410,7 +423,8 @@ TraceThroughput(Ptr<OutputStreamWrapper> stream,
         Time now = Simulator::Now();
         uint64_t readRate = (*pReadBytes - prevReadBytes) * 8L / measureWindow.GetSeconds();
         uint64_t writeRate = (*pWriteBytes - prevWriteBytes) * 8L / measureWindow.GetSeconds();
-        *stream->GetStream() << (now - measureWindow).GetSeconds() << "," << now.GetSeconds() << ","
+        //std::cout << "trace at " << now.GetSeconds() << " read rate: " << readRate << " write rate: " << writeRate << std::endl;
+        *stream->GetStream() << (now - measureWindow).GetMilliSeconds() << "," << now.GetSeconds() << ","
                              << readRate << "," << writeRate << std::endl;
     }
     Simulator::Schedule(measureWindow,
@@ -464,7 +478,7 @@ TraceMmuDecision(Ptr<OutputStreamWrapper> stream,
     uint64_t qTotalRcvd = mmu->GetQueueTotalReceived(port, priority, qIndex);
     uint64_t qMaxUsed = mmu->GetQueueMaxUsedBuffer(port, priority, qIndex);
     uint64_t qSize = mmu->GetQueueUsedBuffer(port, priority, qIndex);
-    *stream->GetStream() << now.GetSeconds() << "," << port << "," << sqId << "," << priority << "," << qIndex
+    *stream->GetStream() << now.GetMilliSeconds() << "," << port << "," << sqId << "," << priority << "," << qIndex
                          << "," << result << "," << qTotalRcvd << "," << qMaxUsed << "," << qSize << std::endl;
 }
 

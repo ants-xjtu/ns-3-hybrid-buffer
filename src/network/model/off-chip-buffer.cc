@@ -72,18 +72,6 @@ OffChipBuffer::GetTypeId()
                     "A packet is to be written into the DRAM",
                     MakeTraceSourceAccessor(&OffChipBuffer::m_traceDramWriteStart),
                     "ns3::Packet::TracedCallback")
-    .AddTraceSource("DramReadComplete",
-                    "A packet has been read from the DRAM",
-                    MakeTraceSourceAccessor(&OffChipBuffer::m_traceDramReadComplete),
-                    "ns3::Packet::TracedCallback")
-    .AddTraceSource("DramWriteComplete",
-                    "A packet has been written into the DRAM",
-                    MakeTraceSourceAccessor(&OffChipBuffer::m_traceDramWriteComplete),
-                    "ns3::Packet::TracedCallback")
-    .AddTraceSource("WCacheReadComplete",
-                    "A part of Packet has been read from the DRAM",
-                    MakeTraceSourceAccessor(&OffChipBuffer::m_traceWcacheReadComplete),
-                    "ns3::Packet::TracedCallback")
     .AddTraceSource("WCacheWriteComplete",
                     "A part of Packet has been written from the DRAM",
                     MakeTraceSourceAccessor(&OffChipBuffer::m_traceWcacheWriteComplete),
@@ -167,7 +155,6 @@ OffChipBuffer::GetDramSize() const
     return m_bufferPool->GetDramSize();
 }
 
-
 void
 OffChipBuffer::WritetoWcache(Ptr<Packet> packet) 
 {
@@ -192,6 +179,8 @@ OffChipBuffer::WritetoWcache(Ptr<Packet> packet)
     // Second, add the Address Map.
     // set the Map to be 1 to represent the Packet is in wcache.
     packet->SetLocation(Packet::WCACHE);
+
+    m_traceWcacheWriteComplete(packet);
 }
 
 bool

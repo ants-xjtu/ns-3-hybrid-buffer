@@ -147,7 +147,7 @@ main(int argc, char* argv[])
     DataRate sendLinkCapacity = DataRate("120Gbps");
     Time sendLinkDelay = MicroSeconds(1);
 
-    hb::StarSimHelperTc101 simHelper("test-tc1-01", Seconds(0), Seconds(0.1));
+    hb::StarSimHelperTc101 simHelper("test-tc1-01", MilliSeconds(0), MilliSeconds(100));
 
     simHelper.ConfigTopology(numSpokes,
                              numReceivers,
@@ -156,7 +156,7 @@ main(int argc, char* argv[])
                              sendLinkCapacity,
                              sendLinkDelay);
 
-    simHelper.AddFlow(1, 0, Seconds(0), Seconds(1));
+    simHelper.AddFlow(1, 0, MilliSeconds(10), MilliSeconds(100));
 
     simHelper.EnableHbmThroughputTracing();
     simHelper.EnableBufferUsageTracing();

@@ -239,9 +239,9 @@ StarSimHelper::SetupMemorySystem()
 {
     NS_LOG_FUNCTION(this);
 
-    NS_ASSERT(!m_config_path.empty());
+    NS_ASSERT(!m_configPath.empty());
     
-    YAML::Node config = Ramulator::Config::parse_config_file(m_config_path, {});
+    YAML::Node config = Ramulator::Config::parse_config_file(m_configPath, {});
     
     m_frontend = Ramulator::Factory::create_frontend(config);
     m_memorySystem = Ramulator::Factory::create_memory_system(config);
@@ -251,11 +251,11 @@ StarSimHelper::SetupMemorySystem()
 }
 
 void
-StarSimHelper::SetupConfig(std::string config_path) 
+StarSimHelper::SetupConfig(std::string configPath) 
 {
     NS_LOG_FUNCTION(this);
 
-    m_config_path = config_path;
+    m_configPath = configPath;
 }
 
 void
@@ -686,10 +686,10 @@ StarSimHelper::TraceMmu()
             "Fetch",
             MakeBoundCallback(&TraceBufferUsage, stream, m_mmu, PacketRead));
 
-        Ptr<OffChipBuffer> offChipBuffer = m_mmu->GetOffChipBuffer();
-        offChipBuffer->TraceConnectWithoutContext(
-            "DramWriteComplete",
-            MakeBoundCallback(&TraceBufferUsage, stream, m_mmu, PacketWrite));
+        // Ptr<OffChipBuffer> offChipBuffer = m_mmu->GetOffChipBuffer();
+        // offChipBuffer->TraceConnectWithoutContext(
+        //     "DramWriteComplete",
+        //     MakeBoundCallback(&TraceBufferUsage, stream, m_mmu, PacketWrite));
     }
 
     if (m_enableQueueUsageTracing)
@@ -821,7 +821,8 @@ StarSimHelper::TraceOffChipBuffer()
         Ptr<OutputStreamWrapper> stream = ascii.CreateFileStream(traceFname.str());
         *stream->GetStream() << "start,end,read_rate,send_rate" << std::endl;
 
-        m_offChipBuffer->TraceConnectWithoutContext(
+        Ptr<ContiguousBufferPool> contiguous = StaticCast<ContiguousBufferPool>(m_bufferPool);
+        contiguous->TraceConnectWithoutContext(
             "WCacheReadComplete",
             MakeBoundCallback(&TraceWCacheRwComplete, &m_wcacheReadBytes, &m_qWCacheReadBytes, PacketRead));
         m_offChipBuffer->TraceConnectWithoutContext(
@@ -886,15 +887,15 @@ StarSimHelper::TraceOffChipBuffer()
                     }
                 }
             }
-            m_offChipBuffer->TraceConnectWithoutContext(
+            contiguous->TraceConnectWithoutContext(
                 "WCacheReadComplete",
-                MakeBoundCallback(&TraceWCacheBufferUsage, stream_usage, &m_qWCacheLength, PacketRead));
+                MakeBoundCallback(&TraceWCacheBufferUsage, stream_usage, m_bufferPool, &m_qWCacheLength, PacketRead));
             m_offChipBuffer->TraceConnectWithoutContext(
                 "WCacheWriteComplete",
-                MakeBoundCallback(&TraceWCacheBufferUsage, stream_usage, &m_qWCacheLength, PacketWrite));
-            m_offChipBuffer->TraceConnectWithoutContext(
+                MakeBoundCallback(&TraceWCacheBufferUsage, stream_usage, m_bufferPool, &m_qWCacheLength, PacketWrite));
+            contiguous->TraceConnectWithoutContext(
                 "DramWriteComplete",
-                MakeBoundCallback(&TraceWCacheBufferUsage, stream_usage, &m_qWCacheLength, PacketReadWCache));
+                MakeBoundCallback(&TraceWCacheBufferUsage, stream_usage, m_bufferPool, &m_qWCacheLength, PacketReadWCache));
         }
     }
 
@@ -907,11 +908,12 @@ StarSimHelper::TraceOffChipBuffer()
         traceFname << "hbm-throughput-" << m_simName << ".csv";
         Ptr<OutputStreamWrapper> stream = ascii.CreateFileStream(traceFname.str());
         *stream->GetStream() << "start,end,read_rate,write_rate" << std::endl;
-
-        m_offChipBuffer->TraceConnectWithoutContext(
+        
+        Ptr<ContiguousBufferPool> contiguous = StaticCast<ContiguousBufferPool>(m_bufferPool);
+        contiguous->TraceConnectWithoutContext(
             "DramReadComplete",
             MakeBoundCallback(&TraceOffChipBufferRwComplete, &m_hbmReadBytes, &m_qHbmReadBytes, PacketRead));
-        m_offChipBuffer->TraceConnectWithoutContext(
+        contiguous->TraceConnectWithoutContext(
             "DramWriteComplete",
             MakeBoundCallback(&TraceOffChipBufferRwComplete, &m_hbmWriteBytes, &m_qHbmWriteBytes, PacketWrite));
         Simulator::Schedule(m_startTime + m_hbmThroughputMeasureWindow,
@@ -931,7 +933,7 @@ StarSimHelper::TraceOffChipBuffer()
             std::stringstream traceFname_usage;
             traceFname_usage << "queue-hbm-usage-" << m_simName << ".csv";
             Ptr<OutputStreamWrapper> stream_usage = ascii_usage.CreateFileStream(traceFname_usage.str());
-            *stream_usage->GetStream() << "time,port,pri,queue,hbm" << std::endl;
+            *stream_usage->GetStream() << "time,port,pri,queue,hbm actual used,hbm allocated,utilization" << std::endl;
             for (uint32_t port = 0; port < m_hubDevices.GetN(); port++)
             {
                 // Throughput
@@ -971,12 +973,12 @@ StarSimHelper::TraceOffChipBuffer()
                     }
                 }
             }
-            m_offChipBuffer->TraceConnectWithoutContext(
+            contiguous->TraceConnectWithoutContext(
                 "DramReadComplete",
-                MakeBoundCallback(&TraceHbmBufferUsage, stream_usage, &m_qHbmLength, PacketRead));
-            m_offChipBuffer->TraceConnectWithoutContext(
+                MakeBoundCallback(&TraceHbmBufferUsage, stream_usage, m_bufferPool, &m_qHbmLength, PacketRead));
+            contiguous->TraceConnectWithoutContext(
                 "DramWriteComplete",
-                MakeBoundCallback(&TraceHbmBufferUsage, stream_usage, &m_qHbmLength, PacketWrite));
+                MakeBoundCallback(&TraceHbmBufferUsage, stream_usage, m_bufferPool, &m_qHbmLength, PacketWrite));
         }
     }
 }

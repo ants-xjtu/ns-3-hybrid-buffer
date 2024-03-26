@@ -167,6 +167,9 @@ class ContiguousBufferPool : public BufferPool
      * \param packet The packet to be read.
      */
     void Read(Ptr<Packet> packet) override;
+
+
+    Time GetCurrentTime() const override;
   private:
     /** 
      * \brief Allocate a new buffer from free buffer pool, calculate number of requests to be sent,
@@ -188,7 +191,7 @@ class ContiguousBufferPool : public BufferPool
      *
      * \param[in] bufferId The unique id of buffer need to be freed. 
      */ 
-    void Free(uint64_t bufferId);
+    void Free(uint64_t bufferId, bool hitWriteBuffer);
 
     /**
      * \brief Find the buffer that a given packet related to.
@@ -198,6 +201,21 @@ class ContiguousBufferPool : public BufferPool
      * \param[out] refCnt Number of operations of this packet.
      */
     void FindBuffer(Ptr<Packet> packet, uint64_t& bufferId, uint64_t& refCnt);
+
+    /**
+     * OffChipBuffer Read Complete trace source
+     */
+    TracedCallback<Ptr<const Packet>> m_traceDramReadComplete;
+
+    /**
+     * OffChipBuffer Write Complete trace source
+     */
+    TracedCallback<Ptr<const Packet>> m_traceDramWriteComplete;
+
+    /**
+     * OffChipBuffer WCache Read Complete trace source.
+     */
+    TracedCallback<Ptr<const Packet>> m_traceWcacheReadComplete;
 };  
 } //namespace ns3
 

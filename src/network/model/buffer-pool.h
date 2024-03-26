@@ -4,6 +4,7 @@
 #include "ns3/object.h"
 #include "ns3/ptr.h"
 #include "ns3/packet.h"
+#include "ns3/nstime.h"
 
 namespace ns3 
 {
@@ -57,6 +58,9 @@ class BufferPool : public Object
      * \return Data width of one dram operation. 
      */
     virtual uint64_t GetDramOpsize() const = 0;
+
+
+    virtual Time GetCurrentTime() const = 0;
 };
 } //namespace ns3
 

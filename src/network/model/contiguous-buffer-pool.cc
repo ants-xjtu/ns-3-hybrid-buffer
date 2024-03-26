@@ -30,6 +30,18 @@ ContiguousBufferPool::GetTypeId()
                         UintegerValue(static_cast<uint64_t>(DEFAULT_BUFFER_NUM)),
                         MakeUintegerAccessor(&ContiguousBufferPool::m_bufferNum),
                         MakeUintegerChecker<uint64_t>(0, DEFAULT_MAX_ADDR))
+            .AddTraceSource("DramReadComplete",
+                            "A packet has been read from the DRAM",
+                            MakeTraceSourceAccessor(&ContiguousBufferPool::m_traceDramReadComplete),
+                            "ns3::Packet::TracedCallback")
+            .AddTraceSource("DramWriteComplete",
+                            "A packet has been written into the DRAM",
+                            MakeTraceSourceAccessor(&ContiguousBufferPool::m_traceDramWriteComplete),
+                            "ns3::Packet::TracedCallback")
+            .AddTraceSource("WCacheReadComplete",
+                            "A part of Packet has been read from the DRAM",
+                            MakeTraceSourceAccessor(&ContiguousBufferPool::m_traceWcacheReadComplete),
+                            "ns3::Packet::TracedCallback")
     ;
                 
     return tid;
@@ -175,6 +187,8 @@ ContiguousBufferPool::Write(Ptr<Packet> packet)
             auto& buffer = m_assignedBuffers[buffer_id];
             Ptr<Packet> packet = buffer.m_packet;
 
+            m_traceDramWriteComplete(packet);
+
             if (packet->GetLocation() == Packet::WCACHE) 
             {
                 // One part of packet is successfully written into dram
@@ -209,16 +223,24 @@ ContiguousBufferPool::Read(Ptr<Packet> packet)
         //TODO: send read request
         m_frontend->receive_external_requests(0, base_addr + i * HBM_ATOMIC_OPSIZE, buffer_id, [this](Ramulator::Request& req) {
             uint64_t buffer_id = req.source_id;
-        
+            bool hit_write_buffer = false;
+
             //this request hits at write buffer
             if (req.depart - req.arrive == 1) 
             {
-                m_offChipBuffer->SubtractWcacheUsed(HBM_ATOMIC_OPSIZE);
+                hit_write_buffer = true;
             }
-        
-            Free(buffer_id);
+
+            Free(buffer_id, hit_write_buffer);
         });
     }
+}
+
+Time
+ContiguousBufferPool::GetCurrentTime() const 
+{
+    uint64_t raw_time = (uint64_t)(((double)m_memorySystem->get_clk()) * m_memorySystem->get_tCK());
+    return TimeStep(raw_time);
 }
 
 void
@@ -274,13 +296,23 @@ ContiguousBufferPool::FindBuffer(Ptr<Packet> packet, uint64_t& bufferId, uint64_
 }
 
 void
-ContiguousBufferPool::Free(uint64_t bufferId) 
+ContiguousBufferPool::Free(uint64_t bufferId, bool hitWriteBuffer) 
 {
     NS_LOG_FUNCTION(this);
 
     //Step1, search for the buffer with buffer id
     auto& buffer = m_assignedBuffers[bufferId];
     Ptr<Packet> packet = buffer.m_packet;
+
+    if (hitWriteBuffer) 
+    {
+        m_offChipBuffer->SubtractWcacheUsed(HBM_ATOMIC_OPSIZE);
+        m_traceWcacheReadComplete(packet);
+    }
+    else 
+    {
+        m_traceDramReadComplete(packet);
+    }
 
     //Step2, decrement reference count
     buffer.m_refCnt--;

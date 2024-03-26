@@ -276,21 +276,6 @@ class OffChipBuffer : public Object
     TracedCallback<Ptr<const Packet>> m_traceDramWriteStart;
 
     /**
-     * OffChipBuffer Read Complete trace source
-     */
-    TracedCallback<Ptr<const Packet>> m_traceDramReadComplete;
-
-    /**
-     * OffChipBuffer Write Complete trace source
-     */
-    TracedCallback<Ptr<const Packet>> m_traceDramWriteComplete;
-
-    /**
-     * OffChipBuffer WCache Read Complete trace source.
-     */
-    TracedCallback<Ptr<const Packet>> m_traceWcacheReadComplete;
-
-    /**
      * OffChipBuffer WCache Write Complete trace source.
      */
     TracedCallback<Ptr<const Packet>> m_traceWcacheWriteComplete;
