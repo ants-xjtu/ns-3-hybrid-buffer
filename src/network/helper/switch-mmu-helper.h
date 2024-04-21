@@ -24,6 +24,10 @@
 #include "ns3/node.h"
 #include "ns3/object.h"
 #include "ns3/switch-mmu.h"
+#include "ns3/buffer-pool.h"
+#include "ns3/off-chip-buffer.h"
+#include "ns3/contiguous-buffer-pool.h"
+#include "ns3/object-factory.h"
 
 namespace ns3
 {
@@ -43,7 +47,7 @@ class SwitchMmuHelper : public Object
     /**
      * Constructor: Create a new SwitchMmuHelper.
      */
-    SwitchMmuHelper();
+    SwitchMmuHelper(const std::string& config_path);
 
     /**
      * Destroy a SwitchMmuHelper.
@@ -60,6 +64,13 @@ class SwitchMmuHelper : public Object
      */
     // TODO: return a switch mmu container
     void Install(NodeContainer c) const;
+  private:
+    ObjectFactory m_mmuFactory;
+    ObjectFactory m_offChipBufferFactory;
+    ObjectFactory m_bufferPoolFactory;
+    ObjectFactory m_memorySystemFactory;
+
+    std::string m_configPath;                //!< Dram configuration
 };
 
 } // namespace ns3

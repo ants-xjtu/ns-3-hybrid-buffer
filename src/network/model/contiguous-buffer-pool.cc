@@ -49,7 +49,6 @@ ContiguousBufferPool::GetTypeId()
 
 ContiguousBufferPool::ContiguousBufferPool()
     : m_offChipBuffer(nullptr),
-    m_frontend(nullptr),
     m_memorySystem(nullptr)
 {
     NS_LOG_FUNCTION(this);
@@ -79,14 +78,12 @@ ContiguousBufferPool::Setup()
 }
 
 void
-ContiguousBufferPool::SetMemorySystem(Ramulator::IFrontEnd* frontend, Ramulator::IMemorySystem* memorySystem) 
+ContiguousBufferPool::SetMemorySystem(Ptr<MemorySystem> memorySystem) 
 {
-    NS_LOG_FUNCTION(this << frontend << memorySystem);
+    NS_LOG_FUNCTION(this << memorySystem);
 
-    NS_ASSERT(frontend != nullptr);
     NS_ASSERT(memorySystem != nullptr);
 
-    m_frontend = frontend;
     m_memorySystem = memorySystem;
 }
 
@@ -175,20 +172,26 @@ ContiguousBufferPool::Write(Ptr<Packet> packet)
     Alloc(packet, buffer_id, op_num);
     uint64_t base_addr = packet->GetDramStoredAddr();
 
-    //std::cout << "dram reqs: " << op_num << " buffer id: " << buffer_id << std::endl;
+    if (buffer_id == 1164)
+      std::cout << "dram reqs: " << op_num << " buffer id: " << buffer_id << std::endl;
 
     for (size_t i = 0; i < op_num; i++) 
     {
         //TODO: send write request
-        m_frontend->receive_external_requests(1, base_addr + i * HBM_ATOMIC_OPSIZE, buffer_id, [this](Ramulator::Request& req) {
+        m_memorySystem->Send(1, base_addr + i * HBM_ATOMIC_OPSIZE, buffer_id, [this](Ramulator::Request& req) {
             m_offChipBuffer->SubtractWcacheUsed(HBM_ATOMIC_OPSIZE);
 
             int buffer_id = req.source_id;
             auto& buffer = m_assignedBuffers[buffer_id];
             Ptr<Packet> packet = buffer.m_packet;
-
+            
+            if (buffer_id == 1164)
+              std::cout << "write call back from id: " << buffer_id << " arrive: " << req.arrive << " depart: " << req.depart << " addr: " << req.addr << std::endl;
+            
+            //std::cout << packet << std::endl;
             m_traceDramWriteComplete(packet);
 
+            
             if (packet->GetLocation() == Packet::WCACHE) 
             {
                 // One part of packet is successfully written into dram
@@ -216,14 +219,18 @@ ContiguousBufferPool::Read(Ptr<Packet> packet)
     FindBuffer(packet, buffer_id, op_num);
     uint64_t base_addr = packet->GetDramStoredAddr();
 
-    //std::cout << "dram reqs: " << op_num << " buffer id: " << buffer_id << std::endl;
+    if (buffer_id == 1164)
+      std::cout << "dram reqs: " << op_num << " buffer id: " << buffer_id << std::endl;
 
     for (uint64_t i = 0; i < op_num; i++) 
     {
         //TODO: send read request
-        m_frontend->receive_external_requests(0, base_addr + i * HBM_ATOMIC_OPSIZE, buffer_id, [this](Ramulator::Request& req) {
+        m_memorySystem->Send(0, base_addr + i * HBM_ATOMIC_OPSIZE, buffer_id, [this](Ramulator::Request& req) {
             uint64_t buffer_id = req.source_id;
             bool hit_write_buffer = false;
+
+            if (buffer_id == 1164)
+              std::cout << "read call back from id: " << buffer_id << " arrive: " << req.arrive << " depart: " << req.depart << " addr: " << req.addr << std::endl;
 
             //this request hits at write buffer
             if (req.depart - req.arrive == 1) 
@@ -239,8 +246,9 @@ ContiguousBufferPool::Read(Ptr<Packet> packet)
 Time
 ContiguousBufferPool::GetCurrentTime() const 
 {
-    uint64_t raw_time = (uint64_t)(((double)m_memorySystem->get_clk()) * m_memorySystem->get_tCK());
-    return TimeStep(raw_time);
+    NS_LOG_FUNCTION(this);
+
+    return TimeStep(m_memorySystem->GetCurrentTime());
 }
 
 void
@@ -283,6 +291,8 @@ ContiguousBufferPool::FindBuffer(Ptr<Packet> packet, uint64_t& bufferId, uint64_
 
     auto addr = packet->GetDramStoredAddr();
 
+    NS_ASSERT(addr % m_bufferSize == 0);
+
     bufferId = addr / m_bufferSize;
 
     uint64_t psize = packet->GetSize();
@@ -314,6 +324,8 @@ ContiguousBufferPool::Free(uint64_t bufferId, bool hitWriteBuffer)
         m_traceDramReadComplete(packet);
     }
 
+    if (bufferId == 1164)
+      std::cout << "buffer ref count: " << buffer.m_refCnt << std::endl;
     //Step2, decrement reference count
     buffer.m_refCnt--;
 
@@ -323,6 +335,8 @@ ContiguousBufferPool::Free(uint64_t bufferId, bool hitWriteBuffer)
         buffer.m_packet = nullptr;
         m_freeBufferPool.emplace_front(buffer);
         //TODO: read complete call back
+        if (bufferId == 1164)
+          std::cout << "last read! free buffer: " << buffer.m_bufferId << std::endl;
         m_offChipBuffer->ReadComplete(packet);
     }
 }

@@ -21,6 +21,7 @@
 #define SWITCH_MMU_H
 
 #include "off-chip-buffer.h"
+#include "buffer-pool.h"
 
 #include "ns3/net-device.h"
 #include "ns3/nstime.h"
@@ -28,6 +29,7 @@
 #include "ns3/ptr.h"
 #include "ns3/traced-callback.h"
 #include "ns3/traced-value.h"
+#include "ns3/memory-system.h"
 
 #include <unordered_map>
 #include <vector>
@@ -670,6 +672,13 @@ class SwitchMmu : public Object
      */
     uint64_t GetQueueTotalReceived(uint32_t port, uint32_t priority, uint32_t qIndex) const;
 
+    void AddBufferPool(Ptr<BufferPool> bufferPool);
+
+    Ptr<BufferPool> GetBufferPool() const;
+
+    void AddMemorySystem(Ptr<MemorySystem> memorySystem);
+
+    Ptr<MemorySystem> GetMemorySystem() const;
   protected:
     void DoDispose() override;
     void DoInitialize() override;
@@ -848,6 +857,10 @@ class SwitchMmu : public Object
      * OffChip Buffer.
      */
     Ptr<OffChipBuffer> m_offChipBuffer;
+
+    Ptr<BufferPool> m_bufferPool;
+
+    Ptr<MemorySystem> m_memorySystem;
 
     /**
      * \brief Remain size of onchip buffer

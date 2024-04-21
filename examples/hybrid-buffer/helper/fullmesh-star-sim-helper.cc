@@ -184,9 +184,11 @@ FullmeshStarSimHelper::TraceMmu()
     NS_LOG_FUNCTION(this);
     StarSimHelper::TraceMmu();
 
+    Ptr<SwitchMmu> mmu = m_hub->GetObject<SwitchMmu>();
+
     if (m_enableExitOnDrop)
     {
-        m_mmu->TraceConnectWithoutContext(
+        mmu->TraceConnectWithoutContext(
             "CheckAdmission", MakeCallback(&FullmeshStarSimHelper::CheckQueueDrop, this));
     }
 }

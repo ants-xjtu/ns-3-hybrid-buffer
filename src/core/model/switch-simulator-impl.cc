@@ -161,7 +161,7 @@ SwitchSimulatorImpl::PreEventHook(const EventId& id)
     
     //std::ofstream file("sim.txt", std::ios::app);
     
-    std::cout << "tick at " << TimeStep(m_currentTs).As(Time::NS) << " " << TimeStep(m_currentTs).As(Time::MS) << " " << id.GetTs() << std::endl;
+    std::cout << "tick at " << TimeStep(m_currentTs).As(Time::MS) << " " << id.GetTs() << std::endl;
 
     //file << m_memory_system->get_clk() << " " << m_currentTs << std::endl;
     
@@ -170,13 +170,19 @@ SwitchSimulatorImpl::PreEventHook(const EventId& id)
     
     while (i < ahead) 
     {
+        //std::cout << "tick!" <<  std::endl;
         ++i;
-        m_memorySystem->tick();
+        //std::cout << m_memorySystem << std::endl;
+        m_memorySystem->Tick();
+        //std::cout << "peek!" << std::endl;
+        NS_ASSERT(!m_events->IsEmpty());
         Scheduler::Event next = m_events->PeekNext();
+        //std::cout << "update!" << std::endl;
         ahead = std::min(next.key.m_ts, ahead);
     }
     
-    //file << "tick " << i - m_currentTs - 1 << " times" << std::endl;
+    //std::cout << "end run ahead!" << std::endl;
+    ///file << "tick " << i - m_currentTs - 1 << " times" << std::endl;
     
     //file.close();
 }
@@ -261,7 +267,7 @@ SwitchSimulatorImpl::Schedule(const Time& delay, EventImpl* event)
                   "Simulator::Schedule Thread-unsafe invocation!");
 
     NS_ASSERT_MSG(delay.IsPositive(), "SwitchSimulatorImpl::Schedule(): Negative delay");
-    Time tAbsolute = delay + TimeStep(m_currentTs);
+    Time tAbsolute = delay + TimeStep(m_memorySystem->GetCurrentTime());
 
     Scheduler::Event ev;
     ev.impl = event;
@@ -440,7 +446,7 @@ SwitchSimulatorImpl::GetEventCount() const
 }
 
 void
-SwitchSimulatorImpl::SetMemorySystem(Ramulator::IMemorySystem* memorySystem) 
+SwitchSimulatorImpl::SetMemorySystem(Ptr<MemorySystem> memorySystem) 
 {
     NS_LOG_FUNCTION(this << memorySystem);
 

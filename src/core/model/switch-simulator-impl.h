@@ -7,7 +7,7 @@
 #include <mutex>
 #include <thread>
 
-#include <ramulator/src/memory_system/memory_system.h>
+#include "memory-system.h"
 
 /**
  * \file
@@ -63,7 +63,7 @@ class SwitchSimulatorImpl : public SimulatorImpl
     void PreEventHook(const EventId& id); 
 
     //New
-    void SetMemorySystem(Ramulator::IMemorySystem* memorySystem);
+    void SetMemorySystem(Ptr<MemorySystem> memorySystem);
   private:
     void DoDispose() override;
 
@@ -122,7 +122,7 @@ class SwitchSimulatorImpl : public SimulatorImpl
     /** Main execution thread. */
     std::thread::id m_mainThreadId;
 
-    Ramulator::IMemorySystem* m_memorySystem;
+    Ptr<MemorySystem> m_memorySystem;
 };
 } // namespace ns3
 

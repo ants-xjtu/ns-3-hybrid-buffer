@@ -39,10 +39,7 @@ class StarSimHelper : public SimHelper
 
     virtual void ConfigTraffic(uint64_t flowSize);
     void CreateTopology() override;
-    void SetupMmu() override;
-    void SetupOffChipBuffer() override;
-    void SetupBufferPool() override;
-    void SetupMemorySystem() override;
+    void SetupCounters() override;
     void SetupConfig(std::string config_path) override;
     void SetupHostQueueDisc() override;
     void SetupRouterQueueDisc() override;
@@ -187,9 +184,6 @@ class StarSimHelper : public SimHelper
     DataRate m_sendLinkCapacity; //!< Link capacity between the hub node and each receiver node
     Time m_sendLinkDelay;        //!< Link delay between the hub node and each receiver node
     Ptr<Node> m_hub;             //!< Hub node
-    Ptr<SwitchMmu> m_mmu;
-    Ptr<OffChipBuffer> m_offChipBuffer;
-    Ptr<BufferPool> m_bufferPool;
     NetDeviceContainer m_hubDevices;          //!< Hub node NetDevices
     NodeContainer m_spokes;                   //!< Spoke nodes
     NetDeviceContainer m_spokeDevices;        //!< Spoke nodes NetDevices

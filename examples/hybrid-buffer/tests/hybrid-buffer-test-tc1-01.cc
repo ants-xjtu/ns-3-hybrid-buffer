@@ -156,7 +156,7 @@ main(int argc, char* argv[])
                              sendLinkCapacity,
                              sendLinkDelay);
 
-    simHelper.AddFlow(1, 0, MilliSeconds(10), MilliSeconds(100));
+    simHelper.AddFlow(1, 0, MilliSeconds(0), MilliSeconds(100));
 
     simHelper.EnableHbmThroughputTracing();
     simHelper.EnableBufferUsageTracing();

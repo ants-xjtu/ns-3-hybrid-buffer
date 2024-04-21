@@ -20,16 +20,20 @@
 #include "switch-mmu-helper.h"
 
 #include "ns3/log.h"
-#include "ns3/object-factory.h"
 
 namespace ns3
 {
 
 NS_LOG_COMPONENT_DEFINE("SwitchMmuHelper");
 
-SwitchMmuHelper::SwitchMmuHelper()
+SwitchMmuHelper::SwitchMmuHelper(const std::string& config_path)
+    : m_configPath(config_path)
 {
     NS_LOG_FUNCTION(this);
+    m_mmuFactory.SetTypeId("ns3::SwitchMmu");
+    m_offChipBufferFactory.SetTypeId("ns3::OffChipBuffer");
+    m_bufferPoolFactory.SetTypeId("ns3::ContiguousBufferPool");
+    m_memorySystemFactory.SetTypeId("ns3::MemorySystem");
 }
 
 SwitchMmuHelper::~SwitchMmuHelper()
@@ -45,10 +49,27 @@ SwitchMmuHelper::Install(Ptr<Node> node) const
         NS_FATAL_ERROR("SwitchMmuHelper:Install (): Aggregating "
                        "an switch mmu to a node with an existing SwitchMmu object");
     }
-    ObjectFactory factory;
-    factory.SetTypeId("ns3::SwitchMmu");
-    Ptr<Object> mmu = factory.Create<Object>();
+
+    Ptr<SwitchMmu> mmu = m_mmuFactory.Create<SwitchMmu>();
+    Ptr<OffChipBuffer> offChipBuffer = m_offChipBufferFactory.Create<OffChipBuffer>();
+    Ptr<ContiguousBufferPool> bufferPool = m_bufferPoolFactory.Create<ContiguousBufferPool>();
+    
+    Ptr<MemorySystem> memorySystem = m_memorySystemFactory.Create<MemorySystem>();
+
+    memorySystem->Setup(m_configPath);
+
+    bufferPool->Setup();
+    bufferPool->SetMemorySystem(memorySystem);
+    
+    offChipBuffer->AttachBufferPool(bufferPool);
+    bufferPool->SetOffChipBuffer(offChipBuffer);
+
+    mmu->AttachOffChipBuffer(offChipBuffer);
+    mmu->AddBufferPool(bufferPool);
+    mmu->AddMemorySystem(memorySystem);
+
     node->AggregateObject(mmu);
+    
     return mmu->GetObject<SwitchMmu>();
 }
 

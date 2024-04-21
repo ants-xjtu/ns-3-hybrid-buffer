@@ -4,12 +4,7 @@
 #include "buffer-pool.h"
 #include "off-chip-buffer.h"
 
-#include <ramulator/src/base/base.h>
-#include <ramulator/src/base/config.h>
-#include <ramulator/src/base/request.h>
-#include <ramulator/src/frontend/frontend.h>
-#include <ramulator/src/memory_system/memory_system.h>
-
+#include "ns3/memory-system.h"
 #include "ns3/ptr.h"
 #include "ns3/node.h"
 #include "ns3/packet.h"
@@ -60,9 +55,7 @@ class ContiguousBufferPool : public BufferPool
 
     Ptr<Node> m_node; //<! Ptr to node that this buffer pool attached to
     
-    Ramulator::IFrontEnd* m_frontend; //<! Ptr to frontend of HBM
-    
-    Ramulator::IMemorySystem* m_memorySystem; //<! Ptr to memory system of HBM 
+    Ptr<MemorySystem> m_memorySystem;
   public:
     /**
      * \brief Get the TypeId.
@@ -92,7 +85,7 @@ class ContiguousBufferPool : public BufferPool
      * \param frontend frontend of memory system
      * \param memorySystem actual memory system
      */
-    void SetMemorySystem(Ramulator::IFrontEnd* frontend, Ramulator::IMemorySystem* memorySystem);
+    void SetMemorySystem(Ptr<MemorySystem> memory_system);
     
     /**
      * \brief Set Dram size.

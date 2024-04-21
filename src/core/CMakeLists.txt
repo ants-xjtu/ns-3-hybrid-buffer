@@ -239,6 +239,7 @@ set(source_files
     model/trickle-timer.cc
     model/realtime-simulator-impl.cc
     model/wall-clock-synchronizer.cc
+    model/memory-system.cc
 )
 
 # Define core lib headers
@@ -343,6 +344,7 @@ set(header_files
     model/watchdog.h
     model/realtime-simulator-impl.h
     model/wall-clock-synchronizer.h
+    model/memory-system.h
 )
 
 set(test_sources
@@ -385,5 +387,6 @@ build_lib(
   HEADER_FILES ${header_files}
   LIBRARIES_TO_LINK ${libraries_to_link}
                     ${ramulator_LIBRARIES}
+                    
   TEST_SOURCES ${test_sources}
 )

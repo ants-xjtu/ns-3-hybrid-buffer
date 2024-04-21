@@ -1324,4 +1324,41 @@ SwitchMmu::GetQueueStatus(uint32_t port, uint32_t qIndex, uint32_t pri)
 
     return status;
 }
+
+void 
+SwitchMmu::AddBufferPool(Ptr<BufferPool> bufferPool)
+{
+    NS_LOG_FUNCTION(this << bufferPool);
+    
+    NS_ASSERT(bufferPool != nullptr);
+
+    m_bufferPool = bufferPool;
+}
+
+Ptr<BufferPool>
+SwitchMmu::GetBufferPool() const
+{
+    NS_LOG_FUNCTION(this);
+
+    return m_bufferPool;
+}
+
+void
+SwitchMmu::AddMemorySystem(Ptr<MemorySystem> memorySystem)
+{
+    NS_LOG_FUNCTION(this << memorySystem);
+
+    NS_ASSERT(memorySystem != nullptr);
+
+    m_memorySystem = memorySystem;
+}
+
+Ptr<MemorySystem>
+SwitchMmu::GetMemorySystem() const
+{
+    NS_LOG_FUNCTION(this);
+
+    return m_memorySystem;
+}
+
 } // namespace ns3
