@@ -48,7 +48,7 @@ class StarSimHelperTc818 : public FullmeshStarSimHelper
     ~StarSimHelperTc818() override;
 
     void CreateTopology() override;
-    void SetupMmu() override;
+    void SetupSwitch() override;
     void SetupRouterPacketFilter() override;
 };
 
@@ -129,7 +129,6 @@ StarSimHelperTc818::CreateTopology()
         }
     }
 
-
     NS_LOG_LOGIC("Install Internet stack");
     InternetStackHelper stackHelper;
     stackHelper.Install(m_hub);
@@ -146,13 +145,14 @@ StarSimHelperTc818::CreateTopology()
 }
 
 void
-StarSimHelperTc818::SetupMmu()
+StarSimHelperTc818::SetupSwitch()
 {
-    StarSimHelper::SetupMmu();
-    m_mmu->SetMemType(SwitchMmu::ONOFFCHIP);
+    StarSimHelper::SetupSwitch();
+    Ptr<SwitchMmu> mmu = m_hub->GetObject<SwitchMmu>();
+    mmu->SetMemType(SwitchMmu::ONOFFCHIP);
     if ("HW" == gBmAlgorithm)
     {
-        m_mmu->SetBmAlgorithm(SwitchMmu::HW);
+        mmu->SetBmAlgorithm(SwitchMmu::HW);
     }
     else
     {
@@ -161,13 +161,13 @@ StarSimHelperTc818::SetupMmu()
 
     // Set port rate type
     for (uint32_t port = 0; port < 2; port++) {
-        m_mmu->SetPortRateType(port, SwitchMmu::Gbps800);
+        mmu->SetPortRateType(port, SwitchMmu::Gbps800);
     }
     for (uint32_t port = 2; port < 4; port++) {
-        m_mmu->SetPortRateType(port, SwitchMmu::Gbps400);
+        mmu->SetPortRateType(port, SwitchMmu::Gbps400);
     }
     for (uint32_t port = 4; port < m_nReceivers; port++) {
-        m_mmu->SetPortRateType(port, SwitchMmu::Gbps100);
+        mmu->SetPortRateType(port, SwitchMmu::Gbps100);
     }
 }
 

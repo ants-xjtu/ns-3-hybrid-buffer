@@ -22,7 +22,7 @@ SimHelper::SimHelper(std::string simName, Time start, Time stop)
 {
     NS_LOG_FUNCTION(this << simName);
 
-    m_simulatorFactory.SetTypeId("SwitchSimulatorImpl");
+    m_simulatorFactory.SetTypeId("ns3::SwitchSimulatorImpl");
 
     m_startTime = start;
     m_stopTime = stop;
@@ -171,7 +171,8 @@ SimHelper::Setup()
     SetupConfig("switch_HBM_config.yaml");
     SetupSimulator();
     CreateTopology();
-    SetupCounters();
+    SetupSwitch();
+    AttachMemorySystem();
     SetupHostQueueDisc();
     SetupRouterQueueDisc();
     SetupRouterPacketFilter();
@@ -203,7 +204,6 @@ SimHelper::Finish()
     std::stringstream flowMonitorFname;
     flowMonitorFname << "flow-monitor-" << m_simName << ".xml";
     m_flowMonitorHelper.GetMonitor()->SerializeToXmlFile(flowMonitorFname.str(), false, false);
-    //m_memorySystem->finalize();
 }
 
 } // namespace hb

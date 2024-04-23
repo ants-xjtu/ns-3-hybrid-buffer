@@ -172,8 +172,8 @@ ContiguousBufferPool::Write(Ptr<Packet> packet)
     Alloc(packet, buffer_id, op_num);
     uint64_t base_addr = packet->GetDramStoredAddr();
 
-    if (buffer_id == 1164)
-      std::cout << "dram reqs: " << op_num << " buffer id: " << buffer_id << std::endl;
+    //if (buffer_id == 1164)
+    //std::cout << "dram reqs: " << op_num << " buffer id: " << buffer_id << std::endl;
 
     for (size_t i = 0; i < op_num; i++) 
     {
@@ -185,8 +185,8 @@ ContiguousBufferPool::Write(Ptr<Packet> packet)
             auto& buffer = m_assignedBuffers[buffer_id];
             Ptr<Packet> packet = buffer.m_packet;
             
-            if (buffer_id == 1164)
-              std::cout << "write call back from id: " << buffer_id << " arrive: " << req.arrive << " depart: " << req.depart << " addr: " << req.addr << std::endl;
+            //if (buffer_id == 1164)
+              //std::cout << "write call back from id: " << buffer_id << " arrive: " << req.arrive << " depart: " << req.depart << " addr: " << req.addr << std::endl;
             
             //std::cout << packet << std::endl;
             m_traceDramWriteComplete(packet);
@@ -219,8 +219,8 @@ ContiguousBufferPool::Read(Ptr<Packet> packet)
     FindBuffer(packet, buffer_id, op_num);
     uint64_t base_addr = packet->GetDramStoredAddr();
 
-    if (buffer_id == 1164)
-      std::cout << "dram reqs: " << op_num << " buffer id: " << buffer_id << std::endl;
+    //if (buffer_id == 1164)
+      //std::cout << "dram reqs: " << op_num << " buffer id: " << buffer_id << std::endl;
 
     for (uint64_t i = 0; i < op_num; i++) 
     {
@@ -229,8 +229,8 @@ ContiguousBufferPool::Read(Ptr<Packet> packet)
             uint64_t buffer_id = req.source_id;
             bool hit_write_buffer = false;
 
-            if (buffer_id == 1164)
-              std::cout << "read call back from id: " << buffer_id << " arrive: " << req.arrive << " depart: " << req.depart << " addr: " << req.addr << std::endl;
+            //if (buffer_id == 1164)
+              //std::cout << "read call back from id: " << buffer_id << " arrive: " << req.arrive << " depart: " << req.depart << " addr: " << req.addr << std::endl;
 
             //this request hits at write buffer
             if (req.depart - req.arrive == 1) 
@@ -324,8 +324,8 @@ ContiguousBufferPool::Free(uint64_t bufferId, bool hitWriteBuffer)
         m_traceDramReadComplete(packet);
     }
 
-    if (bufferId == 1164)
-      std::cout << "buffer ref count: " << buffer.m_refCnt << std::endl;
+    //if (bufferId == 1164)
+      //std::cout << "buffer ref count: " << buffer.m_refCnt << std::endl;
     //Step2, decrement reference count
     buffer.m_refCnt--;
 
@@ -335,8 +335,8 @@ ContiguousBufferPool::Free(uint64_t bufferId, bool hitWriteBuffer)
         buffer.m_packet = nullptr;
         m_freeBufferPool.emplace_front(buffer);
         //TODO: read complete call back
-        if (bufferId == 1164)
-          std::cout << "last read! free buffer: " << buffer.m_bufferId << std::endl;
+        //if (bufferId == 1164)
+          //std::cout << "last read! free buffer: " << buffer.m_bufferId << std::endl;
         m_offChipBuffer->ReadComplete(packet);
     }
 }

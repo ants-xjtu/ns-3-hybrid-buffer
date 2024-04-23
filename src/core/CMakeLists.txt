@@ -139,14 +139,7 @@ else()
 endif()
 
 set(NS3_WITH_RAMULATOR
-    "/home/tt/CS/switch-backup/ramulator2" "/home/tt/CS/switch-backup/ramulator2/ext/"
-    CACHE PATH
-          "Build with ramulator support"
-)
-set(NS3_RAMULATOR
-    "OFF"
-    CACHE INTERNAL
-          "ON if Click is found in NS3_WITH_CLICK"
+    "/usr/local/include/ramulator/" "/usr/local/lib/" "/usr/local/include/"
 )
 
 find_external_library(
@@ -154,7 +147,7 @@ find_external_library(
   HEADER_NAMES base.h request.h config.h frontend.h memory_system.h spdlog.h yaml.h
   LIBRARY_NAME ramulator
   SEARCH_PATHS ${NS3_WITH_RAMULATOR}
-  PATH_SUFFIXES src/base src/frontend src/memory_system spdlog/include/spdlog ext/yaml-cpp/include/yaml-cpp
+  PATH_SUFFIXES src/base src/frontend src/memory_system spdlog/ yaml-cpp/
 )
 
 if(${ramulator_FOUND})

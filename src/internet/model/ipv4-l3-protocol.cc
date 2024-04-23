@@ -586,7 +586,7 @@ Ipv4L3Protocol::Receive(Ptr<NetDevice> device,
                         NetDevice::PacketType packetType)
 {
     NS_LOG_FUNCTION(this << device << p << protocol << from << to << packetType);
-
+    
     NS_LOG_LOGIC("Packet from " << from << " received on node " << m_node->GetId());
 
     int32_t interface = GetInterfaceForDevice(device);

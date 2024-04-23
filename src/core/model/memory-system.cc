@@ -45,6 +45,10 @@ MemorySystem::Setup(const std::string& config_path) {
     YAML::Node config = Ramulator::Config::parse_config_file(config_path, {});
     
     m_memorySystem = Ramulator::Factory::create_memory_system(config);
+    m_frontEnd = Ramulator::Factory::create_frontend(config);
+
+    m_memorySystem->connect_frontend(m_frontEnd);
+    m_frontEnd->connect_memory_system(m_memorySystem);
 }
 
 void 
@@ -52,7 +56,7 @@ MemorySystem::Send(int req_type_id, uint64_t addr, int source_id, std::function<
 {
     //NS_LOG_FUNCTION(this << req_type_id << addr << source_id << callback);
 
-    m_memorySystem->send({addr, req_type_id, source_id, callback});
+    m_frontEnd->receive_external_requests(req_type_id, addr, source_id, callback);
 }
 
 void 

@@ -135,6 +135,8 @@ SwitchSimulatorImpl::ProcessOneEvent()
 
     PreEventHook(EventId(next.impl, next.key.m_ts, next.key.m_context, next.key.m_uid));
 
+    //std::cout << "before remove: " << m_memorySystem->GetCurrentTime() << std::endl;
+
     next = m_events->RemoveNext();
     
     NS_ASSERT(next.key.m_ts >= m_currentTs);
@@ -151,6 +153,7 @@ SwitchSimulatorImpl::ProcessOneEvent()
     ProcessEventsWithContext();
 }
 
+
 void
 SwitchSimulatorImpl::PreEventHook(const EventId& id) 
 {
@@ -161,7 +164,7 @@ SwitchSimulatorImpl::PreEventHook(const EventId& id)
     
     //std::ofstream file("sim.txt", std::ios::app);
     
-    std::cout << "tick at " << TimeStep(m_currentTs).As(Time::MS) << " " << id.GetTs() << std::endl;
+    //std::cout << "tick at " << TimeStep(m_currentTs).As(Time::MS) << " " << id.GetTs() << std::endl;
 
     //file << m_memory_system->get_clk() << " " << m_currentTs << std::endl;
     

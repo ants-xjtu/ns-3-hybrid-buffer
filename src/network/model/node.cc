@@ -151,10 +151,12 @@ Node::AddDevice(Ptr<NetDevice> device)
 Ptr<NetDevice>
 Node::GetDevice(uint32_t index) const
 {
+    //std::cout << m_id << std::endl;
     NS_LOG_FUNCTION(this << index);
     NS_ASSERT_MSG(index < m_devices.size(),
                   "Device index " << index << " is out of range (only have " << m_devices.size()
                                   << " devices).");
+    //std::cout  << index << std::endl;
     return m_devices[index];
 }
 

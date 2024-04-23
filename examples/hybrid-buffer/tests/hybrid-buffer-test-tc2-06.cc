@@ -176,16 +176,16 @@ main(int argc, char* argv[])
         sendRate += 10;
     }
 
-    //simHelper.EnableHbmThroughputTracing();
-    //simHelper.EnableBufferUsageTracing();
-    //simHelper.EnableBmResultTracing();
+    simHelper.EnableHbmThroughputTracing();
+    simHelper.EnableBufferUsageTracing();
+    simHelper.EnableBmResultTracing();
     simHelper.EnablePortThroughputTracing();
-    //simHelper.EnableQueueThroughputTracing();
-    //simHelper.EnableWCacheThroughputTracing();
-    //simHelper.EnableSramThroughputTracing();
-    //simHelper.EnableQueueWCacheTracing();
-    //simHelper.EnableQueueSramTracing();
-    //simHelper.EnableQueueHbmTracing();
+    simHelper.EnableQueueThroughputTracing();
+    simHelper.EnableWCacheThroughputTracing();
+    simHelper.EnableSramThroughputTracing();
+    simHelper.EnableQueueWCacheTracing();
+    simHelper.EnableQueueSramTracing();
+    simHelper.EnableQueueHbmTracing();
 
     simHelper.Run();
 

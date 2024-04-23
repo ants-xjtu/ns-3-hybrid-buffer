@@ -56,6 +56,10 @@ SwitchMmuHelper::Install(Ptr<Node> node) const
     
     Ptr<MemorySystem> memorySystem = m_memorySystemFactory.Create<MemorySystem>();
 
+    node->AggregateObject(mmu->GetObject<Object>());
+
+    mmu->AttachOffChipBuffer(offChipBuffer);
+    
     memorySystem->Setup(m_configPath);
 
     bufferPool->Setup();
@@ -64,13 +68,10 @@ SwitchMmuHelper::Install(Ptr<Node> node) const
     offChipBuffer->AttachBufferPool(bufferPool);
     bufferPool->SetOffChipBuffer(offChipBuffer);
 
-    mmu->AttachOffChipBuffer(offChipBuffer);
     mmu->AddBufferPool(bufferPool);
     mmu->AddMemorySystem(memorySystem);
-
-    node->AggregateObject(mmu);
     
-    return mmu->GetObject<SwitchMmu>();
+    return mmu;
 }
 
 void

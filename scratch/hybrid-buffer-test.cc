@@ -70,7 +70,7 @@ main(int argc, char* argv[])
     nodes.Create(4);
 
     // Topology
-    SwitchMmuHelper mmuHelper;
+    SwitchMmuHelper mmuHelper("switch-HBM-config.yaml");
     Ptr<SwitchMmu> mmu = mmuHelper.Install(nodes.Get(0));
     // todo: setmmutype
     Ptr<OffChipBuffer> dram = mmu->GetOffChipBuffer();

@@ -28,12 +28,18 @@ foreach(source_file ${test_sources})
         ../helper/sim-helper.cc
         ../helper/star-sim-helper.cc
         ../helper/fullmesh-star-sim-helper.cc
+        ../helper/star-sim-cdf-helper.cc
+        ../helper/cdf.cc
+        ../helper/star-sim-base.cc
         ../applications/fullmesh-application.cc
         ../applications/fullmesh-helper.cc
     HEADER_FILES
         ../helper/sim-helper.h
         ../helper/star-sim-helper.h
         ../helper/fullmesh-star-sim-helper.h
+        ../helper/stat-sim-cdf-helper.h
+        ../helper/cdf.h
+        ../helper/star-sim-base.h
         ../applications/fullmesh-application.h
         ../applications/fullmesh-helper.h
     LIBRARIES_TO_LINK

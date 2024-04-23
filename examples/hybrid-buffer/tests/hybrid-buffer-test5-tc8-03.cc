@@ -48,7 +48,7 @@ class StarSimHelperTc803 : public FullmeshStarSimHelper
     ~StarSimHelperTc803() override;
 
     void CreateTopology() override;
-    void SetupMmu() override;
+    void SetupSwitch() override;
     void SetupRouterPacketFilter() override;
 };
 
@@ -81,7 +81,7 @@ StarSimHelperTc803::CreateTopology()
     recvP2pHelper.SetChannelAttribute("Delay", TimeValue(m_recvLinkDelay));
     recvP2pHelper.SetQueueA("ns3::DropTailQueue", "MaxSize", QueueSizeValue(m_reorderQueueSize));
     recvP2pHelper.SetQueueB("ns3::DropTailQueue", "MaxSize", QueueSizeValue(QueueSize("2p")));
-
+   
     NS_LOG_LOGIC("Install links");
     for (uint32_t i = 0; i < m_nReceivers; ++i)
     {
@@ -108,7 +108,7 @@ StarSimHelperTc803::CreateTopology()
         m_hubDevices.Add(nd.Get(0));
         m_spokeDevices.Add(nd.Get(1));
     }
-
+ 
     NS_LOG_LOGIC("Install Internet stack");
     InternetStackHelper stackHelper;
     stackHelper.Install(m_hub);
@@ -125,13 +125,14 @@ StarSimHelperTc803::CreateTopology()
 }
 
 void
-StarSimHelperTc803::SetupMmu()
+StarSimHelperTc803::SetupSwitch()
 {
-    StarSimHelper::SetupMmu();
-    m_mmu->SetMemType(SwitchMmu::ONOFFCHIP);
+    StarSimHelper::SetupSwitch();
+    Ptr<SwitchMmu> mmu = m_hub->GetObject<SwitchMmu>();
+    mmu->SetMemType(SwitchMmu::ONOFFCHIP);
     if ("HW" == gBmAlgorithm)
     {
-        m_mmu->SetBmAlgorithm(SwitchMmu::HW);
+        mmu->SetBmAlgorithm(SwitchMmu::HW);
     }
     else
     {
@@ -140,13 +141,13 @@ StarSimHelperTc803::SetupMmu()
 
     // Set port rate type
     for (uint32_t port = 0; port < 2; port++) {
-        m_mmu->SetPortRateType(port, SwitchMmu::Gbps800);
+        mmu->SetPortRateType(port, SwitchMmu::Gbps800);
     }
     for (uint32_t port = 2; port < 4; port++) {
-        m_mmu->SetPortRateType(port, SwitchMmu::Gbps400);
+        mmu->SetPortRateType(port, SwitchMmu::Gbps400);
     }
     for (uint32_t port = 4; port < m_nReceivers; port++) {
-        m_mmu->SetPortRateType(port, SwitchMmu::Gbps100);
+        mmu->SetPortRateType(port, SwitchMmu::Gbps100);
     }
 }
 

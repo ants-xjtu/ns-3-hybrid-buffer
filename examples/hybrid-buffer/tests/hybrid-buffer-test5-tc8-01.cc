@@ -50,7 +50,7 @@ class StarSimHelperTc801 : public FullmeshStarSimHelper
     StarSimHelperTc801(std::string simName, Time start = Seconds(0), Time stop = Seconds(1));
     ~StarSimHelperTc801() override;
 
-    void SetupMmu() override;
+    void SetupSwitch() override;
     void SetupRouterPacketFilter() override;
 };
 
@@ -66,13 +66,14 @@ StarSimHelperTc801::~StarSimHelperTc801()
 }
 
 void
-StarSimHelperTc801::SetupMmu()
+StarSimHelperTc801::SetupSwitch()
 {
-    StarSimHelper::SetupMmu();
-    m_mmu->SetMemType(SwitchMmu::ONOFFCHIP);
+    StarSimHelper::SetupSwitch();
+    Ptr<SwitchMmu> mmu = m_hub->GetObject<SwitchMmu>();
+    mmu->SetMemType(SwitchMmu::ONOFFCHIP);
     if ("HW" == gBmAlgorithm)
     {
-        m_mmu->SetBmAlgorithm(SwitchMmu::HW);
+        mmu->SetBmAlgorithm(SwitchMmu::HW);
     }
     else
     {
@@ -81,7 +82,7 @@ StarSimHelperTc801::SetupMmu()
 
     // Set port rate type
     for (uint32_t port = 0; port < m_nReceivers; port++) {
-        m_mmu->SetPortRateType(port, SwitchMmu::Gbps100);
+        mmu->SetPortRateType(port, SwitchMmu::Gbps100);
     }
 }
 

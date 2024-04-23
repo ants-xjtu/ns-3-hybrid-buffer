@@ -38,6 +38,7 @@ class MemorySystem : public Object
     uint64_t GetCurrentTime();
   private:
     Ramulator::IMemorySystem* m_memorySystem; //<! Ptr to memory system of HBM 
+    Ramulator::IFrontEnd* m_frontEnd;
 };
 
 }

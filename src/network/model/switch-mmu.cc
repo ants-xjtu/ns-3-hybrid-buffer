@@ -918,7 +918,7 @@ SwitchMmu::Store(Ptr<Packet> packet, SwitchMmu::BmResult location)
     else
     {
         NS_LOG_DEBUG("SwitchMmu: Store in OffChip!");
-        m_offChipBuffer->Write(packet);
+	    m_offChipBuffer->Write(packet);
     }
 
     // Note Here:

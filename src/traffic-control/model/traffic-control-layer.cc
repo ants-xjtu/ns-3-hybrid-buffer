@@ -352,7 +352,7 @@ TrafficControlLayer::Receive(Ptr<NetDevice> device,
             }
         }
     }
-
+    
     NS_ABORT_MSG_IF(!found,
                     "Handler for protocol " << p << " and device " << device
                                             << " not found. It isn't forwarded up; it dies here.");
@@ -362,7 +362,6 @@ void
 TrafficControlLayer::Send(Ptr<NetDevice> device, Ptr<QueueDiscItem> item)
 {
     NS_LOG_FUNCTION(this << device << item);
-
     NS_LOG_DEBUG("Send packet to device " << device << " protocol number " << item->GetProtocol());
 
     Ptr<NetDeviceQueueInterface> devQueueIface;
@@ -460,9 +459,8 @@ TrafficControlLayer::Send(Ptr<NetDevice> device, Ptr<QueueDiscItem> item)
             pkt->SetMmuUsedQueueId(qIndex);
             pkt->SetMmuUsedPriority(prior);
             pkt->SetMmuUsedSqId(sq);
-
             SwitchMmu::BmResult result = mmu->CheckIngressAdmission(pkt);
-            if (result != SwitchMmu::DROP)
+	    if (result != SwitchMmu::DROP)
             {
                 mmu->Store(pkt, result);
                 qDisc->Enqueue(item);

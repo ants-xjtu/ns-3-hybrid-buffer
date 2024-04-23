@@ -101,13 +101,14 @@ class SimHelper : public Object
 
     virtual void ConfigTraffic() = 0;
     virtual void CreateTopology() = 0;
-    virtual void SetupCounters() = 0;
-    virtual void SetupConfig(std::string config_path) = 0;
+    virtual void SetupSwitch() = 0;
+    virtual void SetupConfig(const std::string& config_path) = 0;
     virtual void SetupHostQueueDisc() = 0;
     virtual void SetupRouterQueueDisc() = 0;
     virtual void SetupRouterPacketFilter() = 0;
     virtual void PopulateRoutingTables();
     virtual void CreateTraffic() = 0;
+    virtual void AttachMemorySystem() = 0;
 
     virtual void SetupTracing();
 
@@ -137,41 +138,16 @@ class SimHelper : public Object
     //     m_offChipBufferFactory.Set(name, value);
     // }
 
-    void AddFlow(FlowInfo flow)
-    {
-        m_flows.push_back(flow);
-    }
-
-    virtual void AddFlow(uint32_t srcId,
-                         uint32_t dstId,
-                         Time start,
-                         Time stop,
-                         DataRate rate = 0,
-                         uint64_t flowSize = 0,
-                         std::string onTime = "ns3::ConstantRandomVariable[Constant=1000]",
-                         std::string offTime = "ns3::ConstantRandomVariable[Constant=0]",
-                         uint32_t pktSize = 0)
-    {
-        FlowInfo flow = {.srcId = srcId,
-                         .dstId = dstId,
-                         .startTime = start,
-                         .stopTime = stop,
-                         .rate = rate,
-                         .size = flowSize,
-                         .onTime = onTime,
-                         .offTime = offTime,
-                         .pktSize = pktSize};
-        AddFlow(flow);
-    }
-
     void SetReorderQueueSize(QueueSize queueSize);
-
+    
   protected:
     Time m_startTime;
     Time m_stopTime;
+    
     std::string m_socketType;
     std::string m_ccType;
     std::string m_simName;
+    
     FlowMonitorHelper m_flowMonitorHelper;
 
     ObjectFactory m_simulatorFactory;

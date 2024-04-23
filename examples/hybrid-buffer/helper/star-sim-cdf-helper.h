@@ -1,0 +1,52 @@
+#ifndef HYBRID_BUFFER_STAR_SIMULATION_CDF_HELPER_H
+#define HYBRID_BUFFER_STAR_SIMULATION_CDF_HELPER_H
+
+#include "star-sim-base.h"
+#include "cdf.h"
+
+#include "ns3/core-module.h"
+
+#include <algorithm>
+
+namespace ns3
+{
+
+namespace hb
+{
+
+class StarSimCDFHelper : public StarSimBase
+{
+  public:
+    StarSimCDFHelper(std::string simName, Time start = Seconds(0), Time stop = Seconds(1));
+    ~StarSimCDFHelper() override;
+
+    void ConfigTraffic() override;
+    void ConfigTraffic(double load, std::string flowSizeCdfFile, Time duration);
+    void CreateTraffic() override;
+
+    double GetFlowArrivalRate() 
+    {
+        double flowRate = m_load * m_sendLinkCapacity.GetBitRate();
+        flowRate = flowRate / (m_flowSizeCdf.GetMean() * 8.0);
+        return flowRate;    
+    }
+
+    void SetupRouterPacketFilter() override;
+    
+    void SetupRouterPacketFilterCS7();
+  protected:
+    //Trafic   
+    double m_load;
+    std::string m_flowSizeCdfFile;
+    Time m_trafficDuration;
+
+    CdfDistribution m_flowSizeCdf;
+    Ptr<EmpiricalRandomVariable> m_rvFlowSizeCdf;
+    Ptr<ExponentialRandomVariable> m_rvFlowInterval;
+};
+
+} // namespace hb
+
+} // namespace ns3
+
+#endif

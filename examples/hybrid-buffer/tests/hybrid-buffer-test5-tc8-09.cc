@@ -49,7 +49,7 @@ class StarSimHelperTc809 : public FullmeshStarSimHelper
     StarSimHelperTc809(std::string simName, Time start = Seconds(0), Time stop = Seconds(1));
     ~StarSimHelperTc809() override;
 
-    void SetupMmu() override;
+    void SetupSwitch() override;
     void SetupRouterPacketFilter() override;
     void CreateTopology() override;
 };
@@ -66,13 +66,14 @@ StarSimHelperTc809::~StarSimHelperTc809()
 }
 
 void
-StarSimHelperTc809::SetupMmu()
+StarSimHelperTc809::SetupSwitch()
 {
-    StarSimHelper::SetupMmu();
-    m_mmu->SetMemType(SwitchMmu::ONOFFCHIP);
+    StarSimHelper::SetupSwitch();
+    Ptr<SwitchMmu> mmu = m_hub->GetObject<SwitchMmu>();
+    mmu->SetMemType(SwitchMmu::ONOFFCHIP);
     if ("HW" == gBmAlgorithm)
     {
-        m_mmu->SetBmAlgorithm(SwitchMmu::HW);
+        mmu->SetBmAlgorithm(SwitchMmu::HW);
     }
     else
     {
@@ -81,7 +82,7 @@ StarSimHelperTc809::SetupMmu()
 
     // Set port rate type
     for (uint32_t port = 0; port < m_nReceivers; port++) {
-        m_mmu->SetPortRateType(port, SwitchMmu::Gbps100);
+        mmu->SetPortRateType(port, SwitchMmu::Gbps100);
     }
 }
 
@@ -126,7 +127,7 @@ StarSimHelperTc809::CreateTopology()
         m_hubDevices.Add(nd.Get(0));
         m_spokeDevices.Add(nd.Get(1));
     }
-
+ 
     NS_LOG_LOGIC("Install Internet stack");
     InternetStackHelper stackHelper;
     stackHelper.Install(m_hub);

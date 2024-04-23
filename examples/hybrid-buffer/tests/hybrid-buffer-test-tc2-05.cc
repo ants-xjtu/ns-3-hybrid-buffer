@@ -37,7 +37,7 @@
  *            120Gbps to HP queue.
  *            SP scheduling between HP and LP queue.
  */
-#include "../helper/star-sim-helper.h"
+#include "../helper/star-sim-cdf-helper.h"
 
 #include "ns3/applications-module.h"
 #include "ns3/core-module.h"
@@ -47,7 +47,7 @@
 #include "ns3/traffic-control-module.h"
 
 using namespace ns3;
-
+/*
 namespace ns3
 {
 
@@ -129,7 +129,7 @@ StarSimHelperTc205::SetupRouterPacketFilter()
 
 } // namespace hb
 } // namespace ns3
-
+*/
 int
 main(int argc, char* argv[])
 {
@@ -155,24 +155,25 @@ main(int argc, char* argv[])
     uint32_t numReceivers = 10;
     DataRate recvLinkCapacity = DataRate("100Gbps");
     Time recvLinkDelay = MicroSeconds(1);
-    DataRate sendLinkCapacity = DataRate("120Gbps");
+    DataRate sendLinkCapacity = DataRate("100Gbps");
     Time sendLinkDelay = MicroSeconds(1);
-
-    hb::StarSimHelperTc205 simHelper("test-tc2-05", MilliSeconds(0), MilliSeconds(20));
-
+    std::cout << "creating\n";
+    hb::StarSimCDFHelper simHelper("test-tc2-05", MilliSeconds(0), MilliSeconds(20));
+    
+    std::cout << "configuring\n";
     simHelper.ConfigTopology(numSpokes,
                              numReceivers,
                              recvLinkCapacity,
                              recvLinkDelay,
                              sendLinkCapacity,
                              sendLinkDelay);
-
+/*
     for (uint32_t recvId = 0; recvId < numReceivers; recvId++)
     {
         uint32_t sendId = recvId + numReceivers;
         simHelper.AddFlow(sendId, recvId, MilliSeconds(0), MilliSeconds(20));
     }
-
+*/
     simHelper.EnableHbmThroughputTracing();
     simHelper.EnableBufferUsageTracing();
     simHelper.EnableBmResultTracing();
@@ -183,7 +184,8 @@ main(int argc, char* argv[])
     simHelper.EnableQueueWCacheTracing();
     simHelper.EnableQueueSramTracing();
     simHelper.EnableQueueHbmTracing();
-
+    
+    std::cout << "before run\n";
     simHelper.Run();
 
     return 0;

@@ -49,7 +49,7 @@ class StarSimHelperTc810 : public FullmeshStarSimHelper
     StarSimHelperTc810(std::string simName, Time start = Seconds(0), Time stop = Seconds(1));
     ~StarSimHelperTc810() override;
 
-    void SetupMmu() override;
+    void SetupSwitch() override;
     void SetupRouterPacketFilter() override;
     void CreateTopology() override;
 };
@@ -66,13 +66,14 @@ StarSimHelperTc810::~StarSimHelperTc810()
 }
 
 void
-StarSimHelperTc810::SetupMmu()
+StarSimHelperTc810::SetupSwitch()
 {
-    StarSimHelper::SetupMmu();
-    m_mmu->SetMemType(SwitchMmu::ONOFFCHIP);
+    StarSimHelper::SetupSwitch();
+    Ptr<SwitchMmu> mmu = m_hub->GetObject<SwitchMmu>();
+    mmu->SetMemType(SwitchMmu::ONOFFCHIP);
     if ("HW" == gBmAlgorithm)
     {
-        m_mmu->SetBmAlgorithm(SwitchMmu::HW);
+        mmu->SetBmAlgorithm(SwitchMmu::HW);
     }
     else
     {
@@ -81,7 +82,7 @@ StarSimHelperTc810::SetupMmu()
 
     // Set port rate type
     for (uint32_t port = 0; port < m_nReceivers; port++) {
-        m_mmu->SetPortRateType(port, SwitchMmu::Gbps100);
+        mmu->SetPortRateType(port, SwitchMmu::Gbps100);
     }
 }
 
@@ -103,7 +104,7 @@ StarSimHelperTc810::CreateTopology()
     recvP2pHelper.SetChannelAttribute("Delay", TimeValue(m_recvLinkDelay));
     recvP2pHelper.SetQueueA("ns3::DropTailQueue", "MaxSize", QueueSizeValue(m_reorderQueueSize));
     recvP2pHelper.SetQueueB("ns3::DropTailQueue", "MaxSize", QueueSizeValue(QueueSize("2p")));
-
+ 
     NS_LOG_LOGIC("Install links");
     // To be fixed.
     for (uint32_t i = 0; i < m_nReceivers; ++i)
@@ -125,8 +126,8 @@ StarSimHelperTc810::CreateTopology()
         NetDeviceContainer nd = sendP2pHelper.Install(m_hub, m_spokes.Get(i), false);
         m_hubDevices.Add(nd.Get(0));
         m_spokeDevices.Add(nd.Get(1));
-    }
-
+    } 
+    
     NS_LOG_LOGIC("Install Internet stack");
     InternetStackHelper stackHelper;
     stackHelper.Install(m_hub);
