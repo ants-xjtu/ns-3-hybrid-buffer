@@ -11,6 +11,8 @@ namespace ns3
 namespace hb
 {
 
+// StarSimBase: A base class stands for one center switch node
+// and multi host node link to the center switch, which is like a star.
 class StarSimBase : public SimHelper
 {
   public:

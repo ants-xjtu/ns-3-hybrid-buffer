@@ -13,7 +13,7 @@ fi
 
 NS3="$(pwd)/../../.."
 CUR_DIR="$(pwd)"
-OUTPUT_DIR="/home/slyang/tmp-log/final"
+OUTPUT_DIR="/home/slyang/tmp-log/"
 ANALYZE_DIR="/home/slyang/tmp-log/"
 SCORE_DIR="/home/slyang/tmp-log/score"
 PLOT_DIR="$CUR_DIR/analysis"
@@ -62,7 +62,7 @@ FULLMESHTESTCASE=()
 # run all test cases under this directory
 runall()
 {
-    SRC_PRE="hybrid-buffer-test3"
+    SRC_PRE="hybrid-buffer-test-"
     for src in "$CUR_DIR"/*; do
         if [[ "$src" == *"$SRC_PRE"*".cc" ]]; then
             src_name_ext=$(basename $src)

@@ -51,7 +51,7 @@ void
 StarSimCDFHelper::ConfigTraffic()
 {
     NS_LOG_FUNCTION(this);
-    ConfigTraffic(0.95, "examples/hybrid-buffer/flowsize-cdfs/ms_search.csv", MilliSeconds(1));
+    ConfigTraffic(0.95, "/home/slyang/Project/switch/examples/hybrid-buffer/flowsize-cdfs/ms_search.csv", MilliSeconds(1));
 }
 
 void
@@ -73,7 +73,7 @@ StarSimCDFHelper::CreateTraffic()
     
     std::cout << "flow launch end at " << timeFlowLaunchEnd << std::endl;
 
-    for (; dstId < m_spokes.GetN(); dstId++) 
+    for (; dstId < m_nReceivers; dstId++) 
     {      
         uint32_t port = 5000;
         Time timeFlowStart = Seconds(m_rvFlowInterval->GetValue());
@@ -81,13 +81,9 @@ StarSimCDFHelper::CreateTraffic()
         {
             uint32_t flowSize = m_rvFlowSizeCdf->GetInteger();
             totalFlowSize += flowSize;
-            do
-            {
-                srcId = rand() % m_spokes.GetN();
-            } 
-            while (srcId == dstId);
+            srcId = rand() % (m_nSpokes - m_nReceivers);
            
-            std::cout << "server " << srcId << " send to server " << dstId << 
+            std::cout << "server " << srcId + m_nReceivers << " send to server " << dstId << 
             " with size " << flowSize << " B, start at time " << timeFlowStart << "s.\n";  
  
             InetSocketAddress remoteAddress(m_spokeInterfaces.GetAddress(dstId), port);
@@ -95,7 +91,7 @@ StarSimCDFHelper::CreateTraffic()
             sendHelper.SetAttribute("SendSize", UintegerValue(TCPPAYLOAD_BYTES));
             sendHelper.SetAttribute("MaxBytes", UintegerValue(flowSize));
             sendHelper.SetAttribute("StartTime", TimeValue(timeFlowStart));
-            sendHelper.Install(m_spokes.Get(srcId));
+            sendHelper.Install(m_spokes.Get(srcId + m_nReceivers));
             
             PacketSinkHelper recvHelper("ns3::TcpSocketFactory",
                                         InetSocketAddress(Ipv4Address::GetAny(), port));
