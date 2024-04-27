@@ -13,7 +13,7 @@ fi
 
 NS3="$(pwd)/../../.."
 CUR_DIR="$(pwd)"
-OUTPUT_DIR="/home/slyang/tmp-log/"
+OUTPUT_DIR="/home/slyang/tmp-log/HW"
 ANALYZE_DIR="/home/slyang/tmp-log/"
 SCORE_DIR="/home/slyang/tmp-log/score"
 PLOT_DIR="$CUR_DIR/analysis"
@@ -64,14 +64,17 @@ FULLMESHTESTCASE=()
 runall()
 {
     # move ramulator to outputdir.
-    SRC_PRE="hybrid-buffer-test-cdf-start-"
+    SRC_PRE="hybrid-buffer-test-cdf-star-"
     for src in "$CUR_DIR"/*; do
         if [[ "$src" == *"$SRC_PRE"*".cc" ]]; then
             src_name_ext=$(basename $src)
             src_name="${src_name_ext%.*}"
             # run this program only when no same program is running
             if [[ $(ps aux | grep ${src_name_ext} | grep -v grep | wc -l) -eq 0 ]]; then
-                mkdir  "${OUTPUT_DIR}/${src_name}"
+                if [ ! -d "${OUTPUT_DIR}/${src_name}" ]; then
+                    mkdir -p "${OUTPUT_DIR}/${src_name}"
+                    echo "Created directory: $1"
+                fi 
                 cp "${NS3}/switch_HBM_config.yaml" "${OUTPUT_DIR}/${src_name}/switch_HBM_config.yaml"
                 output_file="${OUTPUT_DIR}/${src_name}/${src_name}.txt"
                 (./ns3 run --cwd="${OUTPUT_DIR}/${src_name}" "${src_name} --CDFFilePath=${CUR_DIR}/../flowsize-cdfs/${CDF_FILENAME}") > ${output_file} 2>&1 &

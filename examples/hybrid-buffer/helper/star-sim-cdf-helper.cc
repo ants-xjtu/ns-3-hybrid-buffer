@@ -55,7 +55,70 @@ StarSimCDFHelper::ConfigTraffic()
 }
 
 void
+StarSimCDFHelper::CreateNormalTraffic()
+{
+    NS_LOG_FUNCTION(this);
+    uint16_t baseListenPort = 1000;
+    if (m_flows.size() == 0) // Set up default flow when no flow is added
+    {
+        return;
+    }
+
+    for (auto& flow : m_flows)
+    {
+        NS_LOG_LOGIC(flow);
+        uint16_t listenPort = baseListenPort + m_spokes.Get(flow.dstId)->GetNApplications();
+        Address sinkLocalAddress(InetSocketAddress(Ipv4Address::GetAny(), listenPort));
+        ApplicationContainer sinkApp;
+
+        AddressValue recvAddress(
+            InetSocketAddress(m_spokeInterfaces.GetAddress(flow.dstId), listenPort));
+        ApplicationContainer sourceApp;
+        if (m_socketType == "tcp")
+        {
+            PacketSinkHelper sinkHelper("ns3::TcpSocketFactory", sinkLocalAddress);
+            sinkApp = sinkHelper.Install(m_spokes.Get(flow.dstId));
+            uint32_t payload = flow.pktSize ? flow.pktSize : TCPPAYLOAD_BYTES;
+
+            BulkSendHelper tcpSendHelper("ns3::TcpSocketFactory", Address());
+            tcpSendHelper.SetAttribute("Remote", recvAddress);
+            tcpSendHelper.SetAttribute("SendSize", UintegerValue(payload));
+            tcpSendHelper.SetAttribute("MaxBytes", UintegerValue(flow.size));
+            sourceApp = tcpSendHelper.Install(m_spokes.Get(flow.srcId));
+        }
+        else
+        {
+            PacketSinkHelper sinkHelper("ns3::UdpSocketFactory", sinkLocalAddress);
+            sinkApp = sinkHelper.Install(m_spokes.Get(flow.dstId));
+            int32_t payload = flow.pktSize ? flow.pktSize : UDPPAYLOAD_BYTES;
+
+            OnOffHelper udpSendHelper("ns3::UdpSocketFactory", Address());
+            udpSendHelper.SetAttribute("Remote", recvAddress);
+            udpSendHelper.SetAttribute("MaxBytes", UintegerValue(flow.size));
+            udpSendHelper.SetConstantRate(ConvertPhyRateToAppRate(flow.rate), payload);
+            udpSendHelper.SetAttribute("OnTime", StringValue(flow.onTime));
+            udpSendHelper.SetAttribute("OffTime", StringValue(flow.offTime));
+            sourceApp = udpSendHelper.Install(m_spokes.Get(flow.srcId));
+        }
+
+        sinkApp.Start(flow.startTime);
+        sinkApp.Stop(flow.stopTime);
+        sourceApp.Start(flow.startTime);
+        sourceApp.Stop(flow.stopTime);
+        m_sinkApps.push_back(sinkApp);
+        m_sourceApps.push_back(sourceApp);
+    }
+}
+
+void
 StarSimCDFHelper::CreateTraffic()
+{
+    CreateCDFTraffic();
+    CreateNormalTraffic();
+}
+
+void
+StarSimCDFHelper::CreateCDFTraffic()
 {
     NS_LOG_FUNCTION(this);
 

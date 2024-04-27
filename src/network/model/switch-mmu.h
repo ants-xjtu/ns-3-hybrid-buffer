@@ -142,7 +142,8 @@ class SwitchMmu : public Object
         HW, //!< HuaWei Buffer Management Algorithm
         YSL, //!< My own Create Management Algorithm: Shunlei Yang
         TDT,  // Three DT.
-        BASELINE
+        BASELINE,
+        FLOWTYPEORIENTED,
     } BmAlgorithm;
 
     /**
@@ -158,7 +159,11 @@ class SwitchMmu : public Object
     {
         TO_OFFCHIPBUFFER, //!< The Packet should be accepted to Off-Chip-Buffer.
         TO_ONCHIPBUFFER,  //!< The Packet should be accepted to On-Chip-Buffer.
-        DROP              //!< The Packet should be Dropped.
+        DROP,              //!< The Packet should be Dropped.
+        DROP1,
+        DROP2,
+        DROP3,
+        DROP4
     } BmResult;
 
 
@@ -176,8 +181,9 @@ class SwitchMmu : public Object
      */
     typedef enum
     {
-        NOT_CONGESTION,   //!< The Queue is not in Congestion State
+        STABLE,   //!< The Queue is in Shaking State
         CONGESTION,       //!< The Queue is in Congestion State
+        CGMONITOR,        //!< The Queue is likely to be a congestion Queue.
         BURST             //!< The Queue is in BURST STATE
     } QueueStatus;
 
@@ -717,6 +723,38 @@ class SwitchMmu : public Object
      * The Detailed info of this structure is in:
      * https://comet-cross-085.notion.site/How-did-we-design-and-construct-the-switch-mmu-46a48f1c3c954489b70d045af4e4da22
      */
+    
+    /**
+     * \brief Final Buffer Management Algorithm.
+     *
+     * \param packet The Pointer to Input Packet.
+     * \return Return BMResult.
+     */
+    BmResult CheckFlowTypeOrientedBmAlgorithm(Ptr<Packet> packet);
+
+    /**
+     * \brief Final Buffer Management Algorithm.
+     *
+     * \param packet The Pointer to Input Packet.
+     * \return Return BMResult.
+     */
+    void FlowTypeOrientedPacketLocationAlgorithm(Ptr<Packet> packet);
+
+    /**
+     * \brief Final Buffer Management Algorithm.
+     *
+     * \param packet The Pointer to Input Packet.
+     * \return Return BMResult.
+     */
+    void UpdateAvgQlen(Ptr<Packet> packet);
+
+    /**
+     * \brief Final Buffer Management Algorithm.
+     *
+     * \param packet The Pointer to Input Packet.
+     * \return Return BMResult.
+     */
+    BmResult FlowTypeOrientedPacketReceptionAlgorithm(Ptr<Packet> packet);
 
     /**
      * \brief Huawei Buffer Management Algorithm.
@@ -951,6 +989,18 @@ class SwitchMmu : public Object
     std::vector<std::vector<std::vector<double>>> m_wcacheAlphaOfQueue;
     std::vector<uint32_t>  m_dramAlphaOfPriority;
     std::vector<uint32_t>  m_wcacheAlphaOfPriority;
+
+    // FlowTypeOriented bm algorithm.
+    std::vector<double> m_avgQlenUpdateWeight;  //!< The avg Qlen update weight.
+    std::vector<uint64_t> m_avgCgThreshold;  //!< the Burst Drop Threshold.
+    std::vector<uint64_t> m_avgBurstThreshold;  //!< the Burst for drop threshold.
+    std::vector<Time> m_congestionTimeThreshold;
+    std::vector<std::vector<std::vector<uint64_t>>> m_avgQlen;
+    std::vector<std::vector<std::vector<Time>>> m_burstTime;
+
+    std::vector<uint64_t> m_deterCgThLow;
+    std::vector<uint64_t> m_deterCgThMid;
+    std::vector<uint64_t> m_deterCgThHi;
 
     /**
      * params used by baseline BmAlg
