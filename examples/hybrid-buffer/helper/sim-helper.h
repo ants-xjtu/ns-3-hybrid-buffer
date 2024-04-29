@@ -30,7 +30,7 @@ class SimHelper : public Object
     // Setup all
     void Setup();
     // Post actions after simulation is done
-    virtual void Finish();
+    virtual void Finish() = 0;
 
     // MTU size in bytes
     static const uint32_t MTU_BYTES = 1500;
@@ -53,22 +53,7 @@ class SimHelper : public Object
     static DataRate ConvertPhyRateToAppRate(DataRate phyRate, std::string socketType);
 
     DataRate ConvertPhyRateToAppRate(DataRate phyRate);
-
-    // Flow info
-    struct FlowInfo
-    {
-        uint32_t srcId; //!< source id
-        uint32_t dstId; //!< destination id
-        Time startTime; //!< flow start time
-        Time stopTime;  //!< flow stop time
-        DataRate rate;  //!< sending rate
-        uint64_t size;  //!< flow size in bytes
-        std::string onTime;  //!< udp onoff on time
-        std::string offTime; //!< udp onoff off time
-        uint32_t pktSize;    //!< size of packet
-        void Print(std::ostream& os) const;
-    };
-
+ 
     // Get the payload size of a packet
     // Payload size = MTU - header length
     uint32_t GetPayloadSize()
@@ -118,8 +103,6 @@ class SimHelper : public Object
     virtual void TraceMmu() = 0;
     virtual void TraceOffChipBuffer() = 0;
 
-    virtual void TraceFlows();
-
     virtual Time GetRtt() = 0;
     virtual uint64_t GetBdp() = 0;
 
@@ -128,44 +111,20 @@ class SimHelper : public Object
         return 10 * GetBdp();
     }
 
-    // void SetMmuAttribute(std::string name, const AttributeValue& value)
-    // {
-    //     m_mmuFactory.Set(name, value);
-    // }
-
-    // void SetOffChipBufferAttribute(std::string name, const AttributeValue& value)
-    // {
-    //     m_offChipBufferFactory.Set(name, value);
-    // }
-
     void SetReorderQueueSize(QueueSize queueSize);
-    
+ 
   protected:
     Time m_startTime;
     Time m_stopTime;
     
     std::string m_socketType;
     std::string m_ccType;
-    std::string m_simName;
+    std::string m_simName; 
     
-    FlowMonitorHelper m_flowMonitorHelper;
-
-    ObjectFactory m_simulatorFactory;
-
     QueueSize m_reorderQueueSize;
     
     std::string m_configPath;
-
-    std::vector<FlowInfo> m_flows;
 };
-
-inline std::ostream&
-operator<<(std::ostream& os, const SimHelper::FlowInfo& flow)
-{
-    flow.Print(os);
-    return os;
-}
-
 } // namespace hb
 
 inline void
@@ -175,361 +134,7 @@ PrintProgress(Time interval)
     Simulator::Schedule(interval, &PrintProgress, interval);
 }
 
-typedef enum
-{
-    PacketRead = 0,
-    PacketReadWCache = 1,
-    PacketWrite = 2
-} RwType;
 
-inline void
-TraceOffChipBufferRwComplete(Ptr<Node> node,
-                             uint64_t *pTotalBytes,
-                             std::vector<std::vector<std::vector<uint64_t>>>* qTotalBytes,
-                             RwType type, Ptr<const Packet> packet)
-{
-    Ptr<SwitchMmu> mmu = node->GetObject<SwitchMmu>();
-    Ptr<BufferPool> bufferPool = mmu->GetBufferPool();
-    Ptr<ContiguousBufferPool> contiguous = StaticCast<ContiguousBufferPool>(bufferPool);
-    uint32_t port = packet->GetMmuUsedPort();
-    uint32_t priority = packet->GetMmuUsedPriority();
-    uint32_t qIndex = packet->GetMmuUsedQueueId();
-    uint32_t opsize = contiguous->GetDramOpsize();
-
-    (*pTotalBytes) += opsize;
-    (*qTotalBytes)[port][priority][qIndex] += opsize;
-}
-
-inline void
-TraceWCacheRwComplete(Ptr<Node> node,
-                      uint64_t *pTotalBytes,
-                      std::vector<std::vector<std::vector<uint64_t>>>* qTotalBytes,
-                      RwType type, Ptr<const Packet> packet)
-{
-    Ptr<SwitchMmu> mmu = node->GetObject<SwitchMmu>();
-    Ptr<BufferPool> bufferPool = mmu->GetBufferPool();
-    Ptr<ContiguousBufferPool> contiguous = StaticCast<ContiguousBufferPool>(bufferPool);
-    uint32_t port = packet->GetMmuUsedPort();
-    uint32_t priority = packet->GetMmuUsedPriority();
-    uint32_t qIndex = packet->GetMmuUsedQueueId();
-    uint32_t psize = packet->GetSize() + SwitchMmu::IPV4_INPUT_PKTSIZE_CORRECTION;
-    uint32_t opsize = contiguous->GetDramOpsize();
-
-    if (type == PacketWrite)
-    {
-        (*pTotalBytes) += ((psize / opsize + ((psize % opsize == 0) ? 0 : 1)) * opsize);
-        (*qTotalBytes)[port][priority][qIndex] += ((psize / opsize + ((psize % opsize == 0) ? 0 : 1)) * opsize);
-    }
-    else if (type == PacketRead)
-    {
-        (*pTotalBytes) += opsize;
-        (*qTotalBytes)[port][priority][qIndex] += opsize;
-    }
-}
-
-inline void
-TraceSramRwComplete(Ptr<Node> node,
-                    uint64_t *pTotalBytes,
-                    std::vector<std::vector<std::vector<uint64_t>>>* qTotalBytes,
-                    RwType type, Ptr<const Packet> packet)
-{
-    // For Sram it read and write in a unit of Packet.
-    uint32_t port = packet->GetMmuUsedPort();
-    uint32_t priority = packet->GetMmuUsedPriority();
-    uint32_t qIndex = packet->GetMmuUsedQueueId();
-    uint32_t psize = packet->GetSize();
-
-    if (type == PacketRead) {
-        *pTotalBytes += psize + SwitchMmu::IPV4_INPUT_PKTSIZE_CORRECTION;
-        (*qTotalBytes)[port][priority][qIndex] += psize + SwitchMmu::IPV4_INPUT_PKTSIZE_CORRECTION;
-    }
-    else if (type == PacketWrite) {
-        *pTotalBytes += psize;
-        (*qTotalBytes)[port][priority][qIndex] += psize;
-    }
-}
-
-inline void
-TraceBufferUsage(Ptr<Node> node,
-                 Ptr<OutputStreamWrapper> stream,
-                 RwType type,
-                 Ptr<const Packet> packet)
-{
-    Time now = Simulator::Now();
-    Ptr<SwitchMmu> mmu = node->GetObject<SwitchMmu>();
-    Ptr<OffChipBuffer> offChipBuffer = mmu->GetOffChipBuffer();
-    uint64_t onChipUsed = mmu->GetOnChipBufferSize() - mmu->GetOnChipBufferRemain();
-    uint64_t wcacheUsed = 0;
-    uint64_t dramUsed = 0;
-    if (offChipBuffer)
-    {
-        wcacheUsed = offChipBuffer->GetWcacheUsed();
-        dramUsed = offChipBuffer->GetDramSize() - offChipBuffer->GetDramRemain();
-    }
-    *stream->GetStream() << now.GetSeconds() << "," << onChipUsed << "," << wcacheUsed << ","
-                         << dramUsed << std::endl;
-}
-
-inline void
-TraceQueueUsage(Ptr<Node> node,
-                Ptr<OutputStreamWrapper> stream,
-                Ptr<const Packet> packet)
-{
-    Time now = Simulator::Now();
-    Ptr<SwitchMmu> mmu = node->GetObject<SwitchMmu>();
-    uint32_t port = packet->GetMmuUsedPort();
-    uint32_t priority = packet->GetMmuUsedPriority();
-    uint32_t qIndex = packet->GetMmuUsedQueueId();
-    uint64_t queueSize = mmu->GetQueueUsedBuffer(port, priority, qIndex);
-    *stream->GetStream() << now.GetSeconds() << "," << port << "," << priority << ","
-                         << qIndex << "," << queueSize << std::endl;
-}
-
-inline void
-TraceWCacheBufferUsage(Ptr<Node> node,
-                       Ptr<OutputStreamWrapper> stream, 
-                       std::vector<std::vector<std::vector<uint64_t>>>* qTotalBytes,
-                       RwType type, Ptr<const Packet> packet)
-{
-    Ptr<SwitchMmu> mmu = node->GetObject<SwitchMmu>();
-    Ptr<BufferPool> bufferPool = mmu->GetBufferPool();
-    Time now = bufferPool->GetCurrentTime();
-    uint32_t port = packet->GetMmuUsedPort();
-    uint32_t priority = packet->GetMmuUsedPriority();
-    uint32_t qIndex = packet->GetMmuUsedQueueId();
-    uint32_t opsize = bufferPool->GetDramOpsize();
-    uint32_t psize = packet->GetSize() + SwitchMmu::IPV4_INPUT_PKTSIZE_CORRECTION;
-
-    if (type == PacketWrite)
-    {
-        (*qTotalBytes)[port][priority][qIndex] += ((psize / opsize + ((psize % opsize == 0) ? 0 : 1)) * opsize);
-    }
-    else if (type == PacketRead)
-    {
-        (*qTotalBytes)[port][priority][qIndex] -= opsize;
-    }
-    else if (type == PacketReadWCache)
-    {
-        (*qTotalBytes)[port][priority][qIndex] -= opsize;
-    }
-
-    *stream->GetStream() << now.GetSeconds() << ","
-                         << port << ","
-                         << priority << ","
-                         << qIndex << ","
-                         << (*qTotalBytes)[port][priority][qIndex]
-                         << std::endl;
-}
-
-inline void
-TraceSramBufferUsage(Ptr<Node> node,
-                     Ptr<OutputStreamWrapper> stream,
-                     std::vector<std::vector<std::vector<uint64_t>>>* qTotalBytes,
-                     RwType type, Ptr<const Packet> packet)
-{
-    Time now = Simulator::Now();
-    uint32_t port = packet->GetMmuUsedPort();
-    uint32_t priority = packet->GetMmuUsedPriority();
-    uint32_t qIndex = packet->GetMmuUsedQueueId();
-    uint32_t psize = packet->GetSize();
-
-    if (type == PacketWrite)
-    {
-        (*qTotalBytes)[port][priority][qIndex] += psize + SwitchMmu::IPV4_INPUT_PKTSIZE_CORRECTION;
-    }
-    else if (type == PacketRead)
-    {
-        (*qTotalBytes)[port][priority][qIndex] -= psize;
-    }
-
-    *stream->GetStream() << now.GetSeconds() << ","
-                         << port << ","
-                         << priority << ","
-                         << qIndex << ","
-                         << (*qTotalBytes)[port][priority][qIndex]
-                         << std::endl;
-}
-
-inline void
-TraceHbmBufferUsage(Ptr<Node> node,
-                    Ptr<OutputStreamWrapper> stream,
-                    std::vector<std::vector<std::vector<uint64_t>>>* qTotalBytes,
-                    RwType type, Ptr<const Packet> packet)
-{
-    Ptr<SwitchMmu> mmu = node->GetObject<SwitchMmu>();
-    Ptr<BufferPool> bufferPool = mmu->GetBufferPool();
-    Time now = bufferPool->GetCurrentTime();
-    uint32_t port = packet->GetMmuUsedPort();
-    uint32_t priority = packet->GetMmuUsedPriority();
-    uint32_t qIndex = packet->GetMmuUsedQueueId();
-    uint32_t opsize = bufferPool->GetDramOpsize();
-    uint64_t dramUsed = bufferPool->GetDramSize() - bufferPool->GetDramRemain();
-
-    if (type == PacketWrite)
-    {
-        (*qTotalBytes)[port][priority][qIndex] += opsize;
-    }
-    else if (type == PacketRead)
-    {
-        (*qTotalBytes)[port][priority][qIndex] -= opsize;
-    }
-
-    double utilize = (*qTotalBytes)[port][priority][qIndex] / (double) dramUsed;
-
-    *stream->GetStream() << now.GetSeconds() << ","
-                         << port << ","
-                         << priority << ","
-                         << qIndex << ","
-                         << (*qTotalBytes)[port][priority][qIndex] << ","
-                         << dramUsed << ","
-                         << utilize
-                         << std::endl;
-}
-
-// Note that an event function has 6 arguments at most
-inline void
-TraceThroughput(Ptr<OutputStreamWrapper> stream,
-                   uint64_t* pReadBytes,
-                   uint64_t* pWriteBytes,
-                   uint64_t prevReadBytes,
-                   uint64_t prevWriteBytes,
-                   Time measureWindow)
-{
-    if (*pReadBytes > prevReadBytes || *pWriteBytes > prevWriteBytes)
-    {
-        Time now = Simulator::Now();
-        uint64_t readRate = (*pReadBytes - prevReadBytes) * 8L / measureWindow.GetSeconds();
-        uint64_t writeRate = (*pWriteBytes - prevWriteBytes) * 8L / measureWindow.GetSeconds();
-        //std::cout << "trace at " << now.GetSeconds() << " read rate: " << readRate << " write rate: " << writeRate << std::endl;
-        *stream->GetStream() << (now - measureWindow).GetSeconds() << "," << now.GetSeconds() << ","
-                             << readRate << "," << writeRate << std::endl;
-    }
-    Simulator::Schedule(measureWindow,
-                        &TraceThroughput,
-                        stream,
-                        pReadBytes,
-                        pWriteBytes,
-                        *pReadBytes,
-                        *pWriteBytes,
-                        measureWindow);
-}
-
-// Note that an event function has 6 arguments at most
-inline void
-TraceQueueBufferThroughput(Ptr<OutputStreamWrapper> stream,
-                           uint64_t* pBytes,
-                           uint64_t prevBytes,
-                           uint32_t pri,
-                           uint32_t queue,
-                           Time measureWindow)
-{
-    if (*pBytes > prevBytes)
-    {
-        Time now = Simulator::Now();
-        uint64_t Rate = (*pBytes - prevBytes) * 8L / measureWindow.GetSeconds();
-        *stream->GetStream() << (now - measureWindow).GetSeconds() << "," << now.GetSeconds() << ","
-                             << pri << "," << queue << ","
-                             << Rate << std::endl;
-    }
-    Simulator::Schedule(measureWindow,
-                        &TraceQueueBufferThroughput,
-                        stream,
-                        pBytes,
-                        *pBytes,
-                        pri,
-                        queue,
-                        measureWindow);
-}
-
-inline void
-TraceMmuDecision(Ptr<Node> node,
-                 Ptr<OutputStreamWrapper> stream,
-                 Ptr<const Packet> packet,
-                 uint32_t result)
-{
-    Ptr<SwitchMmu> mmu = node->GetObject<SwitchMmu>();
-    Time now = Simulator::Now();
-    uint32_t port = packet->GetMmuUsedPort();
-    uint32_t priority = packet->GetMmuUsedPriority();
-    uint32_t qIndex = packet->GetMmuUsedQueueId();
-    uint32_t sqId = packet->GetMmuUsedSqId();
-    uint64_t qTotalRcvd = mmu->GetQueueTotalReceived(port, priority, qIndex);
-    uint64_t qMaxUsed = mmu->GetQueueMaxUsedBuffer(port, priority, qIndex);
-    uint64_t qSize = mmu->GetQueueUsedBuffer(port, priority, qIndex);
-    *stream->GetStream() << now.GetSeconds() << "," << port << "," << sqId << "," << priority << "," << qIndex
-                         << "," << result << "," << qTotalRcvd << "," << qMaxUsed << "," << qSize << std::endl;
-}
-
-inline void
-TracePortTxComplete(std::vector<uint64_t>* pTotalBytes, Ptr<const Packet> packet)
-{
-    uint32_t psize = packet->GetSize();
-    uint32_t port = packet->GetMmuUsedPort();
-    (*pTotalBytes)[port] += psize;
-}
-
-inline void
-TraceQueueTxComplete(std::vector<std::vector<std::vector<uint64_t>>>* qTotalBytes,
-                     Ptr<const Packet> packet)
-{
-    uint32_t psize = packet->GetSize();
-    uint32_t port = packet->GetMmuUsedPort();
-    uint32_t priority = packet->GetMmuUsedPriority();
-    uint32_t qIndex = packet->GetMmuUsedQueueId();
-    (*qTotalBytes)[port][priority][qIndex] += psize;
-}
-
-inline void
-TraceSqTxComplete(std::vector<std::vector<uint64_t>>* qTotalBytes,
-                  Ptr<const Packet> packet)
-{
-    uint32_t psize = packet->GetSize();
-    uint32_t port = packet->GetMmuUsedPort();
-    uint32_t sq = packet->GetMmuUsedSqId();
-    (*qTotalBytes)[port][sq] += psize;
-}
-
-inline void
-TracePortThroughput(Ptr<OutputStreamWrapper> stream, uint64_t* pTotalBytes, Time measureWindow)
-{
-    if (*pTotalBytes > 0)
-    {
-        Time now = Simulator::Now();
-        uint64_t sendRate = *pTotalBytes * 8L / measureWindow.GetSeconds();
-        *stream->GetStream() << (now - measureWindow).GetSeconds() << "," << now.GetSeconds() << ","
-                             << sendRate << std::endl;
-    }
-    Simulator::Schedule(measureWindow, &TracePortThroughput, stream, pTotalBytes, measureWindow);
-    *pTotalBytes = 0;
-}
-
-inline void
-TraceSqThroughput(Ptr<OutputStreamWrapper> stream, uint64_t* pTotalBytes, Time measureWindow)
-{
-    if (*pTotalBytes > 0)
-    {
-        Time now = Simulator::Now();
-        uint64_t sendRate = *pTotalBytes * 8L / measureWindow.GetSeconds();
-        *stream->GetStream() << (now - measureWindow).GetSeconds() << "," << now.GetSeconds() << ","
-                             << sendRate << std::endl;
-    }
-    Simulator::Schedule(measureWindow, &TraceSqThroughput, stream, pTotalBytes, measureWindow);
-    *pTotalBytes = 0;
-}
-
-inline void
-TraceQueueThroughput(Ptr<OutputStreamWrapper> stream, uint64_t* qTotalBytes, Time measureWindow)
-{
-    if (*qTotalBytes > 0)
-    {
-        Time now = Simulator::Now();
-        uint64_t sendRate = *qTotalBytes * 8L / measureWindow.GetSeconds();
-        *stream->GetStream() << (now - measureWindow).GetSeconds() << "," << now.GetSeconds() << ","
-                             << sendRate << std::endl;
-    }
-    Simulator::Schedule(measureWindow, &TraceQueueThroughput, stream, qTotalBytes, measureWindow);
-    *qTotalBytes = 0;
-}
 } // namespace ns3
 
 #endif

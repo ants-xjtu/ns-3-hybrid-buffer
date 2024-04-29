@@ -10,14 +10,6 @@ namespace hb
 
 NS_LOG_COMPONENT_DEFINE("SimHelper");
 
-void
-SimHelper::FlowInfo::Print(std::ostream& os) const
-{
-    os << srcId << "->" << dstId << ", from " << startTime.GetSeconds() << "s to "
-       << stopTime.GetSeconds() << "s, rate=" << rate.GetBitRate() / 1000.0 / 1000.0 / 1000.0
-       << "Gbps, flowsize=" << size / 1024.0 / 1024.0 << "MB";
-}
-
 SimHelper::SimHelper(std::string simName, Time start, Time stop)
 {
     NS_LOG_FUNCTION(this << simName);
@@ -113,31 +105,6 @@ SimHelper::SetReorderQueueSize(QueueSize queueSize) {
     m_reorderQueueSize = queueSize;
 }
 
-// void
-// SimHelper::SetOffChipBufferAttribute(std::string name, const AttributeValue& value)
-// {
-//     NS_LOG_FUNCTION(this << name << &value);
-//     if (name == "")
-//     {
-//         return;
-//     }
-//
-//     TypeId tid = TypeId::LookupByName("ns3::OffChipBuffer");
-//     struct TypeId::AttributeInformation info;
-//     if (!tid.LookupAttributeByName(name, &info))
-//     {
-//         NS_FATAL_ERROR("Invalid attribute set (" << name << ") on " << tid.GetName());
-//         return;
-//     }
-//     Ptr<AttributeValue> v = info.checker->CreateValidValue(value);
-//     if (!v)
-//     {
-//         NS_FATAL_ERROR("Invalid value for attribute set (" << name << ") on " << tid.GetName());
-//         return;
-//     }
-//     m_offChipAttributes.Add(name, info.checker, value.Copy());
-// }
-
 void
 SimHelper::PopulateRoutingTables()
 {
@@ -154,14 +121,6 @@ SimHelper::SetupTracing()
     TraceSocket();
     TraceMmu();
     TraceOffChipBuffer();
-    TraceFlows();
-}
-
-void
-SimHelper::TraceFlows()
-{
-    NS_LOG_FUNCTION(this);
-    m_flowMonitorHelper.InstallAll();
 }
 
 void
@@ -195,15 +154,6 @@ SimHelper::Run()
     std::cout << "Real time: " << end - start << "s, " << (end - start) / 60 << "min" << std::endl;
     Simulator::Destroy();
     Finish();
-}
-
-void
-SimHelper::Finish()
-{
-    NS_LOG_FUNCTION(this);
-    std::stringstream flowMonitorFname;
-    flowMonitorFname << "flow-monitor-" << m_simName << ".xml";
-    m_flowMonitorHelper.GetMonitor()->SerializeToXmlFile(flowMonitorFname.str(), false, false);
 }
 
 } // namespace hb

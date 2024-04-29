@@ -1,0 +1,140 @@
+#ifndef HYBRID_BUFFER_LEAF_SPINE_SIMULATION_HELPER_H
+#define HYBRID_BUFFER_STAR_SPINE_SIMULATION_HELPER_H
+
+#include "multi-node-base.h"
+#include "cdf.h"
+
+#include "ns3/core-module.h"
+
+#include <algorithm>
+
+namespace ns3
+{
+
+namespace hb
+{
+
+class LeafSpineSimHelper : public MultiNodeBase
+{
+  public:
+    LeafSpineSimHelper(std::string simName, Time start = Seconds(0), Time stop = Seconds(1));
+    ~LeafSpineSimHelper() override;
+
+    void ConfigTopology() override;
+    void ConfigTopology(uint32_t nSpines, 
+                        uint32_t nLeafs, 
+                        uint32_t nSeversPerLeaf, 
+                        DataRate coreLinkCapacity,
+                        DataRate edgeLinkCapacity,
+                        Time coreLinkDelay,
+                        Time edgeLinkDelay);
+
+    void CreateTopology() override; 
+
+    void ConfigTraffic() override;
+    void ConfigTraffic(double load, std::string flowSizeCdfFile, Time duration);
+    void CreateTraffic() override;
+
+    void SetupSwitch() override;
+    
+    void SetupHostQueueDisc() override;
+    void SetupRouteQueueDisc() override;
+    
+    void TraceSocket() override;
+    void TraceMmu() override;
+    void TraceOffChipBuffer() override;
+   
+    void Finish() override;
+
+    void AttachMemorySystem() override;    
+ 
+    Time GetIntraRackRtt()
+    {
+        return 4 * m_edgeLinkDelay;
+    }
+
+    Time GetInterRackRtt()
+    {
+        return 4 * (m_edgeLinkDelay + m_coreLinkDelay);
+    }
+    
+    Time GetRtt() override
+    {
+        return GetInterRackRtt();
+    }
+
+    uint64_t GetBdp() override
+    {
+        DataRate bottRate = std::min(m_edgeLinkCapacity, m_coreLinkCapacity);
+        return static_cast<uint64_t>(bottRate * GetRtt() / 8);
+    }
+
+    double GetOversubscrptionRatio()
+    {
+        double ratio = m_coreLinkCapacity.GetBitRate() * m_nSpines;
+        return m_edgeLinkCapacity.GetBitRate() * m_nServersPerLeaf / ratio;
+    }
+
+    doubleaGetFlowArrivalRate() 
+    {
+        double flowRate = m_load * m_sendLinkCapacity.GetBitRate();
+        flowRate = flowRate / GetOversubscriptionRatio();
+        flowRate = flowRate / (m_flowSizeCdf.GetMean() * 8.0);
+        return flowRate;    
+    }
+
+    uint32_t GetServerCount()
+    {
+        return m_nLeaves * m_nServersPerLeaf;
+    }
+
+    uint32_t GetSpineCount()
+    {
+        return m_nSpines;
+    }
+
+    uint32_t GetLeafCount()
+    {
+        return m_nLeaves;
+    }
+
+    void SetupRouterPacketFilter() override;
+    
+    void SetupRouterPacketFilterCS7();
+  protected:
+    //Topology
+    uint32_t m_nSpines;
+    uint32_t m_nLeaves;
+    uint32_t m_nServersPerLeaf;
+    DataRate m_edgeLinkCapacity;
+    DataRate m_coreLinkCapacity;
+    Time m_edgeLinkDelay;
+    Time m_coreLinkDelay;
+
+    std::vector<NetDeviceContainer> m_spineDevices;  //!< Net Device container for each spine switch
+    std::vector<NetDeviceContainer> m_leafDevices;   //!< Net Device container for each leaf switch
+    std::vector<NetDeviceContainer> m_serverDevices; //!< Net Device container for each server
+    
+    NodeContainer m_spines;                   //!< Node container for all spine switches
+    NodeContainer m_leaves;                    //!< Node container for all leaf switches
+    NodeContainer m_servers;                         //!< Node container for all servers
+    
+    std::vector<Ipv4InterfaceContainer> m_spineInterfaces; //!< IPv4 interfaces of each spine switch
+    std::vector<Ipv4InterfaceContainer> m_leafInterfaces;  //!< IPv4 interfaces of each leaf switch
+    std::vector<Ipv4InterfaceContainer> m_serverInterfaces; //!< IPv4 interfaces of each server
+
+    //Trafic   
+    double m_load;
+    std::string m_flowSizeCdfFile;
+    Time m_trafficDuration;
+
+    CdfDistribution m_flowSizeCdf;
+    Ptr<EmpiricalRandomVariable> m_rvFlowSizeCdf;
+    Ptr<ExponentialRandomVariable> m_rvFlowInterval;
+};
+
+} // namespace hb
+
+} // namespace ns3
+
+#endif

@@ -139,7 +139,7 @@ StarSimBase::SetupSwitch()
     uint32_t nPorts = mmu->GetNPorts();
     uint32_t nPriority = mmu->GetNPriorities();
     uint32_t nQueue = mmu->GetNQueues();
-    std::cout << nPorts << " " << nPriority << " " << nQueue << std::endl;
+
     m_portSendBytes.resize(nPorts, 0);
     m_queueSendBytes.resize(nPorts);
 
@@ -232,8 +232,6 @@ void
 StarSimBase::Finish()
 {
     NS_LOG_FUNCTION(this);
-
-    SimHelper::Finish();
     
     Ptr<SwitchMmu> mmu = m_hub->GetObject<SwitchMmu>();
     Ptr<MemorySystem> memorySystem = mmu->GetMemorySystem();
@@ -357,12 +355,12 @@ StarSimBase::TraceSocket()
                 StaticCast<PointToPointReorderNetDevice>(dev);
             reorder->TraceConnectWithoutContext(
                 "ReorderPhyTxEnd",
-                MakeBoundCallback(&TracePortTxComplete, &m_portSendBytes));
+                MakeBoundCallback(&TracePortTxComplete, m_portSendBytes));
 
             Simulator::Schedule(m_startTime + m_portThroughputMeasureWindow,
                                 &TracePortThroughput,
                                 stream,
-                                &m_portSendBytes[pid],
+                                m_portSendBytes[pid],
                                 m_portThroughputMeasureWindow);
         }
     }
@@ -376,7 +374,7 @@ StarSimBase::TraceSocket()
                 StaticCast<PointToPointReorderNetDevice>(dev);
             reorder->TraceConnectWithoutContext(
                 "ReorderPhyTxEnd",
-                MakeBoundCallback(&TraceQueueTxComplete, &m_queueSendBytes));
+                MakeBoundCallback(&TraceQueueTxComplete, m_queueSendBytes));
 
             Ptr<SwitchMmu> mmu = m_hub->GetObject<SwitchMmu>();
             for (uint32_t pri = 0; pri < mmu->GetNPriorities(); pri++)
@@ -393,7 +391,7 @@ StarSimBase::TraceSocket()
                     Simulator::Schedule(m_startTime + m_queueThroughputMeasureWindow,
                                         &TraceQueueThroughput,
                                         stream,
-                                        &m_queueSendBytes[port][pri][qId],
+                                        m_queueSendBytes[port][pri][qId],
                                         m_queueThroughputMeasureWindow);
                 }
             }
@@ -409,7 +407,7 @@ StarSimBase::TraceSocket()
                 StaticCast<PointToPointReorderNetDevice>(dev);
             reorder->TraceConnectWithoutContext(
                 "ReorderPhyTxEnd",
-                MakeBoundCallback(&TraceSqTxComplete, &m_sqSendBytes));
+                MakeBoundCallback(&TraceSqTxComplete, m_sqSendBytes));
 
             for (uint32_t sq = 0; sq < 20; sq++)
             {
@@ -422,7 +420,7 @@ StarSimBase::TraceSocket()
                 Simulator::Schedule(m_startTime + m_sqThroughputMeasureWindow,
                                     &TraceSqThroughput,
                                     stream,
-                                    &m_sqSendBytes[port][sq],
+                                    m_sqSendBytes[port][sq],
                                     m_sqThroughputMeasureWindow);
             }
         }
@@ -445,15 +443,10 @@ StarSimBase::TraceMmu()
 
         mmu->TraceConnectWithoutContext(
             "Store",
-            MakeBoundCallback(&TraceBufferUsage, m_hub, stream, PacketWrite));
+            MakeBoundCallback(&TraceBufferUsage, stream, PacketWrite));
         mmu->TraceConnectWithoutContext(
             "Fetch",
-            MakeBoundCallback(&TraceBufferUsage, m_hub, stream, PacketRead));
-
-        // Ptr<OffChipBuffer> offChipBuffer = m_mmu->GetOffChipBuffer();
-        // offChipBuffer->TraceConnectWithoutContext(
-        //     "DramWriteComplete",
-        //     MakeBoundCallback(&TraceBufferUsage, stream, m_mmu, PacketWrite));
+            MakeBoundCallback(&TraceBufferUsage, stream, PacketRead));
     }
 
     if (m_enableQueueUsageTracing)
@@ -466,10 +459,10 @@ StarSimBase::TraceMmu()
 
         mmu->TraceConnectWithoutContext(
             "Store",
-            MakeBoundCallback(&TraceQueueUsage, m_hub, stream));
+            MakeBoundCallback(&TraceQueueUsage, stream));
         mmu->TraceConnectWithoutContext(
             "Fetch",
-            MakeBoundCallback(&TraceQueueUsage, m_hub, stream));
+            MakeBoundCallback(&TraceQueueUsage, stream));
     }
 
     if (m_enableBmResultTracing)
@@ -481,7 +474,7 @@ StarSimBase::TraceMmu()
         *stream->GetStream() << "time,port,sq,priority,qIndex,result,qTotalRcvd,qMaxUsed,qUsed" << std::endl;
 
         mmu->TraceConnectWithoutContext("CheckAdmission",
-                                          MakeBoundCallback(&TraceMmuDecision, m_hub, stream));
+                                          MakeBoundCallback(&TraceMmuDecision, stream));
     }
 }
 
@@ -502,15 +495,15 @@ StarSimBase::TraceOffChipBuffer()
 
         mmu->TraceConnectWithoutContext(
             "SramReadComplete",
-            MakeBoundCallback(&TraceSramRwComplete, m_hub, &m_sramReadBytes, &m_qSramReadBytes, PacketRead));
+            MakeBoundCallback(&TraceSramRwComplete, m_sramReadBytes, m_qSramReadBytes, PacketRead));
         mmu->TraceConnectWithoutContext(
             "SramWriteComplete",
-            MakeBoundCallback(&TraceSramRwComplete, m_hub, &m_sramWriteBytes, &m_qSramWriteBytes, PacketWrite));
+            MakeBoundCallback(&TraceSramRwComplete, m_sramWriteBytes, m_qSramWriteBytes, PacketWrite));
         Simulator::Schedule(m_startTime + m_sramThroughputMeasureWindow,
                             &TraceThroughput,
                             stream,
-                            &m_sramReadBytes,
-                            &m_sramWriteBytes,
+                            m_sramReadBytes,
+                            m_sramWriteBytes,
                             0,
                             0,
                             m_sramThroughputMeasureWindow);
@@ -547,7 +540,7 @@ StarSimBase::TraceOffChipBuffer()
                         Simulator::Schedule(m_startTime + m_queueSramMeasureWindow,
                                             &TraceQueueBufferThroughput,
                                             streamth_read,
-                                            &m_qSramReadBytes[port][pri][qId],
+                                            m_qSramReadBytes[port][pri][qId],
                                             0,
                                             pri,
                                             qId,
@@ -556,7 +549,7 @@ StarSimBase::TraceOffChipBuffer()
                         Simulator::Schedule(m_startTime + m_queueSramMeasureWindow,
                                             &TraceQueueBufferThroughput,
                                             streamth_write,
-                                            &m_qSramWriteBytes[port][pri][qId],
+                                            m_qSramWriteBytes[port][pri][qId],
                                             0,
                                             pri,
                                             qId,
@@ -566,10 +559,10 @@ StarSimBase::TraceOffChipBuffer()
             }
             mmu->TraceConnectWithoutContext(
                 "SramReadComplete",
-                MakeBoundCallback(&TraceSramBufferUsage, m_hub, stream_usage, &m_qSramLength, PacketRead));
+                MakeBoundCallback(&TraceSramBufferUsage, stream_usage, m_qSramLength, PacketRead));
             mmu->TraceConnectWithoutContext(
                 "SramWriteComplete",
-                MakeBoundCallback(&TraceSramBufferUsage, m_hub, stream_usage, &m_qSramLength, PacketWrite));
+                MakeBoundCallback(&TraceSramBufferUsage, stream_usage, m_qSramLength, PacketWrite));
         }
     }
 
@@ -592,15 +585,15 @@ StarSimBase::TraceOffChipBuffer()
         Ptr<ContiguousBufferPool> contiguous = StaticCast<ContiguousBufferPool>(bufferPool);
         contiguous->TraceConnectWithoutContext(
             "WCacheReadComplete",
-            MakeBoundCallback(&TraceWCacheRwComplete, m_hub, &m_wcacheReadBytes, &m_qWCacheReadBytes, PacketRead));
+            MakeBoundCallback(&TraceWCacheRwComplete, m_wcacheReadBytes, m_qWCacheReadBytes, PacketRead));
         offChipBuffer->TraceConnectWithoutContext(
             "WCacheWriteComplete",
-            MakeBoundCallback(&TraceWCacheRwComplete, m_hub, &m_wcacheWriteBytes, &m_qWCacheWriteBytes, PacketWrite));
+            MakeBoundCallback(&TraceWCacheRwComplete, m_wcacheWriteBytes, m_qWCacheWriteBytes, PacketWrite));
         Simulator::Schedule(m_startTime + m_wcacheThroughputMeasureWindow,
                             &TraceThroughput,
                             stream,
-                            &m_wcacheReadBytes,
-                            &m_wcacheWriteBytes,
+                            m_wcacheReadBytes,
+                            m_wcacheWriteBytes,
                             0,
                             0,
                             m_wcacheThroughputMeasureWindow);
@@ -638,7 +631,7 @@ StarSimBase::TraceOffChipBuffer()
                         Simulator::Schedule(m_startTime + m_queueWCacheMeasureWindow,
                                             &TraceQueueBufferThroughput,
                                             streamth_read,
-                                            &m_qWCacheReadBytes[port][pri][qId],
+                                            m_qWCacheReadBytes[port][pri][qId],
                                             0,
                                             pri,
                                             qId,
@@ -647,7 +640,7 @@ StarSimBase::TraceOffChipBuffer()
                         Simulator::Schedule(m_startTime + m_queueWCacheMeasureWindow,
                                             &TraceQueueBufferThroughput,
                                             streamth_write,
-                                            &m_qWCacheWriteBytes[port][pri][qId],
+                                            m_qWCacheWriteBytes[port][pri][qId],
                                             0,
                                             pri,
                                             qId,
@@ -657,13 +650,13 @@ StarSimBase::TraceOffChipBuffer()
             }
             contiguous->TraceConnectWithoutContext(
                 "WCacheReadComplete",
-                MakeBoundCallback(&TraceWCacheBufferUsage, m_hub, stream_usage, &m_qWCacheLength, PacketRead));
+                MakeBoundCallback(&TraceWCacheBufferUsage, stream_usage, m_qWCacheLength, PacketRead));
             offChipBuffer->TraceConnectWithoutContext(
                 "WCacheWriteComplete",
-                MakeBoundCallback(&TraceWCacheBufferUsage, m_hub, stream_usage, &m_qWCacheLength, PacketWrite));
+                MakeBoundCallback(&TraceWCacheBufferUsage, stream_usage, m_qWCacheLength, PacketWrite));
             contiguous->TraceConnectWithoutContext(
                 "DramWriteComplete",
-                MakeBoundCallback(&TraceWCacheBufferUsage, m_hub, stream_usage, &m_qWCacheLength, PacketReadWCache));
+                MakeBoundCallback(&TraceWCacheBufferUsage, stream_usage, m_qWCacheLength, PacketReadWCache));
         }
     }
 
@@ -681,15 +674,15 @@ StarSimBase::TraceOffChipBuffer()
         Ptr<ContiguousBufferPool> contiguous = StaticCast<ContiguousBufferPool>(bufferPool);
         contiguous->TraceConnectWithoutContext(
             "DramReadComplete",
-            MakeBoundCallback(&TraceOffChipBufferRwComplete, m_hub, &m_hbmReadBytes, &m_qHbmReadBytes, PacketRead));
+            MakeBoundCallback(&TraceOffChipBufferRwComplete, m_hbmReadBytes, m_qHbmReadBytes, PacketRead));
         contiguous->TraceConnectWithoutContext(
             "DramWriteComplete",
-            MakeBoundCallback(&TraceOffChipBufferRwComplete, m_hub, &m_hbmWriteBytes, &m_qHbmWriteBytes, PacketWrite));
+            MakeBoundCallback(&TraceOffChipBufferRwComplete, m_hbmWriteBytes, m_qHbmWriteBytes, PacketWrite));
         Simulator::Schedule(m_startTime + m_hbmThroughputMeasureWindow,
                             &TraceThroughput,
                             stream,
-                            &m_hbmReadBytes,
-                            &m_hbmWriteBytes,
+                            m_hbmReadBytes,
+                            m_hbmWriteBytes,
                             0,
                             0,
                             m_hbmThroughputMeasureWindow);
@@ -725,7 +718,7 @@ StarSimBase::TraceOffChipBuffer()
                         Simulator::Schedule(m_startTime + m_queueHbmMeasureWindow,
                                             &TraceQueueBufferThroughput,
                                             streamth_read,
-                                            &m_qHbmReadBytes[port][pri][qId],
+                                            m_qHbmReadBytes[port][pri][qId],
                                             0,
                                             pri,
                                             qId,
@@ -734,7 +727,7 @@ StarSimBase::TraceOffChipBuffer()
                         Simulator::Schedule(m_startTime + m_queueHbmMeasureWindow,
                                             &TraceQueueBufferThroughput,
                                             streamth_write,
-                                            &m_qHbmWriteBytes[port][pri][qId],
+                                            m_qHbmWriteBytes[port][pri][qId],
                                             0,
                                             pri,
                                             qId,
@@ -744,10 +737,10 @@ StarSimBase::TraceOffChipBuffer()
             }
             contiguous->TraceConnectWithoutContext(
                 "DramReadComplete",
-                MakeBoundCallback(&TraceHbmBufferUsage, m_hub, stream_usage, &m_qHbmLength, PacketRead));
+                MakeBoundCallback(&TraceHbmBufferUsage, stream_usage, m_qHbmLength, PacketRead));
             contiguous->TraceConnectWithoutContext(
                 "DramWriteComplete",
-                MakeBoundCallback(&TraceHbmBufferUsage, m_hub, stream_usage, &m_qHbmLength, PacketWrite));
+                MakeBoundCallback(&TraceHbmBufferUsage, stream_usage, m_qHbmLength, PacketWrite));
         }
     }
 }

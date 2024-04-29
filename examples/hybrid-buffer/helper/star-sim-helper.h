@@ -15,6 +15,8 @@ class StarSimHelper : public StarSimBase
     StarSimHelper(std::string simName, Time start = Seconds(0), Time stop = Seconds(1));
     ~StarSimHelper() override;
 
+    void Finish() override;
+
     void ConfigTraffic() override
     {
         ConfigTraffic(10 << 20);
@@ -27,6 +29,21 @@ class StarSimHelper : public StarSimBase
     void SetupRouterPacketFilterCS7();
     void SetupRouterPacketFilterBE();
     void SetupRouterPacketFilter8COS();
+    
+    // Flow info
+    struct FlowInfo
+    {
+        uint32_t srcId; //!< source id
+        uint32_t dstId; //!< destination id
+        Time startTime; //!< flow start time
+        Time stopTime;  //!< flow stop time
+        DataRate rate;  //!< sending rate
+        uint64_t size;  //!< flow size in bytes
+        std::string onTime;  //!< udp onoff on time
+        std::string offTime; //!< udp onoff off time
+        uint32_t pktSize;    //!< size of packet
+        void Print(std::ostream& os) const;
+    };
 
     void AddFlow(FlowInfo flow)
     {
@@ -62,6 +79,7 @@ class StarSimHelper : public StarSimBase
         AddFlow(flow);
     }
 
+    void TraceFlows() override;
   private:
     void SetupDefaultTraffic();
 
@@ -71,8 +89,15 @@ class StarSimHelper : public StarSimBase
     std::vector<ApplicationContainer> m_sourceApps;
     std::vector<ApplicationContainer> m_sinkApps;
     std::vector<FlowInfo> m_flows;
-    
+    FlowMonitorHelper m_flowMonitorHelper;
 };
+
+inline std::ostream&
+operator<<(std::ostream& os, const FlowInfo& flow)
+{
+    flow.Print(os);
+    return os;
+}
 
 } // namespace hb
 

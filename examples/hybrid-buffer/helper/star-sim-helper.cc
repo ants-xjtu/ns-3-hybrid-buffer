@@ -10,6 +10,21 @@ namespace hb
 
 NS_LOG_COMPONENT_DEFINE("StarSimHelper");
 
+void
+StarSimHelper::FlowInfo::Print(std::ostream& os) const
+{
+    os << srcId << "->" << dstId << ", from " << startTime.GetSeconds() << "s to "
+       << stopTime.GetSeconds() << "s, rate=" << rate.GetBitRate() / 1000.0 / 1000.0 / 1000.0
+       << "Gbps, flowsize=" << size / 1024.0 / 1024.0 << "MB";
+}
+
+void
+StarSimHelper::TraceFlows()
+{
+    NS_LOG_FUNCTION(this);
+    m_flowMonitorHelper.InstallAll();
+}
+
 StarSimHelper::StarSimHelper(std::string simName, Time start, Time stop)
     : StarSimBase(simName, start, stop)
 {
@@ -239,6 +254,20 @@ StarSimHelper::CreateTraffic()
         m_sourceApps.push_back(sourceApp);
     }
 }
+
+void
+StarSimHelper::Finish()
+{
+    NS_LOG_FUNCTION(this);
+    
+    StarSimBase::Finish();
+
+    std::stringstream flowMonitorFname;
+    flowMonitorFname << "flow-monitor-" << m_simName << ".xml";
+    m_flowMonitorHelper.GetMonitor()->SerializeToXmlFile(flowMonitorFname.str(), false, false);
+}
+
+
 
 } // namespace hb
 
