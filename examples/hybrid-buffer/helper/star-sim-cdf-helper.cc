@@ -51,11 +51,74 @@ void
 StarSimCDFHelper::ConfigTraffic()
 {
     NS_LOG_FUNCTION(this);
-    ConfigTraffic(0.95, "examples/hybrid-buffer/flowsize-cdfs/ms_search.csv", MilliSeconds(1));
+    ConfigTraffic(0.95, "/home/slyang/Project/switch/examples/hybrid-buffer/flowsize-cdfs/ms_search.csv", MilliSeconds(1));
+}
+
+void
+StarSimCDFHelper::CreateNormalTraffic()
+{
+    NS_LOG_FUNCTION(this);
+    uint16_t baseListenPort = 1000;
+    if (m_flows.size() == 0) // Set up default flow when no flow is added
+    {
+        return;
+    }
+
+    for (auto& flow : m_flows)
+    {
+        NS_LOG_LOGIC(flow);
+        uint16_t listenPort = baseListenPort + m_spokes.Get(flow.dstId)->GetNApplications();
+        Address sinkLocalAddress(InetSocketAddress(Ipv4Address::GetAny(), listenPort));
+        ApplicationContainer sinkApp;
+
+        AddressValue recvAddress(
+            InetSocketAddress(m_spokeInterfaces.GetAddress(flow.dstId), listenPort));
+        ApplicationContainer sourceApp;
+        if (m_socketType == "tcp")
+        {
+            PacketSinkHelper sinkHelper("ns3::TcpSocketFactory", sinkLocalAddress);
+            sinkApp = sinkHelper.Install(m_spokes.Get(flow.dstId));
+            uint32_t payload = flow.pktSize ? flow.pktSize : TCPPAYLOAD_BYTES;
+
+            BulkSendHelper tcpSendHelper("ns3::TcpSocketFactory", Address());
+            tcpSendHelper.SetAttribute("Remote", recvAddress);
+            tcpSendHelper.SetAttribute("SendSize", UintegerValue(payload));
+            tcpSendHelper.SetAttribute("MaxBytes", UintegerValue(flow.size));
+            sourceApp = tcpSendHelper.Install(m_spokes.Get(flow.srcId));
+        }
+        else
+        {
+            PacketSinkHelper sinkHelper("ns3::UdpSocketFactory", sinkLocalAddress);
+            sinkApp = sinkHelper.Install(m_spokes.Get(flow.dstId));
+            int32_t payload = flow.pktSize ? flow.pktSize : UDPPAYLOAD_BYTES;
+
+            OnOffHelper udpSendHelper("ns3::UdpSocketFactory", Address());
+            udpSendHelper.SetAttribute("Remote", recvAddress);
+            udpSendHelper.SetAttribute("MaxBytes", UintegerValue(flow.size));
+            udpSendHelper.SetConstantRate(ConvertPhyRateToAppRate(flow.rate), payload);
+            udpSendHelper.SetAttribute("OnTime", StringValue(flow.onTime));
+            udpSendHelper.SetAttribute("OffTime", StringValue(flow.offTime));
+            sourceApp = udpSendHelper.Install(m_spokes.Get(flow.srcId));
+        }
+
+        sinkApp.Start(flow.startTime);
+        sinkApp.Stop(flow.stopTime);
+        sourceApp.Start(flow.startTime);
+        sourceApp.Stop(flow.stopTime);
+        m_sinkApps.push_back(sinkApp);
+        m_sourceApps.push_back(sourceApp);
+    }
 }
 
 void
 StarSimCDFHelper::CreateTraffic()
+{
+    CreateCDFTraffic();
+    CreateNormalTraffic();
+}
+
+void
+StarSimCDFHelper::CreateCDFTraffic()
 {
     NS_LOG_FUNCTION(this);
 
@@ -73,7 +136,7 @@ StarSimCDFHelper::CreateTraffic()
     
     std::cout << "flow launch end at " << timeFlowLaunchEnd << std::endl;
 
-    for (; dstId < m_spokes.GetN(); dstId++) 
+    for (; dstId < m_nReceivers; dstId++) 
     {      
         uint32_t port = 5000;
         Time timeFlowStart = Seconds(m_rvFlowInterval->GetValue());
@@ -81,13 +144,9 @@ StarSimCDFHelper::CreateTraffic()
         {
             uint32_t flowSize = m_rvFlowSizeCdf->GetInteger();
             totalFlowSize += flowSize;
-            do
-            {
-                srcId = rand() % m_spokes.GetN();
-            } 
-            while (srcId == dstId);
+            srcId = rand() % (m_nSpokes - m_nReceivers);
            
-            std::cout << "server " << srcId << " send to server " << dstId << 
+            std::cout << "server " << srcId + m_nReceivers << " send to server " << dstId << 
             " with size " << flowSize << " B, start at time " << timeFlowStart << "s.\n";  
  
             InetSocketAddress remoteAddress(m_spokeInterfaces.GetAddress(dstId), port);
@@ -95,7 +154,7 @@ StarSimCDFHelper::CreateTraffic()
             sendHelper.SetAttribute("SendSize", UintegerValue(TCPPAYLOAD_BYTES));
             sendHelper.SetAttribute("MaxBytes", UintegerValue(flowSize));
             sendHelper.SetAttribute("StartTime", TimeValue(timeFlowStart));
-            sendHelper.Install(m_spokes.Get(srcId));
+            sendHelper.Install(m_spokes.Get(srcId + m_nReceivers));
             
             PacketSinkHelper recvHelper("ns3::TcpSocketFactory",
                                         InetSocketAddress(Ipv4Address::GetAny(), port));

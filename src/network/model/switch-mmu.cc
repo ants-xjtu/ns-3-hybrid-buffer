@@ -102,7 +102,8 @@ SwitchMmu::GetTypeId()
                           EnumValue(SwitchMmu::BmAlgorithm(HW)),
                           MakeEnumAccessor(&SwitchMmu::SetBmAlgorithm, &SwitchMmu::GetBmAlgorithm),
                           MakeEnumChecker(SwitchMmu::HW, "HW", SwitchMmu::YSL, "YSL",
-                                          SwitchMmu::TDT, "TDT", SwitchMmu::BASELINE, "BASELINE"))
+                                          SwitchMmu::TDT, "TDT", SwitchMmu::BASELINE, "BASELINE",
+                                          SwitchMmu::FLOWTYPEORIENTED, "FLOWTYPEORIENTED"))
             .AddAttribute("LruUpdateTimeWindow",
                           "The Time between LRU Update Status",
                           TimeValue(MicroSeconds(100)),
@@ -181,6 +182,18 @@ SwitchMmu::SwitchMmu()
 
     m_wcacheAlphaOfQueue = {{{12, 11, 10}, {3.0 / 4, 3.0 / 4, 3.0 / 4, 3.0 / 4, 5.0 / 8}},
                             {{10, 8, 7}, {5.0 / 8, 5.0 / 8, 5.0 / 8, 5.0 / 8, 9.0 / 16}}};
+
+    m_avgQlenUpdateWeight = {0.98, 0.995};
+    // Higher Threshold for high Priority.
+    m_avgCgThreshold = {(400 << 10), (200 << 10)};
+    m_avgBurstThreshold = {(10 << 10), (5 << 10)};
+
+    m_congestionTimeThreshold = {MilliSeconds(8), MilliSeconds(6)};
+
+    // deter Cg Threshold.
+    m_deterCgThLow = {20 << 10, 10 << 10};
+    m_deterCgThMid = {40 << 10, 20 << 10};
+    m_deterCgThHi = {50 << 10, 30 << 10};
 
     m_wredTh = {13100000, 13100000};
 }
@@ -350,6 +363,10 @@ SwitchMmu::SetNPorts(uint32_t nPorts)
 
     // LRU related
     m_cgTimer.resize(m_nPorts);
+
+    // FlowTypeOriented Used.
+    m_burstTime.resize(m_nPorts);
+    m_avgQlen.resize(m_nPorts);
 }
 
 uint32_t
@@ -382,7 +399,10 @@ SwitchMmu::SetNQueues(uint32_t nQueues)
             m_wcacheQlen[i][j].resize(m_nQueuesPerPort, 0);
             m_dramQlen[i][j].resize(m_nQueuesPerPort, 0);
             m_sramQlen[i][j].resize(m_nQueuesPerPort, 0);
-            m_cgStatus[i][j].resize(m_nQueuesPerPort, SwitchMmu::NOT_CONGESTION);
+            m_cgStatus[i][j].resize(m_nQueuesPerPort, SwitchMmu::STABLE);
+
+            m_burstTime[i][j].resize(m_nQueuesPerPort, Time(0));
+            m_avgQlen[i][j].resize(m_nQueuesPerPort, m_deterCgThHi[j % 2]);
         }
     }
 }
@@ -414,6 +434,8 @@ SwitchMmu::SetNPriorities(uint32_t nPriorities)
         m_dramQlen[i].resize(m_nPriorities);
         m_sramQlen[i].resize(m_nPriorities);
         m_cgStatus[i].resize(m_nPriorities);
+        m_burstTime[i].resize(m_nPriorities);
+        m_avgQlen[i].resize(m_nPriorities);
     }
 }
 
@@ -569,6 +591,172 @@ SwitchMmu::ShowCounters()
     }
 
     // TODO: add code to show OffChipBuffer counters
+}
+
+void
+SwitchMmu::UpdateAvgQlen(Ptr<Packet> packet)
+{
+    NS_LOG_FUNCTION(this);
+    uint32_t port = packet->GetMmuUsedPort();
+    uint32_t qIndex = packet->GetMmuUsedQueueId();
+    uint32_t priority = packet->GetMmuUsedPriority();
+    uint64_t qlen = m_qUsed[port][priority][qIndex];
+    uint64_t avgqlen = m_avgQlen[port][priority][qIndex];
+
+    m_avgQlen[port][priority][qIndex] = (uint64_t)((double)avgqlen * m_avgQlenUpdateWeight[priority]
+                                    + (double)qlen * (1 - m_avgQlenUpdateWeight[priority]));
+}
+
+void
+SwitchMmu::FlowTypeOrientedPacketLocationAlgorithm(Ptr<Packet> packet)
+{
+    NS_LOG_FUNCTION(this);
+    // This function is about to set the algorithm which help to
+    // determine the Buffer Location place of Input Packet.
+    uint32_t port = packet->GetMmuUsedPort();
+    uint32_t qIndex = packet->GetMmuUsedQueueId();
+    uint32_t priority = packet->GetMmuUsedPriority();
+    uint64_t qlen = m_qUsed[port][priority][qIndex];
+    uint64_t avgqlen = m_avgQlen[port][priority][qIndex];
+    ns3::Time burstTime = m_burstTime[port][priority][qIndex];
+    QueueStatus cgStatus = GetQueueStatus(port, qIndex, priority);
+
+    if (cgStatus == STABLE)
+        UpdateAvgQlen(packet);
+
+    // transition a.
+    if (avgqlen > m_avgCgThreshold[priority] && cgStatus == STABLE)
+    {
+        std::cout << port << " " << priority << " " << qIndex << "avgQlen too high, get to congestion" << std::endl;
+        UpdateQueueStatus(port, priority, qIndex, CONGESTION);
+    }
+    else if (qlen > avgqlen + m_avgBurstThreshold[priority] &&
+            cgStatus == STABLE) 
+    {
+        std::cout << port << " " << priority << " " << qIndex  << "avgqlen now: " << avgqlen << " qlen now: " << qlen << std::endl;
+        std::cout << port << " " << priority << " " << qIndex << "get to burst" << std::endl;
+        UpdateQueueStatus(port, priority, qIndex, BURST);
+    } else if (qlen <= m_avgQlen[port][priority][qIndex] &&
+               cgStatus == BURST)
+    {
+        // transition b.
+        std::cout << port << " " << priority << " " << qIndex << "get back to stable" << std::endl;
+        UpdateQueueStatus(port, priority, qIndex, STABLE);
+    } else if (cgStatus == BURST && burstTime != Time(0) &&
+               Simulator::Now() - burstTime > 
+               m_congestionTimeThreshold[priority]) {
+        // transition c.
+        std::cout << port << " " << priority << " " << qIndex << "burst TimeOut, get back to Congestion." << std::endl;
+        UpdateQueueStatus(port, priority, qIndex, CONGESTION);
+    } else if (cgStatus == CONGESTION &&
+               qlen < m_deterCgThMid[priority]) {
+        std::cout << port << " " << priority << " " << qIndex << "Congestion get low enough, get to CgMonitor." << std::endl;
+        UpdateQueueStatus(port, priority, qIndex, CGMONITOR);
+    } else if (cgStatus == CGMONITOR) {
+        // transition e
+        if (qlen < m_deterCgThLow[priority]) {
+            std::cout << port << " " << priority << " " << qIndex << "Congestion get low down, get back to stable." << std::endl;
+            UpdateQueueStatus(port, priority, qIndex, STABLE);
+        } else if (qlen > m_deterCgThHi[priority]) {
+            // transition d
+            std::cout << port << " " << priority << " " << qIndex << "Congestion get high again, get back to Congestion." << std::endl;
+            UpdateQueueStatus(port, priority, qIndex, CONGESTION);
+        }
+    }
+}
+
+SwitchMmu::BmResult
+SwitchMmu::FlowTypeOrientedPacketReceptionAlgorithm(Ptr<Packet> packet)
+{
+    uint32_t port = packet->GetMmuUsedPort();
+    uint32_t qIndex = packet->GetMmuUsedQueueId();
+    uint32_t priority = packet->GetMmuUsedPriority();
+    uint32_t pktSize = packet->GetSize() + IPV4_INPUT_PKTSIZE_CORRECTION;
+    uint64_t qlen = m_qUsed[port][priority][qIndex];
+    uint64_t dramRemain = m_offChipBuffer->GetDramRemain();
+    uint32_t wcacheUsed = m_offChipBuffer->GetWcacheUsed();
+    Flow type = down; // TODO: decide the flow type
+    BmResult bmResult;
+    QueueStatus cgStatus = GetQueueStatus(port, qIndex, priority);
+    PortType portType = m_portRates[port];
+
+    if (cgStatus == STABLE || cgStatus == CGMONITOR)
+    {
+        if (qlen == 0 && m_onChipBufferRemain >= pktSize)
+        {
+            // Qlen == 0
+            bmResult = BmResult(TO_ONCHIPBUFFER);
+        }
+        else if (m_onChipBufferRemain >= pktSize &&
+        qlen <= m_alphaOfQueue[portType][type][priority][qIndex] * m_onChipBufferRemain &&
+        m_priOnChipUsed[priority] < m_alphaOfPriority[priority] * m_onChipBufferRemain &&
+        (m_enableOnChipPdp == 0 || m_priDpUsed[port][priority] * (m_alphaOfPriority[priority] + 1) <
+        m_alphaOfPort[portType] * (m_alphaOfPriority[priority] * m_onChipBufferRemain - m_priOnChipUsed[priority])))
+        {
+            // DT enable.
+            bmResult = BmResult(TO_ONCHIPBUFFER);
+        }
+        else if (wcacheUsed < m_wcacheFullTh[priority])
+        {
+            // offchip.
+            bmResult = BmResult(TO_OFFCHIPBUFFER);
+        }
+        else
+        {
+            bmResult = BmResult(DROP2);
+        }
+    }
+    else if (cgStatus == BURST)
+    {
+        if (wcacheUsed < m_wcacheCgTh[priority] && dramRemain >= pktSize)
+        {
+            bmResult = BmResult(TO_OFFCHIPBUFFER);
+        }
+        else if (m_onChipBufferRemain > m_onChipBufferSize / 3 && m_onChipBufferRemain >= pktSize &&
+                qlen <= m_alphaOfQueue[portType][type][priority][qIndex] * m_onChipBufferRemain &&
+                m_priOnChipUsed[priority] < m_alphaOfPriority[priority] * m_onChipBufferRemain &&
+                (m_enableOnChipPdp == 0 || m_priDpUsed[port][priority] * (m_alphaOfPriority[priority] + 1) <
+                m_alphaOfPort[portType] * (m_alphaOfPriority[priority] * m_onChipBufferRemain - m_priOnChipUsed[priority])))
+        {
+            bmResult = BmResult(TO_ONCHIPBUFFER);
+        }
+        else
+        {
+            bmResult = BmResult(DROP3);
+        }
+    }
+    else
+    {
+        // CONGESTION.
+        if (qlen < m_deterCgThMid[priority])
+        {
+            bmResult = BmResult(TO_ONCHIPBUFFER);
+        }
+        // // For Congestion, we just try to get it all out.
+        // // Maybe with posibility to drop. to improve TCP performance.
+        // else if (wcacheUsed < m_wcacheLowTh[priority] && dramRemain >= pktSize)
+        // {
+        //     bmResult = BmResult(TO_OFFCHIPBUFFER);
+        // }
+        else
+        {
+            bmResult = BmResult(DROP1);
+        }
+    }
+
+    return bmResult;
+}
+
+SwitchMmu::BmResult
+SwitchMmu::CheckFlowTypeOrientedBmAlgorithm(Ptr<Packet> packet)
+{
+    NS_LOG_FUNCTION(this);
+    // This function is about to set the algorithm which help to
+    // determine the Buffer Location place of Input Packet.
+
+    SwitchMmu::FlowTypeOrientedPacketLocationAlgorithm(packet);
+
+	return FlowTypeOrientedPacketReceptionAlgorithm(packet);
 }
 
 SwitchMmu::BmResult
@@ -766,7 +954,7 @@ SwitchMmu::CheckYSLBmAlgorithm(Ptr<Packet> packet)
 
     if (qlen == 0 && m_onChipBufferRemain > pktSize)
     {
-        UpdateQueueStatus(port, priority, qIndex, NOT_CONGESTION);
+        UpdateQueueStatus(port, priority, qIndex, STABLE);
         // For good queue, we just let it in OnChipBuffer.
         bmResult = BmResult(TO_ONCHIPBUFFER);
     }
@@ -847,6 +1035,9 @@ SwitchMmu::FindBufferLocation(Ptr<Packet> packet)
         break;
     case (BASELINE):
         result = CheckBaselineBmAlgorithm(packet);
+        break;
+    case (FLOWTYPEORIENTED):
+        result = CheckFlowTypeOrientedBmAlgorithm(packet);
         break;
     default:
         result = SwitchMmu::TO_OFFCHIPBUFFER;
@@ -1102,7 +1293,7 @@ SwitchMmu::GetHWCgStatus(uint32_t port, uint32_t qIndex, uint32_t pri)
     }
     else if (m_cgStatus[port][pri][qIndex] == true && m_qUsed[port][pri][qIndex] < m_cgMin[type][pri])
     {
-        m_cgStatus[port][pri][qIndex] = NOT_CONGESTION;
+        m_cgStatus[port][pri][qIndex] = STABLE;
     }
 
     // For HW they just use it to classified Congestion or not.
@@ -1221,9 +1412,20 @@ SwitchMmu::UpdateQueueStatus(uint32_t port, uint32_t priority, uint32_t qIndex, 
 {
     NS_LOG_FUNCTION(this);
 
-    if (status == NOT_CONGESTION)
+    if (status == STABLE || status == CONGESTION)
     {
-        m_cgTimer[port][qIndex] = 0;
+        if (m_avgQlen[port][priority][qIndex] > m_avgCgThreshold[priority])
+        {
+            m_avgQlen[port][priority][qIndex] = m_deterCgThMid[priority];
+        }
+        // set valid time
+        m_burstTime[port][priority][qIndex] = Time(0);
+    }
+    else if (status == BURST)
+    {
+        // set burst time
+        m_burstTime[port][priority][qIndex] = Simulator::Now();
+        m_avgQlen[port][priority][qIndex] = m_avgQlen[port][priority][qIndex] / 2;
     }
 
     m_cgStatus[port][priority][qIndex] = status;
@@ -1319,7 +1521,7 @@ SwitchMmu::GetQueueStatus(uint32_t port, uint32_t qIndex, uint32_t pri)
         status = GetTimerQueueStatus(port, qIndex, pri);
         break;
     default:
-        status = SwitchMmu::NOT_CONGESTION;
+        status = m_cgStatus[port][pri][qIndex];
     }
 
     return status;

@@ -126,6 +126,7 @@ StarSimBase::SetupSwitch()
     SwitchMmuHelper mmuHelper(m_configPath);
     Ptr<SwitchMmu> mmu = mmuHelper.Install(m_hub);
 
+    // for every hub install p2p reorder netdevice
     for (uint32_t i = 0; i < m_hubDevices.GetN(); i++)
     {
         Ptr<PointToPointReorderNetDevice> netdev =
