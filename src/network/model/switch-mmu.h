@@ -22,6 +22,7 @@
 
 #include "off-chip-buffer.h"
 #include "buffer-pool.h"
+#include "contiguous-buffer-pool.h"
 
 #include "ns3/net-device.h"
 #include "ns3/nstime.h"
@@ -204,25 +205,25 @@ class SwitchMmu : public Object
      * \brief Get the Wcache Qlen.
      * \return the Wcache Qlen.
      */
-    void ReadWcacheComplete(Ptr<const Packet> packet);
+    void ReadWcacheComplete(Ptr<const Packet> packet, Ptr<const Node> node);
 
     /**
      * \brief Get the Wcache Qlen.
      * \return the Wcache Qlen.
      */
-    void WriteWcacheComplete(Ptr<const Packet> packet);
+    void WriteWcacheComplete(Ptr<const Packet> packet, Ptr<const Node> node);
 
     /**
      * \brief Get the Dram Qlen.
      * \return the Dram Qlen.
      */
-    void ReadDramComplete(Ptr<const Packet> packet);
+    void ReadDramComplete(Ptr<const Packet> packet, Ptr<const Node> node);
 
     /**
      * \brief Get the Dram Qlen.
      * \return the Dram Qlen.
      */
-    void WriteDramComplete(Ptr<const Packet> packet);
+    void WriteDramComplete(Ptr<const Packet> packet, Ptr<const Node> node);
 
     /**
      * \brief Get the TypeId
@@ -267,6 +268,8 @@ class SwitchMmu : public Object
      * \param node the node
      */
     void SetNode(Ptr<Node> node);
+
+    Ptr<Node> GetNode();
 
     /**
      * \brief Set the switch mem type.
@@ -1015,15 +1018,15 @@ class SwitchMmu : public Object
     std::vector<uint64_t> m_priDramUsed;
 
     /// Traced Callback: Store a packet into memory
-    TracedCallback<Ptr<const Packet>> m_traceStore;
+    TracedCallback<Ptr<const Packet>, Ptr<const Node>> m_traceStore;
     /// Traced Callback: Fetch a packet into memory
-    TracedCallback<Ptr<const Packet>> m_traceFetch;
+    TracedCallback<Ptr<const Packet>, Ptr<const Node>> m_traceFetch;
     /// Traced Callback: Check admission for a packet
-    TracedCallback<Ptr<const Packet>, uint32_t> m_traceCheckAdmission;
+    TracedCallback<Ptr<const Packet>, uint32_t, Ptr<const Node>> m_traceCheckAdmission;
     /// Traced Callback: SRAM Read Complete.
-    TracedCallback<Ptr<const Packet>> m_traceSramReadComplete;
+    TracedCallback<Ptr<const Packet>, Ptr<const Node>> m_traceSramReadComplete;
     /// Traced Callback: SRAM Write Complete.
-    TracedCallback<Ptr<const Packet>> m_traceSramWriteComplete;
+    TracedCallback<Ptr<const Packet>, Ptr<const Node>> m_traceSramWriteComplete;
 };
 } // namespace ns3
 

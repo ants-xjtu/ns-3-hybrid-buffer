@@ -8,6 +8,7 @@
 #include "ns3/ptr.h"
 #include "ns3/node.h"
 #include "ns3/packet.h"
+#include "ns3/traced-callback.h"
 
 namespace ns3 
 {
@@ -142,7 +143,9 @@ class ContiguousBufferPool : public BufferPool
      * \return The off chip buffer that this buffer pool has been attached to.
      */
     Ptr<OffChipBuffer> GetOffChipBuffer() const;
-    
+   
+    void SetNode(Ptr<Node> node);
+ 
     /**
      * \brief Write one packet to the dram. Buffer pool should take charge of allocating buffers, 
      * setting parameters of the buffer, moving it into assigned buffer pool and eventually sending
@@ -198,17 +201,17 @@ class ContiguousBufferPool : public BufferPool
     /**
      * OffChipBuffer Read Complete trace source
      */
-    TracedCallback<Ptr<const Packet>> m_traceDramReadComplete;
+    TracedCallback<Ptr<const Packet>, Ptr<const Node>> m_traceDramReadComplete;
 
     /**
      * OffChipBuffer Write Complete trace source
      */
-    TracedCallback<Ptr<const Packet>> m_traceDramWriteComplete;
+    TracedCallback<Ptr<const Packet>, Ptr<const Node>> m_traceDramWriteComplete;
 
     /**
      * OffChipBuffer WCache Read Complete trace source.
      */
-    TracedCallback<Ptr<const Packet>> m_traceWcacheReadComplete;
+    TracedCallback<Ptr<const Packet>, Ptr<const Node>> m_traceWcacheReadComplete;
 };  
 } //namespace ns3
 

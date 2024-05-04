@@ -233,6 +233,7 @@ set(source_files
     model/realtime-simulator-impl.cc
     model/wall-clock-synchronizer.cc
     model/memory-system.cc
+    model/multi-node-simulator-impl.cc
 )
 
 # Define core lib headers
@@ -338,6 +339,7 @@ set(header_files
     model/realtime-simulator-impl.h
     model/wall-clock-synchronizer.h
     model/memory-system.h
+    model/multi-node-simulator-impl.h
 )
 
 set(test_sources

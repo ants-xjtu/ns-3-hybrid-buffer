@@ -30,7 +30,7 @@ class SimHelper : public Object
     // Setup all
     void Setup();
     // Post actions after simulation is done
-    virtual void Finish() = 0;
+    virtual void Finish();
 
     // MTU size in bytes
     static const uint32_t MTU_BYTES = 1500;
@@ -102,6 +102,7 @@ class SimHelper : public Object
     virtual void TraceSocket() = 0;
     virtual void TraceMmu() = 0;
     virtual void TraceOffChipBuffer() = 0;
+    virtual void TraceFlows();
 
     virtual Time GetRtt() = 0;
     virtual uint64_t GetBdp() = 0;
@@ -113,6 +114,55 @@ class SimHelper : public Object
 
     void SetReorderQueueSize(QueueSize queueSize);
  
+    // Flow info
+    struct FlowInfo
+    {
+        uint32_t srcId; //!< source id
+        uint32_t dstId; //!< destination id
+        Time startTime; //!< flow start time
+        Time stopTime;  //!< flow stop time
+        DataRate rate;  //!< sending rate
+        uint64_t size;  //!< flow size in bytes
+        std::string onTime;  //!< udp onoff on time
+        std::string offTime; //!< udp onoff off time
+        uint32_t pktSize;    //!< size of packet
+        void Print(std::ostream& os) const;
+    };
+    
+    void AddFlow(FlowInfo flow)
+    {
+        m_flows.push_back(flow);
+    }
+
+    virtual void AddFlow(uint32_t srcId,
+                         uint32_t dstId,
+                         Time start,
+                         Time stop,
+                         DataRate rate = 0,
+                         uint64_t flowSize = 0,
+                         std::string onTime = "ns3::ConstantRandomVariable[Constant=1000]",
+                         std::string offTime = "ns3::ConstantRandomVariable[Constant=0]",
+                         uint32_t pktSize = 0)
+    {
+        // if (rate == 0)
+        // {
+        //      rate = m_sendLinkCapacity;
+        // }
+        
+        FlowInfo flow = {
+                         .srcId = srcId,
+                         .dstId = dstId,
+                         .startTime = start,
+                         .stopTime = stop,
+                         .rate = rate,
+                         .size = flowSize,
+                         .onTime = onTime,
+                         .offTime = offTime,
+                         .pktSize = pktSize
+                        };
+        AddFlow(flow);
+    }
+
   protected:
     Time m_startTime;
     Time m_stopTime;
@@ -124,7 +174,22 @@ class SimHelper : public Object
     QueueSize m_reorderQueueSize;
     
     std::string m_configPath;
+
+    // General Traffic
+    uint64_t m_flowSize;
+    std::vector<ApplicationContainer> m_sourceApps;
+    std::vector<ApplicationContainer> m_sinkApps;
+    std::vector<FlowInfo> m_flows;
+    FlowMonitorHelper m_flowMonitorHelper;
 };
+
+inline std::ostream&
+operator<<(std::ostream& os, const SimHelper::FlowInfo& flow)
+{
+    flow.Print(os);
+    return os;
+}
+
 } // namespace hb
 
 inline void
@@ -133,7 +198,6 @@ PrintProgress(Time interval)
     std::cout << Simulator::Now().GetSeconds() << "s" << std::endl;
     Simulator::Schedule(interval, &PrintProgress, interval);
 }
-
 
 } // namespace ns3
 

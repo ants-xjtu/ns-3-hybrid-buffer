@@ -11,9 +11,12 @@ namespace hb
 NS_LOG_COMPONENT_DEFINE("LeafSpineSimHelper");
 
 LeafSpineSimHelper::LeafSpineSimHelper(std::string simName, Time start, Time stop)
-    : MultiNodease(simName, start, stop)
+    : MultiNodeBase(simName, start, stop)
 {
     NS_LOG_FUNCTION(this << simName);
+
+    m_routerFifoQdiscFactory.SetTypeId("ns3::FifoQueueDisc");
+    m_routerFifoQdiscFactory.Set("MaxSize", QueueSizeValue(QueueSize("100000000p")));
 
     m_rvFlowInterval = nullptr;
     m_rvFlowSizeCdf = nullptr;
@@ -61,7 +64,7 @@ LeafSpineSimHelper::ConfigTopology()
 }
 
 void
-LeafSpineSimHelper::ConfigTopology(uint32_t nSpines, uint32_t nLeafs, uint32_t nSeversPerLeaf,
+LeafSpineSimHelper::ConfigTopology(uint32_t nSpines, uint32_t nLeaves, uint32_t nServersPerLeaf,
                                    DataRate coreLinkCapacity, DataRate edgeLinkCapacity, 
                                    Time coreLinkDelay, Time edgeLinkDelay)
 {
@@ -77,11 +80,11 @@ LeafSpineSimHelper::ConfigTopology(uint32_t nSpines, uint32_t nLeafs, uint32_t n
     
     m_spineDevices.resize(m_nSpines);
     m_leafDevices.resize(m_nLeaves);
-    m_serverDevices.resize(m_nLeaves * m_nServerPerLeaf);
+    m_serverDevices.resize(m_nLeaves * m_nServersPerLeaf);
 
     m_spineInterfaces.resize(m_nSpines);
     m_leafInterfaces.resize(m_nLeaves);
-    m_serverInterfaces.resize(m_nLeaves * m_ServerPerLeaf);
+    m_serverInterfaces.resize(m_nLeaves * m_nServersPerLeaf);
 }
 
 void
@@ -90,14 +93,14 @@ LeafSpineSimHelper::CreateTopology()
     NS_LOG_FUNCTION(this);
 
     m_spines.Create(m_nSpines);
-    m_leafs.Create(m_nLeaves);   
+    m_leaves.Create(m_nLeaves);   
     m_servers.Create(m_nServersPerLeaf * m_nLeaves);    
 
     PointToPointReorderHelper coreLinkHelper;
     coreLinkHelper.SetDeviceAttribute("DataRate", DataRateValue(m_coreLinkCapacity));
     coreLinkHelper.SetChannelAttribute("Delay", TimeValue(m_coreLinkDelay));
-    coreLinkHelper.SetQueueA("ns3::DropTailQueue", "MaxSize", QueueSizeValue(QueueSize(m_reorderQueueSIze)));
-    coreLinkHelper.SetQueueB("ns3::DropTailQueue", "MaxSize", QueueSizeValue("2p"));
+    coreLinkHelper.SetQueueA("ns3::DropTailQueue", "MaxSize", QueueSizeValue(QueueSize(m_reorderQueueSize)));
+    coreLinkHelper.SetQueueB("ns3::DropTailQueue", "MaxSize", QueueSizeValue(QueueSize("2p")));
     
     PointToPointReorderHelper edgeLinkHelper;
     edgeLinkHelper.SetDeviceAttribute("DataRate", DataRateValue(m_edgeLinkCapacity));
@@ -111,19 +114,18 @@ LeafSpineSimHelper::CreateTopology()
     {
         for (uint32_t j = 0; j < m_nServersPerLeaf; j++)
         {
-            NetDeviceContainer nd = edgeLinkHelper.Install(m_leafs.Get(i), m_servers.Get(serverId), false);
-            m_severDevices[serverId].Add(nd.Get(1));
+            NetDeviceContainer nd = edgeLinkHelper.Install(m_leaves.Get(i), m_servers.Get(serverId), false);
+            m_serverDevices[serverId].Add(nd.Get(1));
             m_leafDevices[i].Add(nd.Get(0));
             serverId++;
         }
     }    
 
-
     for (uint32_t i = 0; i < GetSpineCount(); i++)
     {
         for (uint32_t j = 0; j < GetLeafCount(); j++)
         {
-            NetDeviceContainer nd = coreLinkHelper.Install(m_leafs.Get(j), m_spines.Get(i), true);
+            NetDeviceContainer nd = coreLinkHelper.Install(m_leaves.Get(j), m_spines.Get(i), true);
             m_leafDevices[j].Add(nd.Get(0));
             m_spineDevices[i].Add(nd.Get(1));
         }
@@ -140,7 +142,9 @@ LeafSpineSimHelper::CreateTopology()
     stackHelper.Install(m_leaves);
     stackHelper.Install(m_servers);
 
-    Ipv4AddressGenerator::Init(Ipv4Address("10.0.0.0"), Ipv4Mask("255.255.0.0"));
+    Ipv4Address network = Ipv4Address("10.0.0.0");
+    Ipv4Mask mask = Ipv4Mask("255.255.0.0");
+    Ipv4AddressGenerator::Init(network, mask);
     Ipv4Address address;
     Ipv4AddressHelper addressHelper;
 
@@ -151,8 +155,8 @@ LeafSpineSimHelper::CreateTopology()
         for (uint32_t j = 0; j < m_nServersPerLeaf; j++)
         {
             m_leafInterfaces[i].Add(addressHelper.Assign(m_leafDevices[i].Get(j)));
-            m_serverInterfaces[j + i * m_numServerPerLeaf].Add(
-                addressHelper.Assign(m_serverDevices[j + i * m_numServerPerLeaf]));
+            m_serverInterfaces[j + i * m_nServersPerLeaf].Add(
+                addressHelper.Assign(m_serverDevices[j + i * m_nServersPerLeaf]));
         }
     }
 
@@ -164,7 +168,7 @@ LeafSpineSimHelper::CreateTopology()
         {
             m_spineInterfaces[i].Add(addressHelper.Assign(m_spineDevices[i].Get(j)));
             m_leafInterfaces[j].Add(
-                addressHelper.Assign(m_leafDevices[j].Get(i + m_numServerPerLeaf)));
+                addressHelper.Assign(m_leafDevices[j].Get(i + m_nServersPerLeaf)));
         }
     }
 
@@ -176,9 +180,11 @@ LeafSpineSimHelper::SetupSwitch()
 {
     NS_LOG_FUNCTION(this);
 
+    std::cout << "Install switch\n";
     SwitchMmuHelper mmuHelper(m_configPath);
     mmuHelper.Install(m_spines);
     mmuHelper.Install(m_leaves);
+    std::cout << "Install finished\n";
 
     uint32_t nSwitches = m_nLeaves + m_nSpines;
 
@@ -193,7 +199,7 @@ LeafSpineSimHelper::SetupSwitch()
     m_sqSendBytes.resize(nSwitches);
     m_queueSendBytes.resize(nSwitches);
     m_qWCacheWriteBytes.resize(nSwitches);
-    m_qWCacheReadWriteBytes.resize(nSwitches);
+    m_qWCacheReadBytes.resize(nSwitches);
     m_qWCacheLength.resize(nSwitches);
     m_qSramWriteBytes.resize(nSwitches);
     m_qSramReadBytes.resize(nSwitches);
@@ -204,17 +210,21 @@ LeafSpineSimHelper::SetupSwitch()
 
     for (uint32_t i = 0; i < GetSpineCount(); i++) 
     {
+        std::cout << "i = " << i << " spines: " << GetSpineCount() << "\n";
+        std::cout << "get mmu\n";    
         Ptr<SwitchMmu> mmu = m_spines.Get(i)->GetObject<SwitchMmu>();
         for (uint64_t j = 0; j < m_spineDevices[i].GetN(); j++)
         {
             Ptr<PointToPointReorderNetDevice> netdev = 
                 m_spineDevices[i].Get(j)->GetObject<PointToPointReorderNetDevice>();
-            netdev->SetupMmu(mmu);
+            netdev->SetMmu(mmu);
             netdev->NotifyLinkUp();
-            Ptr<NetDeviceInterface> ndqi = netdev->GetObject<NetDeviceQueueInterface>();
+            Ptr<NetDeviceQueueInterface> ndqi = netdev->GetObject<NetDeviceQueueInterface>();
             ndqi->SetMmu(mmu);
         }
         
+        std::cout << "spine: " << i << " node: " << mmu->GetNode()->GetId() << "\n";
+    
         uint32_t nPorts = mmu->GetNPorts();
         uint32_t nPriority = mmu->GetNPriorities();
         uint32_t nQueue = mmu->GetNQueues();
@@ -280,18 +290,23 @@ LeafSpineSimHelper::SetupSwitch()
 
     for (uint32_t i = 0; i < GetLeafCount(); i++) 
     {
+        std::cout << "i = " << i << " leaf: " << GetLeafCount() << "\n";    
+        std::cout << "get mmu\n";
         Ptr<SwitchMmu> mmu = m_leaves.Get(i)->GetObject<SwitchMmu>();
+        std::cout << "get done\n";
         for (uint64_t j = 0; j < m_leafDevices[i].GetN(); j++)
         {
             Ptr<PointToPointReorderNetDevice> netdev = 
-                m_spineDevices[i].Get(j)->GetObject<PointToPointReorderNetDevice>();
-            netdev->SetupMmu(mmu);
+                m_leafDevices[i].Get(j)->GetObject<PointToPointReorderNetDevice>();
+            netdev->SetMmu(mmu);
             netdev->NotifyLinkUp();
-            Ptr<NetDeviceInterface> ndqi = netdev->GetObject<NetDeviceQueueInterface>();
+            Ptr<NetDeviceQueueInterface> ndqi = netdev->GetObject<NetDeviceQueueInterface>();
             ndqi->SetMmu(mmu);
         }
 
-        uint32_t id = i + m_nSpines;
+        std::cout << "leaf: " << i << " node: " << mmu->GetNode()->GetId() << "\n";
+
+        uint32_t id = i + GetSpineCount();
         uint32_t nPorts = mmu->GetNPorts();
         uint32_t nPriority = mmu->GetNPriorities();
         uint32_t nQueue = mmu->GetNQueues();
@@ -378,14 +393,70 @@ LeafSpineSimHelper::ConfigTraffic(double load, std::string flowSizeCdfFile, Time
 }
 
 void
-StarSimCDFHelper::ConfigTraffic()
+LeafSpineSimHelper::ConfigTraffic()
 {
     NS_LOG_FUNCTION(this);
     ConfigTraffic(0.6, "examples/hybrid-buffer/flowsize-cdfs/ms_search.csv", MilliSeconds(1));
 }
 
 void
-StarSimCDFHelper::CreateTraffic()
+LeafSpineSimHelper::CreateNormalTraffic()
+{
+    NS_LOG_FUNCTION(this);
+    uint16_t baseListenPort = 1000;
+    if (m_flows.size() == 0) // Set up default flow when no flow is added
+    {
+        return;
+    }
+
+    for (auto& flow : m_flows)
+    {
+        NS_LOG_LOGIC(flow);
+        uint16_t listenPort = baseListenPort + m_servers.Get(flow.dstId)->GetNApplications();
+        Address sinkLocalAddress(InetSocketAddress(Ipv4Address::GetAny(), listenPort));
+        ApplicationContainer sinkApp;
+
+        AddressValue recvAddress(
+            InetSocketAddress(m_serversInterfaces.GetAddress(flow.dstId), listenPort));
+        ApplicationContainer sourceApp;
+        if (m_socketType == "tcp")
+        {
+            PacketSinkHelper sinkHelper("ns3::TcpSocketFactory", sinkLocalAddress);
+            sinkApp = sinkHelper.Install(m_servers.Get(flow.dstId));
+            uint32_t payload = flow.pktSize ? flow.pktSize : TCPPAYLOAD_BYTES;
+
+            BulkSendHelper tcpSendHelper("ns3::TcpSocketFactory", Address());
+            tcpSendHelper.SetAttribute("Remote", recvAddress);
+            tcpSendHelper.SetAttribute("SendSize", UintegerValue(payload));
+            tcpSendHelper.SetAttribute("MaxBytes", UintegerValue(flow.size));
+            sourceApp = tcpSendHelper.Install(m_servers.Get(flow.srcId));
+        }
+        else
+        {
+            PacketSinkHelper sinkHelper("ns3::UdpSocketFactory", sinkLocalAddress);
+            sinkApp = sinkHelper.Install(m_servers.Get(flow.dstId));
+            int32_t payload = flow.pktSize ? flow.pktSize : UDPPAYLOAD_BYTES;
+
+            OnOffHelper udpSendHelper("ns3::UdpSocketFactory", Address());
+            udpSendHelper.SetAttribute("Remote", recvAddress);
+            udpSendHelper.SetAttribute("MaxBytes", UintegerValue(flow.size));
+            udpSendHelper.SetConstantRate(ConvertPhyRateToAppRate(flow.rate), payload);
+            udpSendHelper.SetAttribute("OnTime", StringValue(flow.onTime));
+            udpSendHelper.SetAttribute("OffTime", StringValue(flow.offTime));
+            sourceApp = udpSendHelper.Install(m_servers.Get(flow.srcId));
+        }
+
+        sinkApp.Start(flow.startTime);
+        sinkApp.Stop(flow.stopTime);
+        sourceApp.Start(flow.startTime);
+        sourceApp.Stop(flow.stopTime);
+        m_sinkApps.push_back(sinkApp);
+        m_sourceApps.push_back(sourceApp);
+    }
+}
+
+void
+LeafSpineSimHelper::CreateCDFTraffic()
 {
     NS_LOG_FUNCTION(this);
 
@@ -394,7 +465,7 @@ StarSimCDFHelper::CreateTraffic()
         NS_FATAL_ERROR("Flow interval and CDF random variables are not created yet");
     }
 
-    std::cout << "Generate flows." << std::endl;
+    std::cout << "Generate Normal CDF flows." << std::endl;
     uint32_t srcId = 0;
     uint32_t dstId = 0;
     uint64_t totalFlowSize = 0;
@@ -403,7 +474,7 @@ StarSimCDFHelper::CreateTraffic()
     
     std::cout << "flow launch end at " << timeFlowLaunchEnd << std::endl;
 
-    for (; dstId < GetSeverCount(); dstId++) 
+    for (; dstId < GetServerCount(); dstId++) 
     {      
         uint32_t port = 5000;
         Time timeFlowStart = Seconds(m_rvFlowInterval->GetValue());
@@ -431,7 +502,7 @@ StarSimCDFHelper::CreateTraffic()
                                         InetSocketAddress(Ipv4Address::GetAny(), port));
             recvHelper.SetAttribute("StartTime", TimeValue(Seconds(0)));
             recvHelper.SetAttribute("StopTime", TimeValue(m_stopTime));
-            recvHelper.Install(m_spokes.Get(dstId));
+            recvHelper.Install(m_servers.Get(dstId));
     
             timeFlowStart += Seconds(m_rvFlowInterval->GetValue());
             port++;
@@ -445,7 +516,26 @@ StarSimCDFHelper::CreateTraffic()
 }
 
 void
-StarSimCDFHelper::SetupRouterPacketFilterCS7()
+LeafSpineSimHelper::CreateWebTraffic()
+{
+    NS_LOG_FUNCTION(this);
+
+
+    
+}
+
+
+void 
+LeafSpineSimHelper::CreateTraffic()
+{
+    NS_LOG_FUNCTION(this);
+
+    CreateNomalTraffic();
+    CreateCDFTraffic();
+}
+
+void
+LeafSpineSimHelper::SetupRouterPacketFilterCS7()
 {
     NS_LOG_FUNCTION(this);
     
@@ -495,7 +585,7 @@ StarSimCDFHelper::SetupRouterPacketFilterCS7()
         Ptr<TrafficControlLayer> tc = m_leaves.Get(i)->GetObject<TrafficControlLayer>();
         // Install packet filters for each port(a.k.a devices include spine and server)
         // First ServerPerLeaf devices are connected to servers
-        for (uint32_t j = 0; j < m_leafDevices.GetN(); j++)
+        for (uint32_t j = 0; j < m_leafDevices[i].GetN(); j++)
         {
             Ptr<QueueDisc> rootQdisc = tc->GetRootQueueDiscOnDevice(m_leafDevices[i].Get(j));
             // root classify rule: All flows goto hp
@@ -535,7 +625,7 @@ StarSimCDFHelper::SetupRouterPacketFilterCS7()
 }
 
 void
-StarSimCDFHelper::SetupRouterPacketFilter()
+LeafSpineSimHelper::SetupRouterPacketFilter()
 {
     NS_LOG_FUNCTION(this);
     SetupRouterPacketFilterCS7();
@@ -556,7 +646,7 @@ LeafSpineSimHelper::SetupHostQueueDisc()
     {
         NS_LOG_LOGIC("Install traffic control on host" << i);
         Ptr<NetDevice> dev = m_serverDevices[i].Get(0);
-        Ptr<TrafficControlLayer> tc = node->GetObject<TrafficControlLayer>();
+        Ptr<TrafficControlLayer> tc = m_servers.Get(i)->GetObject<TrafficControlLayer>();
         tc->DeleteRootQueueDiscOnDevice(dev);
 
         tcHelper.Install(dev);
@@ -595,7 +685,7 @@ LeafSpineSimHelper::SetupRouterQueueDisc()
     
     for (uint32_t i = 0; i < GetSpineCount(); i++)
     {     
-        QueueDiscContainer rootQDiscs = tcHelper.Install(m_spineDevices[i]);
+        QueueDiscContainer rootQdiscs = tcHelper.Install(m_spineDevices[i]);
 
         // Install qdiscs for each output port
         for (uint32_t j = 0; j < m_spineDevices[i].GetN(); j++)
@@ -648,7 +738,7 @@ LeafSpineSimHelper::SetupRouterQueueDisc()
 
     for (uint32_t i = 0; i < GetLeafCount(); i++)
     {
-         QueueDiscContainer rootQDiscs = tcHelper.Install(m_leafDevices[i]);
+         QueueDiscContainer rootQdiscs = tcHelper.Install(m_leafDevices[i]);
 
         // Install qdiscs for each output port
         for (uint32_t j = 0; j < m_leafDevices[i].GetN(); j++)
@@ -721,19 +811,19 @@ LeafSpineSimHelper::TraceSocket()
                     StaticCast<PointToPointReorderNetDevice>(dev);
                 reorder->TraceConnectWithoutContext(
                     "ReorderPhyTxEnd",
-                    MakeBoundCallback(&TracePortTxComplete, m_portSendBytes));
+                    MakeBoundCallback(&TracePortTxComplete, &m_portSendBytes));
 
                 Simulator::Schedule(m_startTime + m_portThroughputMeasureWindow,
                                     &TracePortThroughput,
                                     stream,
-                                    m_portSendBytes[i][pid],
+                                    &m_portSendBytes[i][pid],
                                     m_portThroughputMeasureWindow);
             }
         }
 
         for (uint32_t i = 0; i < GetLeafCount(); i++)
         {
-             for (uint32_t pid = 0; pid < m_leafDevices[i].GetN(); pid++)
+            for (uint32_t pid = 0; pid < m_leafDevices[i].GetN(); pid++)
             {
                 AsciiTraceHelper ascii;
                 std::stringstream traceFname;
@@ -746,12 +836,12 @@ LeafSpineSimHelper::TraceSocket()
                     StaticCast<PointToPointReorderNetDevice>(dev);
                 reorder->TraceConnectWithoutContext(
                     "ReorderPhyTxEnd",
-                    MakeBoundCallback(&TracePortTxComplete, m_portSendBytes));
+                    MakeBoundCallback(&TracePortTxComplete, &m_portSendBytes));
 
                 Simulator::Schedule(m_startTime + m_portThroughputMeasureWindow,
                                     &TracePortThroughput,
                                     stream,
-                                    m_portSendBytes[i + GetSpineCount()][pid],
+                                    &m_portSendBytes[i + GetSpineCount()][pid],
                                     m_portThroughputMeasureWindow);
             }
         }
@@ -761,6 +851,7 @@ LeafSpineSimHelper::TraceSocket()
     {
         for (uint32_t i = 0; i < GetSpineCount(); i++)
         {
+            Ptr<SwitchMmu> mmu = m_spines.Get(i)->GetObject<SwitchMmu>();
             for (uint32_t port = 0; port < m_spineDevices[i].GetN(); port++)
             {
                 Ptr<NetDevice> dev = m_spineDevices[i].Get(port);
@@ -768,9 +859,8 @@ LeafSpineSimHelper::TraceSocket()
                     StaticCast<PointToPointReorderNetDevice>(dev);
                 reorder->TraceConnectWithoutContext(
                     "ReorderPhyTxEnd",
-                    MakeBoundCallback(&TraceQueueTxComplete, m_queueSendBytes));
+                    MakeBoundCallback(&TraceQueueTxComplete, &m_queueSendBytes));
 
-                Ptr<SwitchMmu> mmu = m_spines.Get(i)->GetObject<SwitchMmu>();
                 for (uint32_t pri = 0; pri < mmu->GetNPriorities(); pri++)
                 {
                     for (uint32_t qId = 0; qId < mmu->GetNQueues(); qId++)
@@ -785,7 +875,7 @@ LeafSpineSimHelper::TraceSocket()
                         Simulator::Schedule(m_startTime + m_queueThroughputMeasureWindow,
                                             &TraceQueueThroughput,
                                             stream,
-                                            m_queueSendBytes[i][port][pri][qId],
+                                            &m_queueSendBytes[i][port][pri][qId],
                                             m_queueThroughputMeasureWindow);
                     }
                 }
@@ -794,6 +884,7 @@ LeafSpineSimHelper::TraceSocket()
 
         for (uint32_t i = 0; i < GetLeafCount(); i++)
         {
+            Ptr<SwitchMmu> mmu = m_leaves.Get(i)->GetObject<SwitchMmu>();
             for (uint32_t port = 0; port < m_leafDevices[i].GetN(); port++)
             {
                 Ptr<NetDevice> dev = m_leafDevices[i].Get(port);
@@ -801,9 +892,8 @@ LeafSpineSimHelper::TraceSocket()
                     StaticCast<PointToPointReorderNetDevice>(dev);
                 reorder->TraceConnectWithoutContext(
                     "ReorderPhyTxEnd",
-                    MakeBoundCallback(&TraceQueueTxComplete, m_queueSendBytes));
+                    MakeBoundCallback(&TraceQueueTxComplete, &m_queueSendBytes));
 
-                Ptr<SwitchMmu> mmu = m_leaves.Get(i)->GetObject<SwitchMmu>();
                 for (uint32_t pri = 0; pri < mmu->GetNPriorities(); pri++)
                 {
                     for (uint32_t qId = 0; qId < mmu->GetNQueues(); qId++)
@@ -818,7 +908,7 @@ LeafSpineSimHelper::TraceSocket()
                         Simulator::Schedule(m_startTime + m_queueThroughputMeasureWindow,
                                             &TraceQueueThroughput,
                                             stream,
-                                            m_queueSendBytes[i + GetSpineCount()][port][pri][qId],
+                                            &m_queueSendBytes[i + GetSpineCount()][port][pri][qId],
                                             m_queueThroughputMeasureWindow);
                     }
                 }
@@ -838,7 +928,7 @@ LeafSpineSimHelper::TraceSocket()
                     StaticCast<PointToPointReorderNetDevice>(dev);
                 reorder->TraceConnectWithoutContext(
                     "ReorderPhyTxEnd",
-                    MakeBoundCallback(&TraceSqTxComplete, m_sqSendBytes));
+                    MakeBoundCallback(&TraceSqTxComplete, &m_sqSendBytes));
 
                 for (uint32_t sq = 0; sq < 20; sq++)
                 {
@@ -851,7 +941,7 @@ LeafSpineSimHelper::TraceSocket()
                     Simulator::Schedule(m_startTime + m_sqThroughputMeasureWindow,
                                         &TraceSqThroughput,
                                         stream,
-                                        m_sqSendBytes[i][port][sq],
+                                        &m_sqSendBytes[i][port][sq],
                                         m_sqThroughputMeasureWindow);
                 }
             }
@@ -866,7 +956,7 @@ LeafSpineSimHelper::TraceSocket()
                     StaticCast<PointToPointReorderNetDevice>(dev);
                 reorder->TraceConnectWithoutContext(
                     "ReorderPhyTxEnd",
-                    MakeBoundCallback(&TraceSqTxComplete, m_sqSendBytes));
+                    MakeBoundCallback(&TraceSqTxComplete, &m_sqSendBytes));
 
                 for (uint32_t sq = 0; sq < 20; sq++)
                 {
@@ -879,7 +969,7 @@ LeafSpineSimHelper::TraceSocket()
                     Simulator::Schedule(m_startTime + m_sqThroughputMeasureWindow,
                                         &TraceSqThroughput,
                                         stream,
-                                        m_sqSendBytes[i][port][sq],
+                                        &m_sqSendBytes[i][port][sq],
                                         m_sqThroughputMeasureWindow);
                 }
             }
@@ -888,7 +978,7 @@ LeafSpineSimHelper::TraceSocket()
 }
 
 void
-StarSimBase::TraceMmu()
+LeafSpineSimHelper::TraceMmu()
 {
     NS_LOG_FUNCTION(this);
 
@@ -1017,18 +1107,19 @@ StarSimBase::TraceMmu()
         for (uint32_t i = 0; i < GetLeafCount(); i++)
         {
             Ptr<SwitchMmu> mmu = m_leaves.Get(i)->GetObject<SwitchMmu>();
-            mmu->TraceConnectWithContext("CheckAdmission",
+            mmu->TraceConnectWithoutContext("CheckAdmission",
                                             MakeBoundCallback(&TraceMmuDecision, streams));
         }
     }   
 }
 
 void
-StarSimBase::TraceOffChipBuffer()
+LeafSpineSimHelper::TraceOffChipBuffer()
 {
     NS_LOG_FUNCTION(this);
 
     if (m_enableSramThroughputTracing) {
+        std::vector<Ptr<OutputStreamWrapper>> streams;
         for (uint32_t i = 0; i < GetSpineCount(); i++)
         {
             AsciiTraceHelper ascii;
@@ -1037,17 +1128,18 @@ StarSimBase::TraceOffChipBuffer()
             Ptr<OutputStreamWrapper> stream = ascii.CreateFileStream(traceFname.str());
             *stream->GetStream() << "start,end,read_rate,write_rate" << std::endl;
 
+            Ptr<SwitchMmu> mmu = m_spines.Get(i)->GetObject<SwitchMmu>();
             mmu->TraceConnectWithoutContext(
                 "SramReadComplete",
-                MakeBoundCallback(&TraceSramRwComplete, m_sramReadBytes, m_qSramReadBytes, PacketRead));
+                MakeBoundCallback(&TraceSramRwComplete, &m_sramReadBytes, &m_qSramReadBytes, PacketRead));
             mmu->TraceConnectWithoutContext(
                 "SramWriteComplete",
-                MakeBoundCallback(&TraceSramRwComplete, m_sramWriteBytes, m_qSramWriteBytes, PacketWrite));
+                MakeBoundCallback(&TraceSramRwComplete, &m_sramWriteBytes, &m_qSramWriteBytes, PacketWrite));
             Simulator::Schedule(m_startTime + m_sramThroughputMeasureWindow,
                                 &TraceThroughput,
                                 stream,
-                                m_sramReadBytes[i],
-                                m_sramWriteBytes[i],
+                                &m_sramReadBytes[i],
+                                &m_sramWriteBytes[i],
                                 0,
                                 0,
                                 m_sramThroughputMeasureWindow);
@@ -1060,7 +1152,8 @@ StarSimBase::TraceOffChipBuffer()
                 traceFname_usage << "spine-" << i << "-queue-sram-usage-" << m_simName << ".csv";
                 Ptr<OutputStreamWrapper> stream_usage = ascii_usage.CreateFileStream(traceFname_usage.str());
                 *stream_usage->GetStream() << "time,port,pri,queue,sram" << std::endl;
-                for (uint32_t port = 0; port < m_hubDevices.GetN(); port++)
+                streams.push_back(stream_usage);
+                for (uint32_t port = 0; port < m_spineDevices[i].GetN(); port++)
                 {
                     // Queue Sram Throughput and Usage Log.
                     // Throughput
@@ -1084,7 +1177,7 @@ StarSimBase::TraceOffChipBuffer()
                             Simulator::Schedule(m_startTime + m_queueSramMeasureWindow,
                                                 &TraceQueueBufferThroughput,
                                                 streamth_read,
-                                                m_qSramReadBytes[i][port][pri][qId],
+                                                &m_qSramReadBytes[i][port][pri][qId],
                                                 0,
                                                 pri,
                                                 qId,
@@ -1093,7 +1186,7 @@ StarSimBase::TraceOffChipBuffer()
                             Simulator::Schedule(m_startTime + m_queueSramMeasureWindow,
                                                 &TraceQueueBufferThroughput,
                                                 streamth_write,
-                                                m_qSramWriteBytes[i][port][pri][qId],
+                                                &m_qSramWriteBytes[i][port][pri][qId],
                                                 0,
                                                 pri,
                                                 qId,
@@ -1101,12 +1194,6 @@ StarSimBase::TraceOffChipBuffer()
                         }
                     }
                 }
-                mmu->TraceConnectWithoutContext(
-                    "SramReadComplete",
-                    MakeBoundCallback(&TraceSramBufferUsage, stream_usage, m_qSramLength, PacketRead));
-                mmu->TraceConnectWithoutContext(
-                    "SramWriteComplete",
-                    MakeBoundCallback(&TraceSramBufferUsage, stream_usage, m_qSramLength, PacketWrite));
             }
         }
         
@@ -1118,17 +1205,18 @@ StarSimBase::TraceOffChipBuffer()
             Ptr<OutputStreamWrapper> stream = ascii.CreateFileStream(traceFname.str());
             *stream->GetStream() << "start,end,read_rate,write_rate" << std::endl;
 
+            Ptr<SwitchMmu> mmu = m_leaves.Get(i)->GetObject<SwitchMmu>();
             mmu->TraceConnectWithoutContext(
                 "SramReadComplete",
-                MakeBoundCallback(&TraceSramRwComplete, m_sramReadBytes, m_qSramReadBytes, PacketRead));
+                MakeBoundCallback(&TraceSramRwComplete, &m_sramReadBytes, &m_qSramReadBytes, PacketRead));
             mmu->TraceConnectWithoutContext(
                 "SramWriteComplete",
-                MakeBoundCallback(&TraceSramRwComplete, m_sramWriteBytes, m_qSramWriteBytes, PacketWrite));
+                MakeBoundCallback(&TraceSramRwComplete, &m_sramWriteBytes, &m_qSramWriteBytes, PacketWrite));
             Simulator::Schedule(m_startTime + m_sramThroughputMeasureWindow,
                                 &TraceThroughput,
                                 stream,
-                                m_sramReadBytes[i + GetSpineCount()],
-                                m_sramWriteBytes[i + GetSpineCount()],
+                                &m_sramReadBytes[i + GetSpineCount()],
+                                &m_sramWriteBytes[i + GetSpineCount()],
                                 0,
                                 0,
                                 m_sramThroughputMeasureWindow);
@@ -1141,7 +1229,8 @@ StarSimBase::TraceOffChipBuffer()
                 traceFname_usage << "leaf-" << i << "-queue-sram-usage-" << m_simName << ".csv";
                 Ptr<OutputStreamWrapper> stream_usage = ascii_usage.CreateFileStream(traceFname_usage.str());
                 *stream_usage->GetStream() << "time,port,pri,queue,sram" << std::endl;
-                for (uint32_t port = 0; port < m_hubDevices.GetN(); port++)
+                streams.push_back(stream_usage);
+                for (uint32_t port = 0; port < m_leafDevices[i].GetN(); port++)
                 {
                     // Queue Sram Throughput and Usage Log.
                     // Throughput
@@ -1165,7 +1254,7 @@ StarSimBase::TraceOffChipBuffer()
                             Simulator::Schedule(m_startTime + m_queueSramMeasureWindow,
                                                 &TraceQueueBufferThroughput,
                                                 streamth_read,
-                                                m_qSramReadBytes[i + GetSpineCount()][port][pri][qId],
+                                                &m_qSramReadBytes[i + GetSpineCount()][port][pri][qId],
                                                 0,
                                                 pri,
                                                 qId,
@@ -1174,7 +1263,7 @@ StarSimBase::TraceOffChipBuffer()
                             Simulator::Schedule(m_startTime + m_queueSramMeasureWindow,
                                                 &TraceQueueBufferThroughput,
                                                 streamth_write,
-                                                m_qSramWriteBytes[i + GetSpineCount()][port][pri][qId],
+                                                &m_qSramWriteBytes[i + GetSpineCount()][port][pri][qId],
                                                 0,
                                                 pri,
                                                 qId,
@@ -1182,15 +1271,33 @@ StarSimBase::TraceOffChipBuffer()
                         }
                     }
                 }
-                mmu->TraceConnectWithoutContext(
-                    "SramReadComplete",
-                    MakeBoundCallback(&TraceSramBufferUsage, stream_usage, m_qSramLength, PacketRead));
-                mmu->TraceConnectWithoutContext(
-                    "SramWriteComplete",
-                    MakeBoundCallback(&TraceSramBufferUsage, stream_usage, m_qSramLength, PacketWrite));
             }
         }
 
+        if (m_enableQueueSramTracing) 
+        {
+            for (uint32_t i = 0; i < GetSpineCount(); i++)
+            {
+                Ptr<SwitchMmu> mmu = m_spines.Get(i)->GetObject<SwitchMmu>();
+                mmu->TraceConnectWithoutContext(
+                        "SramReadComplete",
+                        MakeBoundCallback(&TraceSramBufferUsage, streams, &m_qSramLength, PacketRead));
+                mmu->TraceConnectWithoutContext(
+                        "SramWriteComplete",
+                        MakeBoundCallback(&TraceSramBufferUsage, streams, &m_qSramLength, PacketWrite));
+            }
+
+            for (uint32_t i = 0; i < GetLeafCount(); i++)
+            {
+                Ptr<SwitchMmu> mmu = m_leaves.Get(i)->GetObject<SwitchMmu>();
+                mmu->TraceConnectWithoutContext(
+                        "SramReadComplete",
+                        MakeBoundCallback(&TraceSramBufferUsage, streams, &m_qSramLength, PacketRead));
+                mmu->TraceConnectWithoutContext(
+                        "SramWriteComplete",
+                        MakeBoundCallback(&TraceSramBufferUsage, streams, &m_qSramLength, PacketWrite));
+            }
+        }
     }
 
     // Note: for Wcache The Write throughput is the Bandwidth 
@@ -1199,6 +1306,7 @@ StarSimBase::TraceOffChipBuffer()
     // the read bandwidth.
     if (m_enableWCacheThroughputTracing)
     {
+        std::vector<Ptr<OutputStreamWrapper>> streams;
         for (uint32_t i = 0; i < GetSpineCount(); i++)
         {
             AsciiTraceHelper ascii;
@@ -1214,15 +1322,15 @@ StarSimBase::TraceOffChipBuffer()
             
             contiguous->TraceConnectWithoutContext(
                 "WCacheReadComplete",
-                MakeBoundCallback(&TraceWCacheRwComplete, m_wcacheReadBytes, m_qWCacheReadBytes, PacketRead));
+                MakeBoundCallback(&TraceWCacheRwComplete, &m_wcacheReadBytes, &m_qWCacheReadBytes, PacketRead));
             offChipBuffer->TraceConnectWithoutContext(
                 "WCacheWriteComplete",
-                MakeBoundCallback(&TraceWCacheRwComplete, m_wcacheWriteBytes, m_qWCacheWriteBytes, PacketWrite));
+                MakeBoundCallback(&TraceWCacheRwComplete, &m_wcacheWriteBytes, &m_qWCacheWriteBytes, PacketWrite));
             Simulator::Schedule(m_startTime + m_wcacheThroughputMeasureWindow,
                                 &TraceThroughput,
                                 stream,
-                                m_wcacheReadBytes[i],
-                                m_wcacheWriteBytes[i],
+                                &m_wcacheReadBytes[i],
+                                &m_wcacheWriteBytes[i],
                                 0,
                                 0,
                                 m_wcacheThroughputMeasureWindow);
@@ -1236,7 +1344,8 @@ StarSimBase::TraceOffChipBuffer()
                 traceFname_usage << "spine-" << i << "-queue-wcache-usage-" << m_simName << ".csv";
                 Ptr<OutputStreamWrapper> stream_usage = ascii_usage.CreateFileStream(traceFname_usage.str());
                 *stream_usage->GetStream() << "time,port,pri,queue,wcache" << std::endl;
-                for (uint32_t port = 0; port < m_hubDevices.GetN(); port++)
+                streams.push_back(stream_usage);
+                for (uint32_t port = 0; port < m_spineDevices[i].GetN(); port++)
                 {
                     // Queue Sram Throughput and Usage Log.
                     // Throughput
@@ -1260,7 +1369,7 @@ StarSimBase::TraceOffChipBuffer()
                             Simulator::Schedule(m_startTime + m_queueWCacheMeasureWindow,
                                             &TraceQueueBufferThroughput,
                                             streamth_read,
-                                            m_qWCacheReadBytes[i][port][pri][qId],
+                                            &m_qWCacheReadBytes[i][port][pri][qId],
                                             0,
                                             pri,
                                             qId,
@@ -1269,7 +1378,7 @@ StarSimBase::TraceOffChipBuffer()
                             Simulator::Schedule(m_startTime + m_queueWCacheMeasureWindow,
                                             &TraceQueueBufferThroughput,
                                             streamth_write,
-                                            m_qWCacheWriteBytes[i][port][pri][qId],
+                                            &m_qWCacheWriteBytes[i][port][pri][qId],
                                             0,
                                             pri,
                                             qId,
@@ -1277,15 +1386,6 @@ StarSimBase::TraceOffChipBuffer()
                         }
                     }
                 }
-                contiguous->TraceConnectWithoutContext(
-                    "WCacheReadComplete",
-                    MakeBoundCallback(&TraceWCacheBufferUsage, stream_usage, m_qWCacheLength, PacketRead));
-                offChipBuffer->TraceConnectWithoutContext(
-                    "WCacheWriteComplete",
-                    MakeBoundCallback(&TraceWCacheBufferUsage, stream_usage, m_qWCacheLength, PacketWrite));
-                contiguous->TraceConnectWithoutContext(
-                    "DramWriteComplete",
-                    MakeBoundCallback(&TraceWCacheBufferUsage, stream_usage, m_qWCacheLength, PacketReadWCache));
             }
         }
 
@@ -1304,15 +1404,15 @@ StarSimBase::TraceOffChipBuffer()
             
             contiguous->TraceConnectWithoutContext(
                 "WCacheReadComplete",
-                MakeBoundCallback(&TraceWCacheRwComplete, m_wcacheReadBytes, m_qWCacheReadBytes, PacketRead));
+                MakeBoundCallback(&TraceWCacheRwComplete, &m_wcacheReadBytes, &m_qWCacheReadBytes, PacketRead));
             offChipBuffer->TraceConnectWithoutContext(
                 "WCacheWriteComplete",
-                MakeBoundCallback(&TraceWCacheRwComplete, m_wcacheWriteBytes, m_qWCacheWriteBytes, PacketWrite));
+                MakeBoundCallback(&TraceWCacheRwComplete, &m_wcacheWriteBytes, &m_qWCacheWriteBytes, PacketWrite));
             Simulator::Schedule(m_startTime + m_wcacheThroughputMeasureWindow,
                                 &TraceThroughput,
                                 stream,
-                                m_wcacheReadBytes[i + GetSpineCount()],
-                                m_wcacheWriteBytes[i + GetSpineCount()],
+                                &m_wcacheReadBytes[i + GetSpineCount()],
+                                &m_wcacheWriteBytes[i + GetSpineCount()],
                                 0,
                                 0,
                                 m_wcacheThroughputMeasureWindow);
@@ -1326,7 +1426,8 @@ StarSimBase::TraceOffChipBuffer()
                 traceFname_usage << "leaf-" << i << "-queue-wcache-usage-" << m_simName << ".csv";
                 Ptr<OutputStreamWrapper> stream_usage = ascii_usage.CreateFileStream(traceFname_usage.str());
                 *stream_usage->GetStream() << "time,port,pri,queue,wcache" << std::endl;
-                for (uint32_t port = 0; port < m_hubDevices.GetN(); port++)
+                streams.push_back(stream_usage);
+                for (uint32_t port = 0; port < m_leafDevices[i].GetN(); port++)
                 {
                     // Queue Sram Throughput and Usage Log.
                     // Throughput
@@ -1350,7 +1451,7 @@ StarSimBase::TraceOffChipBuffer()
                             Simulator::Schedule(m_startTime + m_queueWCacheMeasureWindow,
                                             &TraceQueueBufferThroughput,
                                             streamth_read,
-                                            m_qWCacheReadBytes[i + GetSpineCount()][port][pri][qId],
+                                            &m_qWCacheReadBytes[i + GetSpineCount()][port][pri][qId],
                                             0,
                                             pri,
                                             qId,
@@ -1359,7 +1460,7 @@ StarSimBase::TraceOffChipBuffer()
                             Simulator::Schedule(m_startTime + m_queueWCacheMeasureWindow,
                                             &TraceQueueBufferThroughput,
                                             streamth_write,
-                                            m_qWCacheWriteBytes[i + GetSpineCount()][port][pri][qId],
+                                            &m_qWCacheWriteBytes[i + GetSpineCount()][port][pri][qId],
                                             0,
                                             pri,
                                             qId,
@@ -1367,22 +1468,50 @@ StarSimBase::TraceOffChipBuffer()
                         }
                     }
                 }
-                contiguous->TraceConnectWithoutContext(
-                    "WCacheReadComplete",
-                    MakeBoundCallback(&TraceWCacheBufferUsage, stream_usage, m_qWCacheLength, PacketRead));
-                offChipBuffer->TraceConnectWithoutContext(
-                    "WCacheWriteComplete",
-                    MakeBoundCallback(&TraceWCacheBufferUsage, stream_usage, m_qWCacheLength, PacketWrite));
-                contiguous->TraceConnectWithoutContext(
-                    "DramWriteComplete",
-                    MakeBoundCallback(&TraceWCacheBufferUsage, stream_usage, m_qWCacheLength, PacketReadWCache));
             }
         }
 
+        for (uint32_t i = 0; i < GetSpineCount(); i++)
+        {      
+            Ptr<SwitchMmu> mmu = m_spines.Get(i)->GetObject<SwitchMmu>();
+            Ptr<OffChipBuffer> offChipBuffer = mmu->GetOffChipBuffer();
+            Ptr<BufferPool> bufferPool = mmu->GetBufferPool();
+            Ptr<ContiguousBufferPool> contiguous = StaticCast<ContiguousBufferPool>(bufferPool);
+  
+            contiguous->TraceConnectWithoutContext(
+                    "WCacheReadComplete",
+                    MakeBoundCallback(&TraceWCacheBufferUsage, streams, &m_qWCacheLength, PacketRead));
+            offChipBuffer->TraceConnectWithoutContext(
+                    "WCacheWriteComplete",
+                    MakeBoundCallback(&TraceWCacheBufferUsage, streams, &m_qWCacheLength, PacketWrite));
+            contiguous->TraceConnectWithoutContext(
+                    "DramWriteComplete",
+                    MakeBoundCallback(&TraceWCacheBufferUsage, streams, &m_qWCacheLength, PacketReadWCache));
+ 
+        }
+
+        for (uint32_t i = 0; i < GetLeafCount(); i++)
+        {   
+            Ptr<SwitchMmu> mmu = m_leaves.Get(i)->GetObject<SwitchMmu>();
+            Ptr<OffChipBuffer> offChipBuffer = mmu->GetOffChipBuffer();
+            Ptr<BufferPool> bufferPool = mmu->GetBufferPool();
+            Ptr<ContiguousBufferPool> contiguous = StaticCast<ContiguousBufferPool>(bufferPool);
+            contiguous->TraceConnectWithoutContext(
+                    "WCacheReadComplete",
+                    MakeBoundCallback(&TraceWCacheBufferUsage, streams, &m_qWCacheLength, PacketRead));
+            offChipBuffer->TraceConnectWithoutContext(
+                    "WCacheWriteComplete",
+                    MakeBoundCallback(&TraceWCacheBufferUsage, streams, &m_qWCacheLength, PacketWrite));
+            contiguous->TraceConnectWithoutContext(
+                    "DramWriteComplete",
+                    MakeBoundCallback(&TraceWCacheBufferUsage, streams, &m_qWCacheLength, PacketReadWCache));
+ 
+        }
     }
 
     if (m_enableHbmThroughputTracing)
     {
+        std::vector<Ptr<OutputStreamWrapper>> streams;
         for (uint32_t i = 0; i < GetSpineCount(); i++)
         {
             AsciiTraceHelper ascii;
@@ -1397,16 +1526,16 @@ StarSimBase::TraceOffChipBuffer()
             
             contiguous->TraceConnectWithoutContext(
                 "DramReadComplete",
-                MakeBoundCallback(&TraceOffChipBufferRwComplete, m_hbmReadBytes, m_qHbmReadBytes, PacketRead));
+                MakeBoundCallback(&TraceOffChipBufferRwComplete, &m_hbmReadBytes, &m_qHbmReadBytes, PacketRead));
             contiguous->TraceConnectWithoutContext(
                 "DramWriteComplete",
-                MakeBoundCallback(&TraceOffChipBufferRwComplete, m_hbmWriteBytes, m_qHbmWriteBytes, PacketWrite));
+                MakeBoundCallback(&TraceOffChipBufferRwComplete, &m_hbmWriteBytes, &m_qHbmWriteBytes, PacketWrite));
             
             Simulator::Schedule(m_startTime + m_hbmThroughputMeasureWindow,
                                 &TraceThroughput,
                                 stream,
-                                m_hbmReadBytes[i],
-                                m_hbmWriteBytes[i],
+                                &m_hbmReadBytes[i],
+                                &m_hbmWriteBytes[i],
                                 0,
                                 0,
                                 m_hbmThroughputMeasureWindow);
@@ -1420,7 +1549,8 @@ StarSimBase::TraceOffChipBuffer()
                 traceFname_usage << "spine-" << i << "-queue-hbm-usage-" << m_simName << ".csv";
                 Ptr<OutputStreamWrapper> stream_usage = ascii_usage.CreateFileStream(traceFname_usage.str());
                 *stream_usage->GetStream() << "time,port,pri,queue,hbm actual used,hbm allocated,utilization" << std::endl;
-                for (uint32_t port = 0; port < m_hubDevices.GetN(); port++)
+                streams.push_back(stream_usage);
+                for (uint32_t port = 0; port < m_spineDevices[i].GetN(); port++)
                 {
                     // Throughput
                     AsciiTraceHelper ascii_th_read;
@@ -1442,7 +1572,7 @@ StarSimBase::TraceOffChipBuffer()
                             Simulator::Schedule(m_startTime + m_queueHbmMeasureWindow,
                                             &TraceQueueBufferThroughput,
                                             streamth_read,
-                                            m_qHbmReadBytes[i][port][pri][qId],
+                                            &m_qHbmReadBytes[i][port][pri][qId],
                                             0,
                                             pri,
                                             qId,
@@ -1451,7 +1581,7 @@ StarSimBase::TraceOffChipBuffer()
                             Simulator::Schedule(m_startTime + m_queueHbmMeasureWindow,
                                             &TraceQueueBufferThroughput,
                                             streamth_write,
-                                            m_qHbmWriteBytes[i][port][pri][qId],
+                                            &m_qHbmWriteBytes[i][port][pri][qId],
                                             0,
                                             pri,
                                             qId,
@@ -1459,12 +1589,6 @@ StarSimBase::TraceOffChipBuffer()
                         }
                     }
                 }
-                contiguous->TraceConnectWithoutContext(
-                    "DramReadComplete",
-                    MakeBoundCallback(&TraceHbmBufferUsage, stream_usage, m_qHbmLength, PacketRead));
-                contiguous->TraceConnectWithoutContext(
-                    "DramWriteComplete",
-                    MakeBoundCallback(&TraceHbmBufferUsage, stream_usage, m_qHbmLength, PacketWrite));
             }
         }
         
@@ -1482,16 +1606,16 @@ StarSimBase::TraceOffChipBuffer()
             
             contiguous->TraceConnectWithoutContext(
                 "DramReadComplete",
-                MakeBoundCallback(&TraceOffChipBufferRwComplete, m_hbmReadBytes, m_qHbmReadBytes, PacketRead));
+                MakeBoundCallback(&TraceOffChipBufferRwComplete, &m_hbmReadBytes, &m_qHbmReadBytes, PacketRead));
             contiguous->TraceConnectWithoutContext(
                 "DramWriteComplete",
-                MakeBoundCallback(&TraceOffChipBufferRwComplete, m_hbmWriteBytes, m_qHbmWriteBytes, PacketWrite));
+                MakeBoundCallback(&TraceOffChipBufferRwComplete, &m_hbmWriteBytes, &m_qHbmWriteBytes, PacketWrite));
             
             Simulator::Schedule(m_startTime + m_hbmThroughputMeasureWindow,
                                 &TraceThroughput,
                                 stream,
-                                m_hbmReadBytes[i + GetSpineCount()],
-                                m_hbmWriteBytes[i + GetSpineCount()],
+                                &m_hbmReadBytes[i + GetSpineCount()],
+                                &m_hbmWriteBytes[i + GetSpineCount()],
                                 0,
                                 0,
                                 m_hbmThroughputMeasureWindow);
@@ -1505,7 +1629,8 @@ StarSimBase::TraceOffChipBuffer()
                 traceFname_usage << "leaf-" << i << "-queue-hbm-usage-" << m_simName << ".csv";
                 Ptr<OutputStreamWrapper> stream_usage = ascii_usage.CreateFileStream(traceFname_usage.str());
                 *stream_usage->GetStream() << "time,port,pri,queue,hbm actual used,hbm allocated,utilization" << std::endl;
-                for (uint32_t port = 0; port < m_hubDevices.GetN(); port++)
+                streams.push_back(stream_usage);
+                for (uint32_t port = 0; port < m_leafDevices[i].GetN(); port++)
                 {
                     // Throughput
                     AsciiTraceHelper ascii_th_read;
@@ -1527,7 +1652,7 @@ StarSimBase::TraceOffChipBuffer()
                             Simulator::Schedule(m_startTime + m_queueHbmMeasureWindow,
                                             &TraceQueueBufferThroughput,
                                             streamth_read,
-                                            m_qHbmReadBytes[i + GetSpineCount()][port][pri][qId],
+                                            &m_qHbmReadBytes[i + GetSpineCount()][port][pri][qId],
                                             0,
                                             pri,
                                             qId,
@@ -1536,7 +1661,7 @@ StarSimBase::TraceOffChipBuffer()
                             Simulator::Schedule(m_startTime + m_queueHbmMeasureWindow,
                                             &TraceQueueBufferThroughput,
                                             streamth_write,
-                                            m_qHbmWriteBytes[i + GetSpineCount()][port][pri][qId],
+                                            &m_qHbmWriteBytes[i + GetSpineCount()][port][pri][qId],
                                             0,
                                             pri,
                                             qId,
@@ -1544,13 +1669,38 @@ StarSimBase::TraceOffChipBuffer()
                         }
                     }
                 }
-                contiguous->TraceConnectWithoutContext(
-                    "DramReadComplete",
-                    MakeBoundCallback(&TraceHbmBufferUsage, stream_usage, m_qHbmLength, PacketRead));
-                contiguous->TraceConnectWithoutContext(
-                    "DramWriteComplete",
-                    MakeBoundCallback(&TraceHbmBufferUsage, stream_usage, m_qHbmLength, PacketWrite));
             }
+        }
+
+        for (uint32_t i = 0; i < GetSpineCount(); i++)
+        {
+            Ptr<SwitchMmu> mmu = m_spines.Get(i)->GetObject<SwitchMmu>();
+            Ptr<BufferPool> bufferPool = mmu->GetBufferPool();
+            Ptr<ContiguousBufferPool> contiguous = StaticCast<ContiguousBufferPool>(bufferPool);
+
+            contiguous->TraceConnectWithoutContext(
+                    "DramReadComplete",
+                    MakeBoundCallback(&TraceHbmBufferUsage, streams, &m_qHbmLength, PacketRead));
+            contiguous->TraceConnectWithoutContext(
+                    "DramWriteComplete",
+                    MakeBoundCallback(&TraceHbmBufferUsage, streams, &m_qHbmLength, PacketWrite));
+
+
+        }
+
+        for (uint32_t i = 0; i < GetLeafCount(); i++)
+        {
+            Ptr<SwitchMmu> mmu = m_leaves.Get(i)->GetObject<SwitchMmu>();
+            Ptr<BufferPool> bufferPool = mmu->GetBufferPool();
+            Ptr<ContiguousBufferPool> contiguous = StaticCast<ContiguousBufferPool>(bufferPool);
+
+            contiguous->TraceConnectWithoutContext(
+                    "DramReadComplete",
+                    MakeBoundCallback(&TraceHbmBufferUsage, streams, &m_qHbmLength, PacketRead));
+            contiguous->TraceConnectWithoutContext(
+                    "DramWriteComplete",
+                    MakeBoundCallback(&TraceHbmBufferUsage, streams, &m_qHbmLength, PacketWrite));
+
         }
     }
 }

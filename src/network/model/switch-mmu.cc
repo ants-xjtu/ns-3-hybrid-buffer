@@ -121,10 +121,10 @@ SwitchMmu::GetTypeId()
                             "A packet has been checked admission",
                             MakeTraceSourceAccessor(&SwitchMmu::m_traceCheckAdmission),
                             "ns3::Packet::TracedCallback")
-            .AddTraceSource("PacketsInBuffer",
-                            "Number of packets currently stored in the buffer",
-                            MakeTraceSourceAccessor(&SwitchMmu::m_nPackets),
-                            "ns3::TracedValueCallback::Uint32")
+            // .AddTraceSource("PacketsInBuffer",
+            //                "Number of packets currently stored in the buffer",
+            //                MakeTraceSourceAccessor(&SwitchMmu::m_nPackets),
+            //                "ns3::TracedValueCallback::Uint32")
             .AddTraceSource("SramReadComplete",
                             "A packet has been read from the SRAM",
                             MakeTraceSourceAccessor(&SwitchMmu::m_traceSramReadComplete),
@@ -147,6 +147,7 @@ SwitchMmu::GetInstanceTypeId() const
 SwitchMmu::SwitchMmu()
 {
     NS_LOG_FUNCTION(this);
+    std::cout << "mmu construct\n";
 
     m_nPackets = 0;
     m_offChipBuffer = nullptr;
@@ -196,6 +197,7 @@ SwitchMmu::SwitchMmu()
     m_deterCgThHi = {50 << 10, 30 << 10};
 
     m_wredTh = {13100000, 13100000};
+    std::cout << "mmu construct done\n";
 }
 
 SwitchMmu::~SwitchMmu()
@@ -212,7 +214,7 @@ SwitchMmu::GetStats()
 
 // Used to track changes in Wcache and Dram registers 
 void
-SwitchMmu::ReadWcacheComplete(Ptr<const Packet> packet)
+SwitchMmu::ReadWcacheComplete(Ptr<const Packet> packet, Ptr<const Node> node)
 {
     NS_LOG_FUNCTION(this);
 
@@ -228,7 +230,7 @@ SwitchMmu::ReadWcacheComplete(Ptr<const Packet> packet)
 }
 
 void
-SwitchMmu::WriteWcacheComplete(Ptr<const Packet> packet)
+SwitchMmu::WriteWcacheComplete(Ptr<const Packet> packet, Ptr<const Node> node)
 {
     NS_LOG_FUNCTION(this);
 
@@ -242,7 +244,7 @@ SwitchMmu::WriteWcacheComplete(Ptr<const Packet> packet)
 }
 
 void
-SwitchMmu::ReadDramComplete(Ptr<const Packet> packet)
+SwitchMmu::ReadDramComplete(Ptr<const Packet> packet, Ptr<const Node> node)
 {
     NS_LOG_FUNCTION(this);
 
@@ -256,9 +258,10 @@ SwitchMmu::ReadDramComplete(Ptr<const Packet> packet)
 }
 
 void
-SwitchMmu::WriteDramComplete(Ptr<const Packet> packet)
+SwitchMmu::WriteDramComplete(Ptr<const Packet> packet, Ptr<const Node> node)
 {
     NS_LOG_FUNCTION(this);
+    std::cout << "write dram complete\n";
 
     uint32_t port = packet->GetMmuUsedPort();
     uint32_t qIndex = packet->GetMmuUsedQueueId();
@@ -269,6 +272,8 @@ SwitchMmu::WriteDramComplete(Ptr<const Packet> packet)
     m_priDramUsed[priority] += dramsize;
     m_wcacheQlen[port][priority][qIndex] -= dramsize;
     m_priWcacheUsed[priority] -= dramsize;
+
+    std::cout << "write dram complete done\n";
 }
 
 void
@@ -278,10 +283,18 @@ SwitchMmu::SetNode(Ptr<Node> node)
     m_node = node;
 }
 
+Ptr<Node>
+SwitchMmu::GetNode()
+{
+    NS_LOG_FUNCTION(this);
+    return m_node;
+}
+
 void
 SwitchMmu::DoDispose()
 {
     NS_LOG_FUNCTION(this);
+    std::cout << "dodispose::set m_node to null\n";
     m_node = nullptr;
     Object::DoDispose();
 }
@@ -291,7 +304,8 @@ SwitchMmu::DoInitialize()
 {
     NS_LOG_FUNCTION(this);
 
-    m_node = nullptr;
+    std::cout << "doinitialize::set m_node to null\n";
+    // m_node = nullptr;
 
     Object::DoInitialize();
 }
@@ -307,6 +321,7 @@ SwitchMmu::NotifyNewAggregate()
         // the node was not set before
         if (node)
         {
+            std::cout << "aggregate to node: " << node->GetId() << "\n";
             this->SetNode(node);
         }
     }
@@ -750,6 +765,7 @@ SwitchMmu::FlowTypeOrientedPacketReceptionAlgorithm(Ptr<Packet> packet)
 SwitchMmu::BmResult
 SwitchMmu::CheckFlowTypeOrientedBmAlgorithm(Ptr<Packet> packet)
 {
+    std::cout << "flowtype\n";
     NS_LOG_FUNCTION(this);
     // This function is about to set the algorithm which help to
     // determine the Buffer Location place of Input Packet.
@@ -762,6 +778,7 @@ SwitchMmu::CheckFlowTypeOrientedBmAlgorithm(Ptr<Packet> packet)
 SwitchMmu::BmResult
 SwitchMmu::CheckHWBmAlgorithm(Ptr<Packet> packet)
 {
+    std::cout << "HW\n";
     NS_LOG_FUNCTION(this << packet);
     // This function is about to set the algorithm which help to
     // determine the Buffer Location place of Input Packet.
@@ -777,7 +794,7 @@ SwitchMmu::CheckHWBmAlgorithm(Ptr<Packet> packet)
     BmResult bmResult;
 
     PortType portType = m_portRates[port];
-
+    std::cout << "decide\n";
     NS_LOG_DEBUG("Port: " << port << "\tQueue: " << qIndex << "\tPriority: " << priority);
     NS_LOG_DEBUG("Queue Length: " << qlen << "\tWcache Used: " << wcacheUsed);
     NS_LOG_DEBUG("Onchip buffer Remain: " << m_onChipBufferRemain
@@ -831,12 +848,14 @@ SwitchMmu::CheckHWBmAlgorithm(Ptr<Packet> packet)
     {
         bmResult = BmResult(DROP);
     }
+    std::cout << "decide donen\n";
     return bmResult;
 }
 
 SwitchMmu::BmResult
 SwitchMmu::CheckBaselineBmAlgorithm(Ptr<Packet> packet)
 {
+    std::cout << "Baseline\n";
     NS_LOG_FUNCTION(this << packet);
     BmResult bmResult;
     uint32_t port = packet->GetMmuUsedPort();
@@ -859,6 +878,7 @@ SwitchMmu::CheckBaselineBmAlgorithm(Ptr<Packet> packet)
 SwitchMmu::BmResult
 SwitchMmu::Check3DTBmAlgorithm(Ptr<Packet> packet)
 {
+    std::cout << "3DT\n";
     NS_LOG_FUNCTION(this << packet);
     // This function is about to set the algorithm which help to
     // determine the Buffer Location place of Input Packet.
@@ -935,6 +955,7 @@ SwitchMmu::GetDynamicAlphaSramThreshold(uint32_t qIndex)
 SwitchMmu::BmResult
 SwitchMmu::CheckYSLBmAlgorithm(Ptr<Packet> packet)
 {
+    std::cout << "YSL\n";
     NS_LOG_FUNCTION(this);
     // This function is about to set the algorithm which help to
     // determine the Buffer Location place of Input Packet.
@@ -1048,7 +1069,13 @@ SwitchMmu::FindBufferLocation(Ptr<Packet> packet)
     {
         m_stats.nTotalBmDropPackets++;
     }
-    m_traceCheckAdmission(packet, result);
+    std::cout << "trace admission\n";
+    if (GetObject<Node>() == nullptr)
+        std::cout << "null node!\n";
+    else
+        std::cout << "node id: " << GetObject<Node>()->GetId() << "\n";
+    m_traceCheckAdmission(packet, result, m_node);
+    std::cout << "trace done\n";
     return result;
 }
 
@@ -1067,7 +1094,7 @@ SwitchMmu::CheckIngressAdmission(Ptr<Packet> packet)
         NS_FATAL_ERROR("The input packet has invalid input parameters!!!");
         return DROP;
     }
-
+    std::cout << "find location\n";
     return FindBufferLocation(packet);
 }
 
@@ -1091,6 +1118,7 @@ SwitchMmu::Store(Ptr<Packet> packet, SwitchMmu::BmResult location)
 
     if (location == TO_ONCHIPBUFFER)
     {
+        std::cout << "store to sram\n";
         NS_ASSERT_MSG(m_onChipBufferRemain >= psize,
                       "When decided to ingress "
                       "packet into OnChipBuffer, the Remained size "
@@ -1102,9 +1130,11 @@ SwitchMmu::Store(Ptr<Packet> packet, SwitchMmu::BmResult location)
         m_onChipBufferRemain -= psize;
         m_priOnChipUsed[priority] += psize;
         m_priDpUsed[port][priority] += psize;
-
+        
+        std::cout << "trace sram write\n";
         // Trace
-        m_traceSramWriteComplete(packet);
+        m_traceSramWriteComplete(packet, m_node);
+        std::cout << "trace sram write done\n";
     }
     else
     {
@@ -1132,8 +1162,10 @@ SwitchMmu::Store(Ptr<Packet> packet, SwitchMmu::BmResult location)
         m_qMaxUsed[port][priority][qIndex] = m_qUsed[port][priority][qIndex];
     }
 
-    m_traceStore(packet);
-
+    std::cout << "trace sram store\n";
+    m_traceStore(packet, m_node);
+    std::cout << "trace sram store done\n";
+    
     // ShowCounters ();
 }
 
@@ -1165,7 +1197,7 @@ SwitchMmu::FetchComplete(Ptr<Packet> packet)
 
     // DEBUG Usage: show counters now.
     // ShowCounters ();
-    m_traceFetch(packet);
+    m_traceFetch(packet, m_node);
 }
 
 bool
@@ -1194,7 +1226,7 @@ SwitchMmu::Fetch(Ptr<Packet> packet)
         FetchComplete(packet);
 
         // Trace.
-        m_traceSramReadComplete(packet);
+        m_traceSramReadComplete(packet, m_node);
     }
     else if (packet->GetLocation() == Packet::WRITINGTOOFFCHIPBUFFER ||
              packet->GetLocation() == Packet::OFFCHIPBUFFER ||
@@ -1321,18 +1353,12 @@ SwitchMmu::AttachOffChipBuffer(Ptr<OffChipBuffer> offChipBuffer)
     m_offChipBuffer = offChipBuffer;
     m_offChipBuffer->SetMmu(this);
 
-    m_offChipBuffer->TraceConnectWithoutContext(
-        "WCacheReadComplete",
-        MakeCallback(&SwitchMmu::ReadWcacheComplete, this));
+    if (m_node != nullptr)
+        m_offChipBuffer->SetNode(m_node);
+
     m_offChipBuffer->TraceConnectWithoutContext(
         "WCacheWriteComplete",
         MakeCallback(&SwitchMmu::WriteWcacheComplete, this));
-    m_offChipBuffer->TraceConnectWithoutContext(
-        "DramReadComplete",
-        MakeCallback(&SwitchMmu::ReadDramComplete, this));
-    m_offChipBuffer->TraceConnectWithoutContext(
-        "DramWriteComplete",
-        MakeCallback(&SwitchMmu::WriteDramComplete, this));
 }
 
 void
@@ -1535,6 +1561,21 @@ SwitchMmu::AddBufferPool(Ptr<BufferPool> bufferPool)
     NS_ASSERT(bufferPool != nullptr);
 
     m_bufferPool = bufferPool;
+
+    Ptr<ContiguousBufferPool> contiguous = StaticCast<ContiguousBufferPool>(m_bufferPool);
+    
+    if (m_node != nullptr)
+        contiguous->SetNode(m_node);
+    
+    contiguous->TraceConnectWithoutContext(
+        "DramReadComplete",
+        MakeCallback(&SwitchMmu::ReadDramComplete, this));
+    contiguous->TraceConnectWithoutContext(
+        "DramWriteComplete",
+        MakeCallback(&SwitchMmu::WriteDramComplete, this));
+    contiguous->TraceConnectWithoutContext(
+        "WCacheReadComplete",
+        MakeCallback(&SwitchMmu::ReadWcacheComplete, this));
 }
 
 Ptr<BufferPool>

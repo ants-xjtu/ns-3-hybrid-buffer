@@ -1,5 +1,5 @@
 #ifndef HYBRID_BUFFER_LEAF_SPINE_SIMULATION_HELPER_H
-#define HYBRID_BUFFER_STAR_SPINE_SIMULATION_HELPER_H
+#define HYBRID_BUFFER_LEAF_SPINE_SIMULATION_HELPER_H
 
 #include "multi-node-base.h"
 #include "cdf.h"
@@ -18,6 +18,7 @@ class LeafSpineSimHelper : public MultiNodeBase
 {
   public:
     LeafSpineSimHelper(std::string simName, Time start = Seconds(0), Time stop = Seconds(1));
+
     ~LeafSpineSimHelper() override;
 
     void ConfigTopology() override;
@@ -35,10 +36,15 @@ class LeafSpineSimHelper : public MultiNodeBase
     void ConfigTraffic(double load, std::string flowSizeCdfFile, Time duration);
     void CreateTraffic() override;
 
+    void CreateNormalTraffic();
+    void CreateCDFTraffic();
+    void CreateWebTraffic();
+    void CreateBurstTraffic();
+
     void SetupSwitch() override;
     
     void SetupHostQueueDisc() override;
-    void SetupRouteQueueDisc() override;
+    void SetupRouterQueueDisc() override;
     
     void TraceSocket() override;
     void TraceMmu() override;
@@ -69,15 +75,15 @@ class LeafSpineSimHelper : public MultiNodeBase
         return static_cast<uint64_t>(bottRate * GetRtt() / 8);
     }
 
-    double GetOversubscrptionRatio()
+    double GetOversubscriptionRatio()
     {
         double ratio = m_coreLinkCapacity.GetBitRate() * m_nSpines;
         return m_edgeLinkCapacity.GetBitRate() * m_nServersPerLeaf / ratio;
     }
 
-    doubleaGetFlowArrivalRate() 
+    double GetFlowArrivalRate() 
     {
-        double flowRate = m_load * m_sendLinkCapacity.GetBitRate();
+        double flowRate = m_load * m_edgeLinkCapacity.GetBitRate();
         flowRate = flowRate / GetOversubscriptionRatio();
         flowRate = flowRate / (m_flowSizeCdf.GetMean() * 8.0);
         return flowRate;    
@@ -131,6 +137,8 @@ class LeafSpineSimHelper : public MultiNodeBase
     CdfDistribution m_flowSizeCdf;
     Ptr<EmpiricalRandomVariable> m_rvFlowSizeCdf;
     Ptr<ExponentialRandomVariable> m_rvFlowInterval;
+
+    ObjectFactory m_routerFifoQdiscFactory;
 };
 
 } // namespace hb

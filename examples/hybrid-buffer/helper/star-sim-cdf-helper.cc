@@ -51,7 +51,7 @@ void
 StarSimCDFHelper::ConfigTraffic()
 {
     NS_LOG_FUNCTION(this);
-    ConfigTraffic(0.95, "/home/slyang/Project/switch/examples/hybrid-buffer/flowsize-cdfs/ms_search.csv", MilliSeconds(1));
+    ConfigTraffic(0.95, "/home/ttang/switch/examples/hybrid-buffer/flowsize-cdfs/ms_search.csv", MilliSeconds(1));
 }
 
 void
@@ -114,7 +114,7 @@ void
 StarSimCDFHelper::CreateTraffic()
 {
     CreateCDFTraffic();
-    CreateNormalTraffic();
+    // CreateNormalTraffic();
 }
 
 void

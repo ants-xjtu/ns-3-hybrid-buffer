@@ -65,6 +65,7 @@ MemorySystem::Tick()
     NS_LOG_FUNCTION(this);
 
     m_memorySystem->tick();
+    std::cout << "tick end\n";
 }
 
 void 

@@ -50,11 +50,11 @@ TypeId
 OffChipBuffer::GetTypeId()
 {
     static TypeId tid =
-    TypeId("ns3::OffChipBuffer")
-    .SetParent<Object>()
-    .SetGroupName("Network")
-    .AddConstructor<OffChipBuffer>()
-    .AddAttribute(
+        TypeId("ns3::OffChipBuffer")
+            .SetParent<Object>()
+            .SetGroupName("Network")
+            .AddConstructor<OffChipBuffer>()
+            .AddAttribute(
                     "WcacheSize",
                     "The Write-in Cache Buffer Size",
                     // I don't why, but without static_cast, there will be linking error
@@ -64,21 +64,21 @@ OffChipBuffer::GetTypeId()
     //
     // Trace Source
     //
-    .AddTraceSource("DramReadStart",
-                    "A packet is to be read from the DRAM",
-                    MakeTraceSourceAccessor(&OffChipBuffer::m_traceDramReadStart),
-                    "ns3::Packet::TracedCallback")
-    .AddTraceSource("DramWriteStart",
-                    "A packet is to be written into the DRAM",
-                    MakeTraceSourceAccessor(&OffChipBuffer::m_traceDramWriteStart),
-                    "ns3::Packet::TracedCallback")
-    .AddTraceSource("WCacheWriteComplete",
-                    "A part of Packet has been written from the DRAM",
-                    MakeTraceSourceAccessor(&OffChipBuffer::m_traceWcacheWriteComplete),
-                    "ns3::Packet::TracedCallback")                            
+    // .AddTraceSource("DramReadStart",
+    //                "A packet is to be read from the DRAM",
+    //                MakeTraceSourceAccessor(&OffChipBuffer::m_traceDramReadStart),
+    //                "ns3::Packet::TracedCallback")
+    // .AddTraceSource("DramWriteStart",
+    //                "A packet is to be written into the DRAM",
+    //                MakeTraceSourceAccessor(&OffChipBuffer::m_traceDramWriteStart),
+    //                "ns3::Packet::TracedCallback")
+            .AddTraceSource("WCacheWriteComplete",
+                        "A part of Packet has been written from the DRAM",
+                        MakeTraceSourceAccessor(&OffChipBuffer::m_traceWcacheWriteComplete),
+                        "ns3::Packet::TracedCallback")                            
 
     ;
-
+    
     return tid;
 }
 
@@ -87,6 +87,8 @@ OffChipBuffer::OffChipBuffer()
     m_stats()
 {
     NS_LOG_FUNCTION(this);
+    std::cout << "off chip construct\n";
+    std::cout << "off chip construct done\n";
 }
 
 OffChipBuffer::~OffChipBuffer()
@@ -106,13 +108,9 @@ OffChipBuffer::SetMmu(Ptr<SwitchMmu> mmu)
 {
     NS_LOG_FUNCTION(this << mmu);
 
-    if (mmu == nullptr)
-    {
-            return false;
-    }
+    NS_ASSERT(mmu != nullptr);
+    
     m_mmu = mmu;
-    // Get node by object aggregation
-    m_node = m_mmu->GetObject<Node>();
     return true;
 }
 
@@ -121,6 +119,16 @@ OffChipBuffer::GetMmu() const
 {
     NS_LOG_FUNCTION(this);
     return m_mmu;
+}
+
+void
+OffChipBuffer::SetNode(Ptr<Node> node)
+{
+    NS_LOG_FUNCTION(this);
+
+    NS_ASSERT(node != nullptr);
+
+    m_node = node;
 }
 
 bool
@@ -180,7 +188,7 @@ OffChipBuffer::WritetoWcache(Ptr<Packet> packet)
     // set the Map to be 1 to represent the Packet is in wcache.
     packet->SetLocation(Packet::WCACHE);
 
-    m_traceWcacheWriteComplete(packet);
+    m_traceWcacheWriteComplete(packet, m_node);
 }
 
 bool

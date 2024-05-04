@@ -167,7 +167,7 @@ ObjectBase::ConstructSelf(const AttributeConstructionList& attributes)
     do // Do this tid and all parents
     {
         // loop over all attributes in object type
-        NS_LOG_DEBUG("construct tid=" << tid.GetName() << ", params=" << tid.GetAttributeN());
+        NS_LOG_DEBUG("construct tid=" << tid.GetName() << ", params=" << tid.GetAttributeN());    
         for (uint32_t i = 0; i < tid.GetAttributeN(); i++)
         {
             struct TypeId::AttributeInformation info = tid.GetAttribute(i);

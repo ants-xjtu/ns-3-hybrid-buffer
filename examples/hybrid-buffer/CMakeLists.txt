@@ -7,12 +7,16 @@ build_example(
     helper/star-sim-cdf-helper.cc
     helper/cdf.cc
     helper/star-sim-base.cc
+    helper/multi-node-base.cc
+    helper/leaf-spine-sim-helper.cc
   HEADER_FILES
     helper/sim-helper.h
     helper/star-sim-helper.h
     helper/star-sim-cdf-helper.h
     helper/cdf.h
     helper/star-sim-base.h
+    helper/multi-node-base.h
+    helper/leaf-spine-sim-helper.h
   LIBRARIES_TO_LINK
     ${libcore}
     ${libinternet}

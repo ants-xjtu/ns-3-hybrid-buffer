@@ -190,6 +190,8 @@ class OffChipBuffer : public Object
      */
     Ptr<SwitchMmu> GetMmu() const;
 
+    void SetNode(Ptr<Node> node);
+
     /**
      * \brief Set the Write-in Cache Size.
      *
@@ -268,17 +270,17 @@ class OffChipBuffer : public Object
     Stats m_stats; //!< The collected statistics
 
     /** OffChipBuffer read start trace source */
-    TracedCallback<Ptr<const Packet>> m_traceDramReadStart;
+    // TracedCallback<Ptr<const Packet>> m_traceDramReadStart;
 
     /**
      * OffChipBuffer write start trace source
      */
-    TracedCallback<Ptr<const Packet>> m_traceDramWriteStart;
+    // TracedCallback<Ptr<const Packet>> m_traceDramWriteStart;
 
     /**
      * OffChipBuffer WCache Write Complete trace source.
      */
-    TracedCallback<Ptr<const Packet>> m_traceWcacheWriteComplete;
+    TracedCallback<Ptr<const Packet>, Ptr<const Node>> m_traceWcacheWriteComplete;
 };
 } // namespace ns3
 

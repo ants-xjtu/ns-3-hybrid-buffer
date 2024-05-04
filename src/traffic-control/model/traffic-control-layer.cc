@@ -334,6 +334,7 @@ TrafficControlLayer::Receive(Ptr<NetDevice> device,
                              const Address& to,
                              NetDevice::PacketType packetType)
 {
+    std::cout << "receive packet, node: " << m_node->GetId() << "\n";
     NS_LOG_FUNCTION(this << device << p << protocol << from << to << packetType);
 
     bool found = false;
@@ -361,6 +362,7 @@ TrafficControlLayer::Receive(Ptr<NetDevice> device,
 void
 TrafficControlLayer::Send(Ptr<NetDevice> device, Ptr<QueueDiscItem> item)
 {
+    std::cout << "tc send packet, node: " << m_node->GetId() << "\n";
     NS_LOG_FUNCTION(this << device << item);
     NS_LOG_DEBUG("Send packet to device " << device << " protocol number " << item->GetProtocol());
 
@@ -420,6 +422,7 @@ TrafficControlLayer::Send(Ptr<NetDevice> device, Ptr<QueueDiscItem> item)
         if (mmu == nullptr)
         {
             // This node may be a host and does not need buffer management
+            std::cout << "mmu not set, this node is a host!\n";
             qDisc->Enqueue(item);
             qDisc->Run();
         }
@@ -430,9 +433,10 @@ TrafficControlLayer::Send(Ptr<NetDevice> device, Ptr<QueueDiscItem> item)
             uint32_t qIndex = 0;
             uint32_t prior = 0;
             uint32_t sq = 0;
-
+            std::cout << "mmu set!\n";
             std::vector<std::tuple<QueueDisc::LayerId, int32_t>> cls;
             cls = qDisc->GetEnqueueClasses(item);
+            std::cout << "set cls\n";
             for (uint32_t i = 0; i < cls.size(); i++)
             {
                 switch (std::get<0>(cls[i]))
@@ -453,19 +457,27 @@ TrafficControlLayer::Send(Ptr<NetDevice> device, Ptr<QueueDiscItem> item)
                     break;
                 }
             }
+            std::cout << "after cls\n";
             port = device->GetIfIndex();
+            std::cout << "set packet meta\n";
             Ptr<Packet> pkt = item->GetPacket();
+            std::cout << "after get packet\n";
             pkt->SetMmuUsedPort(port);
             pkt->SetMmuUsedQueueId(qIndex);
             pkt->SetMmuUsedPriority(prior);
             pkt->SetMmuUsedSqId(sq);
+            std::cout << "check admission\n";
             SwitchMmu::BmResult result = mmu->CheckIngressAdmission(pkt);
-	    if (result != SwitchMmu::DROP)
+	        std::cout << "check admission done\n";
+            if (result != SwitchMmu::DROP)
             {
+                std::cout << "store packet to mmu\n";
                 mmu->Store(pkt, result);
+                std::cout << "store done\n";
                 qDisc->Enqueue(item);
                 qDisc->Run();
             }
+            std::cout << "tc done\n";
         }
     }
 }

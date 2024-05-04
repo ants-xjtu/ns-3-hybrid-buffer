@@ -192,6 +192,8 @@ class PointToPointReorderNetDevice : public PointToPointNetDevice
     bool m_enableMulticast;  //!< Enable multicast for each ingress port
     Time m_multicastCopyTime;   //!< multicast copy Time.
     uint32_t m_copyNums;     //!< Number of copies
+
+    TracedCallback<Ptr<const Packet>, Ptr<const Node>> m_multiNodePhyTxEnd;
 };
 
 } // namespace ns3

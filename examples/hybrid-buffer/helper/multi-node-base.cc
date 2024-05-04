@@ -15,6 +15,8 @@ MultiNodeBase::MultiNodeBase(std::string simName, Time start, Time stop)
 {
     NS_LOG_FUNCTION(this << simName);
 
+    m_simulatorFactory.SetTypeId("ns3::MultiNodeSimulatorImpl");
+
     m_enableHbmThroughputTracing = false;
     m_enableWCacheThroughputTracing = false;
     m_enableSramThroughputTracing = false;

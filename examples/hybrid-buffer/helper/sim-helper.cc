@@ -10,11 +10,24 @@ namespace hb
 
 NS_LOG_COMPONENT_DEFINE("SimHelper");
 
+void
+SimHelper::FlowInfo::Print(std::ostream& os) const
+{
+    os << srcId << "->" << dstId << ", from " << startTime.GetSeconds() << "s to "
+       << stopTime.GetSeconds() << "s, rate=" << rate.GetBitRate() / 1000.0 / 1000.0 / 1000.0
+       << "Gbps, flowsize=" << size / 1024.0 / 1024.0 << "MB";
+}
+
+void
+SimHelper::TraceFlows()
+{
+    NS_LOG_FUNCTION(this);
+    m_flowMonitorHelper.InstallAll();
+}
+
 SimHelper::SimHelper(std::string simName, Time start, Time stop)
 {
     NS_LOG_FUNCTION(this << simName);
-
-    m_simulatorFactory.SetTypeId("ns3::SwitchSimulatorImpl");
 
     m_startTime = start;
     m_stopTime = stop;
@@ -121,22 +134,32 @@ SimHelper::SetupTracing()
     TraceSocket();
     TraceMmu();
     TraceOffChipBuffer();
+    TraceFlows();
 }
 
 void
 SimHelper::Setup()
 {
     NS_LOG_FUNCTION(this);
+    std::cout << "set up config\n";
     SetupConfig("switch_HBM_config.yaml");
+    std::cout << "set up simulator\n";
     SetupSimulator();
+    std::cout << "create topo\n";
     CreateTopology();
+    std::cout << "set up switch\n";
     SetupSwitch();
+    std::cout << "add memory\n";
     AttachMemorySystem();
+    std::cout << "set up qdisc\n";
     SetupHostQueueDisc();
     SetupRouterQueueDisc();
+    std::cout << "set up filter\n";
     SetupRouterPacketFilter();
     PopulateRoutingTables();
+    std::cout << "create traffic\n";
     CreateTraffic();
+    std::cout << "set up tracing\n";
     SetupTracing();
 }
 
@@ -154,6 +177,16 @@ SimHelper::Run()
     std::cout << "Real time: " << end - start << "s, " << (end - start) / 60 << "min" << std::endl;
     Simulator::Destroy();
     Finish();
+}
+
+void
+SimHelper::Finish()
+{
+    NS_LOG_FUNCTION(this);
+    
+    std::stringstream flowMonitorFname;
+    flowMonitorFname << "flow-monitor-" << m_simName << ".xml";
+    m_flowMonitorHelper.GetMonitor()->SerializeToXmlFile(flowMonitorFname.str(), false, false);
 }
 
 } // namespace hb

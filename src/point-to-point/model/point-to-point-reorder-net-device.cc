@@ -65,7 +65,7 @@ PointToPointReorderNetDevice::GetTypeId()
             .AddTraceSource("ReorderPhyTxEnd",
                             "Trace source indicating a packet has been "
                             "completely transmitted over the channel",
-                            MakeTraceSourceAccessor(&PointToPointReorderNetDevice::m_phyTxEndTrace),
+                            MakeTraceSourceAccessor(&PointToPointReorderNetDevice::m_multiNodePhyTxEnd),
                             "ns3::Packet::TracedCallback");
     return tid;
 }
@@ -120,6 +120,8 @@ PointToPointReorderNetDevice::Send(Ptr<Packet> packet, const Address& dest, uint
     NS_LOG_LOGIC("p=" << packet << ", dest=" << &dest);
     NS_LOG_LOGIC("UID is " << packet->GetUid());
 
+    std::cout << "netdevice send packet, node: " << m_node->GetId() << "\n";
+
     // If IsLinkUp() is false it means there is no channel to send any packet
     // over so we just hit the drop trace on the packet and return an error.
     if (IsLinkUp() == false)
@@ -141,6 +143,7 @@ PointToPointReorderNetDevice::Send(Ptr<Packet> packet, const Address& dest, uint
         if (m_mmu)
         {
             NS_LOG_LOGIC("Fetch the packet from mmu");
+            std::cout << "fetch from mmu\n";
             if (m_mmu->Fetch(packet))
             {
                 return AttemptTransmission();
@@ -260,7 +263,7 @@ PointToPointReorderNetDevice::TransmitComplete()
 
     NS_ASSERT_MSG(m_currentPkt, "PointToPointNetDevice::TransmitComplete(): m_currentPkt zero");
 
-    m_phyTxEndTrace(m_currentPkt);
+    m_multiNodePhyTxEnd(m_currentPkt, m_node);
     m_currentPkt = nullptr;
 
     if (!m_queue->Peek())
@@ -342,6 +345,8 @@ PointToPointReorderNetDevice::Receive(Ptr<Packet> packet)
 {
     NS_LOG_FUNCTION(this << packet);
     uint16_t protocol = 0;
+
+    std::cout << "receive one packet, node: " << m_node->GetId() << "\n";
 
     if (m_receiveErrorModel && m_receiveErrorModel->IsCorrupt(packet))
     {

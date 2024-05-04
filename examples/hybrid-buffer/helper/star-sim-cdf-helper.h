@@ -32,41 +32,7 @@ class StarSimCDFHelper : public StarSimBase
         flowRate = flowRate / (m_flowSizeCdf.GetMean() * 8.0);
         return flowRate;    
     }
-
-    void AddFlow(FlowInfo flow)
-    {
-        m_flows.push_back(flow);
-    }
  
-    virtual void AddFlow(uint32_t srcId,
-                         uint32_t dstId,
-                         Time start,
-                         Time stop,
-                         DataRate rate = 0,
-                         uint64_t flowSize = 0,
-                         std::string onTime = "ns3::ConstantRandomVariable[Constant=1000]",
-                         std::string offTime = "ns3::ConstantRandomVariable[Constant=0]",
-                         uint32_t pktSize = 0)
-    {
-        if (rate == 0)
-        {
-            rate = m_sendLinkCapacity;
-        }
-        
-        FlowInfo flow = {
-                         .srcId = srcId,
-                         .dstId = dstId,
-                         .startTime = start,
-                         .stopTime = stop,
-                         .rate = rate,
-                         .size = flowSize,
-                         .onTime = onTime,
-                         .offTime = offTime,
-                         .pktSize = pktSize
-                        };
-        AddFlow(flow);
-    }
-
     void SetupRouterPacketFilter() override;
     
     void SetupRouterPacketFilterCS7();
@@ -75,8 +41,6 @@ class StarSimCDFHelper : public StarSimBase
     double m_load;
     std::string m_flowSizeCdfFile;
     Time m_trafficDuration;
-    std::vector<ApplicationContainer> m_sourceApps;
-    std::vector<ApplicationContainer> m_sinkApps;
 
     CdfDistribution m_flowSizeCdf;
     Ptr<EmpiricalRandomVariable> m_rvFlowSizeCdf;
