@@ -14,22 +14,24 @@ namespace ns3
 namespace hb
 {
 
-class StarSimCDFHelper : public StarSimBase
+class StarSimCDFSymmetricHelper : public StarSimBase
 {
   public:
-    StarSimCDFHelper(std::string simName, Time start = Seconds(0), Time stop = Seconds(1));
-    ~StarSimCDFHelper() override;
+    StarSimCDFSymmetricHelper(std::string simName, Time start = Seconds(0), Time stop = Seconds(1));
+    ~StarSimCDFSymmetricHelper() override;
 
     void ConfigTraffic() override;
-    void ConfigTraffic(double load, std::string flowSizeCdfFile, Time duration);
+    void ConfigNormalTraffic(double load, std::string flowSizeCdfFile, Time duration);
+    void ConfigBurstTraffic(double load, std::string flowSizeCdfFile, Time duration, uint32_t burstSenders);
     void CreateTraffic() override;
     void CreateNormalTraffic();
-    void CreateCDFTraffic();
+    void CreateNormalCDFTraffic();
+    void CreateBurstCDFTraffic();
 
-    double GetFlowArrivalRate() 
+    double GetFlowArrivalRate(CdfDistribution flowSizeCdf, double load) 
     {
-        double flowRate = m_load * m_sendLinkCapacity.GetBitRate();
-        flowRate = flowRate / (m_flowSizeCdf.GetMean() * 8.0);
+        double flowRate = load * m_sendLinkCapacity.GetBitRate();
+        flowRate = flowRate / (flowSizeCdf.GetMean() * 8.0);
         return flowRate;    
     }
 
@@ -72,15 +74,26 @@ class StarSimCDFHelper : public StarSimBase
     void SetupRouterPacketFilterCS7();
   protected:
     //Trafic   
-    double m_load;
-    std::string m_flowSizeCdfFile;
-    Time m_trafficDuration;
+    double m_normalLoad;
+    double m_burstLoad;
+    std::string m_flowSizeNormalCdfFile;
+    std::string m_flowSizeBurstCdfFile;
+    // cdf traffic.
+    Time m_normalTrafficDuration;
+    Time m_burstTrafficDuration;
+    Time m_cdfStartTime;
+    // cdf Burst.
+    uint32_t m_cdfBurstSender;
+
     std::vector<ApplicationContainer> m_sourceApps;
     std::vector<ApplicationContainer> m_sinkApps;
 
-    CdfDistribution m_flowSizeCdf;
-    Ptr<EmpiricalRandomVariable> m_rvFlowSizeCdf;
-    Ptr<ExponentialRandomVariable> m_rvFlowInterval;
+    CdfDistribution m_normalFlowSizeCdf;
+    CdfDistribution m_burstFlowSizeCdf;
+    Ptr<EmpiricalRandomVariable> m_rvNormalFlowSizeCdf;
+    Ptr<ExponentialRandomVariable> m_rvNormalFlowInterval;
+    Ptr<EmpiricalRandomVariable> m_rvBurstFlowSizeCdf;
+    Ptr<ExponentialRandomVariable> m_rvBurstFlowInterval;
 };
 
 } // namespace hb

@@ -29,7 +29,7 @@
  * - DropTail queues with backpressure from NetDeviceQueueInterface
  * - Traffic: 120Gbps burst UDP flows to n2, HP queue
  */
-#include "../helper/star-sim-cdf-helper.h"
+#include "../helper/star-sim-cdf-asymmetric-helper.h"
 
 #include "ns3/applications-module.h"
 #include "ns3/core-module.h"
@@ -47,7 +47,7 @@ namespace hb
 {
 NS_LOG_COMPONENT_DEFINE("HybridBufferTest");
 
-class StarSimCDFHelperTc102 : public StarSimCDFHelper
+class StarSimCDFHelperTc102 : public StarSimCDFAsymmetricHelper
 {
   public:
     StarSimCDFHelperTc102(std::string simName, Time start = Seconds(0), Time stop = Seconds(1));
@@ -57,7 +57,7 @@ class StarSimCDFHelperTc102 : public StarSimCDFHelper
 };
 
 StarSimCDFHelperTc102::StarSimCDFHelperTc102(std::string simName, Time start, Time stop)
-    : StarSimCDFHelper(simName, start, stop)
+    : StarSimCDFAsymmetricHelper(simName, start, stop)
 {
     NS_LOG_FUNCTION(this << simName);
 }
@@ -181,6 +181,7 @@ main(int argc, char* argv[])
     simHelper.EnableQueueWCacheTracing();
     simHelper.EnableQueueSramTracing();
     simHelper.EnableQueueHbmTracing();
+    simHelper.EnableQueueUsageTracing();
 
     simHelper.Run();
 

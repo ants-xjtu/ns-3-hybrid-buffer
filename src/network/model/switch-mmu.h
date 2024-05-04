@@ -183,6 +183,7 @@ class SwitchMmu : public Object
     {
         STABLE,   //!< The Queue is in Shaking State
         CONGESTION,       //!< The Queue is in Congestion State
+        LIKELYCONGESTION,
         CGMONITOR,        //!< The Queue is likely to be a congestion Queue.
         BURST             //!< The Queue is in BURST STATE
     } QueueStatus;
@@ -754,6 +755,14 @@ class SwitchMmu : public Object
      * \param packet The Pointer to Input Packet.
      * \return Return BMResult.
      */
+    uint64_t UpdateDroppingRate(Ptr<Packet> packet);
+
+    /**
+     * \brief Final Buffer Management Algorithm.
+     *
+     * \param packet The Pointer to Input Packet.
+     * \return Return BMResult.
+     */
     BmResult FlowTypeOrientedPacketReceptionAlgorithm(Ptr<Packet> packet);
 
     /**
@@ -994,6 +1003,7 @@ class SwitchMmu : public Object
     std::vector<double> m_avgQlenUpdateWeight;  //!< The avg Qlen update weight.
     std::vector<uint64_t> m_avgCgThreshold;  //!< the Burst Drop Threshold.
     std::vector<uint64_t> m_avgBurstThreshold;  //!< the Burst for drop threshold.
+    std::vector<uint64_t> m_wcacheCgLowTh;
     std::vector<Time> m_congestionTimeThreshold;
     std::vector<std::vector<std::vector<uint64_t>>> m_avgQlen;
     std::vector<std::vector<std::vector<Time>>> m_burstTime;

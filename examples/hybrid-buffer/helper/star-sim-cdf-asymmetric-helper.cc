@@ -1,4 +1,4 @@
-#include "star-sim-cdf-helper.h"
+#include "star-sim-cdf-asymmetric-helper.h"
 
 #include "ns3/internet-stack-helper.h"
 
@@ -8,26 +8,28 @@ namespace ns3
 namespace hb
 {
 
-NS_LOG_COMPONENT_DEFINE("StarSimCDFHelper");
+NS_LOG_COMPONENT_DEFINE("StarSimCDFAsymmetricHelper");
 
-StarSimCDFHelper::StarSimCDFHelper(std::string simName, Time start, Time stop)
+StarSimCDFAsymmetricHelper::StarSimCDFAsymmetricHelper(std::string simName, Time start, Time stop)
     : StarSimBase(simName, start, stop)
 {
     NS_LOG_FUNCTION(this << simName);
 
     m_rvFlowInterval = nullptr;
     m_rvFlowSizeCdf = nullptr;
+    m_cdfReceivers = 0;
+    m_cdfStartTime = Time(0);
 
     Initialize();
 }
 
-StarSimCDFHelper::~StarSimCDFHelper()
+StarSimCDFAsymmetricHelper::~StarSimCDFAsymmetricHelper()
 {
     NS_LOG_FUNCTION(this);
 }
 
 void
-StarSimCDFHelper::ConfigTraffic(double load, std::string flowSizeCdfFile, Time duration) 
+StarSimCDFAsymmetricHelper::ConfigTraffic(double load, std::string flowSizeCdfFile, Time duration, Time Off, uint32_t round) 
 {
     NS_LOG_FUNCTION(this << load << flowSizeCdfFile);
     NS_ASSERT(load >= 0 && load <= 1);
@@ -35,6 +37,8 @@ StarSimCDFHelper::ConfigTraffic(double load, std::string flowSizeCdfFile, Time d
     m_load = load;
     m_flowSizeCdfFile = flowSizeCdfFile;
     m_trafficDuration = duration;
+    m_trafficOff = Off;
+    m_onOffRound = round;
     
     if (!m_flowSizeCdf.LoadCdf(m_flowSizeCdfFile))
     {
@@ -48,14 +52,21 @@ StarSimCDFHelper::ConfigTraffic(double load, std::string flowSizeCdfFile, Time d
 }
 
 void
-StarSimCDFHelper::ConfigTraffic()
+StarSimCDFAsymmetricHelper::ConfigTraffic(double load, std::string flowSizeCdfFile, Time duration)
 {
     NS_LOG_FUNCTION(this);
-    ConfigTraffic(0.95, "/home/slyang/Project/switch/examples/hybrid-buffer/flowsize-cdfs/ms_search.csv", MilliSeconds(1));
+    ConfigTraffic(load, flowSizeCdfFile, duration, MicroSeconds(0), 1);
 }
 
 void
-StarSimCDFHelper::CreateNormalTraffic()
+StarSimCDFAsymmetricHelper::ConfigTraffic()
+{
+    NS_LOG_FUNCTION(this);
+    ConfigTraffic(0.95, "/home/slyang/Project/switch/examples/hybrid-buffer/flowsize-cdfs/ms_search.csv", MilliSeconds(1), MilliSeconds(0), 1);
+}
+
+void
+StarSimCDFAsymmetricHelper::CreateNormalTraffic()
 {
     NS_LOG_FUNCTION(this);
     uint16_t baseListenPort = 1000;
@@ -111,16 +122,26 @@ StarSimCDFHelper::CreateNormalTraffic()
 }
 
 void
-StarSimCDFHelper::CreateTraffic()
+StarSimCDFAsymmetricHelper::CreateTraffic()
 {
     CreateCDFTraffic();
     CreateNormalTraffic();
 }
 
 void
-StarSimCDFHelper::CreateCDFTraffic()
+StarSimCDFAsymmetricHelper::ConfigCDFTraffic(uint32_t cdfReceivers, Time CdfStart)
 {
     NS_LOG_FUNCTION(this);
+
+    m_cdfReceivers = cdfReceivers;
+    m_cdfStartTime = CdfStart;
+}
+
+void
+StarSimCDFAsymmetricHelper::CreateCDFTraffic()
+{
+    NS_LOG_FUNCTION(this);
+    uint32_t cdf_Recevier;
 
     if (m_rvFlowInterval == nullptr || m_rvFlowSizeCdf == nullptr)
     {
@@ -132,41 +153,64 @@ StarSimCDFHelper::CreateCDFTraffic()
     uint32_t dstId = 0;
     uint64_t totalFlowSize = 0;
     uint32_t nFlows = 0;
-    Time timeFlowLaunchEnd = m_startTime + m_trafficDuration;
+    Time startTime;
+    if (m_cdfStartTime != Time(0)) {
+        startTime = m_cdfStartTime;
+    } else {
+        startTime = m_startTime;
+    }
+
+    Time timeFlowLaunchEnd = startTime + (m_trafficDuration + m_trafficOff) * m_onOffRound;
+    Time timeFlowEnd;
     
     std::cout << "flow launch end at " << timeFlowLaunchEnd << std::endl;
 
-    for (; dstId < m_nReceivers; dstId++) 
-    {      
-        uint32_t port = 5000;
-        Time timeFlowStart = Seconds(m_rvFlowInterval->GetValue());
-        while (timeFlowStart < timeFlowLaunchEnd) 
-        {
-            uint32_t flowSize = m_rvFlowSizeCdf->GetInteger();
-            totalFlowSize += flowSize;
-            srcId = rand() % (m_nSpokes - m_nReceivers);
-           
-            std::cout << "server " << srcId + m_nReceivers << " send to server " << dstId << 
-            " with size " << flowSize << " B, start at time " << timeFlowStart << "s.\n";  
- 
-            InetSocketAddress remoteAddress(m_spokeInterfaces.GetAddress(dstId), port);
-            BulkSendHelper sendHelper("ns3::TcpSocketFactory", remoteAddress);
-            sendHelper.SetAttribute("SendSize", UintegerValue(TCPPAYLOAD_BYTES));
-            sendHelper.SetAttribute("MaxBytes", UintegerValue(flowSize));
-            sendHelper.SetAttribute("StartTime", TimeValue(timeFlowStart));
-            sendHelper.Install(m_spokes.Get(srcId + m_nReceivers));
-            
-            PacketSinkHelper recvHelper("ns3::TcpSocketFactory",
-                                        InetSocketAddress(Ipv4Address::GetAny(), port));
-            recvHelper.SetAttribute("StartTime", TimeValue(Seconds(0)));
-            recvHelper.SetAttribute("StopTime", TimeValue(m_stopTime));
-            recvHelper.Install(m_spokes.Get(dstId));
-    
-            timeFlowStart += Seconds(m_rvFlowInterval->GetValue());
-            port++;
-            nFlows++;
-        }
+    if (m_cdfReceivers)
+    {
+        cdf_Recevier = m_cdfReceivers;
     }
+    else
+    {
+        cdf_Recevier = m_nReceivers;
+    }
+
+    for (; startTime < timeFlowLaunchEnd; startTime += m_trafficOff)
+    {
+        timeFlowEnd = startTime + m_trafficDuration;
+        for (; dstId < cdf_Recevier; dstId++) 
+        {      
+            uint32_t port = 5000;
+            Time timeFlowStart = Seconds(m_rvFlowInterval->GetValue());
+            while (timeFlowStart < timeFlowEnd) 
+            {
+                uint32_t flowSize = m_rvFlowSizeCdf->GetInteger();
+                totalFlowSize += flowSize;
+                srcId = rand() % (cdf_Recevier);
+            
+                std::cout << "server " << srcId + m_nReceivers << " send to server " << dstId << 
+                " with size " << flowSize << " B, start at time " << timeFlowStart << "s.\n";  
+    
+                InetSocketAddress remoteAddress(m_spokeInterfaces.GetAddress(dstId), port);
+                BulkSendHelper sendHelper("ns3::TcpSocketFactory", remoteAddress);
+                sendHelper.SetAttribute("SendSize", UintegerValue(TCPPAYLOAD_BYTES));
+                sendHelper.SetAttribute("MaxBytes", UintegerValue(flowSize));
+                sendHelper.SetAttribute("StartTime", TimeValue(timeFlowStart));
+                sendHelper.Install(m_spokes.Get(srcId + m_nReceivers));
+                
+                PacketSinkHelper recvHelper("ns3::TcpSocketFactory",
+                                            InetSocketAddress(Ipv4Address::GetAny(), port));
+                recvHelper.SetAttribute("StartTime", TimeValue(Seconds(0)));
+                recvHelper.SetAttribute("StopTime", TimeValue(m_stopTime));
+                recvHelper.Install(m_spokes.Get(dstId));
+        
+                timeFlowStart += Seconds(m_rvFlowInterval->GetValue());
+                port++;
+                nFlows++;
+            }
+        }
+        startTime = timeFlowEnd + m_trafficOff;
+    }
+
 
     std::cout << "Generate " << nFlows << " flows with an average size of "
               << 1.0 * totalFlowSize / nFlows << "B = " << 1.0 * totalFlowSize / nFlows / 1024
@@ -174,7 +218,7 @@ StarSimCDFHelper::CreateCDFTraffic()
 }
 
 void
-StarSimCDFHelper::SetupRouterPacketFilterCS7()
+StarSimCDFAsymmetricHelper::SetupRouterPacketFilterCS7()
 {
     NS_LOG_FUNCTION(this);
     Ptr<TrafficControlLayer> tc = m_hub->GetObject<TrafficControlLayer>();
@@ -218,7 +262,7 @@ StarSimCDFHelper::SetupRouterPacketFilterCS7()
 }
 
 void
-StarSimCDFHelper::SetupRouterPacketFilter()
+StarSimCDFAsymmetricHelper::SetupRouterPacketFilter()
 {
     NS_LOG_FUNCTION(this);
     SetupRouterPacketFilterCS7();
