@@ -37,7 +37,7 @@
  *            120Gbps to HP queue.
  *            SP scheduling between HP and LP queue.
  */
-#include "../helper/star-sim-cdf-helper.h"
+#include "../helper/star-sim-helper.h"
 
 #include "ns3/applications-module.h"
 #include "ns3/core-module.h"
@@ -47,7 +47,7 @@
 #include "ns3/traffic-control-module.h"
 
 using namespace ns3;
-/*
+
 namespace ns3
 {
 
@@ -129,7 +129,7 @@ StarSimHelperTc205::SetupRouterPacketFilter()
 
 } // namespace hb
 } // namespace ns3
-*/
+
 int
 main(int argc, char* argv[])
 {
@@ -158,7 +158,7 @@ main(int argc, char* argv[])
     DataRate sendLinkCapacity = DataRate("100Gbps");
     Time sendLinkDelay = MicroSeconds(1);
     std::cout << "creating\n";
-    hb::StarSimCDFHelper simHelper("test-tc2-05", MilliSeconds(0), MilliSeconds(20));
+    hb::StarSimHelperTc205 simHelper("test-tc2-05", MilliSeconds(0), MilliSeconds(20));
     
     std::cout << "configuring\n";
     simHelper.ConfigTopology(numSpokes,

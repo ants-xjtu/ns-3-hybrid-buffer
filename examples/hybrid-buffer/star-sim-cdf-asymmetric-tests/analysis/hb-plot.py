@@ -3,26 +3,12 @@ sys.path.append("../../../../utils/plot")
 
 import os
 import plot as myplot
+import pandas as pd
 myplot.plt.rcParams.update({'figure.max_open_warning': 0})
 
-data_dir =f'/home/slyang/tmp-log/final'
-bf_file_pre = f'{data_dir}/buffer-usage-'
-hbmth_file_pre = f'{data_dir}/hbm-throughput-'
-pth_file_pre = f'{data_dir}/port-throughput-'
-qth_file_pre = f'{data_dir}/queue-throughput-'
-wcacheth_file_pre = f'{data_dir}/wcache-throughput-'
-sramth_file_pre = f'{data_dir}/sram-throughput-'
-qwcache_usage_file_pre = f'{data_dir}/queue-wcache-usage-'
-qwcache_read_throughput_file_pre = f'{data_dir}/queue-wcache-read-throughput-'
-qwcache_write_throughput_file_pre = f'{data_dir}/queue-wcache-write-throughput-'
-qsram_usage_file_pre = f'{data_dir}/queue-sram-usage-'
-qsram_read_throughput_file_pre = f'{data_dir}/queue-sram-read-throughput-'
-qsram_write_throughput_file_pre = f'{data_dir}/queue-sram-write-throughput-'
-qhbm_usage_file_pre = f'{data_dir}/queue-hbm-usage-'
-qhbm_read_throughput_file_pre = f'{data_dir}/queue-hbm-read-throughput-'
-qhbm_write_throughput_file_pre = f'{data_dir}/queue-hbm-write-throughput-'
+data_dir =f'/home/slyang/tmp-log/HW/'
 
-savepath = f'/home/slyang/tmp-log/final_fig'
+savepath = f'/home/slyang/tmp-log/HW/fig'
 
 nPort = 64
 nPrio = 2
@@ -465,6 +451,33 @@ def queue_read_throughput_plot(file_pre, id):
         myplot.plt.savefig(os.path.join(savepath, png))
         myplot.plt.clf()
 
+def queue_usage_plot(file, id):
+    df = pd.read_csv(file)
+
+    grouped = df.groupby(['port', 'pri', 'queue'])
+
+    result = {}
+
+    for group_name, group_data in grouped:
+        port, pri, queue = group_name
+        key = (port, pri, queue)
+        time_size_pairs = list(zip(group_data['time'], group_data['size']))
+        result[key] = time_size_pairs
+
+    for key, time_size_pairs in result.items():
+        lp = myplot.LineDashPlot()
+        myplot.plt.xlabel('Time(s)')
+        myplot.plt.ylabel('Usage(MB)')
+        port, pri, queue = key
+        times, sizes = zip(*time_size_pairs)
+        sizes_MB = [size / (1024 * 1024) for size in sizes]
+        label = 'P' + str(port) + '-Pr' + str(pri) + '-Q' + str(queue)        
+        lp.plot(times, sizes_MB, label=label)
+
+        png = file + label + '.png'
+        png = png.removeprefix(data_dir + '/')
+        myplot.plt.savefig(os.path.join(savepath, png))
+        myplot.plt.clf()
 
 
 def queue_write_throughput_plot(file_pre, id):
@@ -523,6 +536,32 @@ def queue_write_throughput_plot(file_pre, id):
         myplot.plt.savefig(os.path.join(savepath, png))
         myplot.plt.clf()
 
+if len(sys.argv) > 1:
+    print("input:", sys.argv[1:])
+    data_dir = sys.argv[1]
+    savepath = data_dir + '/fig'
+else:
+    print("No Input, use default data arg and output fig arg")
+
+print("data dir {} and save path {}".format(data_dir, savepath))
+
+### some file pre add
+bf_file_pre = f'{data_dir}/buffer-usage-'
+hbmth_file_pre = f'{data_dir}/hbm-throughput-'
+pth_file_pre = f'{data_dir}/port-throughput-'
+qth_file_pre = f'{data_dir}/queue-throughput-'
+wcacheth_file_pre = f'{data_dir}/wcache-throughput-'
+sramth_file_pre = f'{data_dir}/sram-throughput-'
+qwcache_usage_file_pre = f'{data_dir}/queue-wcache-usage-'
+qwcache_read_throughput_file_pre = f'{data_dir}/queue-wcache-read-throughput-'
+qwcache_write_throughput_file_pre = f'{data_dir}/queue-wcache-write-throughput-'
+qsram_usage_file_pre = f'{data_dir}/queue-sram-usage-'
+qsram_read_throughput_file_pre = f'{data_dir}/queue-sram-read-throughput-'
+qsram_write_throughput_file_pre = f'{data_dir}/queue-sram-write-throughput-'
+qhbm_usage_file_pre = f'{data_dir}/queue-hbm-usage-'
+qhbm_read_throughput_file_pre = f'{data_dir}/queue-hbm-read-throughput-'
+qhbm_write_throughput_file_pre = f'{data_dir}/queue-hbm-write-throughput-'
+queue_usage_file_pre = f'{data_dir}/queue-usage-'
 
 ### main part.
 if not os.path.exists(savepath):
@@ -530,10 +569,10 @@ if not os.path.exists(savepath):
 
 tcscene = 10
 tccases = 30
-subtccs = 10000000
-subsubtccs = 100000000
+subtccs = 10
+subsubtccs = 10
 
-for test in ['test3-tc', 'test-tc', 'test2-tc']:
+for test in ['test-tc']:
     for i in range(1, tcscene + 1):
         for j in range(1, tccases + 1):
             id = test + str(i) + "-" + str(j).zfill(2)
@@ -552,6 +591,11 @@ for test in ['test3-tc', 'test-tc', 'test2-tc']:
             sram_filename = sramth_file_pre + id + ".csv"
             if os.path.isfile(sram_filename):
                 sram_throughput_plot(sram_filename, id)
+            
+            queue_usage_file = queue_usage_file_pre + id + ".csv"
+            if os.path.isfile(queue_usage_file):
+                print("find queue_usage_file.")
+                queue_usage_plot(queue_usage_file, id)
 
             # queue level wcache Usage Plot.
             q_file_pre = qth_file_pre + id

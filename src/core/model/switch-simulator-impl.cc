@@ -135,8 +135,6 @@ SwitchSimulatorImpl::ProcessOneEvent()
 
     PreEventHook(EventId(next.impl, next.key.m_ts, next.key.m_context, next.key.m_uid));
 
-    //std::cout << "before remove: " << m_memorySystem->GetCurrentTime() << std::endl;
-
     next = m_events->RemoveNext();
     
     NS_ASSERT(next.key.m_ts >= m_currentTs);
@@ -147,9 +145,7 @@ SwitchSimulatorImpl::ProcessOneEvent()
     m_currentTs = next.key.m_ts;
     m_currentContext = next.key.m_context;
     m_currentUid = next.key.m_uid;
-    std::cout << "before invoke\n";
     next.impl->Invoke();
-    std::cout << "after invoke\n";
     next.impl->Unref();
 
     ProcessEventsWithContext();
@@ -164,11 +160,7 @@ SwitchSimulatorImpl::PreEventHook(const EventId& id)
         return;
     }
     
-    //std::ofstream file("sim.txt", std::ios::app);
-    
     std::cout << "tick at " << TimeStep(m_currentTs).As(Time::MS) << " " << id.GetTs() << std::endl;
-
-    //file << m_memory_system->get_clk() << " " << m_currentTs << std::endl;
     
     uint64_t i = m_currentTs;
     uint64_t ahead = id.GetTs();
@@ -177,19 +169,11 @@ SwitchSimulatorImpl::PreEventHook(const EventId& id)
     {
         std::cout << "tick! " << i << std::endl;
         ++i;
-        //std::cout << m_memorySystem << std::endl;
         m_memorySystem->Tick();
-        //std::cout << "peek!" << std::endl;
         NS_ASSERT(!m_events->IsEmpty());
         Scheduler::Event next = m_events->PeekNext();
-        //std::cout << "update!" << std::endl;
         ahead = std::min(next.key.m_ts, ahead);
     }
-    
-    //std::cout << "end run ahead!" << std::endl;
-    ///file << "tick " << i - m_currentTs - 1 << " times" << std::endl;
-    
-    //file.close();
 }
 
 bool

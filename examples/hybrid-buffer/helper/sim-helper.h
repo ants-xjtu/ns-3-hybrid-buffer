@@ -143,12 +143,7 @@ class SimHelper : public Object
                          std::string onTime = "ns3::ConstantRandomVariable[Constant=1000]",
                          std::string offTime = "ns3::ConstantRandomVariable[Constant=0]",
                          uint32_t pktSize = 0)
-    {
-        // if (rate == 0)
-        // {
-        //      rate = m_sendLinkCapacity;
-        // }
-        
+    {   
         FlowInfo flow = {
                          .srcId = srcId,
                          .dstId = dstId,

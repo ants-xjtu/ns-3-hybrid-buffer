@@ -18,8 +18,13 @@ LeafSpineSimHelper::LeafSpineSimHelper(std::string simName, Time start, Time sto
     m_routerFifoQdiscFactory.SetTypeId("ns3::FifoQueueDisc");
     m_routerFifoQdiscFactory.Set("MaxSize", QueueSizeValue(QueueSize("100000000p")));
 
-    m_rvFlowInterval = nullptr;
-    m_rvFlowSizeCdf = nullptr;
+    m_rvNormalFlowInterval = nullptr;
+    m_rvNormalFlowSizeCdf = nullptr;
+    m_rvBurstFlowSizeCdf = nullptr;
+    m_rvBurstFlowInterval = nullptr;
+
+    m_normalLoad = 0;
+    m_burstLoad = 0;
 
     Initialize();
 }
@@ -180,11 +185,9 @@ LeafSpineSimHelper::SetupSwitch()
 {
     NS_LOG_FUNCTION(this);
 
-    std::cout << "Install switch\n";
     SwitchMmuHelper mmuHelper(m_configPath);
     mmuHelper.Install(m_spines);
     mmuHelper.Install(m_leaves);
-    std::cout << "Install finished\n";
 
     uint32_t nSwitches = m_nLeaves + m_nSpines;
 
@@ -210,8 +213,6 @@ LeafSpineSimHelper::SetupSwitch()
 
     for (uint32_t i = 0; i < GetSpineCount(); i++) 
     {
-        std::cout << "i = " << i << " spines: " << GetSpineCount() << "\n";
-        std::cout << "get mmu\n";    
         Ptr<SwitchMmu> mmu = m_spines.Get(i)->GetObject<SwitchMmu>();
         for (uint64_t j = 0; j < m_spineDevices[i].GetN(); j++)
         {
@@ -222,8 +223,6 @@ LeafSpineSimHelper::SetupSwitch()
             Ptr<NetDeviceQueueInterface> ndqi = netdev->GetObject<NetDeviceQueueInterface>();
             ndqi->SetMmu(mmu);
         }
-        
-        std::cout << "spine: " << i << " node: " << mmu->GetNode()->GetId() << "\n";
     
         uint32_t nPorts = mmu->GetNPorts();
         uint32_t nPriority = mmu->GetNPriorities();
@@ -290,10 +289,7 @@ LeafSpineSimHelper::SetupSwitch()
 
     for (uint32_t i = 0; i < GetLeafCount(); i++) 
     {
-        std::cout << "i = " << i << " leaf: " << GetLeafCount() << "\n";    
-        std::cout << "get mmu\n";
         Ptr<SwitchMmu> mmu = m_leaves.Get(i)->GetObject<SwitchMmu>();
-        std::cout << "get done\n";
         for (uint64_t j = 0; j < m_leafDevices[i].GetN(); j++)
         {
             Ptr<PointToPointReorderNetDevice> netdev = 
@@ -303,8 +299,6 @@ LeafSpineSimHelper::SetupSwitch()
             Ptr<NetDeviceQueueInterface> ndqi = netdev->GetObject<NetDeviceQueueInterface>();
             ndqi->SetMmu(mmu);
         }
-
-        std::cout << "leaf: " << i << " node: " << mmu->GetNode()->GetId() << "\n";
 
         uint32_t id = i + GetSpineCount();
         uint32_t nPorts = mmu->GetNPorts();
@@ -372,31 +366,58 @@ LeafSpineSimHelper::SetupSwitch()
 }
 
 void
-LeafSpineSimHelper::ConfigTraffic(double load, std::string flowSizeCdfFile, Time duration) 
+LeafSpineSimHelper::ConfigNormalCDFTraffic(double load, std::string flowSizeCdfFile, Time duration) 
 {
     NS_LOG_FUNCTION(this << load << flowSizeCdfFile);
     NS_ASSERT(load >= 0 && load <= 1);
     
-    m_load = load;
-    m_flowSizeCdfFile = flowSizeCdfFile;
-    m_trafficDuration = duration;
-    
-    if (!m_flowSizeCdf.LoadCdf(m_flowSizeCdfFile))
+    m_normalLoad = load;
+    m_flowSizeNormalCdfFile = flowSizeCdfFile;
+    m_normalTrafficDuration = duration;
+
+    if (!m_normalFlowSizeCdf.LoadCdf(m_flowSizeNormalCdfFile))
     {
         NS_FATAL_ERROR("Error when loading CDF file");
         return;
     }
     
-    m_rvFlowInterval = CreateObject<ExponentialRandomVariable>();
-    m_rvFlowSizeCdf = m_flowSizeCdf.CreateEmpiricalRv();
-    m_rvFlowInterval->SetAttribute("Mean", DoubleValue(1.0 / GetFlowArrivalRate()));
+    m_rvNormalFlowInterval = CreateObject<ExponentialRandomVariable>();
+    m_rvNormalFlowSizeCdf = m_normalFlowSizeCdf.CreateEmpiricalRv();
+    m_rvNormalFlowInterval->SetAttribute("Mean", DoubleValue(1.0 / GetFlowArrivalRate(m_normalFlowSizeCdf, m_normalLoad)));
+}
+
+void
+LeafSpineSimHelper::ConfigBurstCDFTraffic(double load, std::string flowSizeCdfFile, Time duration, uint32_t burstSenders)
+{
+    NS_LOG_FUNCTION(this << load << flowSizeCdfFile);
+    NS_ASSERT(load >= 0 && load <= 1);
+
+    if ((load + m_normalLoad) > 1) {
+        NS_FATAL_ERROR("The load sum should not be bigger than 1.");
+    }
+
+    m_burstLoad = load / burstSenders;
+    m_flowSizeBurstCdfFile = flowSizeCdfFile;
+    m_burstTrafficDuration = duration;
+    m_cdfBurstSender = burstSenders;
+
+    if (!m_burstFlowSizeCdf.LoadCdf(m_flowSizeNormalCdfFile))
+    {
+        NS_FATAL_ERROR("ERROR when loading CDF file");
+        return;
+    }
+
+    m_rvBurstFlowInterval = CreateObject<ExponentialRandomVariable>();
+    m_rvBurstFlowSizeCdf = m_burstFlowSizeCdf.CreateEmpiricalRv();
+    m_rvBurstFlowInterval->SetAttribute("Mean", DoubleValue(1.0 / GetFlowArrivalRate(m_burstFlowSizeCdf, m_burstLoad)));
 }
 
 void
 LeafSpineSimHelper::ConfigTraffic()
 {
     NS_LOG_FUNCTION(this);
-    ConfigTraffic(0.6, "examples/hybrid-buffer/flowsize-cdfs/ms_search.csv", MilliSeconds(1));
+    ConfigNormalCDFTraffic(0.6, "examples/hybrid-buffer/flowsize-cdfs/ms_search.csv", MilliSeconds(50));
+    ConfigBurstCDFTraffic(0.3, "examples/hybrid-buffer/flowsize-cdfs/fb_hadoop.csv", MilliSeconds(50), 3);
 }
 
 void
@@ -417,7 +438,7 @@ LeafSpineSimHelper::CreateNormalTraffic()
         ApplicationContainer sinkApp;
 
         AddressValue recvAddress(
-            InetSocketAddress(m_serversInterfaces.GetAddress(flow.dstId), listenPort));
+            InetSocketAddress(m_serverInterfaces[flow.dstId].GetAddress(0), listenPort));
         ApplicationContainer sourceApp;
         if (m_socketType == "tcp")
         {
@@ -456,13 +477,13 @@ LeafSpineSimHelper::CreateNormalTraffic()
 }
 
 void
-LeafSpineSimHelper::CreateCDFTraffic()
+LeafSpineSimHelper::CreateNormalCDFTraffic()
 {
     NS_LOG_FUNCTION(this);
 
-    if (m_rvFlowInterval == nullptr || m_rvFlowSizeCdf == nullptr)
+    if (m_rvNormalFlowInterval == nullptr || m_rvNormalFlowSizeCdf == nullptr || m_normalLoad ==0)
     {
-        NS_FATAL_ERROR("Flow interval and CDF random variables are not created yet");
+        NS_FATAL_ERROR("Normal Flow interval and CDF random variables are not created yet");
     }
 
     std::cout << "Generate Normal CDF flows." << std::endl;
@@ -470,17 +491,17 @@ LeafSpineSimHelper::CreateCDFTraffic()
     uint32_t dstId = 0;
     uint64_t totalFlowSize = 0;
     uint32_t nFlows = 0;
-    Time timeFlowLaunchEnd = m_startTime + m_trafficDuration;
+    Time timeFlowLaunchEnd = m_startTime + m_normalTrafficDuration;
     
     std::cout << "flow launch end at " << timeFlowLaunchEnd << std::endl;
 
     for (; dstId < GetServerCount(); dstId++) 
     {      
         uint32_t port = 5000;
-        Time timeFlowStart = Seconds(m_rvFlowInterval->GetValue());
+        Time timeFlowStart = Seconds(m_rvNormalFlowInterval->GetValue());
         while (timeFlowStart < timeFlowLaunchEnd) 
         {
-            uint32_t flowSize = m_rvFlowSizeCdf->GetInteger();
+            uint32_t flowSize = m_rvNormalFlowSizeCdf->GetInteger();
             totalFlowSize += flowSize;
             do
             {
@@ -504,7 +525,7 @@ LeafSpineSimHelper::CreateCDFTraffic()
             recvHelper.SetAttribute("StopTime", TimeValue(m_stopTime));
             recvHelper.Install(m_servers.Get(dstId));
     
-            timeFlowStart += Seconds(m_rvFlowInterval->GetValue());
+            timeFlowStart += Seconds(m_rvNormalFlowInterval->GetValue());
             port++;
             nFlows++;
         }
@@ -516,12 +537,76 @@ LeafSpineSimHelper::CreateCDFTraffic()
 }
 
 void
-LeafSpineSimHelper::CreateWebTraffic()
+LeafSpineSimHelper::CreateBurstCDFTraffic()
 {
     NS_LOG_FUNCTION(this);
 
+    if (m_rvBurstFlowSizeCdf == nullptr || m_rvBurstFlowInterval == nullptr || m_burstLoad == 0)
+    {
+        NS_FATAL_ERROR("Burst interval and CDF random variables are not created yet");
+        return;
+    }
 
+    if (m_cdfBurstSender > GetServerCount())
+    {
+        std::cout << "The burst sender is not legal, we set it to be m_nServers." << std::endl; 
+        m_cdfBurstSender = GetServerCount();
+    }
+
+    std::cout << "Generate Burst CDF flows." << std::endl;
+    uint32_t srcId = 0;
+    uint32_t dstId = 0;
+    uint64_t totalFlowSize = 0;
+    uint32_t nFlows = 0;
+    Time timeFlowLaunchEnd = m_startTime + m_burstTrafficDuration;
     
+    std::cout << "flow launch end at " << timeFlowLaunchEnd << std::endl;
+
+    for (; dstId < GetServerCount(); dstId++) 
+    {      
+        uint32_t port = 15000;
+        Time timeFlowStart = Seconds(m_rvBurstFlowInterval->GetValue());
+        while (timeFlowStart < timeFlowLaunchEnd) 
+        {
+            std::vector<uint32_t> burstSenders(GetServerCount(), 0);
+            for (uint32_t i = 0; i < m_cdfBurstSender; i++) 
+            {
+                uint32_t flowSize = m_rvBurstFlowSizeCdf->GetInteger();
+                totalFlowSize += flowSize;
+                do
+                {
+                    srcId = rand() % GetServerCount();
+                } 
+                while (srcId == dstId || burstSenders[srcId] == 1);
+           
+                burstSenders[srcId] = 1;                
+
+                std::cout << "server " << srcId << " send to server " << dstId << 
+                " with size " << flowSize << " B, start at time " << timeFlowStart << "s.\n";
+ 
+                InetSocketAddress remoteAddress(m_serverInterfaces[dstId].GetAddress(0), port);
+                BulkSendHelper sendHelper("ns3::TcpSocketFactory", remoteAddress);
+                sendHelper.SetAttribute("SendSize", UintegerValue(TCPPAYLOAD_BYTES));
+                sendHelper.SetAttribute("MaxBytes", UintegerValue(flowSize));
+                sendHelper.SetAttribute("StartTime", TimeValue(timeFlowStart));
+                sendHelper.Install(m_servers.Get(srcId));
+            
+                PacketSinkHelper recvHelper("ns3::TcpSocketFactory",
+                                            InetSocketAddress(Ipv4Address::GetAny(), port));
+                recvHelper.SetAttribute("StartTime", TimeValue(Seconds(0)));
+                recvHelper.SetAttribute("StopTime", TimeValue(m_stopTime));
+                recvHelper.Install(m_servers.Get(dstId));
+    
+                port++;
+                nFlows++;
+            }
+            timeFlowStart += Seconds(m_rvBurstFlowInterval->GetValue());
+        }
+    }
+
+    std::cout << "Generate " << nFlows << " flows with an average size of "
+              << 1.0 * totalFlowSize / nFlows << "B = " << 1.0 * totalFlowSize / nFlows / 1024
+              << "KB = " << 1.0 * totalFlowSize / nFlows / 1024 / 1024 << "MB" << std::endl;
 }
 
 
@@ -530,8 +615,9 @@ LeafSpineSimHelper::CreateTraffic()
 {
     NS_LOG_FUNCTION(this);
 
-    CreateNomalTraffic();
-    CreateCDFTraffic();
+    CreateNormalTraffic();
+    CreateNormalCDFTraffic();
+    CreateBurstCDFTraffic();
 }
 
 void
@@ -1470,42 +1556,45 @@ LeafSpineSimHelper::TraceOffChipBuffer()
                 }
             }
         }
-
-        for (uint32_t i = 0; i < GetSpineCount(); i++)
-        {      
-            Ptr<SwitchMmu> mmu = m_spines.Get(i)->GetObject<SwitchMmu>();
-            Ptr<OffChipBuffer> offChipBuffer = mmu->GetOffChipBuffer();
-            Ptr<BufferPool> bufferPool = mmu->GetBufferPool();
-            Ptr<ContiguousBufferPool> contiguous = StaticCast<ContiguousBufferPool>(bufferPool);
+        
+        if (m_enableQueueWCacheTracing)
+        {
+            for (uint32_t i = 0; i < GetSpineCount(); i++)
+            {      
+                Ptr<SwitchMmu> mmu = m_spines.Get(i)->GetObject<SwitchMmu>();
+                Ptr<OffChipBuffer> offChipBuffer = mmu->GetOffChipBuffer();
+                Ptr<BufferPool> bufferPool = mmu->GetBufferPool();
+                Ptr<ContiguousBufferPool> contiguous = StaticCast<ContiguousBufferPool>(bufferPool);
   
-            contiguous->TraceConnectWithoutContext(
-                    "WCacheReadComplete",
-                    MakeBoundCallback(&TraceWCacheBufferUsage, streams, &m_qWCacheLength, PacketRead));
-            offChipBuffer->TraceConnectWithoutContext(
-                    "WCacheWriteComplete",
-                    MakeBoundCallback(&TraceWCacheBufferUsage, streams, &m_qWCacheLength, PacketWrite));
-            contiguous->TraceConnectWithoutContext(
-                    "DramWriteComplete",
-                    MakeBoundCallback(&TraceWCacheBufferUsage, streams, &m_qWCacheLength, PacketReadWCache));
+                contiguous->TraceConnectWithoutContext(
+                        "WCacheReadComplete",
+                        MakeBoundCallback(&TraceWCacheBufferUsage, streams, &m_qWCacheLength, PacketRead));
+                offChipBuffer->TraceConnectWithoutContext(
+                        "WCacheWriteComplete",
+                        MakeBoundCallback(&TraceWCacheBufferUsage, streams, &m_qWCacheLength, PacketWrite));
+                contiguous->TraceConnectWithoutContext(
+                        "DramWriteComplete",
+                        MakeBoundCallback(&TraceWCacheBufferUsage, streams, &m_qWCacheLength, PacketReadWCache));
  
-        }
+            }
 
-        for (uint32_t i = 0; i < GetLeafCount(); i++)
-        {   
-            Ptr<SwitchMmu> mmu = m_leaves.Get(i)->GetObject<SwitchMmu>();
-            Ptr<OffChipBuffer> offChipBuffer = mmu->GetOffChipBuffer();
-            Ptr<BufferPool> bufferPool = mmu->GetBufferPool();
-            Ptr<ContiguousBufferPool> contiguous = StaticCast<ContiguousBufferPool>(bufferPool);
-            contiguous->TraceConnectWithoutContext(
-                    "WCacheReadComplete",
-                    MakeBoundCallback(&TraceWCacheBufferUsage, streams, &m_qWCacheLength, PacketRead));
-            offChipBuffer->TraceConnectWithoutContext(
-                    "WCacheWriteComplete",
-                    MakeBoundCallback(&TraceWCacheBufferUsage, streams, &m_qWCacheLength, PacketWrite));
-            contiguous->TraceConnectWithoutContext(
-                    "DramWriteComplete",
-                    MakeBoundCallback(&TraceWCacheBufferUsage, streams, &m_qWCacheLength, PacketReadWCache));
+            for (uint32_t i = 0; i < GetLeafCount(); i++)
+            {   
+                Ptr<SwitchMmu> mmu = m_leaves.Get(i)->GetObject<SwitchMmu>();
+                Ptr<OffChipBuffer> offChipBuffer = mmu->GetOffChipBuffer();
+                Ptr<BufferPool> bufferPool = mmu->GetBufferPool();
+                Ptr<ContiguousBufferPool> contiguous = StaticCast<ContiguousBufferPool>(bufferPool);
+                contiguous->TraceConnectWithoutContext(
+                        "WCacheReadComplete",
+                        MakeBoundCallback(&TraceWCacheBufferUsage, streams, &m_qWCacheLength, PacketRead));
+                offChipBuffer->TraceConnectWithoutContext(
+                        "WCacheWriteComplete",
+                        MakeBoundCallback(&TraceWCacheBufferUsage, streams, &m_qWCacheLength, PacketWrite));
+                contiguous->TraceConnectWithoutContext(
+                        "DramWriteComplete",
+                        MakeBoundCallback(&TraceWCacheBufferUsage, streams, &m_qWCacheLength, PacketReadWCache));
  
+            }
         }
     }
 
@@ -1540,7 +1629,7 @@ LeafSpineSimHelper::TraceOffChipBuffer()
                                 0,
                                 m_hbmThroughputMeasureWindow);
 
-            // Queue Sram Throughput and Usage Log.
+            // Queue Hbm Throughput and Usage Log.
             if (m_enableQueueHbmTracing)
             {
                 // Usage
@@ -1671,36 +1760,36 @@ LeafSpineSimHelper::TraceOffChipBuffer()
                 }
             }
         }
-
-        for (uint32_t i = 0; i < GetSpineCount(); i++)
+        
+        if (m_enableQueueHbmTracing)
         {
-            Ptr<SwitchMmu> mmu = m_spines.Get(i)->GetObject<SwitchMmu>();
-            Ptr<BufferPool> bufferPool = mmu->GetBufferPool();
-            Ptr<ContiguousBufferPool> contiguous = StaticCast<ContiguousBufferPool>(bufferPool);
+            for (uint32_t i = 0; i < GetSpineCount(); i++)
+            {
+                Ptr<SwitchMmu> mmu = m_spines.Get(i)->GetObject<SwitchMmu>();
+                Ptr<BufferPool> bufferPool = mmu->GetBufferPool();
+                Ptr<ContiguousBufferPool> contiguous = StaticCast<ContiguousBufferPool>(bufferPool);
 
-            contiguous->TraceConnectWithoutContext(
-                    "DramReadComplete",
-                    MakeBoundCallback(&TraceHbmBufferUsage, streams, &m_qHbmLength, PacketRead));
-            contiguous->TraceConnectWithoutContext(
-                    "DramWriteComplete",
-                    MakeBoundCallback(&TraceHbmBufferUsage, streams, &m_qHbmLength, PacketWrite));
+                contiguous->TraceConnectWithoutContext(
+                        "DramReadComplete",
+                        MakeBoundCallback(&TraceHbmBufferUsage, streams, &m_qHbmLength, PacketRead));
+                contiguous->TraceConnectWithoutContext(
+                        "DramWriteComplete",
+                        MakeBoundCallback(&TraceHbmBufferUsage, streams, &m_qHbmLength, PacketWrite));
+            }
 
+            for (uint32_t i = 0; i < GetLeafCount(); i++)
+            {
+                Ptr<SwitchMmu> mmu = m_leaves.Get(i)->GetObject<SwitchMmu>();
+                Ptr<BufferPool> bufferPool = mmu->GetBufferPool();
+                Ptr<ContiguousBufferPool> contiguous = StaticCast<ContiguousBufferPool>(bufferPool);
 
-        }
-
-        for (uint32_t i = 0; i < GetLeafCount(); i++)
-        {
-            Ptr<SwitchMmu> mmu = m_leaves.Get(i)->GetObject<SwitchMmu>();
-            Ptr<BufferPool> bufferPool = mmu->GetBufferPool();
-            Ptr<ContiguousBufferPool> contiguous = StaticCast<ContiguousBufferPool>(bufferPool);
-
-            contiguous->TraceConnectWithoutContext(
-                    "DramReadComplete",
-                    MakeBoundCallback(&TraceHbmBufferUsage, streams, &m_qHbmLength, PacketRead));
-            contiguous->TraceConnectWithoutContext(
-                    "DramWriteComplete",
-                    MakeBoundCallback(&TraceHbmBufferUsage, streams, &m_qHbmLength, PacketWrite));
-
+                contiguous->TraceConnectWithoutContext(
+                        "DramReadComplete",
+                        MakeBoundCallback(&TraceHbmBufferUsage, streams, &m_qHbmLength, PacketRead));
+                contiguous->TraceConnectWithoutContext(
+                        "DramWriteComplete",
+                        MakeBoundCallback(&TraceHbmBufferUsage, streams, &m_qHbmLength, PacketWrite));
+            }
         }
     }
 }

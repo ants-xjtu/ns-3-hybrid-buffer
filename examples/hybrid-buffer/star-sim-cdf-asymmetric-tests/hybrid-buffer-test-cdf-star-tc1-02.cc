@@ -22,14 +22,14 @@
  *
  *    120Gb/s, 1ms  100Gb/s, 1ms
  * n1 ---------- n0 ----------- n2
- * 10 - 10
+ * 5 - 5
  *
  * - all net devices are reorder-point-to-point net devices
  * - all links are point-to-point links with indicated one-way BW/delay
  * - DropTail queues with backpressure from NetDeviceQueueInterface
  * - Traffic: 120Gbps burst UDP flows to n2, HP queue
  */
-#include "../helper/star-sim-cdf-helper.h"
+#include "../helper/star-sim-cdf-asymmetric-helper.h"
 
 #include "ns3/applications-module.h"
 #include "ns3/core-module.h"
@@ -47,28 +47,28 @@ namespace hb
 {
 NS_LOG_COMPONENT_DEFINE("HybridBufferTest");
 
-class StarSimCDFHelperTc103 : public StarSimCDFHelper
+class StarSimCDFHelperTc102 : public StarSimCDFAsymmetricHelper
 {
   public:
-    StarSimCDFHelperTc103(std::string simName, Time start = Seconds(0), Time stop = Seconds(1));
-    ~StarSimCDFHelperTc103() override;
+    StarSimCDFHelperTc102(std::string simName, Time start = Seconds(0), Time stop = Seconds(1));
+    ~StarSimCDFHelperTc102() override;
 
     void SetupRouterPacketFilter() override;
 };
 
-StarSimCDFHelperTc103::StarSimCDFHelperTc103(std::string simName, Time start, Time stop)
-    : StarSimCDFHelper(simName, start, stop)
+StarSimCDFHelperTc102::StarSimCDFHelperTc102(std::string simName, Time start, Time stop)
+    : StarSimCDFAsymmetricHelper(simName, start, stop)
 {
     NS_LOG_FUNCTION(this << simName);
 }
 
-StarSimCDFHelperTc103::~StarSimCDFHelperTc103()
+StarSimCDFHelperTc102::~StarSimCDFHelperTc102()
 {
     NS_LOG_FUNCTION(this);
 }
 
 void
-StarSimCDFHelperTc103::SetupRouterPacketFilter()
+StarSimCDFHelperTc102::SetupRouterPacketFilter()
 {
     NS_LOG_FUNCTION(this);
     Ptr<TrafficControlLayer> tc = m_hub->GetObject<TrafficControlLayer>();
@@ -148,14 +148,14 @@ main(int argc, char* argv[])
     cmd.AddValue("TrafficDuration", "trafficDuration.", trafficDuration);
     cmd.Parse(argc, argv);
 
-    uint32_t numSpokes = 20;
-    uint32_t numReceivers = 10;
+    uint32_t numSpokes = 10;
+    uint32_t numReceivers = 5;
     DataRate recvLinkCapacity = DataRate("100Gbps");
     Time recvLinkDelay = MicroSeconds(1);
     DataRate sendLinkCapacity = DataRate("120Gbps");
     Time sendLinkDelay = MicroSeconds(1);
 
-    hb::StarSimCDFHelperTc103 simHelper("test-tc1-03", MilliSeconds(0), MilliSeconds(100));
+    hb::StarSimCDFHelperTc102 simHelper("test-tc1-02", MilliSeconds(0), MilliSeconds(100));
 
     simHelper.ConfigTopology(numSpokes,
                              numReceivers,
@@ -181,6 +181,7 @@ main(int argc, char* argv[])
     simHelper.EnableQueueWCacheTracing();
     simHelper.EnableQueueSramTracing();
     simHelper.EnableQueueHbmTracing();
+    simHelper.EnableQueueUsageTracing();
 
     simHelper.Run();
 

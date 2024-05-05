@@ -61,21 +61,10 @@ OffChipBuffer::GetTypeId()
                     UintegerValue(static_cast<uint64_t>(DEFAULT_WCACHE_SIZE)),
                     MakeUintegerAccessor(&OffChipBuffer::SetWcacheSize, &OffChipBuffer::GetWcacheSize),
                     MakeUintegerChecker<uint64_t>())
-    //
-    // Trace Source
-    //
-    // .AddTraceSource("DramReadStart",
-    //                "A packet is to be read from the DRAM",
-    //                MakeTraceSourceAccessor(&OffChipBuffer::m_traceDramReadStart),
-    //                "ns3::Packet::TracedCallback")
-    // .AddTraceSource("DramWriteStart",
-    //                "A packet is to be written into the DRAM",
-    //                MakeTraceSourceAccessor(&OffChipBuffer::m_traceDramWriteStart),
-    //                "ns3::Packet::TracedCallback")
             .AddTraceSource("WCacheWriteComplete",
-                        "A part of Packet has been written from the DRAM",
-                        MakeTraceSourceAccessor(&OffChipBuffer::m_traceWcacheWriteComplete),
-                        "ns3::Packet::TracedCallback")                            
+                    "A part of Packet has been written from the DRAM",
+                    MakeTraceSourceAccessor(&OffChipBuffer::m_traceWcacheWriteComplete),
+                    "ns3::Packet::TracedCallback")                            
 
     ;
     
@@ -87,8 +76,6 @@ OffChipBuffer::OffChipBuffer()
     m_stats()
 {
     NS_LOG_FUNCTION(this);
-    std::cout << "off chip construct\n";
-    std::cout << "off chip construct done\n";
 }
 
 OffChipBuffer::~OffChipBuffer()
@@ -187,7 +174,7 @@ OffChipBuffer::WritetoWcache(Ptr<Packet> packet)
     // Second, add the Address Map.
     // set the Map to be 1 to represent the Packet is in wcache.
     packet->SetLocation(Packet::WCACHE);
-
+    
     m_traceWcacheWriteComplete(packet, m_node);
 }
 
@@ -217,7 +204,6 @@ OffChipBuffer::Write(Ptr<Packet> packet)
 
     WritetoWcache(packet);
     
-    //std::cout << "HBM WRITE!" << " Pkt id: " << packet->GetUid() << " at time "<< Simulator::Now().As(Time::MS) << std::endl;
     m_bufferPool->Write(packet);
 
     return true;
@@ -247,7 +233,6 @@ OffChipBuffer::Read(Ptr<Packet> packet)
     NS_LOG_DEBUG("\tThe input Packet's Output port: " << port << " Queue Index: " << qIndex
                 << " Packet Priority: " << priority);
 
-    //std::cout << "HBM READ!" << " Pkt id: " << packet->GetUid() << " at time "<< Simulator::Now().As(Time::MS) << std::endl;
     m_bufferPool->Read(packet);
 
     return true;

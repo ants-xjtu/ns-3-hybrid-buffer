@@ -118,9 +118,7 @@ PointToPointReorderNetDevice::Send(Ptr<Packet> packet, const Address& dest, uint
 {
     NS_LOG_FUNCTION(this << packet << dest << protocolNumber);
     NS_LOG_LOGIC("p=" << packet << ", dest=" << &dest);
-    NS_LOG_LOGIC("UID is " << packet->GetUid());
-
-    std::cout << "netdevice send packet, node: " << m_node->GetId() << "\n";
+    NS_LOG_LOGIC("UID is " << packet->GetUid()); 
 
     // If IsLinkUp() is false it means there is no channel to send any packet
     // over so we just hit the drop trace on the packet and return an error.
@@ -143,7 +141,6 @@ PointToPointReorderNetDevice::Send(Ptr<Packet> packet, const Address& dest, uint
         if (m_mmu)
         {
             NS_LOG_LOGIC("Fetch the packet from mmu");
-            std::cout << "fetch from mmu\n";
             if (m_mmu->Fetch(packet))
             {
                 return AttemptTransmission();
@@ -345,8 +342,6 @@ PointToPointReorderNetDevice::Receive(Ptr<Packet> packet)
 {
     NS_LOG_FUNCTION(this << packet);
     uint16_t protocol = 0;
-
-    std::cout << "receive one packet, node: " << m_node->GetId() << "\n";
 
     if (m_receiveErrorModel && m_receiveErrorModel->IsCorrupt(packet))
     {

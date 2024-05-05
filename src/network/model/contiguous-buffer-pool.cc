@@ -49,16 +49,13 @@ ContiguousBufferPool::GetTypeId()
 
 ContiguousBufferPool::ContiguousBufferPool()
     : m_offChipBuffer(nullptr),
-    m_memorySystem(nullptr),
-    m_node(nullptr)
+    m_node(nullptr),
+    m_memorySystem(nullptr)
 {
     NS_LOG_FUNCTION(this);
-    std::cout << "buffer pool construct\n";
 
     m_freeBufferPool.clear();
     m_assignedBuffers.clear();
-
-    std::cout << "buffer pool construct done\n";
 }
 
 ContiguousBufferPool::~ContiguousBufferPool() 
@@ -184,20 +181,16 @@ ContiguousBufferPool::Write(Ptr<Packet> packet)
     Alloc(packet, buffer_id, op_num);
     uint64_t base_addr = packet->GetDramStoredAddr();
     
-    std::cout << "write to dram\n";
-    
     for (size_t i = 0; i < op_num; i++) 
     {
         //TODO: send write request
         m_memorySystem->Send(1, base_addr + i * HBM_ATOMIC_OPSIZE, buffer_id, [this](Ramulator::Request& req) {
             m_offChipBuffer->SubtractWcacheUsed(HBM_ATOMIC_OPSIZE);
         
-            std::cout << "write call back\n";
             int buffer_id = req.source_id;
             auto& buffer = m_assignedBuffers[buffer_id];
             Ptr<Packet> packet = buffer.m_packet;
         
-            std::cout << "trace dram write\n";
             m_traceDramWriteComplete(packet, m_node);
             
             if (packet->GetLocation() == Packet::WCACHE) 
@@ -315,8 +308,6 @@ ContiguousBufferPool::Free(uint64_t bufferId, bool hitWriteBuffer)
     //Step1, search for the buffer with buffer id
     auto& buffer = m_assignedBuffers[bufferId];
     Ptr<Packet> packet = buffer.m_packet;
-        
-    std::cout << "finish read one request\n";
 
     if (hitWriteBuffer) 
     {
@@ -334,7 +325,6 @@ ContiguousBufferPool::Free(uint64_t bufferId, bool hitWriteBuffer)
     //Step3, free the buffer when reference count reaches 0
     if (buffer.m_refCnt == 0) 
     {
-        std::cout << "finish read one packet\n";
         buffer.m_packet = nullptr;
         m_freeBufferPool.emplace_front(buffer);
         //TODO: read complete call back

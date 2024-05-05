@@ -31,15 +31,15 @@ class LeafSpineSimHelper : public MultiNodeBase
                         Time edgeLinkDelay);
 
     void CreateTopology() override; 
-
+    
     void ConfigTraffic() override;
-    void ConfigTraffic(double load, std::string flowSizeCdfFile, Time duration);
+    void ConfigNormalCDFTraffic(double load, std::string flowSizeCdfFile, Time duration);
+    void ConfigBurstCDFTraffic(double load, std::string flowSizeCdfFile, Time duration, uint32_t burstSenders);
     void CreateTraffic() override;
 
     void CreateNormalTraffic();
-    void CreateCDFTraffic();
-    void CreateWebTraffic();
-    void CreateBurstTraffic();
+    void CreateNormalCDFTraffic();
+    void CreateBurstCDFTraffic();
 
     void SetupSwitch() override;
     
@@ -81,11 +81,11 @@ class LeafSpineSimHelper : public MultiNodeBase
         return m_edgeLinkCapacity.GetBitRate() * m_nServersPerLeaf / ratio;
     }
 
-    double GetFlowArrivalRate() 
+    double GetFlowArrivalRate(CdfDistribution flowSizeCdf, double load) 
     {
-        double flowRate = m_load * m_edgeLinkCapacity.GetBitRate();
+        double flowRate = load * m_edgeLinkCapacity.GetBitRate();
         flowRate = flowRate / GetOversubscriptionRatio();
-        flowRate = flowRate / (m_flowSizeCdf.GetMean() * 8.0);
+        flowRate = flowRate / (flowSizeCdf.GetMean() * 8.0);
         return flowRate;    
     }
 
@@ -130,13 +130,24 @@ class LeafSpineSimHelper : public MultiNodeBase
     std::vector<Ipv4InterfaceContainer> m_serverInterfaces; //!< IPv4 interfaces of each server
 
     //Trafic   
-    double m_load;
-    std::string m_flowSizeCdfFile;
-    Time m_trafficDuration;
+    double m_normalLoad;
+    double m_burstLoad;
+    
+    std::string m_flowSizeNormalCdfFile;
+    std::string m_flowSizeBurstCdfFile;
 
-    CdfDistribution m_flowSizeCdf;
-    Ptr<EmpiricalRandomVariable> m_rvFlowSizeCdf;
-    Ptr<ExponentialRandomVariable> m_rvFlowInterval;
+    Time m_normalTrafficDuration;
+    Time m_burstTrafficDuration;
+    Time m_cdfStartTime;
+
+    uint32_t m_cdfBurstSender;
+
+    CdfDistribution m_normalFlowSizeCdf;
+    CdfDistribution m_burstFlowSizeCdf;
+    Ptr<EmpiricalRandomVariable> m_rvNormalFlowSizeCdf;
+    Ptr<ExponentialRandomVariable> m_rvNormalFlowInterval;
+    Ptr<EmpiricalRandomVariable> m_rvBurstFlowSizeCdf;
+    Ptr<ExponentialRandomVariable> m_rvBurstFlowInterval;
 
     ObjectFactory m_routerFifoQdiscFactory;
 };

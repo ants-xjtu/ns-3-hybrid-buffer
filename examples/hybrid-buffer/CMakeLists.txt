@@ -4,7 +4,8 @@ build_example(
     hybrid-buffer-example.cc
     helper/sim-helper.cc
     helper/star-sim-helper.cc
-    helper/star-sim-cdf-helper.cc
+    helper/star-sim-cdf-asymmetric-helper.cc
+    helper/star-sim-cdf-symmetric-helper.cc
     helper/cdf.cc
     helper/star-sim-base.cc
     helper/multi-node-base.cc
@@ -12,7 +13,8 @@ build_example(
   HEADER_FILES
     helper/sim-helper.h
     helper/star-sim-helper.h
-    helper/star-sim-cdf-helper.h
+    helper/star-sim-cdf-asymmetric-helper.h
+    helper/star-sim-cdf-symmetric-helper.h
     helper/cdf.h
     helper/star-sim-base.h
     helper/multi-node-base.h

@@ -13,7 +13,7 @@ fi
 
 NS3="$(pwd)/../../.."
 CUR_DIR="$(pwd)"
-OUTPUT_DIR="/home/slyang/tmp-log/HW"
+OUTPUT_DIR="/home/slyang/tmp-log/FlowTypeOriented"
 ANALYZE_DIR="/home/slyang/tmp-log/"
 SCORE_DIR="/home/slyang/tmp-log/score"
 PLOT_DIR="$CUR_DIR/analysis"
@@ -106,13 +106,43 @@ run()
 plotAll()
 {
     cd $PLOT_DIR
-    python3 hb-plot.py
+    # move ramulator to outputdir.
+    SRC_PRE="hybrid-buffer-test-cdf-star-"
+    for src in "$CUR_DIR"/*; do
+        if [[ "$src" == *"$SRC_PRE"*".cc" ]]; then
+            src_name_ext=$(basename $src)
+            src_name="${src_name_ext%.*}"
+            # run this program only when no same program is running
+            if [[ $(ps aux | grep ${src_name_ext} | grep -v grep | wc -l) -eq 0 ]]; then
+                if [ ! -d "${OUTPUT_DIR}/${src_name}" ]; then
+                    continue
+                fi
+                python3 hb-plot.py "${OUTPUT_DIR}/${src_name}"
+            fi
+        fi
+    done
+
 }
 
 analyzeBm()
 {
     cd $PLOT_DIR
-    python3 analyze-bm-result.py > $ANALYZE_DIR/analyze_result.txt
+    SRC_PRE="hybrid-buffer-test-cdf-star-"
+    for src in "$CUR_DIR"/*; do
+        if [[ "$src" == *"$SRC_PRE"*".cc" ]]; then
+            src_name_ext=$(basename $src)
+            src_name="${src_name_ext%.*}"
+            # run this program only when no same program is running
+            if [[ $(ps aux | grep ${src_name_ext} | grep -v grep | wc -l) -eq 0 ]]; then
+                if [ ! -d "${OUTPUT_DIR}/${src_name}" ]; then
+                    continue
+                fi 
+                echo "analyze ${OUTPUT_DIR}/${src_name}"
+                python3 analyze-bm-result.py "${OUTPUT_DIR}/${src_name}" > "${OUTPUT_DIR}/${src_name}/analyze_result.txt"
+            fi
+        fi
+    done
+
 }
 
 showrun()
@@ -154,7 +184,6 @@ fi
 
 if [ $1 == "analyze" ]
 then
-plotAll
 analyzeBm
 fi
 

@@ -147,7 +147,6 @@ SwitchMmu::GetInstanceTypeId() const
 SwitchMmu::SwitchMmu()
 {
     NS_LOG_FUNCTION(this);
-    std::cout << "mmu construct\n";
 
     m_nPackets = 0;
     m_offChipBuffer = nullptr;
@@ -184,12 +183,13 @@ SwitchMmu::SwitchMmu()
     m_wcacheAlphaOfQueue = {{{12, 11, 10}, {3.0 / 4, 3.0 / 4, 3.0 / 4, 3.0 / 4, 5.0 / 8}},
                             {{10, 8, 7}, {5.0 / 8, 5.0 / 8, 5.0 / 8, 5.0 / 8, 9.0 / 16}}};
 
-    m_avgQlenUpdateWeight = {0.98, 0.995};
+    m_avgQlenUpdateWeight = {0.97, 0.995};
     // Higher Threshold for high Priority.
     m_avgCgThreshold = {(400 << 10), (200 << 10)};
-    m_avgBurstThreshold = {(10 << 10), (5 << 10)};
+    m_avgBurstThreshold = {(20 << 10), (10 << 10)};
 
-    m_congestionTimeThreshold = {MilliSeconds(8), MilliSeconds(6)};
+    m_congestionTimeThreshold = {MilliSeconds(10), MilliSeconds(6)};
+    m_wcacheCgLowTh = {80 * 1024, 40 * 1024};
 
     // deter Cg Threshold.
     m_deterCgThLow = {20 << 10, 10 << 10};
@@ -197,7 +197,6 @@ SwitchMmu::SwitchMmu()
     m_deterCgThHi = {50 << 10, 30 << 10};
 
     m_wredTh = {13100000, 13100000};
-    std::cout << "mmu construct done\n";
 }
 
 SwitchMmu::~SwitchMmu()
@@ -261,7 +260,6 @@ void
 SwitchMmu::WriteDramComplete(Ptr<const Packet> packet, Ptr<const Node> node)
 {
     NS_LOG_FUNCTION(this);
-    std::cout << "write dram complete\n";
 
     uint32_t port = packet->GetMmuUsedPort();
     uint32_t qIndex = packet->GetMmuUsedQueueId();
@@ -272,8 +270,6 @@ SwitchMmu::WriteDramComplete(Ptr<const Packet> packet, Ptr<const Node> node)
     m_priDramUsed[priority] += dramsize;
     m_wcacheQlen[port][priority][qIndex] -= dramsize;
     m_priWcacheUsed[priority] -= dramsize;
-
-    std::cout << "write dram complete done\n";
 }
 
 void
@@ -294,7 +290,6 @@ void
 SwitchMmu::DoDispose()
 {
     NS_LOG_FUNCTION(this);
-    std::cout << "dodispose::set m_node to null\n";
     m_node = nullptr;
     Object::DoDispose();
 }
@@ -303,9 +298,6 @@ void
 SwitchMmu::DoInitialize()
 {
     NS_LOG_FUNCTION(this);
-
-    std::cout << "doinitialize::set m_node to null\n";
-    // m_node = nullptr;
 
     Object::DoInitialize();
 }
@@ -321,7 +313,6 @@ SwitchMmu::NotifyNewAggregate()
         // the node was not set before
         if (node)
         {
-            std::cout << "aggregate to node: " << node->GetId() << "\n";
             this->SetNode(node);
         }
     }
@@ -622,6 +613,21 @@ SwitchMmu::UpdateAvgQlen(Ptr<Packet> packet)
                                     + (double)qlen * (1 - m_avgQlenUpdateWeight[priority]));
 }
 
+uint64_t
+SwitchMmu::UpdateDroppingRate(Ptr<Packet> packet)
+{
+    NS_LOG_FUNCTION(this);
+    uint32_t port = packet->GetMmuUsedPort();
+    uint32_t qIndex = packet->GetMmuUsedQueueId();
+    uint32_t priority = packet->GetMmuUsedPriority();
+    int64_t now = Simulator::Now().GetInteger();
+    int64_t burstTime = m_burstTime[port][priority][qIndex].GetInteger();
+    int64_t timeOutTh = m_congestionTimeThreshold[priority].GetInteger();
+
+    return (double)(now - burstTime - timeOutTh) / (double)timeOutTh * 100;
+}
+
+
 void
 SwitchMmu::FlowTypeOrientedPacketLocationAlgorithm(Ptr<Packet> packet)
 {
@@ -633,17 +639,30 @@ SwitchMmu::FlowTypeOrientedPacketLocationAlgorithm(Ptr<Packet> packet)
     uint32_t priority = packet->GetMmuUsedPriority();
     uint64_t qlen = m_qUsed[port][priority][qIndex];
     uint64_t avgqlen = m_avgQlen[port][priority][qIndex];
+    uint32_t wcacheUsed = m_offChipBuffer->GetWcacheUsed();
+    ns3::Time now = Simulator::Now();
     ns3::Time burstTime = m_burstTime[port][priority][qIndex];
     QueueStatus cgStatus = GetQueueStatus(port, qIndex, priority);
 
     if (cgStatus == STABLE)
         UpdateAvgQlen(packet);
-
+    
+    if (cgStatus == LIKELYCONGESTION)
+    {
+        // if the buffer is in high pressure or totaly overtime.
+        if ((m_onChipBufferRemain < m_onChipBufferSize / 3 && wcacheUsed > m_wcacheCgLowTh[priority])
+            || now - burstTime > 2 * m_congestionTimeThreshold[priority])
+        {
+            std::cout << port << " " << priority << " " << qIndex << "likelyCg queue facing out of time or wcache pressure high, get to congestion." << std::endl;
+            UpdateQueueStatus(port, priority, qIndex, CONGESTION);
+        }
+    }
+    
     // transition a.
     if (avgqlen > m_avgCgThreshold[priority] && cgStatus == STABLE)
     {
-        std::cout << port << " " << priority << " " << qIndex << "avgQlen too high, get to congestion" << std::endl;
-        UpdateQueueStatus(port, priority, qIndex, CONGESTION);
+        std::cout << port << " " << priority << " " << qIndex << "avgQlen too high, get to burst" << std::endl;
+        UpdateQueueStatus(port, priority, qIndex, BURST);
     }
     else if (qlen > avgqlen + m_avgBurstThreshold[priority] &&
             cgStatus == STABLE) 
@@ -652,7 +671,7 @@ SwitchMmu::FlowTypeOrientedPacketLocationAlgorithm(Ptr<Packet> packet)
         std::cout << port << " " << priority << " " << qIndex << "get to burst" << std::endl;
         UpdateQueueStatus(port, priority, qIndex, BURST);
     } else if (qlen <= m_avgQlen[port][priority][qIndex] &&
-               cgStatus == BURST)
+               (cgStatus == BURST || cgStatus == LIKELYCONGESTION))
     {
         // transition b.
         std::cout << port << " " << priority << " " << qIndex << "get back to stable" << std::endl;
@@ -661,9 +680,23 @@ SwitchMmu::FlowTypeOrientedPacketLocationAlgorithm(Ptr<Packet> packet)
                Simulator::Now() - burstTime > 
                m_congestionTimeThreshold[priority]) {
         // transition c.
-        std::cout << port << " " << priority << " " << qIndex << "burst TimeOut, get back to Congestion." << std::endl;
-        UpdateQueueStatus(port, priority, qIndex, CONGESTION);
-    } else if (cgStatus == CONGESTION &&
+        std::cout << "begin burst Time: " << burstTime << " Now time: " << Simulator::Now() << std::endl;
+        if (qlen > m_avgCgThreshold[priority]) {
+            // Not in very high pressure.
+            if (wcacheUsed < m_wcacheCgLowTh[priority] || m_onChipBufferRemain > m_onChipBufferSize / 3) {
+                std::cout << port << " " << priority << " " << qIndex << "Over Time but the OffChip Pressure is not that high. change to LikelyCg." << std::endl;
+                UpdateQueueStatus(port, priority, qIndex, LIKELYCONGESTION);
+            } else {
+                std::cout << port << " " << priority << " " << qIndex << "burst TimeOut, get to Congestion." << std::endl;
+                UpdateQueueStatus(port, priority, qIndex, CONGESTION);
+            }
+        } else {
+            m_avgQlen[port][priority][qIndex] = qlen;
+            UpdateQueueStatus(port, priority, qIndex, STABLE);
+        }
+
+    }
+    else if (cgStatus == CONGESTION &&
                qlen < m_deterCgThMid[priority]) {
         std::cout << port << " " << priority << " " << qIndex << "Congestion get low enough, get to CgMonitor." << std::endl;
         UpdateQueueStatus(port, priority, qIndex, CGMONITOR);
@@ -721,8 +754,24 @@ SwitchMmu::FlowTypeOrientedPacketReceptionAlgorithm(Ptr<Packet> packet)
             bmResult = BmResult(DROP2);
         }
     }
-    else if (cgStatus == BURST)
+    else if (cgStatus == BURST || cgStatus == LIKELYCONGESTION)
     {
+        if (cgStatus == LIKELYCONGESTION)
+        {
+            uint64_t r = rand() % 100;
+
+            if (r < UpdateDroppingRate(packet))
+            {
+                // RED.
+                std::cout << port << " " << priority << " " << qIndex << "rand: "
+                << UpdateDroppingRate(packet) << "begin burst time:" << m_burstTime[port][priority][qIndex]
+                << " Now time: " << Simulator::Now() << std::endl;
+                std::cout << "Randome early detection drop." << std::endl;
+                bmResult = BmResult(DROP3);
+                return bmResult;
+            }
+        }
+
         if (wcacheUsed < m_wcacheCgTh[priority] && dramRemain >= pktSize)
         {
             bmResult = BmResult(TO_OFFCHIPBUFFER);
@@ -765,7 +814,6 @@ SwitchMmu::FlowTypeOrientedPacketReceptionAlgorithm(Ptr<Packet> packet)
 SwitchMmu::BmResult
 SwitchMmu::CheckFlowTypeOrientedBmAlgorithm(Ptr<Packet> packet)
 {
-    std::cout << "flowtype\n";
     NS_LOG_FUNCTION(this);
     // This function is about to set the algorithm which help to
     // determine the Buffer Location place of Input Packet.
@@ -778,7 +826,6 @@ SwitchMmu::CheckFlowTypeOrientedBmAlgorithm(Ptr<Packet> packet)
 SwitchMmu::BmResult
 SwitchMmu::CheckHWBmAlgorithm(Ptr<Packet> packet)
 {
-    std::cout << "HW\n";
     NS_LOG_FUNCTION(this << packet);
     // This function is about to set the algorithm which help to
     // determine the Buffer Location place of Input Packet.
@@ -794,7 +841,6 @@ SwitchMmu::CheckHWBmAlgorithm(Ptr<Packet> packet)
     BmResult bmResult;
 
     PortType portType = m_portRates[port];
-    std::cout << "decide\n";
     NS_LOG_DEBUG("Port: " << port << "\tQueue: " << qIndex << "\tPriority: " << priority);
     NS_LOG_DEBUG("Queue Length: " << qlen << "\tWcache Used: " << wcacheUsed);
     NS_LOG_DEBUG("Onchip buffer Remain: " << m_onChipBufferRemain
@@ -848,14 +894,12 @@ SwitchMmu::CheckHWBmAlgorithm(Ptr<Packet> packet)
     {
         bmResult = BmResult(DROP);
     }
-    std::cout << "decide donen\n";
     return bmResult;
 }
 
 SwitchMmu::BmResult
 SwitchMmu::CheckBaselineBmAlgorithm(Ptr<Packet> packet)
 {
-    std::cout << "Baseline\n";
     NS_LOG_FUNCTION(this << packet);
     BmResult bmResult;
     uint32_t port = packet->GetMmuUsedPort();
@@ -878,7 +922,6 @@ SwitchMmu::CheckBaselineBmAlgorithm(Ptr<Packet> packet)
 SwitchMmu::BmResult
 SwitchMmu::Check3DTBmAlgorithm(Ptr<Packet> packet)
 {
-    std::cout << "3DT\n";
     NS_LOG_FUNCTION(this << packet);
     // This function is about to set the algorithm which help to
     // determine the Buffer Location place of Input Packet.
@@ -955,7 +998,6 @@ SwitchMmu::GetDynamicAlphaSramThreshold(uint32_t qIndex)
 SwitchMmu::BmResult
 SwitchMmu::CheckYSLBmAlgorithm(Ptr<Packet> packet)
 {
-    std::cout << "YSL\n";
     NS_LOG_FUNCTION(this);
     // This function is about to set the algorithm which help to
     // determine the Buffer Location place of Input Packet.
@@ -1069,13 +1111,8 @@ SwitchMmu::FindBufferLocation(Ptr<Packet> packet)
     {
         m_stats.nTotalBmDropPackets++;
     }
-    std::cout << "trace admission\n";
-    if (GetObject<Node>() == nullptr)
-        std::cout << "null node!\n";
-    else
-        std::cout << "node id: " << GetObject<Node>()->GetId() << "\n";
+
     m_traceCheckAdmission(packet, result, m_node);
-    std::cout << "trace done\n";
     return result;
 }
 
@@ -1094,7 +1131,7 @@ SwitchMmu::CheckIngressAdmission(Ptr<Packet> packet)
         NS_FATAL_ERROR("The input packet has invalid input parameters!!!");
         return DROP;
     }
-    std::cout << "find location\n";
+
     return FindBufferLocation(packet);
 }
 
@@ -1118,7 +1155,6 @@ SwitchMmu::Store(Ptr<Packet> packet, SwitchMmu::BmResult location)
 
     if (location == TO_ONCHIPBUFFER)
     {
-        std::cout << "store to sram\n";
         NS_ASSERT_MSG(m_onChipBufferRemain >= psize,
                       "When decided to ingress "
                       "packet into OnChipBuffer, the Remained size "
@@ -1131,10 +1167,8 @@ SwitchMmu::Store(Ptr<Packet> packet, SwitchMmu::BmResult location)
         m_priOnChipUsed[priority] += psize;
         m_priDpUsed[port][priority] += psize;
         
-        std::cout << "trace sram write\n";
         // Trace
         m_traceSramWriteComplete(packet, m_node);
-        std::cout << "trace sram write done\n";
     }
     else
     {
@@ -1162,9 +1196,7 @@ SwitchMmu::Store(Ptr<Packet> packet, SwitchMmu::BmResult location)
         m_qMaxUsed[port][priority][qIndex] = m_qUsed[port][priority][qIndex];
     }
 
-    std::cout << "trace sram store\n";
     m_traceStore(packet, m_node);
-    std::cout << "trace sram store done\n";
     
     // ShowCounters ();
 }
@@ -1451,7 +1483,10 @@ SwitchMmu::UpdateQueueStatus(uint32_t port, uint32_t priority, uint32_t qIndex, 
     {
         // set burst time
         m_burstTime[port][priority][qIndex] = Simulator::Now();
-        m_avgQlen[port][priority][qIndex] = m_avgQlen[port][priority][qIndex] / 2;
+        if (m_avgQlen[port][priority][qIndex] > m_avgCgThreshold[priority]) {
+            m_avgQlen[port][priority][qIndex] = m_avgQlen[port][priority][qIndex] / 2;
+        }
+
     }
 
     m_cgStatus[port][priority][qIndex] = status;

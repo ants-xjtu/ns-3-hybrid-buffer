@@ -14,17 +14,19 @@ namespace ns3
 namespace hb
 {
 
-class StarSimCDFHelper : public StarSimBase
+class StarSimCDFAsymmetricHelper : public StarSimBase
 {
   public:
-    StarSimCDFHelper(std::string simName, Time start = Seconds(0), Time stop = Seconds(1));
-    ~StarSimCDFHelper() override;
+    StarSimCDFAsymmetricHelper(std::string simName, Time start = Seconds(0), Time stop = Seconds(1));
+    ~StarSimCDFAsymmetricHelper() override;
 
     void ConfigTraffic() override;
+    void ConfigTraffic(double load, std::string flowSizeCdfFile, Time duration, Time Off, uint32_t round);
     void ConfigTraffic(double load, std::string flowSizeCdfFile, Time duration);
     void CreateTraffic() override;
     void CreateNormalTraffic();
     void CreateCDFTraffic();
+    void ConfigCDFTraffic(uint32_t cdfReceivers, Time cdfStart);
 
     double GetFlowArrivalRate() 
     {
@@ -37,10 +39,14 @@ class StarSimCDFHelper : public StarSimBase
     
     void SetupRouterPacketFilterCS7();
   protected:
-    //Trafic   
+    //Trafic
     double m_load;
     std::string m_flowSizeCdfFile;
     Time m_trafficDuration;
+    Time m_trafficOff;
+    Time m_cdfStartTime;
+    uint32_t m_onOffRound;
+    uint32_t m_cdfReceivers;
 
     CdfDistribution m_flowSizeCdf;
     Ptr<EmpiricalRandomVariable> m_rvFlowSizeCdf;

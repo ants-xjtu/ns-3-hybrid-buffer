@@ -226,7 +226,6 @@ TraceOffChipBufferRwComplete(uint64_t* pTotalBytes,
                              std::vector<std::vector<std::vector<uint64_t>>>* qTotalBytes,
                              RwType type, Ptr<const Packet> packet, Ptr<const Node> node)
 {
-    std::cout << "off chip rw\n";
     Ptr<SwitchMmu> mmu = node->GetObject<SwitchMmu>();
     Ptr<BufferPool> bufferPool = mmu->GetBufferPool();
     Ptr<ContiguousBufferPool> contiguous = StaticCast<ContiguousBufferPool>(bufferPool);
@@ -237,7 +236,6 @@ TraceOffChipBufferRwComplete(uint64_t* pTotalBytes,
 
     *pTotalBytes += opsize;
     (*qTotalBytes)[port][priority][qIndex] += opsize;
-    std::cout << "off chip rw done\n";
 }
 
 inline void
@@ -326,9 +324,6 @@ TraceWCacheBufferUsage(Ptr<OutputStreamWrapper> stream,
                        std::vector<std::vector<std::vector<uint64_t>>>* qTotalBytes,
                        RwType type, Ptr<const Packet> packet, Ptr<const Node> node)
 {
-    std::cout << "wcache buffer usage\n";
-    if (node == nullptr) 
-        std::cout << "null node!\n";
     Ptr<SwitchMmu> mmu = node->GetObject<SwitchMmu>();
     Ptr<BufferPool> bufferPool = mmu->GetBufferPool();
     Time now = bufferPool->GetCurrentTime();
@@ -357,7 +352,6 @@ TraceWCacheBufferUsage(Ptr<OutputStreamWrapper> stream,
                          << qIndex << ","
                          << (*qTotalBytes)[port][priority][qIndex]
                          << std::endl;
-    std::cout << "wcache buffer usage\n";
 }
 
 inline void
@@ -393,7 +387,6 @@ TraceHbmBufferUsage(Ptr<OutputStreamWrapper> stream,
                     std::vector<std::vector<std::vector<uint64_t>>>* qTotalBytes,
                     RwType type, Ptr<const Packet> packet, Ptr<const Node> node)
 {
-    std::cout << "hbm buffer usage\n";
     Ptr<SwitchMmu> mmu = node->GetObject<SwitchMmu>();
     Ptr<BufferPool> bufferPool = mmu->GetBufferPool();
     Time now = bufferPool->GetCurrentTime();
@@ -421,7 +414,6 @@ TraceHbmBufferUsage(Ptr<OutputStreamWrapper> stream,
                          << (*qTotalBytes)[port][priority][qIndex] << ","
                          << dramUsed << ","
                          << std::endl;
-    std::cout << "hbm buffer usage done\n";
 }
 
 // Note that an event function has 6 arguments at most

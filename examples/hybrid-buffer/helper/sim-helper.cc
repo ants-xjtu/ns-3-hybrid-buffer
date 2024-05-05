@@ -141,25 +141,16 @@ void
 SimHelper::Setup()
 {
     NS_LOG_FUNCTION(this);
-    std::cout << "set up config\n";
     SetupConfig("switch_HBM_config.yaml");
-    std::cout << "set up simulator\n";
     SetupSimulator();
-    std::cout << "create topo\n";
     CreateTopology();
-    std::cout << "set up switch\n";
     SetupSwitch();
-    std::cout << "add memory\n";
     AttachMemorySystem();
-    std::cout << "set up qdisc\n";
     SetupHostQueueDisc();
     SetupRouterQueueDisc();
-    std::cout << "set up filter\n";
     SetupRouterPacketFilter();
     PopulateRoutingTables();
-    std::cout << "create traffic\n";
     CreateTraffic();
-    std::cout << "set up tracing\n";
     SetupTracing();
 }
 

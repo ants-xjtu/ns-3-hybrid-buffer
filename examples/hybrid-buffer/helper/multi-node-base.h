@@ -160,6 +160,7 @@ TraceOffChipBufferRwComplete(std::vector<uint64_t>* pTotalBytes,
                              std::vector<std::vector<std::vector<std::vector<uint64_t>>>>* qTotalBytes,
                              RwType type, Ptr<const Packet> packet, Ptr<const Node> node)
 {
+    NS_ASSERT(node != nullptr && packet != nullptr);
     uint32_t id = node->GetId();
     Ptr<SwitchMmu> mmu = node->GetObject<SwitchMmu>();
     Ptr<BufferPool> bufferPool = mmu->GetBufferPool();
@@ -178,6 +179,7 @@ TraceWCacheRwComplete(std::vector<uint64_t>* pTotalBytes,
                       std::vector<std::vector<std::vector<std::vector<uint64_t>>>>* qTotalBytes,
                       RwType type, Ptr<const Packet> packet, Ptr<const Node> node)
 {
+    NS_ASSERT(node != nullptr && packet != nullptr);
     uint32_t id = node->GetId();
     Ptr<SwitchMmu> mmu = node->GetObject<SwitchMmu>();
     Ptr<BufferPool> bufferPool = mmu->GetBufferPool();
@@ -205,10 +207,9 @@ TraceSramRwComplete(std::vector<uint64_t>* pTotalBytes,
                     std::vector<std::vector<std::vector<std::vector<uint64_t>>>>* qTotalBytes,
                     RwType type, Ptr<const Packet> packet, Ptr<const Node> node)
 {
-    std::cout << "trace sram rw\n";
     // For Sram it read and write in a unit of Packet.
+    NS_ASSERT(node != nullptr && packet != nullptr);
     uint32_t id = node->GetId();
-    std::cout << "id: " << id << "\n";
     uint32_t port = packet->GetMmuUsedPort();
     uint32_t priority = packet->GetMmuUsedPriority();
     uint32_t qIndex = packet->GetMmuUsedQueueId();
@@ -222,7 +223,6 @@ TraceSramRwComplete(std::vector<uint64_t>* pTotalBytes,
         (*pTotalBytes)[id] += psize;
         (*qTotalBytes)[id][port][priority][qIndex] += psize;
     }
-    std::cout << "trace done\n";
 }
 
 inline void
@@ -230,10 +230,9 @@ TraceBufferUsage(std::vector<Ptr<OutputStreamWrapper>> stream,
                  RwType type,
                  Ptr<const Packet> packet, Ptr<const Node> node)
 {
-    std::cout << "trace buffer\n";
+    NS_ASSERT(node != nullptr && packet != nullptr);
     Time now = Simulator::Now();
     uint32_t id = node->GetId();
-    std::cout << "node id: " << id << "\n";
     Ptr<SwitchMmu> mmu = node->GetObject<SwitchMmu>();
     Ptr<OffChipBuffer> offChipBuffer = mmu->GetOffChipBuffer();
     uint64_t onChipUsed = mmu->GetOnChipBufferSize() - mmu->GetOnChipBufferRemain();
@@ -246,13 +245,13 @@ TraceBufferUsage(std::vector<Ptr<OutputStreamWrapper>> stream,
     }
     *(stream[id])->GetStream() << now.GetSeconds() << "," << onChipUsed << "," << wcacheUsed << ","
                          << dramUsed << std::endl;
-    std::cout << "done\n";
 }
 
 inline void
 TraceQueueUsage(std::vector<Ptr<OutputStreamWrapper>> stream,
                 Ptr<const Packet> packet, Ptr<const Node> node)
 {
+    NS_ASSERT(node != nullptr && packet != nullptr);
     Time now = Simulator::Now();
     uint32_t id = node->GetId();
     Ptr<SwitchMmu> mmu = node->GetObject<SwitchMmu>();
@@ -268,6 +267,7 @@ inline void
 TraceWCacheBufferUsage(std::vector<Ptr<OutputStreamWrapper>> stream, 
                        std::vector<std::vector<std::vector<std::vector<uint64_t>>>>* qTotalBytes, RwType type, Ptr<const Packet> packet, Ptr<const Node> node)
 {
+    NS_ASSERT(node != nullptr && packet != nullptr);
     uint32_t id = node->GetId();
     Ptr<SwitchMmu> mmu = node->GetObject<SwitchMmu>();
     Ptr<BufferPool> bufferPool = mmu->GetBufferPool();
@@ -304,10 +304,9 @@ TraceSramBufferUsage(std::vector<Ptr<OutputStreamWrapper>> stream,
                      std::vector<std::vector<std::vector<std::vector<uint64_t>>>>* qTotalBytes,
                      RwType type, Ptr<const Packet> packet, Ptr<const Node> node)
 {
-    std::cout << "trace sram buffer\n";
+    NS_ASSERT(node != nullptr && packet != nullptr);  
     Time now = Simulator::Now();
     uint32_t id = node->GetId();
-    std::cout << "node id: " << id << "\n";
     uint32_t port = packet->GetMmuUsedPort();
     uint32_t priority = packet->GetMmuUsedPriority();
     uint32_t qIndex = packet->GetMmuUsedQueueId();
@@ -328,7 +327,6 @@ TraceSramBufferUsage(std::vector<Ptr<OutputStreamWrapper>> stream,
                          << qIndex << ","
                          << (*qTotalBytes)[id][port][priority][qIndex]
                          << std::endl;
-    std::cout << "trace done\n";
 }
 
 inline void
@@ -336,6 +334,7 @@ TraceHbmBufferUsage(std::vector<Ptr<OutputStreamWrapper>> stream,
                     std::vector<std::vector<std::vector<std::vector<uint64_t>>>>* qTotalBytes,
                     RwType type, Ptr<const Packet> packet, Ptr<const Node> node)
 {
+    NS_ASSERT(node != nullptr && packet != nullptr);
     uint32_t id = node->GetId();
     Ptr<SwitchMmu> mmu = node->GetObject<SwitchMmu>();
     Ptr<BufferPool> bufferPool = mmu->GetBufferPool();
@@ -380,7 +379,6 @@ TraceThroughput(Ptr<OutputStreamWrapper> stream,
         Time now = Simulator::Now();
         uint64_t readRate = (*pReadBytes - prevReadBytes) * 8L / measureWindow.GetSeconds();
         uint64_t writeRate = (*pWriteBytes - prevWriteBytes) * 8L / measureWindow.GetSeconds();
-        //std::cout << "trace at " << now.GetSeconds() << " read rate: " << readRate << " write rate: " << writeRate << std::endl;
         *stream->GetStream() << (now - measureWindow).GetSeconds() << "," << now.GetSeconds() << ","
                              << readRate << "," << writeRate << std::endl;
     }
@@ -427,14 +425,10 @@ TraceMmuDecision(std::vector<Ptr<OutputStreamWrapper>> stream,
                  uint32_t result,
                  Ptr<const Node> node)
 {
-    std::cout << "get mmu\n";
-    if (node == nullptr) {
-        std::cout << "error!\n";
-    }    
+    NS_ASSERT(node != nullptr && packet != nullptr);
     Ptr<SwitchMmu> mmu = node->GetObject<SwitchMmu>();
     Time now = Simulator::Now();
     uint32_t id = node->GetId();
-    std::cout << "node: " << id << std::endl;
     uint32_t port = packet->GetMmuUsedPort();
     uint32_t priority = packet->GetMmuUsedPriority();
     uint32_t qIndex = packet->GetMmuUsedQueueId();
@@ -449,6 +443,7 @@ TraceMmuDecision(std::vector<Ptr<OutputStreamWrapper>> stream,
 inline void
 TracePortTxComplete(std::vector<std::vector<uint64_t>>* pTotalBytes, Ptr<const Packet> packet, Ptr<const Node> node)
 {
+    NS_ASSERT(node != nullptr && packet != nullptr); 
     uint32_t id = node->GetId();
     uint32_t psize = packet->GetSize();
     uint32_t port = packet->GetMmuUsedPort();
@@ -459,6 +454,7 @@ inline void
 TraceQueueTxComplete(std::vector<std::vector<std::vector<std::vector<uint64_t>>>>* qTotalBytes,
                      Ptr<const Packet> packet, Ptr<const Node> node)
 {
+    NS_ASSERT(node != nullptr && packet != nullptr); 
     uint32_t id = node->GetId();
     uint32_t psize = packet->GetSize();
     uint32_t port = packet->GetMmuUsedPort();
@@ -471,6 +467,7 @@ inline void
 TraceSqTxComplete(std::vector<std::vector<std::vector<uint64_t>>>* qTotalBytes,
                   Ptr<const Packet> packet, Ptr<const Node> node)
 {
+    NS_ASSERT(node != nullptr && packet != nullptr);
     uint32_t id = node->GetId();
     uint32_t psize = packet->GetSize();
     uint32_t port = packet->GetMmuUsedPort();
