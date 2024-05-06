@@ -57,12 +57,8 @@ StarSimCDFSymmetricHelper::ConfigBurstTraffic(double load, std::string flowSizeC
 {
     NS_LOG_FUNCTION(this << load << flowSizeCdfFile);
     NS_ASSERT(load >= 0 && load <= 1);
-
-    if ((burstSenders * load + m_normalLoad) > 1) {
-        NS_FATAL_ERROR("The load sum should not be bigger than 1.");
-    }
     
-    m_burstLoad = load * burstSenders;
+    m_burstLoad = load / burstSenders;
     m_flowSizeBurstCdfFile = flowSizeCdfFile;
     m_burstTrafficDuration = duration;
     m_cdfBurstSender = burstSenders;
@@ -171,7 +167,7 @@ StarSimCDFSymmetricHelper::CreateNormalCDFTraffic()
 
     for (; dstId < m_nSpokes; dstId++) 
     {
-        uint32_t port = 5000;
+        uint32_t port = NORMALCDFSTARTPORT;
         Time timeFlowStart = Seconds(m_rvNormalFlowInterval->GetValue());
         while (timeFlowStart < timeFlowLaunchEnd) 
         {
@@ -200,6 +196,10 @@ StarSimCDFSymmetricHelper::CreateNormalCDFTraffic()
     
             timeFlowStart += Seconds(m_rvNormalFlowInterval->GetValue());
             port++;
+            if (port >= BURSTCDFSTARTPORT)
+            {
+                port = NORMALCDFSTARTPORT;
+            }
             nFlows++;
         }
     }
@@ -235,14 +235,15 @@ StarSimCDFSymmetricHelper::CreateBurstCDFTraffic()
     
     std::cout << "flow launch end at " << timeFlowLaunchEnd << std::endl;
 
+    uint32_t port = BURSTCDFSTARTPORT;
     for (; dstId < m_nSpokes; dstId++) 
     {
-        uint32_t port = 15000;
         Time timeFlowStart = Seconds(m_rvBurstFlowInterval->GetValue());
         while (timeFlowStart < timeFlowLaunchEnd) 
         {
             std::vector<uint32_t> burstSenders(m_nSpokes, 0);
-            for (uint32_t i = 0; i < m_cdfBurstSender; i++) {
+            for (uint32_t i = 0; i < m_cdfBurstSender; i++)
+            {
                 uint32_t flowSize = m_rvBurstFlowSizeCdf->GetInteger();
                 totalFlowSize += flowSize;
                 do
@@ -252,8 +253,8 @@ StarSimCDFSymmetricHelper::CreateBurstCDFTraffic()
 
                 burstSenders[srcId] = 1;
             
-                std::cout << "server " << srcId << " send to server " << dstId << 
-                " with size " << flowSize << " B, start at time " << timeFlowStart << "s.\n";  
+                std::cout << "server " << srcId << " send to server " << dstId << " in dst port: " << port
+                << " with size " << flowSize << " B, start at time " << timeFlowStart << "s.\n";  
     
                 InetSocketAddress remoteAddress(m_spokeInterfaces.GetAddress(dstId), port);
                 BulkSendHelper sendHelper("ns3::TcpSocketFactory", remoteAddress);

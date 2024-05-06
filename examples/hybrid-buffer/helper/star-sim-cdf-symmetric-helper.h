@@ -73,7 +73,9 @@ class StarSimCDFSymmetricHelper : public StarSimBase
     
     void SetupRouterPacketFilterCS7();
   protected:
-    //Trafic   
+    static const uint64_t NORMALCDFSTARTPORT = 5000;
+    static const uint64_t BURSTCDFSTARTPORT = 20010;
+    //Trafic
     double m_normalLoad;
     double m_burstLoad;
     std::string m_flowSizeNormalCdfFile;

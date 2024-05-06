@@ -863,7 +863,7 @@ class SwitchMmu : public Object
 
     static const uint64_t DEFAULT_ONCHIPBUFFER_SIZE = 6L << 20; // 6MB
 
-    static const uint64_t DEFAULT_REORDERBUFFER_SIZE = 500L << 10; // 500KB
+    static const uint64_t DEFAULT_REORDERBUFFER_SIZE = 50L << 10; // 500KB
 
     /// The node this TrafficControlLayer object is aggregated to
     Ptr<Node> m_node;
