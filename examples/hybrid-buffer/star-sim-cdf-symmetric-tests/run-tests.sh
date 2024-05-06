@@ -13,7 +13,7 @@ fi
 
 NS3="$(pwd)/../../.."
 CUR_DIR="$(pwd)"
-OUTPUT_DIR="/home/slyang/tmp-log/FlowTypeOriented"
+OUTPUT_DIR="/home/slyang/tmp-log/HW"
 ANALYZE_DIR="/home/slyang/tmp-log/"
 SCORE_DIR="/home/slyang/tmp-log/score"
 PLOT_DIR="$CUR_DIR/analysis"
@@ -70,17 +70,15 @@ runall()
             src_name_ext=$(basename $src)
             src_name="${src_name_ext%.*}"
             # run this program only when no same program is running
-            if [[ $(ps aux | grep ${src_name_ext} | grep -v grep | wc -l) -eq 0 ]]; then
-                if [ ! -d "${OUTPUT_DIR}/${src_name}" ]; then
-                    mkdir -p "${OUTPUT_DIR}/${src_name}"
-                    echo "Created directory: $1"
-                fi 
-                cp "${NS3}/switch_HBM_config.yaml" "${OUTPUT_DIR}/${src_name}/switch_HBM_config.yaml"
-                output_file="${OUTPUT_DIR}/${src_name}/${src_name}.txt"
-                (./ns3 run --cwd="${OUTPUT_DIR}/${src_name}" "${src_name} --CDFFilePath=${CUR_DIR}/../flowsize-cdfs/${CDF_FILENAME}") > ${output_file} 2>&1 &
-                echo "run ${src_name} test."
-                sleep 1
-            fi
+            if [ ! -d "${OUTPUT_DIR}/${src_name}" ]; then
+                mkdir -p "${OUTPUT_DIR}/${src_name}"
+                echo "Created directory: $1"
+            fi 
+            cp "${NS3}/switch_HBM_config.yaml" "${OUTPUT_DIR}/${src_name}/switch_HBM_config.yaml"
+            output_file="${OUTPUT_DIR}/${src_name}/${src_name}.txt"
+            (./ns3 run --cwd="${OUTPUT_DIR}/${src_name}" "${src_name} --CDFFilePath=${CUR_DIR}/../flowsize-cdfs/${CDF_FILENAME}") > ${output_file} 2>&1 &
+            echo "run ${src_name} test."
+            sleep 1
         fi
     done
 }
@@ -138,8 +136,27 @@ analyzeBm()
                     continue
                 fi 
                 echo "analyze ${OUTPUT_DIR}/${src_name}"
-                python3 analyze-bm-result.py "${OUTPUT_DIR}/${src_name}" > "${OUTPUT_DIR}/${src_name}/analyze_result.txt"
+                python3 analyze-bm-result.py "${OUTPUT_DIR}/${src_name}" > "${OUTPUT_DIR}/${src_name}/analyzeBm_result.txt"
             fi
+        fi
+    done
+
+}
+
+analyzeXml()
+{
+    cd $PLOT_DIR
+    SRC_PRE="hybrid-buffer-test-cdf-symmetric-star-"
+    for src in "$CUR_DIR"/*; do
+        if [[ "$src" == *"$SRC_PRE"*".cc" ]]; then
+            src_name_ext=$(basename $src)
+            src_name="${src_name_ext%.*}"
+            # run this program only when no same program is running
+            if [ ! -d "${OUTPUT_DIR}/${src_name}" ]; then
+                continue
+            fi 
+            echo "analyze ${OUTPUT_DIR}/${src_name}"
+            python3 get-result.py "${OUTPUT_DIR}/${src_name}" > "${OUTPUT_DIR}/${src_name}/analyzeXml_result.txt"
         fi
     done
 
@@ -184,6 +201,7 @@ fi
 
 if [ $1 == "analyze" ]
 then
+analyzeXml
 analyzeBm
 fi
 

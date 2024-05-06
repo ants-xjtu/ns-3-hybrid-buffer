@@ -22,7 +22,6 @@
  *
  *    120Gb/s, 1ms  100Gb/s, 1ms
  * n1 ---------- n0 ----------- n2
- * 5 - 5
  *
  * - all net devices are reorder-point-to-point net devices
  * - all links are point-to-point links with indicated one-way BW/delay
@@ -139,9 +138,8 @@ main(int argc, char* argv[])
     // LogComponentEnable("PacketSink", LOG_LEVEL_ALL);
 
     std::string csvFile;
-    double load = 0.22;
-    uint32_t senders = 3;
-    uint64_t trafficDuration = 50;
+    double load = 0.95;
+    uint64_t trafficDuration = 20;
 
     CommandLine cmd(__FILE__);
     cmd.AddValue("CDFFilePath", "CDFFilePath.", csvFile);
@@ -149,11 +147,11 @@ main(int argc, char* argv[])
     cmd.AddValue("TrafficDuration", "trafficDuration.", trafficDuration);
     cmd.Parse(argc, argv);
 
-    uint32_t numSpokes = 10;
-    uint32_t numReceivers = 5;
+    uint32_t numSpokes = 20;
+    uint32_t numReceivers = 10;
     DataRate recvLinkCapacity = DataRate("100Gbps");
     Time recvLinkDelay = MicroSeconds(1);
-    DataRate sendLinkCapacity = DataRate("100Gbps");
+    DataRate sendLinkCapacity = DataRate("120Gbps");
     Time sendLinkDelay = MicroSeconds(1);
 
     hb::StarSimCDFSymmetricHelperTc102 simHelper("test-tc1-02", MilliSeconds(0), MilliSeconds(100));
@@ -171,7 +169,6 @@ main(int argc, char* argv[])
               << std::endl;
     // use the fundamental traffic set.
     simHelper.ConfigNormalTraffic(load, csvFile, MilliSeconds(trafficDuration));
-    simHelper.ConfigBurstTraffic(load, csvFile, MilliSeconds(trafficDuration), senders);
 
     simHelper.EnableHbmThroughputTracing();
     simHelper.EnableBufferUsageTracing();
