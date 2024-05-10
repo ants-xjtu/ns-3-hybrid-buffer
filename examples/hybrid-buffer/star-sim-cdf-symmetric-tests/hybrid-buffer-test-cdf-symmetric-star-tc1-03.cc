@@ -143,7 +143,7 @@ main(int argc, char* argv[])
 
     CommandLine cmd(__FILE__);
     cmd.AddValue("CDFFilePath", "CDFFilePath.", csvFile);
-    cmd.AddValue("CDFload", "CDFload.", load);
+    cmd.AddValue("CDFNormalload", "CDFload.", load);
     cmd.AddValue("TrafficDuration", "trafficDuration.", trafficDuration);
     cmd.Parse(argc, argv);
 
@@ -151,7 +151,7 @@ main(int argc, char* argv[])
     uint32_t numReceivers = 16;
     DataRate recvLinkCapacity = DataRate("100Gbps");
     Time recvLinkDelay = MicroSeconds(1);
-    DataRate sendLinkCapacity = DataRate("120Gbps");
+    DataRate sendLinkCapacity = DataRate("100Gbps");
     Time sendLinkDelay = MicroSeconds(1);
 
     hb::StarSimCDFSymmetricHelperTc103 simHelper("test-tc1-03", MilliSeconds(0), MilliSeconds(100));

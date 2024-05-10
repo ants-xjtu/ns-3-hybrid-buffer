@@ -13,7 +13,7 @@ fi
 
 NS3="$(pwd)/../../.."
 CUR_DIR="$(pwd)"
-OUTPUT_DIR="/home/slyang/tmp-log/HW"
+OUTPUT_DIR="/home/slyang/tmp-log/FlowTypeOriented"
 ANALYZE_DIR="/home/slyang/tmp-log/"
 SCORE_DIR="/home/slyang/tmp-log/score"
 PLOT_DIR="$CUR_DIR/analysis"
@@ -57,28 +57,31 @@ cleanFile()
     echo "clean all the output file."
 }
 
-MULTICAST_PKTSIZE=(1500 9600)
+NORMAL_CDFLOAD=(0.3 0.6 0.9)
 FULLMESHTESTCASE=()
 
 # run all test cases under this directory
 runall()
 {
     # move ramulator to outputdir.
-    SRC_PRE="hybrid-buffer-test-cdf-symmetric-star-"
+    SRC_PRE="hybrid-buffer-test-cdf-symmetric-star-tc2"
     for src in "$CUR_DIR"/*; do
         if [[ "$src" == *"$SRC_PRE"*".cc" ]]; then
             src_name_ext=$(basename $src)
             src_name="${src_name_ext%.*}"
             # run this program only when no same program is running
-            if [ ! -d "${OUTPUT_DIR}/${src_name}" ]; then
-                mkdir -p "${OUTPUT_DIR}/${src_name}"
-                echo "Created directory: $1"
-            fi 
-            cp "${NS3}/switch_HBM_config.yaml" "${OUTPUT_DIR}/${src_name}/switch_HBM_config.yaml"
-            output_file="${OUTPUT_DIR}/${src_name}/${src_name}.txt"
-            (./ns3 run --cwd="${OUTPUT_DIR}/${src_name}" "${src_name} --CDFFilePath=${CUR_DIR}/../flowsize-cdfs/${CDF_FILENAME}") > ${output_file} 2>&1 &
-            echo "run ${src_name} test."
-            sleep 1
+            for i in ${NORMAL_CDFLOAD[@]}
+            do
+                if [ ! -d "${OUTPUT_DIR}/${src_name}-load-${i}" ]; then
+                    mkdir -p "${OUTPUT_DIR}/${src_name}-load-${i}"
+                    echo "Created directory: ${OUTPUT_DIR}/${src_name}-load-${i}"
+                fi
+                cp "${NS3}/switch_HBM_config.yaml" "${OUTPUT_DIR}/${src_name}-load-${i}/switch_HBM_config.yaml"
+                output_file="${OUTPUT_DIR}/${src_name}-load-${i}/${src_name}.txt"
+                (./ns3 run --cwd="${OUTPUT_DIR}/${src_name}-load-${i}" "${src_name} --CDFFilePath=${CUR_DIR}/../flowsize-cdfs/${CDF_FILENAME} --CDFNormalload=${i}") > ${output_file} 2>&1 &
+                echo "run ${src_name} test."
+                sleep 1
+            done
         fi
     done
 }

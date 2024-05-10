@@ -464,6 +464,9 @@ TrafficControlLayer::Send(Ptr<NetDevice> device, Ptr<QueueDiscItem> item)
                 mmu->Store(pkt, result);
                 qDisc->Enqueue(item);
                 qDisc->Run();
+            } else {
+                // Drop it.
+                m_dropped(pkt);
             }
         }
     }

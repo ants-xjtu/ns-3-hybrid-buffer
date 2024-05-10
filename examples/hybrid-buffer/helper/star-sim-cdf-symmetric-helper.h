@@ -75,6 +75,7 @@ class StarSimCDFSymmetricHelper : public StarSimBase
   protected:
     static const uint64_t NORMALCDFSTARTPORT = 5000;
     static const uint64_t BURSTCDFSTARTPORT = 20010;
+    static const uint64_t PORTEND = 65530;
     //Trafic
     double m_normalLoad;
     double m_burstLoad;

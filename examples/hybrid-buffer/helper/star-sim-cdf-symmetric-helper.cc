@@ -63,7 +63,7 @@ StarSimCDFSymmetricHelper::ConfigBurstTraffic(double load, std::string flowSizeC
     m_burstTrafficDuration = duration;
     m_cdfBurstSender = burstSenders;
     
-    if (!m_burstFlowSizeCdf.LoadCdf(m_flowSizeNormalCdfFile))
+    if (!m_burstFlowSizeCdf.LoadCdf(m_flowSizeBurstCdfFile))
     {
         NS_FATAL_ERROR("Error when loading CDF file");
         return;
@@ -78,8 +78,6 @@ StarSimCDFSymmetricHelper::ConfigBurstTraffic(double load, std::string flowSizeC
 void
 StarSimCDFSymmetricHelper::ConfigTraffic()
 {
-    NS_LOG_FUNCTION(this);
-    ConfigNormalTraffic(0.9, "/home/slyang/Project/switch/examples/hybrid-buffer/flowsize-cdfs/ms_search.csv", MilliSeconds(1));
 }
 
 void
@@ -153,10 +151,12 @@ StarSimCDFSymmetricHelper::CreateNormalCDFTraffic()
 
     if (m_rvNormalFlowInterval == nullptr || m_rvNormalFlowSizeCdf == nullptr || m_normalLoad == 0)
     {
-        NS_FATAL_ERROR("Flow interval and CDF random variables are not created yet");
+        NS_LOG_INFO("Flow interval and CDF random variables are not created yet");
+        return;
     }
 
     std::cout << "Generate Normal flows." << std::endl;
+    std::cout << "load: " << m_normalLoad << " cdf File: " << m_flowSizeNormalCdfFile << std::endl;
     uint32_t srcId = 0;
     uint32_t dstId = 0;
     uint64_t totalFlowSize = 0;
@@ -227,6 +227,7 @@ StarSimCDFSymmetricHelper::CreateBurstCDFTraffic()
     }
 
     std::cout << "Generate Burst flows." << std::endl;
+    std::cout << "load: " << m_burstLoad << " cdf File: " << m_flowSizeBurstCdfFile << std::endl;
     uint32_t srcId = 0;
     uint32_t dstId = 0;
     uint64_t totalFlowSize = 0;
@@ -234,7 +235,6 @@ StarSimCDFSymmetricHelper::CreateBurstCDFTraffic()
     Time timeFlowLaunchEnd = m_startTime + m_burstTrafficDuration;
     
     std::cout << "flow launch end at " << timeFlowLaunchEnd << std::endl;
-
     uint32_t port = BURSTCDFSTARTPORT;
     for (; dstId < m_nSpokes; dstId++) 
     {
@@ -270,6 +270,9 @@ StarSimCDFSymmetricHelper::CreateBurstCDFTraffic()
                 recvHelper.Install(m_spokes.Get(dstId));
         
                 port++;
+                if (port >= PORTEND) {
+                    port = BURSTCDFSTARTPORT;
+                }
                 nFlows++;
             }
             timeFlowStart += Seconds(m_rvBurstFlowInterval->GetValue());

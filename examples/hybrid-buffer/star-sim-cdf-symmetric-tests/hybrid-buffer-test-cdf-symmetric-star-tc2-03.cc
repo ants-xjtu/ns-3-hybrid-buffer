@@ -140,10 +140,10 @@ main(int argc, char* argv[])
 
     std::string csvNormalFile = "/home/slyang/Project/switch/examples/hybrid-buffer/flowsize-cdfs/ms_search.csv";
     std::string csvBurstFile = "/home/slyang/Project/switch/examples/hybrid-buffer/flowsize-cdfs/ali_storage.csv";
-    double normalLoad = 0.22;
+    double normalLoad = 0.9;
     double burstLoad = 0.8;
     uint32_t senders = 7;
-    uint64_t trafficDuration = 30;
+    uint64_t trafficDuration = 10;
 
     CommandLine cmd(__FILE__);
     cmd.AddValue("CDFFilePath", "CDFFileNormalPath.", csvNormalFile);

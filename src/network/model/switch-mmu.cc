@@ -99,7 +99,7 @@ SwitchMmu::GetTypeId()
                           MakeUintegerChecker<uint32_t>())
             .AddAttribute("BMAlgorithm",
                           "Buffer management algorithm",
-                          EnumValue(SwitchMmu::BmAlgorithm(HW)),
+                          EnumValue(SwitchMmu::BmAlgorithm(FLOWTYPEORIENTED)),
                           MakeEnumAccessor(&SwitchMmu::SetBmAlgorithm, &SwitchMmu::GetBmAlgorithm),
                           MakeEnumChecker(SwitchMmu::HW, "HW", SwitchMmu::YSL, "YSL",
                                           SwitchMmu::TDT, "TDT", SwitchMmu::BASELINE, "BASELINE",

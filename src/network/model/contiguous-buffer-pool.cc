@@ -4,6 +4,7 @@
 
 #include "ns3/log.h"
 #include "ns3/uinteger.h"
+#include "ns3/simulator.h"
 
 namespace ns3 
 {
@@ -262,6 +263,7 @@ ContiguousBufferPool::Alloc(Ptr<Packet> packet, uint64_t& bufferId, uint64_t& re
     {
         op_num++;
     }
+    std::cout << packet->GetUid() << " Alloc. Time: " << Simulator::Now() << std::endl;
 
     //Step3, setup the return value
     refCnt = op_num;
@@ -325,6 +327,7 @@ ContiguousBufferPool::Free(uint64_t bufferId, bool hitWriteBuffer)
     //Step3, free the buffer when reference count reaches 0
     if (buffer.m_refCnt == 0) 
     {
+        std::cout << packet->GetUid() << " Free. Time: " << Simulator::Now() << std::endl;
         buffer.m_packet = nullptr;
         m_freeBufferPool.emplace_front(buffer);
         //TODO: read complete call back
