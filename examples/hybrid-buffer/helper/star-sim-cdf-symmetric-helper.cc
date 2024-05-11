@@ -235,9 +235,9 @@ StarSimCDFSymmetricHelper::CreateBurstCDFTraffic()
     Time timeFlowLaunchEnd = m_startTime + m_burstTrafficDuration;
     
     std::cout << "flow launch end at " << timeFlowLaunchEnd << std::endl;
-    uint32_t port = BURSTCDFSTARTPORT;
     for (; dstId < m_nSpokes; dstId++) 
     {
+        uint32_t port = BURSTCDFSTARTPORT;
         Time timeFlowStart = Seconds(m_rvBurstFlowInterval->GetValue());
         while (timeFlowStart < timeFlowLaunchEnd) 
         {

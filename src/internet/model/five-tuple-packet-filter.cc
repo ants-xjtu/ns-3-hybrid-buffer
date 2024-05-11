@@ -89,10 +89,17 @@ FiveTuplePacketFilter::DoClassify(Ptr<QueueDiscItem> item) const
     UdpHeader udpHdr;
     uint16_t srcPort = 0;
     uint16_t dstPort = 0;
+    int32_t serialized = 0;
 
     if (prot == TcpL4Protocol::PROT_NUMBER && fragOffset == 0) // TCP
     {
-        copy->RemoveHeader(tcpHdr);
+        std::cout << "prot: " << prot << "SrcAddr: " << srcAddr << "dstAddr: "
+        << dstAddr << " " << iph << std::endl;
+        serialized = copy->RemoveHeader(tcpHdr);
+        if (serialized == 0) {
+            return PacketFilter::PF_NO_MATCH;
+        }
+
         srcPort = tcpHdr.GetSourcePort();
         dstPort = tcpHdr.GetDestinationPort();
     }

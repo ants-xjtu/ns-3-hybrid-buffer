@@ -109,7 +109,7 @@ class StarSimBase : public SimHelper
         m_enableBmResultTracing = true;
     }
 
-    void EnablePortThroughputTracing(Time measureWindow = MilliSeconds(1))
+    void EnablePortThroughputTracing(Time measureWindow = MicroSeconds(1))
     {
         m_enablePortThroughputTracing = true;
         m_portThroughputMeasureWindow = measureWindow;

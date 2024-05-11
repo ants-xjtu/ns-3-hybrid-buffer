@@ -363,7 +363,6 @@ TrafficControlLayer::Send(Ptr<NetDevice> device, Ptr<QueueDiscItem> item)
 {
     NS_LOG_FUNCTION(this << device << item);
     NS_LOG_DEBUG("Send packet to device " << device << " protocol number " << item->GetProtocol());
-
     Ptr<NetDeviceQueueInterface> devQueueIface;
     std::map<Ptr<NetDevice>, NetDeviceInfo>::iterator ndi = m_netDevices.find(device);
 
@@ -432,6 +431,15 @@ TrafficControlLayer::Send(Ptr<NetDevice> device, Ptr<QueueDiscItem> item)
             uint32_t sq = 0;
             std::vector<std::tuple<QueueDisc::LayerId, int32_t>> cls;
             cls = qDisc->GetEnqueueClasses(item);
+
+            std::cout << item->GetPacket()->GetUid() << " pkt in" 
+            << " itemInfo: " << item << std::endl;
+            // do not get the cls.
+            // just drop it and return.
+            if (cls.size() == 0) {
+                m_dropped(item->GetPacket());
+                return;
+            }
             for (uint32_t i = 0; i < cls.size(); i++)
             {
                 switch (std::get<0>(cls[i]))

@@ -77,7 +77,7 @@ StarSimCDFSymmetricHelperTc102::SetupRouterPacketFilter()
         Ptr<QueueDisc> rootQdisc = tc->GetRootQueueDiscOnDevice(m_hubDevices.Get(i));
         // root classify rule: All flows goto hp
         Ptr<FiveTuplePacketFilter> rootFilter = CreateObject<FiveTuplePacketFilter>();
-        for (uint32_t sid = m_nReceivers; sid < m_nSpokes; sid++)
+        for (uint32_t sid = 0; sid < m_nSpokes; sid++)
         {
             rootFilter->AddClassifyRule(TcpL4Protocol::PROT_NUMBER,
                                         m_spokeInterfaces.GetAddress(sid),
@@ -98,7 +98,7 @@ StarSimCDFSymmetricHelperTc102::SetupRouterPacketFilter()
             Ptr<QueueDiscClass> l2Cls = rootQdisc->GetQueueDiscClass(l2id);
             Ptr<QueueDisc> l2Qdisc = l2Cls->GetQueueDisc();
             Ptr<FiveTuplePacketFilter> l2Filter = CreateObject<FiveTuplePacketFilter>();
-            for (uint32_t sid = m_nReceivers; sid < m_nSpokes; sid++)
+            for (uint32_t sid = 0; sid < m_nSpokes; sid++)
             {
                 l2Filter->AddClassifyRule(TcpL4Protocol::PROT_NUMBER,
                                           m_spokeInterfaces.GetAddress(sid),
