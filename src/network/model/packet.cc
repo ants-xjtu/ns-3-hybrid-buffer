@@ -308,6 +308,9 @@ uint32_t
 Packet::RemoveHeader(Header& header)
 {
     uint32_t deserialized = header.Deserialize(m_buffer.Begin());
+    if (deserialized == 0) {
+        return 0;
+    }
     NS_LOG_FUNCTION(this << header.GetInstanceTypeId().GetName() << deserialized);
     m_buffer.RemoveAtStart(deserialized);
     m_byteTagList.Adjust(-deserialized);

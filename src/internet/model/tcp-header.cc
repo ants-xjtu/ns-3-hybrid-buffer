@@ -363,6 +363,14 @@ TcpHeader::Deserialize(Buffer::Iterator start)
     i.Next(2);
     m_urgentPointer = i.ReadNtohU16();
 
+    std::cout << "m_sourcePort: " << m_sourcePort << " m_destinationPort: " << m_destinationPort
+    << " m_sequenceNumber: " << m_sequenceNumber << " m_ackNumber: " << m_ackNumber 
+    << " m_flags: " << m_flags << " m_length: " << m_length << " m_windowSize: " << m_windowSize << std::endl;
+
+    if (m_sourcePort == 0) {
+        return 0;
+    }
+
     // Deserialize options if they exist
     m_options.clear();
     uint32_t optionLen = (m_length - 5) * 4;
@@ -391,6 +399,11 @@ TcpHeader::Deserialize(Buffer::Iterator start)
             NS_LOG_ERROR("Option did not deserialize correctly");
             break;
         }
+        std::cout << "kind: " << uint32_t(kind) << std::endl;
+        if (optionSize == 0) {
+            return 0;
+        }
+        std::cout << "optionLen: " << optionLen << "  optionSize: " << optionSize << std::endl;
         if (optionLen >= optionSize)
         {
             optionLen -= optionSize;

@@ -6,6 +6,8 @@
 #include "ns3/uinteger.h"
 #include "ns3/simulator.h"
 
+static uint64_t PacketNum = 0;
+
 namespace ns3 
 {
 NS_LOG_COMPONENT_DEFINE("ContiguousBufferPool");
@@ -209,6 +211,7 @@ ContiguousBufferPool::Write(Ptr<Packet> packet)
     Alloc(packet, buffer_id, op_num);
     uint64_t base_addr = packet->GetDramStoredAddr();
     
+    std::cout << packet->GetUid() << " Alloc. OpNum: " << op_num << std::endl;
     for (size_t i = 0; i < op_num; i++) 
     {
         //TODO: send write request
@@ -285,7 +288,9 @@ ContiguousBufferPool::Alloc(Ptr<Packet> packet, uint64_t& bufferId, uint64_t& re
     {
         op_num++;
     }
-    std::cout << packet->GetUid() << " Alloc. Time: " << Simulator::Now() << std::endl;
+    PacketNum++;
+    std::cout << packet->GetUid() << " Alloc. Time: " << Simulator::Now()
+    << "TotalPacket Num:" << PacketNum << std::endl;
 
     //Step3, setup the return value
     refCnt = op_num;
@@ -344,12 +349,17 @@ ContiguousBufferPool::Free(uint64_t bufferId, bool hitWriteBuffer)
     }
 
     //Step2, decrement reference count
-    buffer.m_refCnt--;
+    if (buffer.m_refCnt > 0) {
+        buffer.m_refCnt--;
+    }
+
 
     //Step3, free the buffer when reference count reaches 0
     if (buffer.m_refCnt == 0) 
     {
-        std::cout << packet->GetUid() << " Free. Time: " << Simulator::Now() << std::endl;
+        PacketNum --;
+        std::cout << packet->GetUid() << " Free. Time: " << Simulator::Now()
+        << "TotalPacket Num:" << PacketNum << std::endl;
         buffer.m_packet = nullptr;
         m_freeBufferPool.emplace_front(buffer);
         //TODO: read complete call back

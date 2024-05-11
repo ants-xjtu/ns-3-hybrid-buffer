@@ -53,7 +53,7 @@ class StarSimCDFSymmetricHelperTc201 : public StarSimCDFSymmetricHelper
     StarSimCDFSymmetricHelperTc201(std::string simName, Time start = Seconds(0), Time stop = Seconds(1));
     ~StarSimCDFSymmetricHelperTc201() override;
 
-    void SetupRouterPacketFilter() override;
+    // void SetupRouterPacketFilter() override;
 };
 
 StarSimCDFSymmetricHelperTc201::StarSimCDFSymmetricHelperTc201(std::string simName, Time start, Time stop)
@@ -67,55 +67,55 @@ StarSimCDFSymmetricHelperTc201::~StarSimCDFSymmetricHelperTc201()
     NS_LOG_FUNCTION(this);
 }
 
-void
-StarSimCDFSymmetricHelperTc201::SetupRouterPacketFilter()
-{
-    NS_LOG_FUNCTION(this);
-    Ptr<TrafficControlLayer> tc = m_hub->GetObject<TrafficControlLayer>();
-    // Install packet filters for each output port
-    for (uint32_t i = 0; i < m_nSpokes; i++)
-    {
-        Ptr<QueueDisc> rootQdisc = tc->GetRootQueueDiscOnDevice(m_hubDevices.Get(i));
-        // root classify rule: All flows goto hp
-        Ptr<FiveTuplePacketFilter> rootFilter = CreateObject<FiveTuplePacketFilter>();
-        for (uint32_t sid = m_nReceivers; sid < m_nSpokes; sid++)
-        {
-            rootFilter->AddClassifyRule(TcpL4Protocol::PROT_NUMBER,
-                                        m_spokeInterfaces.GetAddress(sid),
-                                        m_spokeInterfaces.GetAddress(0),
-                                        Ipv4Mask::GetOnes(),
-                                        Ipv4Mask::GetOnes(),
-                                        0,
-                                        0xffff,
-                                        0,
-                                        0xffff,
-                                        0);
-        }
-        rootQdisc->AddPacketFilter(rootFilter);
+// void
+// StarSimCDFSymmetricHelperTc201::SetupRouterPacketFilter()
+// {
+//     NS_LOG_FUNCTION(this);
+//     Ptr<TrafficControlLayer> tc = m_hub->GetObject<TrafficControlLayer>();
+//     // Install packet filters for each output port
+//     for (uint32_t i = 0; i < m_nSpokes; i++)
+//     {
+//         Ptr<QueueDisc> rootQdisc = tc->GetRootQueueDiscOnDevice(m_hubDevices.Get(i));
+//         // root classify rule: All flows goto hp
+//         Ptr<FiveTuplePacketFilter> rootFilter = CreateObject<FiveTuplePacketFilter>();
+//         for (uint32_t sid = 0; sid < m_nSpokes; sid++)
+//         {
+//             rootFilter->AddClassifyRule(TcpL4Protocol::PROT_NUMBER,
+//                                         m_spokeInterfaces.GetAddress(sid),
+//                                         m_spokeInterfaces.GetAddress(0),
+//                                         Ipv4Mask::GetOnes(),
+//                                         Ipv4Mask::GetOnes(),
+//                                         0,
+//                                         0xffff,
+//                                         0,
+//                                         0xffff,
+//                                         0);
+//         }
+//         rootQdisc->AddPacketFilter(rootFilter);
 
-        for (uint32_t l2id = 0; l2id < rootQdisc->GetNQueueDiscClasses(); l2id++)
-        {
-            // layer 2 (hp)
-            Ptr<QueueDiscClass> l2Cls = rootQdisc->GetQueueDiscClass(l2id);
-            Ptr<QueueDisc> l2Qdisc = l2Cls->GetQueueDisc();
-            Ptr<FiveTuplePacketFilter> l2Filter = CreateObject<FiveTuplePacketFilter>();
-            for (uint32_t sid = m_nReceivers; sid < m_nSpokes; sid++)
-            {
-                l2Filter->AddClassifyRule(TcpL4Protocol::PROT_NUMBER,
-                                          m_spokeInterfaces.GetAddress(sid),
-                                          m_spokeInterfaces.GetAddress(0),
-                                          Ipv4Mask::GetOnes(),
-                                          Ipv4Mask::GetOnes(),
-                                          0,
-                                          0xffff,
-                                          0,
-                                          0xffff,
-                                          0);
-            }
-            l2Qdisc->AddPacketFilter(l2Filter);
-        }
-    }
-}
+//         for (uint32_t l2id = 0; l2id < rootQdisc->GetNQueueDiscClasses(); l2id++)
+//         {
+//             // layer 2 (hp)
+//             Ptr<QueueDiscClass> l2Cls = rootQdisc->GetQueueDiscClass(l2id);
+//             Ptr<QueueDisc> l2Qdisc = l2Cls->GetQueueDisc();
+//             Ptr<FiveTuplePacketFilter> l2Filter = CreateObject<FiveTuplePacketFilter>();
+//             for (uint32_t sid = 0; sid < m_nSpokes; sid++)
+//             {
+//                 l2Filter->AddClassifyRule(TcpL4Protocol::PROT_NUMBER,
+//                                           m_spokeInterfaces.GetAddress(sid),
+//                                           m_spokeInterfaces.GetAddress(0),
+//                                           Ipv4Mask::GetOnes(),
+//                                           Ipv4Mask::GetOnes(),
+//                                           0,
+//                                           0xffff,
+//                                           0,
+//                                           0xffff,
+//                                           0);
+//             }
+//             l2Qdisc->AddPacketFilter(l2Filter);
+//         }
+//     }
+// }
 
 } // namespace hb
 } // namespace ns3

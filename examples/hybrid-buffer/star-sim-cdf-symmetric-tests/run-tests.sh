@@ -64,7 +64,7 @@ FULLMESHTESTCASE=()
 runall()
 {
     # move ramulator to outputdir.
-    SRC_PRE="hybrid-buffer-test-cdf-symmetric-star-tc2"
+    SRC_PRE="hybrid-buffer-test-cdf-symmetric-star-tc2-03"
     for src in "$CUR_DIR"/*; do
         if [[ "$src" == *"$SRC_PRE"*".cc" ]]; then
             src_name_ext=$(basename $src)
