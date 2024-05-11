@@ -166,6 +166,11 @@ class ContiguousBufferPool : public BufferPool
 
 
     Time GetCurrentTime() const override;
+    
+    void ReadCallback(Ramulator::Request& req);
+    
+    void WriteCallback(Ramulator::Request& req);
+
   private:
     /** 
      * \brief Allocate a new buffer from free buffer pool, calculate number of requests to be sent,

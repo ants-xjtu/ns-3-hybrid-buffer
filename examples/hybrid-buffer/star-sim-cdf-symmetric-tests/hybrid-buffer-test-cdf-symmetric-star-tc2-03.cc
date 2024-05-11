@@ -138,8 +138,8 @@ main(int argc, char* argv[])
     // LogComponentEnable("TrafficControlLayer", LOG_LEVEL_ALL);
     // LogComponentEnable("PacketSink", LOG_LEVEL_ALL);
 
-    std::string csvNormalFile = "/home/slyang/Project/switch/examples/hybrid-buffer/flowsize-cdfs/ms_search.csv";
-    std::string csvBurstFile = "/home/slyang/Project/switch/examples/hybrid-buffer/flowsize-cdfs/ali_storage.csv";
+    std::string csvNormalFile = "/home/ttang/switch/examples/hybrid-buffer/flowsize-cdfs/ms_search.csv";
+    std::string csvBurstFile = "/home/ttang/switch/examples/hybrid-buffer/flowsize-cdfs/ali_storage.csv";
     double normalLoad = 0.9;
     double burstLoad = 0.8;
     uint32_t senders = 7;

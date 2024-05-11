@@ -258,7 +258,7 @@ MultiNodeSimulatorImpl::Schedule(const Time& delay, EventImpl* event)
                   "Simulator::Schedule Thread-unsafe invocation!");
 
     NS_ASSERT_MSG(delay.IsPositive(), "SwitchSimulatorImpl::Schedule(): Negative delay");
-    Time tAbsolute = delay + TimeStep(m_memorySystems[0]->GetCurrentTime());
+    Time tAbsolute = delay + TimeStep(m_currentTs);
 
     Scheduler::Event ev;
     ev.impl = event;

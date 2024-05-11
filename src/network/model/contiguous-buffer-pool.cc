@@ -172,6 +172,33 @@ ContiguousBufferPool::SetNode(Ptr<Node> node)
 }
 
 void
+ContiguousBufferPool::WriteCallback(Ramulator::Request& req) {
+    NS_LOG_FUNCTION(this);
+
+    m_offChipBuffer->SubtractWcacheUsed(HBM_ATOMIC_OPSIZE);
+        
+    int buffer_id = req.source_id;
+    auto& buffer = m_assignedBuffers[buffer_id];
+    Ptr<Packet> packet = buffer.m_packet;
+        
+    m_traceDramWriteComplete(packet, m_node);
+            
+    if (packet->GetLocation() == Packet::WCACHE) 
+    {
+        // One part of packet is successfully written into dram
+        packet->SetLocation(Packet::WRITINGTOOFFCHIPBUFFER);
+    }
+
+    //Note that the last request may write more bytes than the last piece of packet
+    if (packet->GetDramStoredSize() >= packet->GetSize()) 
+    {
+        //all write request has accessed dram, no one is canceled
+        packet->SetLocation(Packet::OFFCHIPBUFFER);
+    }
+
+} 
+
+void
 ContiguousBufferPool::Write(Ptr<Packet> packet) 
 {
     NS_LOG_FUNCTION(this);
@@ -186,28 +213,29 @@ ContiguousBufferPool::Write(Ptr<Packet> packet)
     {
         //TODO: send write request
         m_memorySystem->Send(1, base_addr + i * HBM_ATOMIC_OPSIZE, buffer_id, [this](Ramulator::Request& req) {
-            m_offChipBuffer->SubtractWcacheUsed(HBM_ATOMIC_OPSIZE);
-        
-            int buffer_id = req.source_id;
-            auto& buffer = m_assignedBuffers[buffer_id];
-            Ptr<Packet> packet = buffer.m_packet;
-        
-            m_traceDramWriteComplete(packet, m_node);
-            
-            if (packet->GetLocation() == Packet::WCACHE) 
-            {
-                // One part of packet is successfully written into dram
-                packet->SetLocation(Packet::WRITINGTOOFFCHIPBUFFER);
-            }
-
-            //Note that the last request may write more bytes than the last piece of packet
-            if (packet->GetDramStoredSize() >= packet->GetSize()) 
-            {
-                //all write request has accessed dram, no one is canceled
-                packet->SetLocation(Packet::OFFCHIPBUFFER);
-            }
+            Simulator::Schedule(GetCurrentTime() - Simulator::Now(),
+                                &ContiguousBufferPool::WriteCallback,
+                                this,
+                                req);
         });
     }
+}
+
+void
+ContiguousBufferPool::ReadCallback(Ramulator::Request& req) 
+{
+    NS_LOG_FUNCTION(this);
+
+    uint64_t buffer_id = req.source_id;
+    bool hit_write_buffer = false;
+
+    //this request hits at write buffer
+    if (req.depart - req.arrive == 1) 
+    {
+        hit_write_buffer = true;
+    }
+
+    Free(buffer_id, hit_write_buffer);
 }
 
 void
@@ -225,16 +253,10 @@ ContiguousBufferPool::Read(Ptr<Packet> packet)
     {
         //TODO: send read request
         m_memorySystem->Send(0, base_addr + i * HBM_ATOMIC_OPSIZE, buffer_id, [this](Ramulator::Request& req) {
-            uint64_t buffer_id = req.source_id;
-            bool hit_write_buffer = false;
-
-            //this request hits at write buffer
-            if (req.depart - req.arrive == 1) 
-            {
-                hit_write_buffer = true;
-            }
-
-            Free(buffer_id, hit_write_buffer);
+            Simulator::Schedule(GetCurrentTime() - Simulator::Now(),
+                                &ContiguousBufferPool::ReadCallback,
+                                this,
+                                req);            
         });
     }
 }
