@@ -211,7 +211,7 @@ ContiguousBufferPool::Write(Ptr<Packet> packet)
     Alloc(packet, buffer_id, op_num);
     uint64_t base_addr = packet->GetDramStoredAddr();
     
-    std::cout << packet->GetUid() << " Alloc. OpNum: " << op_num << std::endl;
+    // std::cout << packet->GetUid() << " Alloc. OpNum: " << op_num << std::endl;
     for (size_t i = 0; i < op_num; i++) 
     {
         //TODO: send write request
@@ -289,8 +289,8 @@ ContiguousBufferPool::Alloc(Ptr<Packet> packet, uint64_t& bufferId, uint64_t& re
         op_num++;
     }
     PacketNum++;
-    std::cout << packet->GetUid() << " Alloc. Time: " << Simulator::Now()
-    << "TotalPacket Num:" << PacketNum << std::endl;
+    // std::cout << packet->GetUid() << " Alloc. Time: " << Simulator::Now()
+    // << "TotalPacket Num:" << PacketNum << std::endl;
 
     //Step3, setup the return value
     refCnt = op_num;
@@ -358,9 +358,9 @@ ContiguousBufferPool::Free(uint64_t bufferId, bool hitWriteBuffer)
     if (buffer.m_refCnt == 0) 
     {
         PacketNum --;
-        std::cout << packet->GetUid() << " Free. Time: " << Simulator::Now()
-        << "TotalPacket Num:" << PacketNum << std::endl;
-        buffer.m_packet = nullptr;
+        // std::cout << packet->GetUid() << " Free. Time: " << Simulator::Now()
+        // << "TotalPacket Num:" << PacketNum << std::endl;
+        // buffer.m_packet = nullptr;
         m_freeBufferPool.emplace_front(buffer);
         //TODO: read complete call back
         m_offChipBuffer->ReadComplete(packet);

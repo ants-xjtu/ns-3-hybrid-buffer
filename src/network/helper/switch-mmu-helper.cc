@@ -49,69 +49,26 @@ SwitchMmuHelper::Install(Ptr<Node> node) const
         NS_FATAL_ERROR("SwitchMmuHelper:Install (): Aggregating "
                        "an switch mmu to a node with an existing SwitchMmu object");
     }
-    std::cout << "install switch on node: " << node->GetId() << "\n";
-     std::cout << "create mmu\n";
     Ptr<SwitchMmu> mmu = m_mmuFactory.Create<SwitchMmu>();
  
-    std::cout << "create off chip\n";
     Ptr<OffChipBuffer> offChipBuffer = m_offChipBufferFactory.Create<OffChipBuffer>();
-    std::cout << "create bufferpool\n";
     Ptr<ContiguousBufferPool> bufferPool = m_bufferPoolFactory.Create<ContiguousBufferPool>();
-    std::cout << "create memory\n";
     Ptr<MemorySystem> memorySystem = m_memorySystemFactory.Create<MemorySystem>();
        
-    std::cout << "aggregate\n";
     node->AggregateObject(mmu->GetObject<Object>());
-    // mmu->SetNode(node);
-    if (mmu->GetNode() != nullptr)
-        std::cout << "install node success\n";
-    else
-        std::cout << "install node fail\n";
    
-    std::cout << "attach off chip\n";
     mmu->AttachOffChipBuffer(offChipBuffer);
 
-     if (mmu->GetNode() != nullptr)
-        std::cout << "install node success\n";
-    else
-        std::cout << "install node fail\n";
-
-    std::cout << "setup mem\n";
     memorySystem->Setup(m_configPath);
 
-     if (mmu->GetNode() != nullptr)
-        std::cout << "install node success\n";
-    else
-        std::cout << "install node fail\n";
-
-    
-    std::cout << "buffer pool setup\n";
     bufferPool->Setup();
     bufferPool->SetMemorySystem(memorySystem);
-    std::cout << "attach buffer\n";    
-
-     if (mmu->GetNode() != nullptr)
-        std::cout << "install node success\n";
-    else
-        std::cout << "install node fail\n";
-
 
     offChipBuffer->AttachBufferPool(bufferPool);
     bufferPool->SetOffChipBuffer(offChipBuffer);
-    
-     if (mmu->GetNode() != nullptr)
-        std::cout << "install node success\n";
-    else
-        std::cout << "install node fail\n";
 
     mmu->AddBufferPool(bufferPool);
     mmu->AddMemorySystem(memorySystem);
-    std::cout << "done\n";    
-
-     if (mmu->GetNode() != nullptr)
-        std::cout << "install node success\n";
-    else
-        std::cout << "install node fail\n";
 
     return mmu;
 }
