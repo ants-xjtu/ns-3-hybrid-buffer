@@ -33,7 +33,7 @@ StarSimCDFAsymmetricHelper::ConfigTraffic(double load, std::string flowSizeCdfFi
 {
     NS_LOG_FUNCTION(this << load << flowSizeCdfFile);
     NS_ASSERT(load >= 0 && load <= 1);
-    
+
     m_load = load;
     m_flowSizeCdfFile = flowSizeCdfFile;
     m_trafficDuration = duration;
@@ -55,7 +55,6 @@ void
 StarSimCDFAsymmetricHelper::ConfigTraffic(double load, std::string flowSizeCdfFile, Time duration)
 {
     NS_LOG_FUNCTION(this);
-    ConfigTraffic(0.95, "/home/ttang/switch/examples/hybrid-buffer/flowsize-cdfs/ms_search.csv", MilliSeconds(1));
     ConfigTraffic(load, flowSizeCdfFile, duration, MicroSeconds(0), 1);
 }
 
@@ -63,7 +62,6 @@ void
 StarSimCDFAsymmetricHelper::ConfigTraffic()
 {
     NS_LOG_FUNCTION(this);
-    ConfigTraffic(0.95, "/home/slyang/Project/switch/examples/hybrid-buffer/flowsize-cdfs/ms_search.csv", MilliSeconds(1), MilliSeconds(0), 1);
 }
 
 void
@@ -75,6 +73,8 @@ StarSimCDFAsymmetricHelper::CreateNormalTraffic()
     {
         return;
     }
+
+    std::cout << "Create Normal Traffic!" << std::endl;
 
     for (auto& flow : m_flows)
     {
@@ -100,6 +100,8 @@ StarSimCDFAsymmetricHelper::CreateNormalTraffic()
         }
         else
         {
+            std::cout << "server " << flow.srcId << " send to server " << flow.dstId
+             << " B, start at time " << flow.startTime << "end at" << flow.stopTime << "s.\n";  
             PacketSinkHelper sinkHelper("ns3::UdpSocketFactory", sinkLocalAddress);
             sinkApp = sinkHelper.Install(m_spokes.Get(flow.dstId));
             int32_t payload = flow.pktSize ? flow.pktSize : UDPPAYLOAD_BYTES;
@@ -126,7 +128,7 @@ void
 StarSimCDFAsymmetricHelper::CreateTraffic()
 {
     CreateCDFTraffic();
-    // CreateNormalTraffic();
+    CreateNormalTraffic();
 }
 
 void

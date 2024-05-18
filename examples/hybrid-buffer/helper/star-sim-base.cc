@@ -240,6 +240,7 @@ StarSimBase::Finish()
     Ptr<MemorySystem> memorySystem = mmu->GetMemorySystem();
 
     memorySystem->Finalize();
+    SimHelper::Finish();
 }
 
 void

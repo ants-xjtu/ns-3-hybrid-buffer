@@ -139,11 +139,12 @@ main(int argc, char* argv[])
     // LogComponentEnable("PacketSink", LOG_LEVEL_ALL);
 
     std::string csvNormalFile = "/home/slyang/Project/switch/examples/hybrid-buffer/flowsize-cdfs/ms_search.csv";
-    std::string csvBurstFile = "/home/slyang/Project/switch/examples/hybrid-buffer/flowsize-cdfs/ali_storage.csv";
+    std::string csvBurstFile = "/home/slyang/Project/switch/examples/hybrid-buffer/flowsize-cdfs/ms_search.csv";
     double normalLoad = 0.4;
-    double burstLoad = 0.8;
+    double burstLoad = 0.9;
     uint32_t senders = 5;
-    uint64_t trafficDuration = 10;
+    uint64_t trafficDuration = 40;
+    std::string BM = "HW";
 
     CommandLine cmd(__FILE__);
     cmd.AddValue("CDFFilePath", "CDFFileNormalPath.", csvNormalFile);
@@ -151,6 +152,7 @@ main(int argc, char* argv[])
     cmd.AddValue("CDFNormalload", "CDFNormalload.", normalLoad);
     cmd.AddValue("CDFBurstload", "CDFBurstload.", burstLoad);
     cmd.AddValue("TrafficDuration", "trafficDuration.", trafficDuration);
+    cmd.AddValue("BM", "BM", BM);
     cmd.Parse(argc, argv);
 
     uint32_t numSpokes = 20;
@@ -161,6 +163,7 @@ main(int argc, char* argv[])
     Time sendLinkDelay = MicroSeconds(1);
 
     hb::StarSimCDFSymmetricHelperTc202 simHelper("test-tc2-02", MilliSeconds(0), MilliSeconds(30));
+    Config::SetDefault("ns3::SwitchMmu::BMAlgorithm", StringValue(BM));
 
     simHelper.ConfigTopology(numSpokes,
                              numReceivers,

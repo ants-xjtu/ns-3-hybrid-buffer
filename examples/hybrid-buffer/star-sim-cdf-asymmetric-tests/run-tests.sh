@@ -13,9 +13,10 @@ fi
 
 NS3="$(pwd)/../../.."
 CUR_DIR="$(pwd)"
-OUTPUT_DIR="/home/slyang/tmp-log/FlowTypeOriented"
-ANALYZE_DIR="/home/slyang/tmp-log/"
-SCORE_DIR="/home/slyang/tmp-log/score"
+OUTPUT_PREDIR="/home/slyang/tmp-log1/"
+OUTPUT_DIR="/home/slyang/tmp-log1/YSL"
+ANALYZE_DIR="/home/slyang/tmp-log1/"
+SCORE_DIR="/home/slyang/tmp-log1/score"
 PLOT_DIR="$CUR_DIR/analysis"
 CDF_FILENAME="ms_search.csv"
 
@@ -40,7 +41,7 @@ echohelp()
 # kill all the test file
 killfunc()
 {
-    PROCESS=`ps -ef| grep "hybrid-buffer-test"|grep -v grep| grep -v PPID| awk '{print $2}'`
+    PROCESS=`ps -ef| grep "hybrid-buffer-test-cdf-star"|grep -v grep| grep -v PPID| awk '{print $2}'`
     for i in $PROCESS
     do
     echo "Kill the process "hybrid-buffer-test" with PPID $i"
@@ -57,30 +58,35 @@ cleanFile()
     echo "clean all the output file."
 }
 
-MULTICAST_PKTSIZE=(1500 9600)
+NORMAL_CDFLOAD=(0.9)
+BM_ALGORITHM=("YSL" "FLOWTYPEORIENTED")
 FULLMESHTESTCASE=()
 
 # run all test cases under this directory
 runall()
 {
     # move ramulator to outputdir.
-    SRC_PRE="hybrid-buffer-test-cdf-star-"
+    SRC_PRE="hybrid-buffer-test-cdf-star-tc1-05"
     for src in "$CUR_DIR"/*; do
         if [[ "$src" == *"$SRC_PRE"*".cc" ]]; then
             src_name_ext=$(basename $src)
             src_name="${src_name_ext%.*}"
             # run this program only when no same program is running
-            if [[ $(ps aux | grep ${src_name_ext} | grep -v grep | wc -l) -eq 0 ]]; then
-                if [ ! -d "${OUTPUT_DIR}/${src_name}" ]; then
-                    mkdir -p "${OUTPUT_DIR}/${src_name}"
-                    echo "Created directory: $1"
-                fi 
-                cp "${NS3}/switch_HBM_config.yaml" "${OUTPUT_DIR}/${src_name}/switch_HBM_config.yaml"
-                output_file="${OUTPUT_DIR}/${src_name}/${src_name}.txt"
-                (./ns3 run --cwd="${OUTPUT_DIR}/${src_name}" "${src_name} --CDFFilePath=${CUR_DIR}/../flowsize-cdfs/${CDF_FILENAME}") > ${output_file} 2>&1 &
-                echo "run ${src_name} test."
-                sleep 1
-            fi
+            for i in ${NORMAL_CDFLOAD[@]}
+            do
+                for bm in ${BM_ALGORITHM[@]}
+                do
+                    if [ ! -d "${OUTPUT_PREDIR}${bm}/${src_name}-load-${i}" ]; then
+                        mkdir -p "${OUTPUT_PREDIR}${bm}/${src_name}-load-${i}"
+                        echo "Created directory: ${OUTPUT_PREDIR}${bm}/${src_name}-load-${i}"
+                    fi
+                    cp "${NS3}/switch_HBM_config.yaml" "${OUTPUT_PREDIR}${bm}/${src_name}-load-${i}/switch_HBM_config.yaml"
+                    output_file="${OUTPUT_PREDIR}${bm}/${src_name}-load-${i}/${src_name}.txt"
+                    (./ns3 run --cwd="${OUTPUT_PREDIR}${bm}/${src_name}-load-${i}" "${src_name} --CDFFilePath=${CUR_DIR}/../flowsize-cdfs/${CDF_FILENAME} --CDFNormalload=${i} --BM=${bm}") > ${output_file} 2>&1 &
+                    echo "run ${src_name} test in load ${i} and BM ${bm}."
+                    sleep 1
+                done
+            done
         fi
     done
 }
@@ -107,18 +113,25 @@ plotAll()
 {
     cd $PLOT_DIR
     # move ramulator to outputdir.
-    SRC_PRE="hybrid-buffer-test-cdf-star-"
+    SRC_PRE="hybrid-buffer-test-cdf-star-tc1"
     for src in "$CUR_DIR"/*; do
         if [[ "$src" == *"$SRC_PRE"*".cc" ]]; then
             src_name_ext=$(basename $src)
             src_name="${src_name_ext%.*}"
-            # run this program only when no same program is running
-            if [[ $(ps aux | grep ${src_name_ext} | grep -v grep | wc -l) -eq 0 ]]; then
-                if [ ! -d "${OUTPUT_DIR}/${src_name}" ]; then
-                    continue
-                fi
-                python3 hb-plot.py "${OUTPUT_DIR}/${src_name}"
-            fi
+            # run plot only when no same program is running
+            for i in ${NORMAL_CDFLOAD[@]}
+            do
+                for bm in ${BM_ALGORITHM[@]}
+                do
+                    if [[ $(ps aux | grep ${src_name_ext} | grep -v grep | wc -l) -eq 0 ]]; then
+                        echo ${OUTPUT_PREDIR}${bm}/${src_name}-load-${i}
+                        if [ ! -d "${OUTPUT_PREDIR}${bm}/${src_name}-load-${i}" ]; then
+                            continue
+                        fi
+                        python3 hb-plot.py "${OUTPUT_PREDIR}${bm}/${src_name}-load-${i}"
+                    fi
+                done
+            done
         fi
     done
 
@@ -127,7 +140,7 @@ plotAll()
 analyzeBm()
 {
     cd $PLOT_DIR
-    SRC_PRE="hybrid-buffer-test-cdf-star-"
+    SRC_PRE="hybrid-buffer-test-cdf-symmetric-star-"
     for src in "$CUR_DIR"/*; do
         if [[ "$src" == *"$SRC_PRE"*".cc" ]]; then
             src_name_ext=$(basename $src)
@@ -138,8 +151,31 @@ analyzeBm()
                     continue
                 fi 
                 echo "analyze ${OUTPUT_DIR}/${src_name}"
-                python3 analyze-bm-result.py "${OUTPUT_DIR}/${src_name}" > "${OUTPUT_DIR}/${src_name}/analyze_result.txt"
+                python3 analyze-bm-result.py "${OUTPUT_DIR}/${src_name}" > "${OUTPUT_DIR}/${src_name}/analyzeBm_result.txt"
             fi
+        fi
+    done
+
+}
+
+analyzeXml()
+{
+    cd $PLOT_DIR
+    SRC_PRE="hybrid-buffer-test-cdf-symmetric-star-tc2-0"
+    for src in "$CUR_DIR"/*; do
+        if [[ "$src" == *"$SRC_PRE"*".cc" ]]; then
+            src_name_ext=$(basename $src)
+            src_name="${src_name_ext%.*}"
+            for i in ${NORMAL_CDFLOAD[@]}
+            do
+                # run this program only when no same program is running
+                if [ ! -d "${OUTPUT_DIR}/${src_name}-load-${i}" ]; then
+                    continue
+                fi 
+                echo "analyze ${OUTPUT_PREDIR}"HW"/${src_name}-load-${i}"
+                echo "analyze ${OUTPUT_PREDIR}"FLOWTYPEORIENTED"/${src_name}-load-${i}"
+                python3 analyze-xml-and-plot.py "${OUTPUT_PREDIR}"HW"/${src_name}-load-${i}" "${OUTPUT_PREDIR}"FLOWTYPEORIENTED"/${src_name}-load-${i}" > "${OUTPUT_DIR}/${src_name}-load-${i}/analyzeXml_result.txt"
+            done
         fi
     done
 
@@ -184,6 +220,7 @@ fi
 
 if [ $1 == "analyze" ]
 then
+analyzeXml
 analyzeBm
 fi
 

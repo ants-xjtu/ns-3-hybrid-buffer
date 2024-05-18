@@ -160,7 +160,7 @@ SwitchSimulatorImpl::PreEventHook(const EventId& id)
         return;
     }
     
-    std::cout << "tick at " << TimeStep(m_currentTs).As(Time::MS) << " " << id.GetTs() << std::endl;
+    // std::cout << "tick at " << TimeStep(m_currentTs).As(Time::MS) << " " << id.GetTs() << std::endl;
     
     uint64_t i = m_currentTs;
     uint64_t ahead = id.GetTs();
@@ -170,7 +170,7 @@ SwitchSimulatorImpl::PreEventHook(const EventId& id)
         // std::cout << "tick! " << i << std::endl;
         ++i;
         m_memorySystem->Tick();
-        std::cout << "tick end\n";
+        // std::cout << "tick end\n";
         NS_ASSERT(!m_events->IsEmpty());
         Scheduler::Event next = m_events->PeekNext();
         ahead = std::min(next.key.m_ts, ahead);

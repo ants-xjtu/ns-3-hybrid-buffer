@@ -22,7 +22,6 @@
  *
  *    120Gb/s, 1ms  100Gb/s, 1ms
  * n1 ---------- n0 ----------- n2
- * 5 - 5
  *
  * - all net devices are reorder-point-to-point net devices
  * - all links are point-to-point links with indicated one-way BW/delay
@@ -47,74 +46,22 @@ namespace hb
 {
 NS_LOG_COMPONENT_DEFINE("HybridBufferTest");
 
-class StarSimCDFHelperTc102 : public StarSimCDFAsymmetricHelper
+class StarSimCDFHelperTc101 : public StarSimCDFAsymmetricHelper
 {
   public:
-    StarSimCDFHelperTc102(std::string simName, Time start = Seconds(0), Time stop = Seconds(1));
-    ~StarSimCDFHelperTc102() override;
-
-    void SetupRouterPacketFilter() override;
+    StarSimCDFHelperTc101(std::string simName, Time start = Seconds(0), Time stop = Seconds(1));
+    ~StarSimCDFHelperTc101() override;
 };
 
-StarSimCDFHelperTc102::StarSimCDFHelperTc102(std::string simName, Time start, Time stop)
+StarSimCDFHelperTc101::StarSimCDFHelperTc101(std::string simName, Time start, Time stop)
     : StarSimCDFAsymmetricHelper(simName, start, stop)
 {
     NS_LOG_FUNCTION(this << simName);
 }
 
-StarSimCDFHelperTc102::~StarSimCDFHelperTc102()
+StarSimCDFHelperTc101::~StarSimCDFHelperTc101()
 {
     NS_LOG_FUNCTION(this);
-}
-
-void
-StarSimCDFHelperTc102::SetupRouterPacketFilter()
-{
-    NS_LOG_FUNCTION(this);
-    Ptr<TrafficControlLayer> tc = m_hub->GetObject<TrafficControlLayer>();
-    // Install packet filters for each output port
-    for (uint32_t i = 0; i < m_nSpokes; i++)
-    {
-        Ptr<QueueDisc> rootQdisc = tc->GetRootQueueDiscOnDevice(m_hubDevices.Get(i));
-        // root classify rule: All flows goto hp
-        Ptr<FiveTuplePacketFilter> rootFilter = CreateObject<FiveTuplePacketFilter>();
-        for (uint32_t sid = m_nReceivers; sid < m_nSpokes; sid++)
-        {
-            rootFilter->AddClassifyRule(TcpL4Protocol::PROT_NUMBER,
-                                        m_spokeInterfaces.GetAddress(sid),
-                                        m_spokeInterfaces.GetAddress(0),
-                                        Ipv4Mask::GetOnes(),
-                                        Ipv4Mask::GetOnes(),
-                                        0,
-                                        0xffff,
-                                        0,
-                                        0xffff,
-                                        0);
-        }
-        rootQdisc->AddPacketFilter(rootFilter);
-
-        for (uint32_t l2id = 0; l2id < rootQdisc->GetNQueueDiscClasses(); l2id++)
-        {
-            // layer 2 (hp)
-            Ptr<QueueDiscClass> l2Cls = rootQdisc->GetQueueDiscClass(l2id);
-            Ptr<QueueDisc> l2Qdisc = l2Cls->GetQueueDisc();
-            Ptr<FiveTuplePacketFilter> l2Filter = CreateObject<FiveTuplePacketFilter>();
-            for (uint32_t sid = m_nReceivers; sid < m_nSpokes; sid++)
-            {
-                l2Filter->AddClassifyRule(TcpL4Protocol::PROT_NUMBER,
-                                          m_spokeInterfaces.GetAddress(sid),
-                                          m_spokeInterfaces.GetAddress(0),
-                                          Ipv4Mask::GetOnes(),
-                                          Ipv4Mask::GetOnes(),
-                                          0,
-                                          0xffff,
-                                          0,
-                                          0xffff,
-                                          0);
-            }
-            l2Qdisc->AddPacketFilter(l2Filter);
-        }
-    }
 }
 
 } // namespace hb
@@ -139,23 +86,26 @@ main(int argc, char* argv[])
     // LogComponentEnable("PacketSink", LOG_LEVEL_ALL);
 
     std::string csvFile;
-    double load = 0.95;
-    uint64_t trafficDuration = 50;
+    double load = 0.85;
+    uint64_t trafficDuration = 20;
+    std::string BM = "YSL";
 
     CommandLine cmd(__FILE__);
     cmd.AddValue("CDFFilePath", "CDFFilePath.", csvFile);
-    cmd.AddValue("CDFload", "CDFload.", load);
+    cmd.AddValue("CDFNormalload", "CDFload.", load);
     cmd.AddValue("TrafficDuration", "trafficDuration.", trafficDuration);
+    cmd.AddValue("BM", "BM", BM);
     cmd.Parse(argc, argv);
 
-    uint32_t numSpokes = 10;
-    uint32_t numReceivers = 5;
+    uint32_t numSpokes = 32;
+    uint32_t numReceivers = 16;
     DataRate recvLinkCapacity = DataRate("100Gbps");
     Time recvLinkDelay = MicroSeconds(1);
-    DataRate sendLinkCapacity = DataRate("120Gbps");
+    DataRate sendLinkCapacity = DataRate("110Gbps");
     Time sendLinkDelay = MicroSeconds(1);
 
-    hb::StarSimCDFHelperTc102 simHelper("test-tc1-02", MilliSeconds(0), MilliSeconds(100));
+    hb::StarSimCDFHelperTc101 simHelper("test-tc1-02", MilliSeconds(0), MilliSeconds(100));
+    Config::SetDefault("ns3::SwitchMmu::BMAlgorithm", StringValue(BM));
 
     simHelper.ConfigTopology(numSpokes,
                              numReceivers,
@@ -170,6 +120,7 @@ main(int argc, char* argv[])
               << std::endl;
     // use the fundamental traffic set.
     simHelper.ConfigTraffic(load, csvFile, MilliSeconds(trafficDuration));
+    simHelper.ConfigCDFTraffic(numReceivers, MilliSeconds(0));
 
     simHelper.EnableHbmThroughputTracing();
     simHelper.EnableBufferUsageTracing();

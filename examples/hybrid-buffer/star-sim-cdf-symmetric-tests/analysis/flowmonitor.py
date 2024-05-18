@@ -161,6 +161,9 @@ class XmlParser(object):
         large_df: A DataFrame containing large flow statistics
         fct_breakdown: A Dictionary containing breakdown dct statistics
         fct_flowsize_df: A DataFrame containing fct vs. flowsize
+        query_stats_df: A DataFrame containing query statistics data.
+        qct_breakdown: A Dictionary containing breakdown qct statistics
+        qct_flowsize_df: A DataFrame containing qct vs. flowsize
     TODO:
         Mapping flow id to five tuple
     '''
@@ -254,3 +257,42 @@ class XmlParser(object):
                 'dstport': int(child.get('destinationPort')),
             }
         return self.fid2tuples
+
+    def group_by_qct(self):
+        # Filter data where dstport is query port
+        filtered_df = self.all_stats_df[self.all_stats_df['dstport'] >= 20010]
+
+        # Group by first transmit time and destination address
+        grouped = filtered_df.groupby(['timeFirstTxPacket', 'dstaddr'])
+
+        # Prepare the dictionary to store query data
+        self.query_dict = {}
+
+        for group_name, group_data in grouped:
+            completion_time = group_data['timeLastRxPacket'].max()
+            flow_length = group_data['rxBytes'].sum()
+
+            # Store data in a nested dictionary for each group
+            self.query_dict[group_name] = {
+                'FlowNum': len(group_data),
+                'timeFirstTxPacket': group_data['timeFirstTxPacket'].min(),
+                'timeLastRxPacket': completion_time,
+                'rxBytes': flow_length,
+                'fct': completion_time - group_data['timeFirstTxPacket'].min(),
+                'throughput': (flow_length * 8) / (completion_time - group_data['timeFirstTxPacket'].min())
+            }
+
+        # Convert the nested dictionary to DataFrame
+        self.query_stats_df = pd.DataFrame.from_dict(self.query_dict, orient='index')
+
+    def get_qct_breakdown(self):
+        ''' Statistics of different query sizes
+        '''
+        self.qct_breakdown = get_fct_breakdown(self.query_stats_df.copy())
+        return self.qct_breakdown
+
+    def get_qct_flowsize(self):
+        ''' FCT statistics of different flow sizes
+        '''
+        self.qct_flowsize_df = get_fct_flowsize(self.query_stats_df.copy())
+        return self.qct_flowsize_df

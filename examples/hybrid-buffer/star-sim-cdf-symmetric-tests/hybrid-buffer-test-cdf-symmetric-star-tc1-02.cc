@@ -140,11 +140,13 @@ main(int argc, char* argv[])
     std::string csvFile;
     double load = 0.95;
     uint64_t trafficDuration = 20;
+    std::string BM = "HW";
 
     CommandLine cmd(__FILE__);
     cmd.AddValue("CDFFilePath", "CDFFilePath.", csvFile);
     cmd.AddValue("CDFNormalload", "CDFload.", load);
     cmd.AddValue("TrafficDuration", "trafficDuration.", trafficDuration);
+    cmd.AddValue("BM", "BM", BM);
     cmd.Parse(argc, argv);
 
     uint32_t numSpokes = 20;
@@ -155,6 +157,7 @@ main(int argc, char* argv[])
     Time sendLinkDelay = MicroSeconds(1);
 
     hb::StarSimCDFSymmetricHelperTc102 simHelper("test-tc1-02", MilliSeconds(0), MilliSeconds(100));
+    Config::SetDefault("ns3::SwitchMmu::BMAlgorithm", StringValue(BM));
 
     simHelper.ConfigTopology(numSpokes,
                              numReceivers,

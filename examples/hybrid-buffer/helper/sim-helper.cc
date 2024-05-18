@@ -22,6 +22,7 @@ void
 SimHelper::TraceFlows()
 {
     NS_LOG_FUNCTION(this);
+    std::cout << "Enable Flow Monitor." << std::endl;
     m_flowMonitorHelper.InstallAll();
 }
 
@@ -165,9 +166,9 @@ SimHelper::Run()
     Simulator::Run();
     time_t end = time(NULL);
     std::cout << "Simulation Done" << std::endl;
-    std::cout << "Real time: " << end - start << "s, " << (end - start) / 60 << "min" << std::endl;
-    Simulator::Destroy();
+    std::cout << "Real time123123: " << end - start << "s, " << (end - start) / 60 << "min" << std::endl;
     Finish();
+    Simulator::Destroy();
 }
 
 void
@@ -177,6 +178,7 @@ SimHelper::Finish()
     
     std::stringstream flowMonitorFname;
     flowMonitorFname << "flow-monitor-" << m_simName << ".xml";
+    std::cout << "Simulation Done, Genrate FlowResult: " << flowMonitorFname.str() << std::endl;
     m_flowMonitorHelper.GetMonitor()->SerializeToXmlFile(flowMonitorFname.str(), false, false);
 }
 
