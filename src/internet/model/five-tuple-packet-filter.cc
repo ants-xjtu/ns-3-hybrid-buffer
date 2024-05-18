@@ -93,8 +93,8 @@ FiveTuplePacketFilter::DoClassify(Ptr<QueueDiscItem> item) const
 
     if (prot == TcpL4Protocol::PROT_NUMBER && fragOffset == 0) // TCP
     {
-        std::cout << "prot: " << prot << "SrcAddr: " << srcAddr << "dstAddr: "
-        << dstAddr << " " << iph << std::endl;
+        // std::cout << "prot: " << prot << "SrcAddr: " << srcAddr << "dstAddr: "
+        // << dstAddr << " " << iph << std::endl;
         serialized = copy->RemoveHeader(tcpHdr);
         if (serialized == 0) {
             return PacketFilter::PF_NO_MATCH;

@@ -13,6 +13,7 @@ fi
 
 NS3="$(pwd)/../../.."
 CUR_DIR="$(pwd)"
+OUTPUT_PREDIR="/home/slyang/tmp-log/"
 OUTPUT_DIR="/home/slyang/tmp-log/"
 ANALYZE_DIR="/home/slyang/tmp-log/"
 SCORE_DIR="/home/slyang/tmp-log/score"
@@ -39,7 +40,7 @@ echohelp()
 # kill all the test file
 killfunc()
 {
-    PROCESS=`ps -ef| grep "hybrid-buffer-test"|grep -v grep| grep -v PPID| awk '{print $2}'`
+    PROCESS=`ps -ef| grep "hybrid-buffer-test5"|grep -v grep| grep -v PPID| awk '{print $2}'`
     for i in $PROCESS
     do
     echo "Kill the process "hybrid-buffer-test" with PPID $i"
@@ -56,43 +57,31 @@ cleanFile()
     echo "clean all the output file."
 }
 
-MULTICAST_PKTSIZE=(1500 9600)
+BM_ALGORITHM=("YSL" "FLOWTYPEORIENTED")
 FULLMESHTESTCASE=()
 
 # run all test cases under this directory
 runall()
 {
-    SRC_PRE="hybrid-buffer-test-"
+    # move ramulator to outputdir.
+    SRC_PRE="hybrid-buffer-test5-"
     for src in "$CUR_DIR"/*; do
         if [[ "$src" == *"$SRC_PRE"*".cc" ]]; then
             src_name_ext=$(basename $src)
             src_name="${src_name_ext%.*}"
             # run this program only when no same program is running
-            if [[ $(ps aux | grep ${src_name_ext} | grep -v grep | wc -l) -eq 0 ]]; then
-                # Multicast.
-                if [[ ${src_name} == "hybrid-buffer-test3-tc8-18" ]]
-                then
-                    for i in ${MULTICAST_PKTSIZE[@]}
-                    do
-                        output_file="${OUTPUT_DIR}/${src_name}"
-                        output_file=$output_file"-flowsize"$i".txt"
-                        echo "The output name should be ${output_file}"
-                        (./ns3 run --cwd=$OUTPUT_DIR "${src_name} --PktSize=${i}") > ${output_file} 2>&1 &
-                        echo "run ${src_name} test in Flow Size ${i}"
-                        sleep 1
-                    done
-                # Fullmesh
-                elif [[ ${src_name} == "hybrid-buffer-test3-tc8-03" ]] || [[ ${src_name} == "hybrid-buffer-test3-tc8-21" ]] || [[ ${src_name} == "hybrid-buffer-test3-tc7-07" ]] || [[ ${src_name} == "hybrid-buffer-test3-tc7-09" ]] || [[ ${src_name} == "hybrid-buffer-test3-tc8-07" ]] || [[ ${src_name} == "hybrid-buffer-test3-tc8-08" ]]  || [[ ${src_name} == "hybrid-buffer-test3-tc8-09" ]] || [[ ${src_name} == "hybrid-buffer-test3-tc8-10" ]] || [[ ${src_name} == "hybrid-buffer-test3-tc8-19-0" ]] || [[ ${src_name} == "hybrid-buffer-test3-tc8-19-2" ]] || [[ ${src_name} == "hybrid-buffer-test3-tc8-19-4" ]] || [[ ${src_name} == "hybrid-buffer-test3-tc8-23" ]] || [[ ${src_name} == "hybrid-buffer-test3-tc8-24" ]] || [[ ${src_name} == "hybrid-buffer-test3-tc8-21" ]]
-                then
-                    # do nothing for fullmesh has a single python script to run
-                    echo "run ${src_name} test."
-                else
-                    output_file="${OUTPUT_DIR}/${src_name}.txt"
-                    (./ns3 run --cwd=$OUTPUT_DIR "${src_name}") > ${output_file} 2>&1 &
-                fi              
-                echo "run ${src_name} test."
+            for bm in ${BM_ALGORITHM[@]}
+            do
+                if [ ! -d "${OUTPUT_PREDIR}${bm}/${src_name}" ]; then
+                    mkdir -p "${OUTPUT_PREDIR}${bm}/${src_name}"
+                    echo "Created directory: ${OUTPUT_PREDIR}${bm}/${src_name}"
+                fi
+                cp "${NS3}/switch_HBM_config.yaml" "${OUTPUT_PREDIR}${bm}/${src_name}/switch_HBM_config.yaml"
+                output_file="${OUTPUT_PREDIR}${bm}/${src_name}/${src_name}.txt"
+                (./ns3 run --cwd="${OUTPUT_PREDIR}${bm}/${src_name}" "${src_name} --bm=${bm}") > ${output_file} 2>&1 &
+                echo "run ${src_name} test in load ${i} and BM ${bm}."
                 sleep 1
-            fi
+            done
         fi
     done
 }
@@ -118,7 +107,26 @@ run()
 plotAll()
 {
     cd $PLOT_DIR
-    python3 hb-plot.py
+    # move ramulator to outputdir.
+    SRC_PRE="hybrid-buffer-test5"
+    for src in "$CUR_DIR"/*; do
+        if [[ "$src" == *"$SRC_PRE"*".cc" ]]; then
+            src_name_ext=$(basename $src)
+            src_name="${src_name_ext%.*}"
+            # run plot only when no same program is running
+            for bm in ${BM_ALGORITHM[@]}
+            do
+                if [[ $(ps aux | grep ${src_name_ext} | grep -v grep | wc -l) -eq 0 ]]; then
+                    echo ${OUTPUT_PREDIR}${bm}/${src_name}
+                    if [ ! -d "${OUTPUT_PREDIR}${bm}/${src_name}" ]; then
+                        continue
+                    fi
+                    python3 hb-plot.py "${OUTPUT_PREDIR}${bm}/${src_name}"
+                fi
+            done
+        fi
+    done
+
 }
 
 analyzeBm()

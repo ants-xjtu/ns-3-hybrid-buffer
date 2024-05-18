@@ -99,7 +99,7 @@ SwitchMmu::GetTypeId()
                           MakeUintegerChecker<uint32_t>())
             .AddAttribute("BMAlgorithm",
                           "Buffer management algorithm",
-                          EnumValue(SwitchMmu::BmAlgorithm(FLOWTYPEORIENTED)),
+                          EnumValue(SwitchMmu::BmAlgorithm(HW)),
                           MakeEnumAccessor(&SwitchMmu::SetBmAlgorithm, &SwitchMmu::GetBmAlgorithm),
                           MakeEnumChecker(SwitchMmu::HW, "HW", SwitchMmu::YSL, "YSL",
                                           SwitchMmu::TDT, "TDT", SwitchMmu::BASELINE, "BASELINE",
@@ -185,11 +185,11 @@ SwitchMmu::SwitchMmu()
 
     m_avgQlenUpdateWeight = {0.97, 0.995};
     // Higher Threshold for high Priority.
-    m_avgCgThreshold = {(400 << 10), (200 << 10)};
+    m_avgCgThreshold = {(800 << 10), (400 << 10)};
     m_avgBurstThreshold = {(20 << 10), (10 << 10)};
 
     m_congestionTimeThreshold = {MilliSeconds(10), MilliSeconds(6)};
-    m_wcacheCgLowTh = {80 * 1024, 40 * 1024};
+    m_wcacheCgLowTh = {120 * 1024, 80 * 1024};
 
     // deter Cg Threshold.
     m_deterCgThLow = {20 << 10, 10 << 10};
@@ -650,7 +650,7 @@ SwitchMmu::FlowTypeOrientedPacketLocationAlgorithm(Ptr<Packet> packet)
     if (cgStatus == LIKELYCONGESTION)
     {
         // if the buffer is in high pressure or totaly overtime.
-        if ((m_onChipBufferRemain < m_onChipBufferSize / 3 && wcacheUsed > m_wcacheCgLowTh[priority])
+        if ((m_onChipBufferRemain < m_onChipBufferSize / 6 && wcacheUsed > m_wcacheCgLowTh[priority])
             || now - burstTime > 2 * m_congestionTimeThreshold[priority])
         {
             std::cout << port << " " << priority << " " << qIndex << "likelyCg queue facing out of time or wcache pressure high, get to congestion." << std::endl;
@@ -670,42 +670,55 @@ SwitchMmu::FlowTypeOrientedPacketLocationAlgorithm(Ptr<Packet> packet)
         std::cout << port << " " << priority << " " << qIndex  << "avgqlen now: " << avgqlen << " qlen now: " << qlen << std::endl;
         std::cout << port << " " << priority << " " << qIndex << "get to burst" << std::endl;
         UpdateQueueStatus(port, priority, qIndex, BURST);
-    } else if (qlen <= m_avgQlen[port][priority][qIndex] &&
-               (cgStatus == BURST || cgStatus == LIKELYCONGESTION))
+    }
+    else if (qlen <= m_avgQlen[port][priority][qIndex] &&
+            (cgStatus == BURST || cgStatus == LIKELYCONGESTION))
     {
         // transition b.
         std::cout << port << " " << priority << " " << qIndex << "get back to stable" << std::endl;
         UpdateQueueStatus(port, priority, qIndex, STABLE);
-    } else if (cgStatus == BURST && burstTime != Time(0) &&
-               Simulator::Now() - burstTime > 
-               m_congestionTimeThreshold[priority]) {
+    }
+    else if (cgStatus == BURST && burstTime != Time(0) &&
+             Simulator::Now() - burstTime > 
+             m_congestionTimeThreshold[priority])
+    {
         // transition c.
         std::cout << "begin burst Time: " << burstTime << " Now time: " << Simulator::Now() << std::endl;
-        if (qlen > m_avgCgThreshold[priority]) {
+        if (qlen > m_avgCgThreshold[priority])
+        {
             // Not in very high pressure.
-            if (wcacheUsed < m_wcacheCgLowTh[priority] || m_onChipBufferRemain > m_onChipBufferSize / 3) {
+            if (wcacheUsed < m_wcacheCgLowTh[priority] || m_onChipBufferRemain > m_onChipBufferSize / 6) {
                 std::cout << port << " " << priority << " " << qIndex << "Over Time but the OffChip Pressure is not that high. change to LikelyCg." << std::endl;
                 UpdateQueueStatus(port, priority, qIndex, LIKELYCONGESTION);
-            } else {
+            }
+            else
+            {
                 std::cout << port << " " << priority << " " << qIndex << "burst TimeOut, get to Congestion." << std::endl;
                 UpdateQueueStatus(port, priority, qIndex, CONGESTION);
             }
-        } else {
+        }
+        else
+        {
             m_avgQlen[port][priority][qIndex] = qlen;
             UpdateQueueStatus(port, priority, qIndex, STABLE);
         }
-
     }
     else if (cgStatus == CONGESTION &&
-               qlen < m_deterCgThMid[priority]) {
+             qlen < m_deterCgThMid[priority])
+    {
         std::cout << port << " " << priority << " " << qIndex << "Congestion get low enough, get to CgMonitor." << std::endl;
         UpdateQueueStatus(port, priority, qIndex, CGMONITOR);
-    } else if (cgStatus == CGMONITOR) {
+    }
+    else if (cgStatus == CGMONITOR)
+    {
         // transition e
-        if (qlen < m_deterCgThLow[priority]) {
+        if (qlen < m_deterCgThLow[priority])
+        {
             std::cout << port << " " << priority << " " << qIndex << "Congestion get low down, get back to stable." << std::endl;
             UpdateQueueStatus(port, priority, qIndex, STABLE);
-        } else if (qlen > m_deterCgThHi[priority]) {
+        }
+        else if (qlen > m_deterCgThHi[priority])
+        {
             // transition d
             std::cout << port << " " << priority << " " << qIndex << "Congestion get high again, get back to Congestion." << std::endl;
             UpdateQueueStatus(port, priority, qIndex, CONGESTION);
@@ -776,7 +789,7 @@ SwitchMmu::FlowTypeOrientedPacketReceptionAlgorithm(Ptr<Packet> packet)
         {
             bmResult = BmResult(TO_OFFCHIPBUFFER);
         }
-        else if (m_onChipBufferRemain > m_onChipBufferSize / 3 && m_onChipBufferRemain >= pktSize &&
+        else if (m_onChipBufferRemain > m_onChipBufferSize / 6 && m_onChipBufferRemain >= pktSize &&
                 qlen <= m_alphaOfQueue[portType][type][priority][qIndex] * m_onChipBufferRemain &&
                 m_priOnChipUsed[priority] < m_alphaOfPriority[priority] * m_onChipBufferRemain &&
                 (m_enableOnChipPdp == 0 || m_priDpUsed[port][priority] * (m_alphaOfPriority[priority] + 1) <
@@ -1006,7 +1019,6 @@ SwitchMmu::CheckYSLBmAlgorithm(Ptr<Packet> packet)
     uint32_t priority = packet->GetMmuUsedPriority();
     uint32_t pktSize = packet->GetSize() + IPV4_INPUT_PKTSIZE_CORRECTION;
     uint64_t qlen = m_qUsed[port][priority][qIndex];
-    uint64_t dramQlen = m_dramQlen[port][priority][qIndex];
     uint64_t dramRemain = m_offChipBuffer->GetDramRemain();
     uint32_t wcacheUsed = m_offChipBuffer->GetWcacheUsed();
     QueueStatus cgStatus = GetQueueStatus(port, qIndex, priority);
@@ -1015,13 +1027,13 @@ SwitchMmu::CheckYSLBmAlgorithm(Ptr<Packet> packet)
 
     PortType portType = m_portRates[port];
 
-    if (qlen == 0 && m_onChipBufferRemain > pktSize)
-    {
-        UpdateQueueStatus(port, priority, qIndex, STABLE);
-        // For good queue, we just let it in OnChipBuffer.
-        bmResult = BmResult(TO_ONCHIPBUFFER);
-    }
-    else if (qlen + pktSize > m_wredTh[priority])
+    // if (qlen == 0 && m_onChipBufferRemain > pktSize)
+    // {
+    //     // For good queue, we just let it in OnChipBuffer.
+    //     bmResult = BmResult(TO_ONCHIPBUFFER);
+    // }
+    // else 
+    if (qlen + pktSize > m_wredTh[priority])
     {
         bmResult = BmResult(DROP);
     }
@@ -1032,13 +1044,10 @@ SwitchMmu::CheckYSLBmAlgorithm(Ptr<Packet> packet)
     }
     else if (wcacheUsed < m_wcacheFullTh[priority] && dramRemain >= pktSize)
     {
-        if (dramQlen == 0)
-            UpdateQueueStatus(port, priority, qIndex, BURST);
         // For the flow that is not bigger than the 
         bmResult = BmResult(TO_OFFCHIPBUFFER);
     }
     else {
-        SelectLRUCongestion();
         // If the Bandwidth is bigger than the can be allocate.
         // So we just try to absorb it by SRAM.
         if (m_onChipBufferRemain >= pktSize &&

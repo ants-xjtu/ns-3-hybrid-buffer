@@ -150,9 +150,9 @@ StarSimHelperTc709::SetupSwitch()
     StarSimHelper::SetupSwitch();
     Ptr<SwitchMmu> mmu = m_hub->GetObject<SwitchMmu>();
     mmu->SetMemType(SwitchMmu::ONOFFCHIP);
-    if ("HW" == gBmAlgorithm)
+    if ("HW" == gBmAlgorithm || "FLOWTYPEORIENTED" == gBmAlgorithm || gBmAlgorithm == "YSL")
     {
-        mmu->SetBmAlgorithm(SwitchMmu::HW);
+        Config::SetDefault("ns3::SwitchMmu::BMAlgorithm", StringValue(gBmAlgorithm));
     }
     else
     {

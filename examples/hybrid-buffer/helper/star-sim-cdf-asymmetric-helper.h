@@ -45,6 +45,7 @@ class StarSimCDFAsymmetricHelper : public StarSimBase
     Time m_trafficDuration;
     Time m_trafficOff;
     Time m_cdfStartTime;
+    uint32_t m_cdfSenders;
     uint32_t m_onOffRound;
     uint32_t m_cdfReceivers;
 

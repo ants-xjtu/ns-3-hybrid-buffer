@@ -432,8 +432,8 @@ TrafficControlLayer::Send(Ptr<NetDevice> device, Ptr<QueueDiscItem> item)
             std::vector<std::tuple<QueueDisc::LayerId, int32_t>> cls;
             cls = qDisc->GetEnqueueClasses(item);
 
-            std::cout << item->GetPacket()->GetUid() << " pkt in" 
-            << " itemInfo: " << item << std::endl;
+            // std::cout << item->GetPacket()->GetUid() << " pkt in" 
+            // << " itemInfo: " << item << std::endl;
             // do not get the cls.
             // just drop it and return.
             if (cls.size() == 0) {

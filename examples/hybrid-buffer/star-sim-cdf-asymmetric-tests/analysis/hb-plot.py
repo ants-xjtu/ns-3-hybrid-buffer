@@ -245,12 +245,14 @@ def hbm_throughput_plot(filename, id):
         time = []
         read = []
         write = []
+        overall = []
         line1 = lines[1].split(',')
         start = float(line1[0])
         inter = float(line1[1]) - start
         time.append(start)
         read.append(0)
         write.append(0)
+        overall.append(0)
         for line in lines[1:]:
             if len(line) < 4:
                 continue
@@ -259,12 +261,14 @@ def hbm_throughput_plot(filename, id):
             time.append(cur)
             read.append(float(line[2])/Gbps)
             write.append(float(line[3][:-1])/Gbps)
+            overall.append(float(line[2])/Gbps + float(line[3][:-1])/Gbps)
 
         lp = myplot.LineDashPlot()
         myplot.plt.xlabel('Time(s)')
         myplot.plt.ylabel('Throughput(Gbps)')
         lp.plot(time, read, label='Read')
         lp.plot(time, write, label='Write')
+        lp.plot(time, overall, label='OverallThroughput')
         png = 'hbm-throughput-' + id + '.png'
         myplot.plt.savefig(os.path.join(savepath, png))
         myplot.plt.clf()
