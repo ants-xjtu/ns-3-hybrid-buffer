@@ -1037,6 +1037,8 @@ class SwitchMmu : public Object
     TracedCallback<Ptr<const Packet>, Ptr<const Node>> m_traceSramReadComplete;
     /// Traced Callback: SRAM Write Complete.
     TracedCallback<Ptr<const Packet>, Ptr<const Node>> m_traceSramWriteComplete;
+    
+    TracedCallback<Ptr<const Packet>, Ptr<const Node>> m_tracePacketReadComplete;
 };
 } // namespace ns3
 

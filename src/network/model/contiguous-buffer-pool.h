@@ -192,7 +192,7 @@ class ContiguousBufferPool : public BufferPool
      *
      * \param[in] bufferId The unique id of buffer need to be freed. 
      */ 
-    void Free(uint64_t bufferId, bool hitWriteBuffer);
+    void Free(uint64_t bufferId, bool hitWriteBuffer, uint64_t delay);
 
     /**
      * \brief Find the buffer that a given packet related to.

@@ -28,4 +28,4 @@ MemorySystem:
     plugins:
        
   AddrMapper:
-    impl: RoBaBgChCo
+    impl: RoBaBgCoCh

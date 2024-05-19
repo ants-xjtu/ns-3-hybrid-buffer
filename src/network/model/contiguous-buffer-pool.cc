@@ -238,7 +238,9 @@ ContiguousBufferPool::ReadCallback(Ramulator::Request& req)
         hit_write_buffer = true;
     }
 
-    Free(buffer_id, hit_write_buffer);
+    uint64_t delay = m_memorySystem->GetCurrentTime() - req.arrive; 
+
+    Free(buffer_id, hit_write_buffer, delay);
 }
 
 void
@@ -251,6 +253,7 @@ ContiguousBufferPool::Read(Ptr<Packet> packet)
     uint64_t buffer_id, op_num;
     FindBuffer(packet, buffer_id, op_num);
     uint64_t base_addr = packet->GetDramStoredAddr();
+    packet->SetReadStart(m_memorySystem->GetCurrentTime());
 
     for (uint64_t i = 0; i < op_num; i++) 
     {
@@ -330,7 +333,7 @@ ContiguousBufferPool::FindBuffer(Ptr<Packet> packet, uint64_t& bufferId, uint64_
 }
 
 void
-ContiguousBufferPool::Free(uint64_t bufferId, bool hitWriteBuffer) 
+ContiguousBufferPool::Free(uint64_t bufferId, bool hitWriteBuffer, uint64_t delay) 
 {
     NS_LOG_FUNCTION(this);
 
@@ -362,6 +365,9 @@ ContiguousBufferPool::Free(uint64_t bufferId, bool hitWriteBuffer)
         // << "TotalPacket Num:" << PacketNum << std::endl;
         buffer.m_packet = nullptr;
         m_freeBufferPool.emplace_front(buffer);
+        packet->SetReadDelay(delay);
+        packet->SetReadEnd(m_memorySystem->GetCurrentTime());
+
         //TODO: read complete call back
         m_offChipBuffer->ReadComplete(packet);
     }

@@ -36,6 +36,26 @@ class MemorySystem : public Object
     uint64_t GetNCK();
 
     uint64_t GetCurrentTime();
+
+    std::vector<size_t> GetRowReadMissTimes() const { 
+        NS_LOG_FUNCTION(this);
+        return m_memorySystem->get_row_read_miss_times();
+    }
+
+    std::vector<size_t> GetRowReadAccessTimes() const {
+        NS_LOG_FUNCTION(this);
+        return m_memorySystem->get_row_read_access_times();
+    }
+
+    std::vector<size_t> GetRowWriteMissTimes() const {
+        NS_LOG_FUNCTION(this);
+        return m_memorySystem->get_row_write_miss_times();
+    }
+
+    std::vector<size_t> GetRowWriteAccessTimes() const {
+        NS_LOG_FUNCTION(this);
+        return m_memorySystem->get_row_write_access_times();
+    }
   private:
     Ramulator::IMemorySystem* m_memorySystem; //<! Ptr to memory system of HBM 
     Ramulator::IFrontEnd* m_frontEnd;

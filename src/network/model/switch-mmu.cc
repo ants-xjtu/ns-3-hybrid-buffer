@@ -133,6 +133,10 @@ SwitchMmu::GetTypeId()
                             "A packet has been written into SRAM",
                             MakeTraceSourceAccessor(&SwitchMmu::m_traceSramWriteComplete),
                             "ns3::Packet::TracedCallBack")
+            .AddTraceSource("PacketReadComplete",
+                            "A packet has been totally read from HBM",
+                            MakeTraceSourceAccessor(&SwitchMmu::m_tracePacketReadComplete),
+                            "ns3::Packet::TracedCallBack")
         ;
 
     return tid;
@@ -1239,6 +1243,7 @@ SwitchMmu::FetchComplete(Ptr<Packet> packet)
     // DEBUG Usage: show counters now.
     // ShowCounters ();
     m_traceFetch(packet, m_node);
+    m_tracePacketReadComplete(packet, m_node);
 }
 
 bool
@@ -1261,6 +1266,10 @@ SwitchMmu::Fetch(Ptr<Packet> packet)
         m_onChipBufferRemain += psize;
         m_priOnChipUsed[priority] -= psize;
         m_priDpUsed[port][priority] -= psize;
+
+        packet->SetReadStart(m_memorySystem->GetCurrentTime());
+        packet->SetReadDelay(0);
+        packet->SetReadEnd(m_memorySystem->GetCurrentTime());
 
         // Packets in onchip buffer are considered to be completely fetched
         // immediately. So set the counters back here.

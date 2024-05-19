@@ -1172,17 +1172,53 @@ Packet::GetDramStoredSize() const
 }
 
 void Packet::SetDramStoredAddr(uint64_t addr) {
-  NS_LOG_FUNCTION(this);
-  //NS_ASSERT(addr >= 0);
-  //NS_ASSERT(addr < MAX_DRAM_ADDR)
+    NS_LOG_FUNCTION(this);
+    //NS_ASSERT(addr >= 0);
+    //NS_ASSERT(addr < MAX_DRAM_ADDR)
   
-  m_mmuDramStoredAddr = addr;
+    m_mmuDramStoredAddr = addr;
 }
 
 uint64_t Packet::GetDramStoredAddr() const {
-  NS_LOG_FUNCTION(this);
+    NS_LOG_FUNCTION(this);
   
-  return m_mmuDramStoredAddr;
+    return m_mmuDramStoredAddr;
+}
+
+uint64_t Packet::GetReadDelay() const {
+    NS_LOG_FUNCTION(this);
+
+    return m_readDelay;
+}
+
+void Packet::SetReadDelay(uint64_t delay) {
+    NS_LOG_FUNCTION(this << delay);
+
+    m_readDelay = delay;
+}
+
+uint64_t Packet::GetReadStart() const {
+    NS_LOG_FUNCTION(this);
+
+    return m_readStart;
+}
+
+void Packet::SetReadStart(uint64_t start) {
+    NS_LOG_FUNCTION(this << start);
+
+    m_readStart = start;
+}
+
+uint64_t Packet::GetReadEnd() const {
+    NS_LOG_FUNCTION(this);
+
+    return m_readEnd;
+}
+
+void Packet::SetReadEnd(uint64_t end) {
+    NS_LOG_FUNCTION(this << end);
+
+    m_readEnd = end;
 }
 
 std::ostream&

@@ -855,7 +855,19 @@ class Packet : public SimpleRefCount<Packet>
      * \returns Return the start address
      */
     uint64_t GetDramStoredAddr() const;
-  
+ 
+    uint64_t GetReadDelay() const;
+ 
+    void SetReadDelay(uint64_t delay);
+
+    uint64_t GetReadStart() const;
+
+    void SetReadStart(uint64_t start);
+
+    uint64_t GetReadEnd() const;
+
+    void SetReadEnd(uint64_t end);
+
     /**
      * TracedCallback signature for Ptr<Packet>
      *
@@ -948,6 +960,10 @@ class Packet : public SimpleRefCount<Packet>
     uint32_t m_mmuSqId;     //!< the sq index in passing switch
     uint32_t m_mmuDramStoredSize; //!< The Packet Size which stored in dram.
     uint64_t m_mmuDramStoredAddr; //!< The start address where the packet is stored in dram.
+    
+    uint64_t m_readDelay;
+    uint64_t m_readStart;
+    uint64_t m_readEnd;
 };
 
 /**

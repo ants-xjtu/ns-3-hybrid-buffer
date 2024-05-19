@@ -137,7 +137,7 @@ main(int argc, char* argv[])
     // LogComponentEnable("TrafficControlLayer", LOG_LEVEL_ALL);
     // LogComponentEnable("PacketSink", LOG_LEVEL_ALL);
 
-    std::string csvFile;
+    std::string csvFile = "/home/ttang/switch/examples/hybrid-buffer/flowsize-cdfs/ms_search.csv";
     double load = 0.95;
     uint64_t trafficDuration = 20;
     std::string BM = "HW";
@@ -184,6 +184,8 @@ main(int argc, char* argv[])
     simHelper.EnableQueueSramTracing();
     simHelper.EnableQueueHbmTracing();
     simHelper.EnableQueueUsageTracing();
+    simHelper.EnablePacketTracing();
+    simHelper.EnableDramRowBufferTracing();
 
     simHelper.Run();
 

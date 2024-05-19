@@ -34,6 +34,8 @@ StarSimBase::StarSimBase(std::string simName, Time start, Time stop)
     m_enableQueueWCacheTracing = false;
     m_enableQueueSramTracing = false;
     m_enableQueueHbmTracing = false;
+    m_enablePacketTracing = false;
+    m_enableDramRowBufferTracing = false;
     m_hbmThroughputMeasureWindow = MilliSeconds(1);
     m_hbmReadBytes = 0;
     m_hbmWriteBytes = 0;
@@ -746,6 +748,32 @@ StarSimBase::TraceOffChipBuffer()
                 "DramWriteComplete",
                 MakeBoundCallback(&TraceHbmBufferUsage, stream_usage, &m_qHbmLength, PacketWrite));
         }
+    }
+
+    if (m_enablePacketTracing) {
+        AsciiTraceHelper ascii;
+        std::stringstream traceFname;
+        traceFname << "packet-delay-" << m_simName << ".csv";
+        Ptr<OutputStreamWrapper> stream = ascii.CreateFileStream(traceFname.str());
+        *stream->GetStream() << "time,packet id,read_start,read_end,read_latency" << std::endl;
+        mmu->TraceConnectWithoutContext(
+            "PacketReadComplete",
+            MakeBoundCallback(&TracePacketReadComplete, stream));
+    }
+
+    if (m_enableDramRowBufferTracing) {
+        AsciiTraceHelper ascii;
+        std::stringstream traceFname;
+        traceFname << "dram-row-buffer-" << m_simName << ".csv";
+        Ptr<OutputStreamWrapper> stream = ascii.CreateFileStream(traceFname.str());
+        *stream->GetStream() <<
+"time,controller_id,row_buffer_read_miss,row_buffer_read_access,row_buffer_write_miss,row_buffer_write access" << std::endl;
+
+        Simulator::Schedule(m_startTime + m_dramMeasureWindow,
+                            &TraceDramRowBuffer,
+                            stream,
+                            mmu,
+                            m_dramMeasureWindow);
     }
 }
 

@@ -127,6 +127,17 @@ class StarSimBase : public SimHelper
         m_sqThroughputMeasureWindow = measureWindow;
     }
 
+    void EnablePacketTracing()
+    {
+        m_enablePacketTracing = true;
+    }
+   
+    void EnableDramRowBufferTracing(Time measureWindow = MicroSeconds(1))
+    {
+        m_enableDramRowBufferTracing = true;
+        m_dramMeasureWindow = measureWindow;
+    }
+ 
     Ptr<Node> GetSpokeNode(uint32_t i)
     {
         return m_spokes.Get(i);
@@ -183,6 +194,9 @@ class StarSimBase : public SimHelper
     bool m_enableQueueWCacheTracing;
     bool m_enableQueueSramTracing;
     bool m_enableQueueHbmTracing;
+    bool m_enablePacketTracing;
+    bool m_enableDramRowBufferTracing;
+    Time m_dramMeasureWindow;
     Time m_portThroughputMeasureWindow;
     Time m_queueThroughputMeasureWindow;
     Time m_sqThroughputMeasureWindow;
@@ -558,6 +572,34 @@ TraceQueueThroughput(Ptr<OutputStreamWrapper> stream, uint64_t* qTotalBytes, Tim
     Simulator::Schedule(measureWindow, &TraceQueueThroughput, stream, qTotalBytes, measureWindow);
    *qTotalBytes = 0;
 }
+
+inline void
+TracePacketReadComplete(Ptr<OutputStreamWrapper> stream, Ptr<const Packet> packet, Ptr<const Node> node)
+{
+    Time now = Simulator::Now();
+    *stream->GetStream() << now.GetSeconds()  << "," << packet->GetUid() << "," << packet->GetReadStart() << "," << packet->GetReadEnd() 
+    << "," << packet->GetReadDelay() << std::endl;
+}
+
+inline void
+TraceDramRowBuffer(Ptr<OutputStreamWrapper> stream, Ptr<const SwitchMmu> mmu, Time measureWindow)
+{
+    Time now = Simulator::Now();
+    Ptr<MemorySystem> mem = mmu->GetMemorySystem();
+    auto row_read_miss = mem->GetRowReadMissTimes();
+    auto row_read_access = mem->GetRowReadAccessTimes();
+    auto row_write_miss = mem->GetRowWriteMissTimes();
+    auto row_write_access = mem->GetRowWriteAccessTimes();
+
+    for (size_t i = 0; i < row_read_miss.size(); i++) {
+        *stream->GetStream() << now.GetSeconds() << "," << "controller" << i << "," << row_read_miss[i]
+        << "," << row_read_access[i] << "," << row_write_miss[i] << "," << row_write_access[i]
+        << std::endl; 
+    }
+
+    Simulator::Schedule(measureWindow, &TraceDramRowBuffer, stream, mmu, measureWindow);
+}
+
 } // namespace ns3
 
 #endif
