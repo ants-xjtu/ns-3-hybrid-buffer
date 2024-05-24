@@ -364,7 +364,7 @@ ContiguousBufferPool::Free(uint64_t bufferId, bool hitWriteBuffer, uint64_t dela
         // std::cout << packet->GetUid() << " Free. Time: " << Simulator::Now()
         // << "TotalPacket Num:" << PacketNum << std::endl;
         buffer.m_packet = nullptr;
-        m_freeBufferPool.emplace_front(buffer);
+        m_freeBufferPool.emplace_back(buffer);
         packet->SetReadDelay(delay);
         packet->SetReadEnd(m_memorySystem->GetCurrentTime());
 

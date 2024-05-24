@@ -167,7 +167,7 @@ main(int argc, char* argv[])
     DataRate sendLinkCapacity = DataRate("200Gbps");
     Time sendLinkDelay = MicroSeconds(1);
 
-    hb::StarSimHelperTc105 simHelper("test-tc1-05", Seconds(0), Seconds(1.1));
+    hb::StarSimHelperTc105 simHelper("test-tc1-05", Seconds(0), Seconds(1.008));
     Config::SetDefault("ns3::SwitchMmu::BMAlgorithm", StringValue(BM));
 
     simHelper.ConfigTopology(numSpokes,
@@ -180,15 +180,18 @@ main(int argc, char* argv[])
     for (uint32_t recvId = 0; recvId < numReceivers; recvId++)
     {
         uint32_t sendId = recvId + numReceivers;
-        if (recvId >= 10)
+        if (recvId >= 8)
         {
             simHelper.AddFlow(sendId, recvId, Seconds(1.0000), Seconds(1.0006), DataRate("100Gbps"));
             simHelper.AddFlow(sendId, recvId, Seconds(1.0006), Seconds(1.0009), DataRate("110Gbps"));
-            simHelper.AddFlow(sendId, recvId, Seconds(1.0009), Seconds(1.01), DataRate("102Gbps"));
+            simHelper.AddFlow(sendId, recvId, Seconds(1.0009), Seconds(1.008), DataRate("100Gbps"));
         }
         else
         {
-            simHelper.AddFlow(sendId, recvId, Seconds(1), Seconds(1.01), DataRate("200Gbps"));
+            simHelper.AddFlow(sendId, recvId, Seconds(1), Seconds(1.008), DataRate("180Gbps"), 0,
+                             "ns3::ConstantRandomVariable[Constant=0.0005]",
+                             "ns3::ConstantRandomVariable[Constant=0.0005]",
+                             1500);
         }
     }
 
@@ -202,6 +205,8 @@ main(int argc, char* argv[])
     simHelper.EnableQueueWCacheTracing();
     simHelper.EnableQueueSramTracing();
     simHelper.EnableQueueHbmTracing();
+    simHelper.EnableDramRowBufferTracing();
+    simHelper.EnablePacketTracing();
 
     simHelper.Run();
 

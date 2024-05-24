@@ -153,6 +153,8 @@ main(int argc, char* argv[])
     simHelper.EnableBmResultTracing();
     simHelper.EnablePortThroughputTracing();
     simHelper.EnableQueueThroughputTracing();
+    simHelper.EnableDramRowBufferTracing();
+    simHelper.EnablePacketTracing();
 
     std::vector<std::vector<int>> burstSize = {{1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1}};
     for (uint32_t i = 0; i < burstSize.size(); i++)

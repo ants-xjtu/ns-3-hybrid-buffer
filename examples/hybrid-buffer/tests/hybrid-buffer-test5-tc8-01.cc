@@ -154,6 +154,8 @@ main(int argc, char* argv[])
     simHelper.EnableBmResultTracing();
     simHelper.EnablePortThroughputTracing();
     simHelper.EnableQueueThroughputTracing();
+    simHelper.EnableDramRowBufferTracing();
+    simHelper.EnablePacketTracing();
 
     // Generate random start time. By default, the RandomVariableStream is seeded with a fixed
     // global seed, so the generated random numbers are pseudo random numbers by default.

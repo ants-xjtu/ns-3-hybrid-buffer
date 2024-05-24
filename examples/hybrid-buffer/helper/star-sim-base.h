@@ -58,7 +58,7 @@ class StarSimBase : public SimHelper
         return static_cast<uint64_t>(bottleLinkCapacity * GetRtt() / 8);
     }
 
-    void EnableHbmThroughputTracing(Time measureWindow = MilliSeconds(1))
+    void EnableHbmThroughputTracing(Time measureWindow = MicroSeconds(10))
     {
         m_enableHbmThroughputTracing = true;
         m_hbmThroughputMeasureWindow = measureWindow;
@@ -132,7 +132,7 @@ class StarSimBase : public SimHelper
         m_enablePacketTracing = true;
     }
    
-    void EnableDramRowBufferTracing(Time measureWindow = MicroSeconds(1))
+    void EnableDramRowBufferTracing(Time measureWindow = MicroSeconds(10))
     {
         m_enableDramRowBufferTracing = true;
         m_dramMeasureWindow = measureWindow;
@@ -577,8 +577,11 @@ inline void
 TracePacketReadComplete(Ptr<OutputStreamWrapper> stream, Ptr<const Packet> packet, Ptr<const Node> node)
 {
     Time now = Simulator::Now();
-    *stream->GetStream() << now.GetSeconds()  << "," << packet->GetUid() << "," << packet->GetReadStart() << "," << packet->GetReadEnd() 
-    << "," << packet->GetReadDelay() << std::endl;
+
+    if (packet->GetReadDelay() != 0) {
+        *stream->GetStream() << now.GetSeconds()  << "," << packet->GetUid() << "," << packet->GetReadStart() << "," << packet->GetReadEnd() 
+        << "," << packet->GetReadDelay() << std::endl;
+    }
 }
 
 inline void
@@ -592,9 +595,12 @@ TraceDramRowBuffer(Ptr<OutputStreamWrapper> stream, Ptr<const SwitchMmu> mmu, Ti
     auto row_write_access = mem->GetRowWriteAccessTimes();
 
     for (size_t i = 0; i < row_read_miss.size(); i++) {
-        *stream->GetStream() << now.GetSeconds() << "," << "controller" << i << "," << row_read_miss[i]
-        << "," << row_read_access[i] << "," << row_write_miss[i] << "," << row_write_access[i]
-        << std::endl; 
+        if (row_read_access[i] != 0 || row_write_access[i] != 0)
+        {
+            *stream->GetStream() << now.GetSeconds() << "," << "controller" << i << "," << row_read_miss[i]
+            << "," << row_read_access[i] << "," << row_write_miss[i] << "," << row_write_access[i]
+            << std::endl;
+        }
     }
 
     Simulator::Schedule(measureWindow, &TraceDramRowBuffer, stream, mmu, measureWindow);

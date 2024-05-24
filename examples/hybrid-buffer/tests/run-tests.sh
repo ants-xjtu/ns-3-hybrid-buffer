@@ -58,6 +58,7 @@ cleanFile()
 }
 
 BM_ALGORITHM=("YSL" "FLOWTYPEORIENTED")
+HBM_MAPPER=("coch")
 FULLMESHTESTCASE=()
 
 # run all test cases under this directory
@@ -70,17 +71,21 @@ runall()
             src_name_ext=$(basename $src)
             src_name="${src_name_ext%.*}"
             # run this program only when no same program is running
-            for bm in ${BM_ALGORITHM[@]}
+            for m in ${HBM_MAPPER[@]}
             do
-                if [ ! -d "${OUTPUT_PREDIR}${bm}/${src_name}" ]; then
-                    mkdir -p "${OUTPUT_PREDIR}${bm}/${src_name}"
-                    echo "Created directory: ${OUTPUT_PREDIR}${bm}/${src_name}"
-                fi
-                cp "${NS3}/switch_HBM_config.yaml" "${OUTPUT_PREDIR}${bm}/${src_name}/switch_HBM_config.yaml"
-                output_file="${OUTPUT_PREDIR}${bm}/${src_name}/${src_name}.txt"
-                (./ns3 run --cwd="${OUTPUT_PREDIR}${bm}/${src_name}" "${src_name} --bm=${bm}") > ${output_file} 2>&1 &
-                echo "run ${src_name} test in load ${i} and BM ${bm}."
-                sleep 1
+                echo $m
+                for bm in ${BM_ALGORITHM[@]}
+                do
+                    if [ ! -d "${OUTPUT_PREDIR}${bm}/${src_name}-${m}" ]; then
+                        mkdir -p "${OUTPUT_PREDIR}${bm}/${src_name}-${m}"
+                        echo "Created directory: ${OUTPUT_PREDIR}${bm}/${src_name}-${m}"
+                    fi
+                    cp "${NS3}/switch_HBM_config_${m}.yaml" "${OUTPUT_PREDIR}${bm}/${src_name}-${m}/switch_HBM_config.yaml"
+                    output_file="${OUTPUT_PREDIR}${bm}/${src_name}-${m}/${src_name}.txt"
+                    (./ns3 run --cwd="${OUTPUT_PREDIR}${bm}/${src_name}-${m}" "${src_name} --bm=${bm}") > ${output_file} 2>&1 &
+                    echo "run ${src_name} test in load ${i} and BM ${bm}."
+                    sleep 1
+                done
             done
         fi
     done

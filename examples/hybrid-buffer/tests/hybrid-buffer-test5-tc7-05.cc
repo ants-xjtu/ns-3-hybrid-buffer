@@ -239,6 +239,8 @@ main(int argc, char* argv[])
     // simHelper.EnableQueueWCacheTracing();
     // simHelper.EnableQueueSramTracing();
     // simHelper.EnableQueueHbmTracing();
+    simHelper.EnableDramRowBufferTracing();
+    simHelper.EnablePacketTracing();
 
     // generate the random start time seed.
     // Generate random start time. By default, the RandomVariableStream is seeded with a fixed

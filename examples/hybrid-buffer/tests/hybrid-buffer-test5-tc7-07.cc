@@ -231,6 +231,8 @@ main(int argc, char* argv[])
     simHelper.EnableBmResultTracing();
     simHelper.EnablePortThroughputTracing();
     simHelper.EnableQueueThroughputTracing();
+    simHelper.EnableDramRowBufferTracing();
+    simHelper.EnablePacketTracing();
     // Sram Wcache Hbm Tracing
     // simHelper.EnableHbmThroughputTracing();
     // simHelper.EnableWCacheThroughputTracing();

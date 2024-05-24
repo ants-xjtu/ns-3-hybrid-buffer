@@ -699,6 +699,8 @@ main(int argc, char* argv[])
     simHelper.EnableBmResultTracing();
     simHelper.EnablePortThroughputTracing();
     simHelper.EnableQueueThroughputTracing();
+    simHelper.EnableDramRowBufferTracing();
+    simHelper.EnablePacketTracing();
 
     // than the fullmesh flow in.
     std::vector<std::vector<int>> burstSize = {{1, 1}, {1, 1}, {1, 1, 1, 1, 1, 1, 1, 1}};

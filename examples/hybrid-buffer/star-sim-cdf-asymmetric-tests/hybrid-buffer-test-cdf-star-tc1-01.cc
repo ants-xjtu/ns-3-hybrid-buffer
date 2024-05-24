@@ -134,6 +134,8 @@ main(int argc, char* argv[])
     simHelper.EnableQueueSramTracing();
     simHelper.EnableQueueHbmTracing();
     simHelper.EnableQueueUsageTracing();
+    simHelper.EnableDramRowBufferTracing();
+    simHelper.EnablePacketTracing();
 
     simHelper.Run();
 

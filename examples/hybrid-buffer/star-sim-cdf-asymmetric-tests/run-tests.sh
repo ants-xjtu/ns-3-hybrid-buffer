@@ -60,6 +60,7 @@ cleanFile()
 
 NORMAL_CDFLOAD=(0.9)
 BM_ALGORITHM=("YSL" "FLOWTYPEORIENTED")
+HBM_MAPPER=("chco" "coch")
 FULLMESHTESTCASE=()
 
 # run all test cases under this directory
@@ -72,19 +73,22 @@ runall()
             src_name_ext=$(basename $src)
             src_name="${src_name_ext%.*}"
             # run this program only when no same program is running
-            for i in ${NORMAL_CDFLOAD[@]}
+            for m in ${HBM_MAPPER[@]}
             do
-                for bm in ${BM_ALGORITHM[@]}
+                for i in ${NORMAL_CDFLOAD[@]}
                 do
-                    if [ ! -d "${OUTPUT_PREDIR}${bm}/${src_name}-load-${i}" ]; then
-                        mkdir -p "${OUTPUT_PREDIR}${bm}/${src_name}-load-${i}"
-                        echo "Created directory: ${OUTPUT_PREDIR}${bm}/${src_name}-load-${i}"
-                    fi
-                    cp "${NS3}/switch_HBM_config.yaml" "${OUTPUT_PREDIR}${bm}/${src_name}-load-${i}/switch_HBM_config.yaml"
-                    output_file="${OUTPUT_PREDIR}${bm}/${src_name}-load-${i}/${src_name}.txt"
-                    (./ns3 run --cwd="${OUTPUT_PREDIR}${bm}/${src_name}-load-${i}" "${src_name} --CDFFilePath=${CUR_DIR}/../flowsize-cdfs/${CDF_FILENAME} --CDFNormalload=${i} --BM=${bm}") > ${output_file} 2>&1 &
-                    echo "run ${src_name} test in load ${i} and BM ${bm}."
-                    sleep 1
+                    for bm in ${BM_ALGORITHM[@]}
+                    do
+                        if [ ! -d "${OUTPUT_PREDIR}${bm}/${src_name}-load-${i}-${m}" ]; then
+                            mkdir -p "${OUTPUT_PREDIR}${bm}/${src_name}-load-${i}-${m}"
+                            echo "Created directory: ${OUTPUT_PREDIR}${bm}/${src_name}-load-${i}-${m}"
+                        fi
+                        cp "${NS3}/switch_HBM_config_${m}.yaml" "${OUTPUT_PREDIR}${bm}/${src_name}-load-${i}-${m}/switch_HBM_config.yaml"
+                        output_file="${OUTPUT_PREDIR}${bm}/${src_name}-load-${i}-${m}/${src_name}.txt"
+                        (./ns3 run --cwd="${OUTPUT_PREDIR}${bm}/${src_name}-load-${i}-${m}" "${src_name} --CDFFilePath=${CUR_DIR}/../flowsize-cdfs/${CDF_FILENAME} --CDFNormalload=${i} --BM=${bm}") > ${output_file} 2>&1 &
+                        echo "run ${src_name} test in load ${i} and BM ${bm}."
+                        sleep 1
+                    done
                 done
             done
         fi
@@ -112,24 +116,25 @@ run()
 plotAll()
 {
     cd $PLOT_DIR
-    # move ramulator to outputdir.
-    SRC_PRE="hybrid-buffer-test-cdf-star-tc1"
+    # move ramulator io outputdir.
+    SRC_PRE="hybrid-buffer-test-cdf-star-tc1-05"
     for src in "$CUR_DIR"/*; do
         if [[ "$src" == *"$SRC_PRE"*".cc" ]]; then
             src_name_ext=$(basename $src)
             src_name="${src_name_ext%.*}"
             # run plot only when no same program is running
-            for i in ${NORMAL_CDFLOAD[@]}
+            for m in ${HBM_MAPPER[@]}
             do
-                for bm in ${BM_ALGORITHM[@]}
+                for i in ${NORMAL_CDFLOAD[@]}
                 do
-                    if [[ $(ps aux | grep ${src_name_ext} | grep -v grep | wc -l) -eq 0 ]]; then
+                    for bm in ${BM_ALGORITHM[@]}
+                    do
                         echo ${OUTPUT_PREDIR}${bm}/${src_name}-load-${i}
-                        if [ ! -d "${OUTPUT_PREDIR}${bm}/${src_name}-load-${i}" ]; then
+                        if [ ! -d "${OUTPUT_PREDIR}${bm}/${src_name}-load-${i}-${m}" ]; then
                             continue
                         fi
-                        python3 hb-plot.py "${OUTPUT_PREDIR}${bm}/${src_name}-load-${i}"
-                    fi
+                        python3 hb-plot.py "${OUTPUT_PREDIR}${bm}/${src_name}-load-${i}-${m}"
+                    done
                 done
             done
         fi

@@ -235,43 +235,59 @@ def queue_hbm_usage_plot(file_pre, id):
 
 
 ### Throughput Part
-def hbm_throughput_plot(filename, id):
+def hbm_throughput_plot(throughput_filename, rowbuffer_filename, id):
     # HBM throughput
-    with open(filename) as file:
-        lines = file.readlines()
-        if len(lines) <= 1:
-            return
+    df = pd.read_csv(rowbuffer_filename)
 
-        time = []
-        read = []
-        write = []
-        overall = []
-        line1 = lines[1].split(',')
-        start = float(line1[0])
-        inter = float(line1[1]) - start
-        time.append(start)
-        read.append(0)
-        write.append(0)
-        overall.append(0)
-        for line in lines[1:]:
-            if len(line) < 4:
-                continue
-            line = line.split(',')
-            cur = float(line[1])
-            time.append(cur)
-            read.append(float(line[2])/Gbps)
-            write.append(float(line[3][:-1])/Gbps)
-            overall.append(float(line[2])/Gbps + float(line[3][:-1])/Gbps)
+    df_latency = df[df['controller_id'] != 'controller7']
+    grouped_latency = df_latency.groupby('time').sum().reset_index()
+    grouped_latency['row_buffer_read_miss_rate'] = grouped_latency['row_buffer_read_miss'] / grouped_latency['row_buffer_read_access']
+    grouped_latency['row_buffer_write_miss_rate'] = grouped_latency['row_buffer_write_miss'] / grouped_latency['row_buffer_write access']
+    
+    df_throughput = pd.read_csv(throughput_filename)
+    
+    rowbuffer_time = grouped_latency['time'].tolist()
+    read_miss_rate = grouped_latency['row_buffer_read_miss_rate'].tolist()
+    write_miss_rate = grouped_latency['row_buffer_write_miss_rate'].tolist()
+    
+    # 提取读写速率数据
+    throughput_time = df_throughput['start'].tolist()
+    read_rate = df_throughput['read_rate'] / Gbps  # 转换为Gbps
+    write_rate = df_throughput['write_rate'] / Gbps  # 转换为Gbps
+    overall_rate = read_rate + write_rate
+    
+    lp = myplot.LineDashPlot()
+    myplot.plt.xlabel('Time(s)')
+    myplot.plt.ylabel('Throughput(Gbps)')
+    lp.plot(throughput_time, read_rate, label='Read')
+    lp.plot(throughput_time, write_rate, label='Write')
+    png = 'hbm-throughput-' + id + '.png'
+    myplot.plt.savefig(os.path.join(savepath, png))
+    myplot.plt.clf()
+    
+    fig, ax1 = myplot.plt.subplots(figsize=(14, 8))
+    
+    color = 'tab:blue'
+    ax1.set_xlabel('Time (s)')
+    ax1.set_ylabel('Throughput (Gbps)', color=color)
+    ax1.plot(throughput_time, overall_rate, label='Overall Throughput', color='red', linestyle='-')
+    ax1.tick_params(axis='y', labelcolor=color)
+    ax1.legend(loc='lower left')
+    
+    ax2 = ax1.twinx()
+    color = 'tab:orange'
+    ax2.set_ylabel('Miss Rate', color=color)
+    ax2.plot(rowbuffer_time, read_miss_rate, label='Read Row Buffer Miss Rate', color='orange', linestyle='--')
+    ax2.plot(rowbuffer_time, write_miss_rate, label='Write Row Buffer Miss Rate', color='purple', linestyle='--')
+    ax2.tick_params(axis='y', labelcolor=color)
+    ax2.legend(loc='lower right')
 
-        lp = myplot.LineDashPlot()
-        myplot.plt.xlabel('Time(s)')
-        myplot.plt.ylabel('Throughput(Gbps)')
-        lp.plot(time, read, label='Read')
-        lp.plot(time, write, label='Write')
-        lp.plot(time, overall, label='OverallThroughput')
-        png = 'hbm-throughput-' + id + '.png'
-        myplot.plt.savefig(os.path.join(savepath, png))
-        myplot.plt.clf()
+    myplot.plt.title('HBM Throughput and Row Buffer Miss Rates Over Time')
+    fig.tight_layout()
+    
+    png = f'rowbuffer-{id}.png'
+    myplot.plt.savefig(os.path.join(savepath, png))
+    myplot.plt.clf()
 
 def wcache_throughput_plot(filename, id):
     # HBM throughput
@@ -540,6 +556,30 @@ def queue_write_throughput_plot(file_pre, id):
         myplot.plt.savefig(os.path.join(savepath, png))
         myplot.plt.clf()
 
+def packet_delay_histogram(filename, id):
+    df = pd.read_csv(filename)
+
+    read_latency = df['read_latency'].tolist()
+
+    myplot.plt.figure(figsize=(10, 6))
+    n, bins, patches = myplot.plt.hist(read_latency, bins=range(min(read_latency), max(read_latency) + 2, 2), 
+                                weights=[1.0 / len(read_latency)] * len(read_latency), edgecolor='black')
+    
+    for i in range(len(n)):
+        n[i] = n[i] * 100
+
+    myplot.plt.hist(read_latency, bins=range(min(read_latency), max(read_latency) + 2, 2), 
+             weights=[1.0 / len(read_latency)] * len(read_latency), edgecolor='black')
+
+    myplot.plt.xlabel('Read Latency (cycles)')
+    myplot.plt.ylabel('Frequency (%)')
+    myplot.plt.title('Packet Delay Distribution (Normalized to Percentage)')
+    
+    png = f'packet-delay-{id}.png'
+    myplot.plt.savefig(os.path.join(savepath, png))
+    myplot.plt.clf()
+
+############ main ###################
 if len(sys.argv) > 1:
     print("input:", sys.argv[1:])
     data_dir = sys.argv[1]
@@ -566,6 +606,8 @@ qhbm_usage_file_pre = f'{data_dir}/queue-hbm-usage-'
 qhbm_read_throughput_file_pre = f'{data_dir}/queue-hbm-read-throughput-'
 qhbm_write_throughput_file_pre = f'{data_dir}/queue-hbm-write-throughput-'
 queue_usage_file_pre = f'{data_dir}/queue-usage-'
+dram_miss_file_pre = f'{data_dir}/dram-row-buffer-'
+packet_delay_file_pre = f'{data_dir}/packet-delay-'
 
 ### main part.
 if not os.path.exists(savepath):
@@ -585,8 +627,13 @@ for test in ['test-tc']:
                 buffer_usage_plot(bf_filename, id)
                 
             hbm_filename = hbmth_file_pre + id + ".csv"
+            dram_miss_filename = dram_miss_file_pre + id + ".csv"
             if os.path.isfile(hbm_filename):
-                hbm_throughput_plot(hbm_filename, id) 
+                hbm_throughput_plot(hbm_filename, dram_miss_filename, id)
+            
+            packet_delay_filename = packet_delay_file_pre + id + ".csv"
+            if os.path.isfile(packet_delay_filename):
+                packet_delay_histogram(packet_delay_filename, id)
     
             wcache_filename = wcacheth_file_pre + id + ".csv"
             if os.path.isfile(wcache_filename):
