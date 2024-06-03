@@ -13,10 +13,10 @@ fi
 
 NS3="$(pwd)/../../.."
 CUR_DIR="$(pwd)"
-OUTPUT_PREDIR="/home/slyang/tmp-log1/"
-OUTPUT_DIR="/home/slyang/tmp-log1/YSL"
-ANALYZE_DIR="/home/slyang/tmp-log1/"
-SCORE_DIR="/home/slyang/tmp-log1/score"
+OUTPUT_PREDIR="/home/ttang/tmp-log1/"
+OUTPUT_DIR="/home/ttang/tmp-log1/YSL"
+ANALYZE_DIR="/home/ttang/tmp-log1/"
+SCORE_DIR="/home/ttang/tmp-log1/score"
 PLOT_DIR="$CUR_DIR/analysis"
 CDF_FILENAME="ms_search.csv"
 
@@ -59,15 +59,45 @@ cleanFile()
 }
 
 NORMAL_CDFLOAD=(0.9)
-BM_ALGORITHM=("YSL" "FLOWTYPEORIENTED")
+BM_ALGORITHM=("YSL")
 HBM_MAPPER=("chco" "coch")
 FULLMESHTESTCASE=()
+senders=(10)
+qNum=(1 10 40)
+
 
 # run all test cases under this directory
 runall()
 {
     # move ramulator to outputdir.
-    SRC_PRE="hybrid-buffer-test-cdf-star-tc1-05"
+    # SRC_PRE="hybrid-buffer-test-cdf-star-tc1-06"
+    # for src in "$CUR_DIR"/*; do
+    #     if [[ "$src" == *"$SRC_PRE"*".cc" ]]; then
+    #         src_name_ext=$(basename $src)
+    #         src_name="${src_name_ext%.*}"
+    #         # run this program only when no same program is running
+    #         for m in ${HBM_MAPPER[@]}
+    #         do
+    #             for i in ${NORMAL_CDFLOAD[@]}
+    #             do
+    #                 for bm in ${BM_ALGORITHM[@]}
+    #                 do
+    #                     if [ ! -d "${OUTPUT_PREDIR}${bm}/${src_name}-load-${i}-${m}" ]; then
+    #                         mkdir -p "${OUTPUT_PREDIR}${bm}/${src_name}-load-${i}-${m}"
+    #                         echo "Created directory: ${OUTPUT_PREDIR}${bm}/${src_name}-load-${i}-${m}"
+    #                     fi
+    #                     cp "${NS3}/switch_HBM_config_${m}.yaml" "${OUTPUT_PREDIR}${bm}/${src_name}-load-${i}-${m}/switch_HBM_config.yaml"
+    #                     output_file="${OUTPUT_PREDIR}${bm}/${src_name}-load-${i}-${m}/${src_name}.txt"
+    #                     (./ns3 run --cwd="${OUTPUT_PREDIR}${bm}/${src_name}-load-${i}-${m}" "${src_name} --CDFFilePath=${CUR_DIR}/../flowsize-cdfs/${CDF_FILENAME} --CDFNormalload=${i} --BM=${bm}") > ${output_file} 2>&1 &
+    #                     echo "run ${src_name} test in load ${i} and BM ${bm}."
+    #                     sleep 1
+    #                 done
+    #             done
+    #         done
+    #     fi
+    # done
+
+    SRC_PRE="hybrid-buffer-test-cdf-star-tc1-07"
     for src in "$CUR_DIR"/*; do
         if [[ "$src" == *"$SRC_PRE"*".cc" ]]; then
             src_name_ext=$(basename $src)
@@ -79,15 +109,21 @@ runall()
                 do
                     for bm in ${BM_ALGORITHM[@]}
                     do
-                        if [ ! -d "${OUTPUT_PREDIR}${bm}/${src_name}-load-${i}-${m}" ]; then
-                            mkdir -p "${OUTPUT_PREDIR}${bm}/${src_name}-load-${i}-${m}"
-                            echo "Created directory: ${OUTPUT_PREDIR}${bm}/${src_name}-load-${i}-${m}"
-                        fi
-                        cp "${NS3}/switch_HBM_config_${m}.yaml" "${OUTPUT_PREDIR}${bm}/${src_name}-load-${i}-${m}/switch_HBM_config.yaml"
-                        output_file="${OUTPUT_PREDIR}${bm}/${src_name}-load-${i}-${m}/${src_name}.txt"
-                        (./ns3 run --cwd="${OUTPUT_PREDIR}${bm}/${src_name}-load-${i}-${m}" "${src_name} --CDFFilePath=${CUR_DIR}/../flowsize-cdfs/${CDF_FILENAME} --CDFNormalload=${i} --BM=${bm}") > ${output_file} 2>&1 &
-                        echo "run ${src_name} test in load ${i} and BM ${bm}."
-                        sleep 1
+                        for s in ${senders[@]}
+                        do
+                            for q in ${qNum[@]}
+                            do
+                                if [ ! -d "${OUTPUT_PREDIR}${bm}/${src_name}-load-${i}-${m}-${s}-${q}" ]; then
+                                    mkdir -p "${OUTPUT_PREDIR}${bm}/${src_name}-load-${i}-${m}-${s}-${q}"
+                                    echo "Created directory: ${OUTPUT_PREDIR}${bm}/${src_name}-load-${i}-${m}-${s}-${q}"
+                                fi
+                                cp "${NS3}/switch_HBM_config_${m}.yaml" "${OUTPUT_PREDIR}${bm}/${src_name}-load-${i}-${m}-${s}-${q}/switch_HBM_config.yaml"
+                                output_file="${OUTPUT_PREDIR}${bm}/${src_name}-load-${i}-${m}-${s}-${q}/${src_name}.txt"
+                                (./ns3 run --cwd="${OUTPUT_PREDIR}${bm}/${src_name}-load-${i}-${m}-${s}-${q}" "${src_name} --CDFFilePath=${CUR_DIR}/../flowsize-cdfs/${CDF_FILENAME} --CDFNormalload=${i} --BM=${bm} --senders=${s} --qNum=${q}") > ${output_file} 2>&1 &
+                                echo "run ${src_name} test in load ${i} and BM ${bm}."
+                                sleep 1
+                            done
+                        done
                     done
                 done
             done
@@ -117,29 +153,56 @@ plotAll()
 {
     cd $PLOT_DIR
     # move ramulator io outputdir.
-    SRC_PRE="hybrid-buffer-test-cdf-star-tc1-05"
+    # SRC_PRE="hybrid-buffer-test-cdf-star-tc1-05"
+    # for src in "$CUR_DIR"/*; do
+    #     if [[ "$src" == *"$SRC_PRE"*".cc" ]]; then
+    #         src_name_ext=$(basename $src)
+    #         src_name="${src_name_ext%.*}"
+    #         # run plot only when no same program is running
+    #         for m in ${HBM_MAPPER[@]}
+    #         do
+    #             for i in ${NORMAL_CDFLOAD[@]}
+    #             do
+    #                 for bm in ${BM_ALGORITHM[@]}
+    #                 do
+    #                     echo ${OUTPUT_PREDIR}${bm}/${src_name}-load-${i}
+    #                     if [ ! -d "${OUTPUT_PREDIR}${bm}/${src_name}-load-${i}-${m}" ]; then
+    #                         continue
+    #                     fi
+    #                     python3 hb-plot.py "${OUTPUT_PREDIR}${bm}/${src_name}-load-${i}-${m}"
+    #                 done
+    #             done
+    #         done
+    #     fi
+    # done
+
+    SRC_PRE="hybrid-buffer-test-cdf-star-tc1-07"
     for src in "$CUR_DIR"/*; do
         if [[ "$src" == *"$SRC_PRE"*".cc" ]]; then
             src_name_ext=$(basename $src)
             src_name="${src_name_ext%.*}"
-            # run plot only when no same program is running
+            # run this program only when no same program is running
             for m in ${HBM_MAPPER[@]}
             do
                 for i in ${NORMAL_CDFLOAD[@]}
                 do
                     for bm in ${BM_ALGORITHM[@]}
                     do
-                        echo ${OUTPUT_PREDIR}${bm}/${src_name}-load-${i}
-                        if [ ! -d "${OUTPUT_PREDIR}${bm}/${src_name}-load-${i}-${m}" ]; then
-                            continue
-                        fi
-                        python3 hb-plot.py "${OUTPUT_PREDIR}${bm}/${src_name}-load-${i}-${m}"
+                        for s in ${senders[@]}
+                        do
+                            for q in ${qNum[@]}
+                            do
+                                if [ ! -d "${OUTPUT_PREDIR}${bm}/${src_name}-load-${i}-${m}-${s}-${q}" ]; then
+                                    continue
+                                fi
+                                python3 hb-plot.py "${OUTPUT_PREDIR}${bm}/${src_name}-load-${i}-${m}-${s}-${q}"
+                            done
+                        done
                     done
                 done
             done
         fi
     done
-
 }
 
 analyzeBm()

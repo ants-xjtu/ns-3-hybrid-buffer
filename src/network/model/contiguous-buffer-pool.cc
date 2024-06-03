@@ -233,14 +233,15 @@ ContiguousBufferPool::ReadCallback(Ramulator::Request& req)
     bool hit_write_buffer = false;
 
     //this request hits at write buffer
-    if (req.depart - req.arrive == 1) 
+    if (req.depart == req.arrive) 
     {
         hit_write_buffer = true;
     }
 
     uint64_t delay = m_memorySystem->GetCurrentTime() - req.arrive; 
+    uint64_t actualEnd = req.depart;
 
-    Free(buffer_id, hit_write_buffer, delay);
+    Free(buffer_id, hit_write_buffer, delay, actualEnd);
 }
 
 void
@@ -259,10 +260,14 @@ ContiguousBufferPool::Read(Ptr<Packet> packet)
     {
         //TODO: send read request
         m_memorySystem->Send(0, base_addr + i * HBM_ATOMIC_OPSIZE, buffer_id, [this](Ramulator::Request& req) {
-            Simulator::Schedule(GetCurrentTime() - Simulator::Now(),
+            if (req.depart == req.arrive) {
+                ReadCallback(req);
+            } else {
+                Simulator::Schedule(GetCurrentTime() - Simulator::Now(),
                                 &ContiguousBufferPool::ReadCallback,
                                 this,
                                 req);            
+            }
         });
     }
 }
@@ -333,7 +338,7 @@ ContiguousBufferPool::FindBuffer(Ptr<Packet> packet, uint64_t& bufferId, uint64_
 }
 
 void
-ContiguousBufferPool::Free(uint64_t bufferId, bool hitWriteBuffer, uint64_t delay) 
+ContiguousBufferPool::Free(uint64_t bufferId, bool hitWriteBuffer, uint64_t delay, uint64_t actualEnd) 
 {
     NS_LOG_FUNCTION(this);
 
@@ -356,6 +361,7 @@ ContiguousBufferPool::Free(uint64_t bufferId, bool hitWriteBuffer, uint64_t dela
         buffer.m_refCnt--;
     }
 
+    packet->AddPerReqDelay(actualEnd - packet->GetReadStart());
 
     //Step3, free the buffer when reference count reaches 0
     if (buffer.m_refCnt == 0) 
@@ -364,9 +370,10 @@ ContiguousBufferPool::Free(uint64_t bufferId, bool hitWriteBuffer, uint64_t dela
         // std::cout << packet->GetUid() << " Free. Time: " << Simulator::Now()
         // << "TotalPacket Num:" << PacketNum << std::endl;
         buffer.m_packet = nullptr;
-        m_freeBufferPool.emplace_back(buffer);
+        m_freeBufferPool.emplace_front(buffer);
         packet->SetReadDelay(delay);
         packet->SetReadEnd(m_memorySystem->GetCurrentTime());
+        packet->SetActualReadEnd(actualEnd);
 
         //TODO: read complete call back
         m_offChipBuffer->ReadComplete(packet);

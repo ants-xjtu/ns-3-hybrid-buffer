@@ -29,8 +29,3 @@ MemorySystem:
        
   AddrMapper:
     impl: RoBaBgCoCh
-    RoBaBgCoCh
-          11 3
-          xxx1 -> Channel 1
-          xxx2 -> Channel 2
-          xxx3 -> Channel 3

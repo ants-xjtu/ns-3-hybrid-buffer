@@ -29,4 +29,3 @@ MemorySystem:
        
   AddrMapper:
     impl: RoBaBgChCo
-  RoBaBgChCo

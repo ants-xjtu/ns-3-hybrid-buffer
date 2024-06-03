@@ -1221,6 +1221,30 @@ void Packet::SetReadEnd(uint64_t end) {
     m_readEnd = end;
 }
 
+uint64_t Packet::GetActualReadEnd() const {
+    NS_LOG_FUNCTION(this);
+
+    return m_actualEnd;
+}
+
+void Packet::SetActualReadEnd(uint64_t actualEnd) {
+    NS_LOG_FUNCTION(this << actualEnd);
+
+    m_actualEnd = actualEnd;
+}
+
+void Packet::AddPerReqDelay(uint64_t delay) {
+    NS_LOG_FUNCTION(this << delay);
+
+    m_perReqDelay.push_back(delay);
+}
+
+std::vector<uint64_t> Packet::GetPerReqDelay() const {
+    NS_LOG_FUNCTION(this);
+
+    return m_perReqDelay;
+}
+
 std::ostream&
 operator<<(std::ostream& os, const Packet& packet)
 {

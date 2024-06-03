@@ -868,6 +868,14 @@ class Packet : public SimpleRefCount<Packet>
 
     void SetReadEnd(uint64_t end);
 
+    uint64_t GetActualReadEnd() const;
+
+    void SetActualReadEnd(uint64_t actualEnd);
+
+    void AddPerReqDelay(uint64_t delay);
+
+    std::vector<uint64_t> GetPerReqDelay() const;
+
     /**
      * TracedCallback signature for Ptr<Packet>
      *
@@ -964,6 +972,8 @@ class Packet : public SimpleRefCount<Packet>
     uint64_t m_readDelay;
     uint64_t m_readStart;
     uint64_t m_readEnd;
+    uint64_t m_actualEnd;
+    std::vector<uint64_t> m_perReqDelay;
 };
 
 /**

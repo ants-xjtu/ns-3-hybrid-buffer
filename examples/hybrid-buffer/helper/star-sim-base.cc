@@ -36,6 +36,7 @@ StarSimBase::StarSimBase(std::string simName, Time start, Time stop)
     m_enableQueueHbmTracing = false;
     m_enablePacketTracing = false;
     m_enableDramRowBufferTracing = false;
+    m_enableSingleReqTracing = false;
     m_hbmThroughputMeasureWindow = MilliSeconds(1);
     m_hbmReadBytes = 0;
     m_hbmWriteBytes = 0;
@@ -755,10 +756,21 @@ StarSimBase::TraceOffChipBuffer()
         std::stringstream traceFname;
         traceFname << "packet-delay-" << m_simName << ".csv";
         Ptr<OutputStreamWrapper> stream = ascii.CreateFileStream(traceFname.str());
-        *stream->GetStream() << "time,packet id,read_start,read_end,read_latency" << std::endl;
+        *stream->GetStream() << "time,packet id,read_start,read_end,read_latency,actualEnd,diff,actualDelay" << std::endl;
         mmu->TraceConnectWithoutContext(
             "PacketReadComplete",
             MakeBoundCallback(&TracePacketReadComplete, stream));
+    }
+
+    if (m_enableSingleReqTracing) {
+        AsciiTraceHelper ascii;
+        std::stringstream traceFname;
+        traceFname << "packet-per-request-delay" << m_simName << ".csv";
+        Ptr<OutputStreamWrapper> stream = ascii.CreateFileStream(traceFname.str());
+        *stream->GetStream() << "time,packet id,read start,per request delay" << std::endl;
+        mmu->TraceConnectWithoutContext(
+            "SingleReadRequestComplete",
+            MakeBoundCallback(&TraceSingleReadRequestComplete, stream));
     }
 
     if (m_enableDramRowBufferTracing) {
@@ -767,7 +779,8 @@ StarSimBase::TraceOffChipBuffer()
         traceFname << "dram-row-buffer-" << m_simName << ".csv";
         Ptr<OutputStreamWrapper> stream = ascii.CreateFileStream(traceFname.str());
         *stream->GetStream() <<
-"time,controller_id,row_buffer_read_miss,row_buffer_read_access,row_buffer_write_miss,row_buffer_write access" << std::endl;
+"time,controller_id,row_buffer_read_miss,row_buffer_read_access,row_buffer_write_miss,row_buffer_write access,";
+        *stream->GetStream() << "read missrate,write missrate, total missrate" << std::endl;
 
         Simulator::Schedule(m_startTime + m_dramMeasureWindow,
                             &TraceDramRowBuffer,

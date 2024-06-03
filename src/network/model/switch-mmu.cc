@@ -137,6 +137,10 @@ SwitchMmu::GetTypeId()
                             "A packet has been totally read from HBM",
                             MakeTraceSourceAccessor(&SwitchMmu::m_tracePacketReadComplete),
                             "ns3::Packet::TracedCallBack")
+            .AddTraceSource("SingleReadRequestComplete",
+                            "A read request has finished",
+                            MakeTraceSourceAccessor(&SwitchMmu::m_traceSingleReadRequestComplete),
+                            "ns3::Packet::TracedCallBack")
         ;
 
     return tid;
@@ -1244,6 +1248,7 @@ SwitchMmu::FetchComplete(Ptr<Packet> packet)
     // ShowCounters ();
     m_traceFetch(packet, m_node);
     m_tracePacketReadComplete(packet, m_node);
+    m_traceSingleReadRequestComplete(packet, m_node);
 }
 
 bool

@@ -137,7 +137,11 @@ class StarSimBase : public SimHelper
         m_enableDramRowBufferTracing = true;
         m_dramMeasureWindow = measureWindow;
     }
- 
+
+    void EnableSingleReqTracing() {
+        m_enableSingleReqTracing = true;
+    }
+         
     Ptr<Node> GetSpokeNode(uint32_t i)
     {
         return m_spokes.Get(i);
@@ -196,6 +200,7 @@ class StarSimBase : public SimHelper
     bool m_enableQueueHbmTracing;
     bool m_enablePacketTracing;
     bool m_enableDramRowBufferTracing;
+    bool m_enableSingleReqTracing;
     Time m_dramMeasureWindow;
     Time m_portThroughputMeasureWindow;
     Time m_queueThroughputMeasureWindow;
@@ -577,10 +582,28 @@ inline void
 TracePacketReadComplete(Ptr<OutputStreamWrapper> stream, Ptr<const Packet> packet, Ptr<const Node> node)
 {
     Time now = Simulator::Now();
-
+    uint64_t diff = packet->GetReadEnd() - packet->GetActualReadEnd();
+    uint64_t actual_delay = packet->GetActualReadEnd() - packet->GetReadStart();
+    
     if (packet->GetReadDelay() != 0) {
         *stream->GetStream() << now.GetSeconds()  << "," << packet->GetUid() << "," << packet->GetReadStart() << "," << packet->GetReadEnd() 
-        << "," << packet->GetReadDelay() << std::endl;
+        << "," << packet->GetReadDelay() << "," << packet->GetActualReadEnd() << "," << diff
+<< "," << actual_delay << std::endl;
+    }
+}
+
+inline void
+TraceSingleReadRequestComplete(Ptr<OutputStreamWrapper> stream, Ptr<const Packet> packet, Ptr<const Node> node)
+{
+    Time now = Simulator::Now();
+    
+    if (packet->GetPerReqDelay().size() != 0 && packet->GetReadDelay() != 0) {
+        *stream->GetStream() << now.GetSeconds()  << "," << packet->GetUid() << "," <<
+        packet->GetReadStart() << ",[";
+        for (size_t i = 0; i < packet->GetPerReqDelay().size(); i++) {
+            *stream->GetStream() << (packet->GetPerReqDelay())[i] << ",";
+        }
+        *stream->GetStream() << "]" <<std::endl;
     }
 }
 
@@ -599,7 +622,8 @@ TraceDramRowBuffer(Ptr<OutputStreamWrapper> stream, Ptr<const SwitchMmu> mmu, Ti
         {
             *stream->GetStream() << now.GetSeconds() << "," << "controller" << i << "," << row_read_miss[i]
             << "," << row_read_access[i] << "," << row_write_miss[i] << "," << row_write_access[i]
-            << std::endl;
+            << "," << (double)row_read_miss[i] / row_read_access[i] << "," << (double)row_write_miss[i] / row_write_access[i] <<
+            "," << ((double)row_read_miss[i] + row_write_miss[i]) / ((double)row_read_access[i] + row_write_access[i]) << std::endl;
         }
     }
 
