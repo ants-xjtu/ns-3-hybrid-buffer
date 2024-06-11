@@ -33,7 +33,7 @@ SimHelper::SimHelper(std::string simName, Time start, Time stop)
     m_startTime = start;
     m_stopTime = stop;
     m_simName = simName;
-    m_reorderQueueSize = QueueSize("500KB");
+    m_reorderQueueSize = QueueSize("50KB");
 }
 
 SimHelper::~SimHelper()

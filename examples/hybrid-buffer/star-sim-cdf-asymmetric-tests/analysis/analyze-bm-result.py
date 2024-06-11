@@ -58,7 +58,7 @@ def analyze(filename):
 if len(sys.argv) >= 1:
     print("input:", sys.argv[1:])
     data_dir = sys.argv[1]
-    fpre = data_dir + '/bm-result-test-tc'
+    fpre = data_dir + '/bm-result-test3-tc'
 
 print("fpre is {}".format(fpre))
 

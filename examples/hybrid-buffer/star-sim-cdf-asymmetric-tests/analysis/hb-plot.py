@@ -415,6 +415,93 @@ def queue_throughput_plot(file_pre, id):
         myplot.plt.savefig(os.path.join(savepath, png))
         myplot.plt.clf()
 
+def queue_read_write_throughput_plot(read_file_pre, write_file_pre, id, name):
+    read_thput = {}
+    write_thput = {}
+    for port in range(nPort):
+        read_filename = read_file_pre + "-p" + str(port) + ".csv"
+        write_filename = write_file_pre + "-p" + str(port) + ".csv"
+        if not os.path.isfile(read_filename) or not os.path.isfile(write_filename):
+            continue
+
+        with open(read_filename) as file:
+            lines = file.readlines()
+            if len(lines) <= 1:
+                continue
+
+            line1 = lines[1].split(',')
+            line_1 = lines[-1].split(',')
+            start0 = round(float(line1[0])*ns)
+            end0 = round(float(line_1[1])*ns)
+            inter = round(float(line1[1])*ns - start0)
+            time = [t/ns for t in range(start0, end0+inter, inter)]
+
+            for line in lines[1:]:
+                line = line.split(',')
+                if len(line) < 5:
+                    continue
+                start = float(line[0])*ns
+                end = float(line[1])*ns
+                prio = line[2]
+                queue = line[3]
+                read_rate = float(line[4])/Gbps
+
+                if (port, prio, queue) not in read_thput.keys():
+                    time_t = []
+                    thput_t = [0]*len(time)
+                    read_thput[(port, prio, queue)] = (time, thput_t)
+                else:
+                    read_thput[(port, prio, queue)][1][round((int(end)-start0)/inter)] = read_rate
+
+        with open(write_filename) as file:
+            lines = file.readlines()
+            if len(lines) <= 1:
+                continue
+
+            line1 = lines[1].split(',')
+            line_1 = lines[-1].split(',')
+            start0 = round(float(line1[0])*ns)
+            end0 = round(float(line_1[1])*ns)
+            inter = round(float(line1[1])*ns - start0)
+            time = [t/ns for t in range(start0, end0+inter, inter)]
+
+            for line in lines[1:]:
+                line = line.split(',')
+                if len(line) < 5:
+                    continue
+                start = float(line[0])*ns
+                end = float(line[1])*ns
+                prio = line[2]
+                queue = line[3]
+                write_rate = float(line[4])/Gbps
+
+                if (port, prio, queue) not in write_thput.keys():
+                    time_t = []
+                    thput_t = [0]*len(time)
+                    write_thput[(port, prio, queue)] = (time, thput_t)
+                else:
+                    write_thput[(port, prio, queue)][1][round((int(end)-start0)/inter)] = write_rate
+
+    # read_throughput_plot
+    if len(read_thput) == 0:
+        return
+
+    for key in read_thput.keys():
+        lp = myplot.LineDashPlot()
+        myplot.plt.xlabel('Time(s)')
+        myplot.plt.ylabel('Throughput(Gbps)')
+        port = key[0]
+        prio = key[1]
+        queue = key[2]
+        label = 'P' + str(port) + '-Pr' + str(prio) + '-Q' + str(queue)
+        lp.plot(read_thput[key][0], read_thput[key][1], label=label + "read")
+        lp.plot(write_thput[key][0], write_thput[key][1], label=label + "write")
+
+        png = name + id + label + '.png'
+        png = png.removeprefix(data_dir + '/')
+        myplot.plt.savefig(os.path.join(savepath, png))
+        myplot.plt.clf()
+
 def queue_read_throughput_plot(file_pre, id):
     # Port/Queue throughput
     read_thput = {}
@@ -618,7 +705,7 @@ tccases = 30
 subtccs = 10
 subsubtccs = 10
 
-for test in ['test-tc']:
+for test in ['test3-tc']:
     for i in range(1, tcscene + 1):
         for j in range(1, tccases + 1):
             id = test + str(i) + "-" + str(j).zfill(2)
@@ -665,16 +752,19 @@ for test in ['test-tc']:
             qwcache_write_throughput_file_pre_t = qwcache_write_throughput_file_pre + id
             queue_read_throughput_plot(qwcache_read_throughput_file_pre_t, id)
             queue_write_throughput_plot(qwcache_write_throughput_file_pre_t, id)
+            queue_read_write_throughput_plot(qwcache_read_throughput_file_pre_t, qwcache_write_throughput_file_pre_t, id, "wcache")
 
             qsram_read_throughput_file_pre_t = qsram_read_throughput_file_pre + id
             qsram_write_throughput_file_pre_t = qsram_write_throughput_file_pre + id
             queue_read_throughput_plot(qsram_read_throughput_file_pre_t, id)
             queue_write_throughput_plot(qsram_write_throughput_file_pre_t, id)
+            queue_read_write_throughput_plot(qsram_read_throughput_file_pre_t, qsram_write_throughput_file_pre_t, id, "sram")
 
             qhbm_read_throughput_file_pre_t = qhbm_read_throughput_file_pre + id
             qhbm_write_throughput_file_pre_t = qhbm_write_throughput_file_pre + id
             queue_read_throughput_plot(qhbm_read_throughput_file_pre_t, id)
             queue_write_throughput_plot(qhbm_write_throughput_file_pre_t, id)
+            queue_read_write_throughput_plot(qhbm_read_throughput_file_pre_t, qhbm_write_throughput_file_pre_t, id, "hbm")
                 
             for k in range(1, subtccs + 1):
                 id = test + str(i) + "-" + str(j).zfill(2) + "-" + str(k).zfill(2)

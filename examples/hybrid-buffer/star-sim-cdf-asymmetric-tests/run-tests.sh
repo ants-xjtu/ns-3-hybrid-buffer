@@ -13,10 +13,10 @@ fi
 
 NS3="$(pwd)/../../.."
 CUR_DIR="$(pwd)"
-OUTPUT_PREDIR="/home/ttang/tmp-log1/"
-OUTPUT_DIR="/home/ttang/tmp-log1/YSL"
-ANALYZE_DIR="/home/ttang/tmp-log1/"
-SCORE_DIR="/home/ttang/tmp-log1/score"
+OUTPUT_PREDIR="/home/slyang/tmp-log1/"
+OUTPUT_DIR="/home/slyang/tmp-log1/YSL"
+ANALYZE_DIR="/home/slyang/tmp-log1/"
+SCORE_DIR="/home/slyang/tmp-log1/score"
 PLOT_DIR="$CUR_DIR/analysis"
 CDF_FILENAME="ms_search.csv"
 
@@ -41,7 +41,7 @@ echohelp()
 # kill all the test file
 killfunc()
 {
-    PROCESS=`ps -ef| grep "hybrid-buffer-test-cdf-star"|grep -v grep| grep -v PPID| awk '{print $2}'`
+    PROCESS=`ps -ef| grep "hybrid-buffer-test-cdf-star-"|grep -v grep| grep -v PPID| awk '{print $2}'`
     for i in $PROCESS
     do
     echo "Kill the process "hybrid-buffer-test" with PPID $i"
@@ -59,18 +59,17 @@ cleanFile()
 }
 
 NORMAL_CDFLOAD=(0.9)
-BM_ALGORITHM=("YSL")
-HBM_MAPPER=("chco" "coch")
+BM_ALGORITHM=("FLOWTYPEORIENTED" "YSL")
+HBM_MAPPER=("coch" "chco")
 FULLMESHTESTCASE=()
-senders=(10)
-qNum=(1 10 40)
+senders=(4 6 8 10 12 14 16 18)
+qNum=(1 5 10 15 20 30 40 50 60 70 80 90 100)
 
 
 # run all test cases under this directory
 runall()
 {
-    # move ramulator to outputdir.
-    # SRC_PRE="hybrid-buffer-test-cdf-star-tc1-06"
+    # SRC_PRE="hybrid-buffer-test-cdf-star-tc2-05"
     # for src in "$CUR_DIR"/*; do
     #     if [[ "$src" == *"$SRC_PRE"*".cc" ]]; then
     #         src_name_ext=$(basename $src)
@@ -78,26 +77,24 @@ runall()
     #         # run this program only when no same program is running
     #         for m in ${HBM_MAPPER[@]}
     #         do
-    #             for i in ${NORMAL_CDFLOAD[@]}
+    #             for bm in ${BM_ALGORITHM[@]}
     #             do
-    #                 for bm in ${BM_ALGORITHM[@]}
-    #                 do
-    #                     if [ ! -d "${OUTPUT_PREDIR}${bm}/${src_name}-load-${i}-${m}" ]; then
-    #                         mkdir -p "${OUTPUT_PREDIR}${bm}/${src_name}-load-${i}-${m}"
-    #                         echo "Created directory: ${OUTPUT_PREDIR}${bm}/${src_name}-load-${i}-${m}"
-    #                     fi
-    #                     cp "${NS3}/switch_HBM_config_${m}.yaml" "${OUTPUT_PREDIR}${bm}/${src_name}-load-${i}-${m}/switch_HBM_config.yaml"
-    #                     output_file="${OUTPUT_PREDIR}${bm}/${src_name}-load-${i}-${m}/${src_name}.txt"
-    #                     (./ns3 run --cwd="${OUTPUT_PREDIR}${bm}/${src_name}-load-${i}-${m}" "${src_name} --CDFFilePath=${CUR_DIR}/../flowsize-cdfs/${CDF_FILENAME} --CDFNormalload=${i} --BM=${bm}") > ${output_file} 2>&1 &
-    #                     echo "run ${src_name} test in load ${i} and BM ${bm}."
-    #                     sleep 1
-    #                 done
+    #                 if [ ! -d "${OUTPUT_PREDIR}${bm}/${src_name}-${m}" ]; then
+    #                     mkdir -p "${OUTPUT_PREDIR}${bm}/${src_name}-${m}"
+    #                     echo "Created directory: ${OUTPUT_PREDIR}${bm}/${src_name}-${m}"
+    #                 fi
+    #                 cp "${NS3}/switch_HBM_config_${m}.yaml" "${OUTPUT_PREDIR}${bm}/${src_name}-${m}/switch_HBM_config.yaml"
+    #                 output_file="${OUTPUT_PREDIR}${bm}/${src_name}-${m}/${src_name}.txt"
+    #                 (./ns3 run --cwd="${OUTPUT_PREDIR}${bm}/${src_name}-${m}" "${src_name} --BM=${bm}") > ${output_file} 2>&1 &
+    #                 echo "run ${src_name} test in load ${i} and BM ${bm}."
+    #                 sleep 1
     #             done
     #         done
     #     fi
     # done
 
-    SRC_PRE="hybrid-buffer-test-cdf-star-tc1-07"
+    # move ramulator to outputdir.
+    SRC_PRE="hybrid-buffer-test-cdf-star-tc1-05"
     for src in "$CUR_DIR"/*; do
         if [[ "$src" == *"$SRC_PRE"*".cc" ]]; then
             src_name_ext=$(basename $src)
@@ -111,24 +108,54 @@ runall()
                     do
                         for s in ${senders[@]}
                         do
-                            for q in ${qNum[@]}
-                            do
-                                if [ ! -d "${OUTPUT_PREDIR}${bm}/${src_name}-load-${i}-${m}-${s}-${q}" ]; then
-                                    mkdir -p "${OUTPUT_PREDIR}${bm}/${src_name}-load-${i}-${m}-${s}-${q}"
-                                    echo "Created directory: ${OUTPUT_PREDIR}${bm}/${src_name}-load-${i}-${m}-${s}-${q}"
-                                fi
-                                cp "${NS3}/switch_HBM_config_${m}.yaml" "${OUTPUT_PREDIR}${bm}/${src_name}-load-${i}-${m}-${s}-${q}/switch_HBM_config.yaml"
-                                output_file="${OUTPUT_PREDIR}${bm}/${src_name}-load-${i}-${m}-${s}-${q}/${src_name}.txt"
-                                (./ns3 run --cwd="${OUTPUT_PREDIR}${bm}/${src_name}-load-${i}-${m}-${s}-${q}" "${src_name} --CDFFilePath=${CUR_DIR}/../flowsize-cdfs/${CDF_FILENAME} --CDFNormalload=${i} --BM=${bm} --senders=${s} --qNum=${q}") > ${output_file} 2>&1 &
-                                echo "run ${src_name} test in load ${i} and BM ${bm}."
-                                sleep 1
-                            done
+                            if [ ! -d "${OUTPUT_PREDIR}${bm}/${src_name}-load-${i}-${m}-${s}" ]; then
+                                mkdir -p "${OUTPUT_PREDIR}${bm}/${src_name}-load-${i}-${m}-${s}"
+                                echo "Created directory: ${OUTPUT_PREDIR}${bm}/${src_name}-load-${i}-${m}-${s}"
+                            fi
+                            cp "${NS3}/switch_HBM_config_${m}.yaml" "${OUTPUT_PREDIR}${bm}/${src_name}-load-${i}-${m}-${s}/switch_HBM_config.yaml"
+                            output_file="${OUTPUT_PREDIR}${bm}/${src_name}-load-${i}-${m}-${s}/${src_name}.txt"
+                            (./ns3 run --cwd="${OUTPUT_PREDIR}${bm}/${src_name}-load-${i}-${m}-${s}" "${src_name} --CDFFilePath=${CUR_DIR}/../flowsize-cdfs/${CDF_FILENAME} --CDFNormalload=${i} --BM=${bm} --senders=${s}") > ${output_file} 2>&1 &
+                            echo "run ${src_name} test in load ${i} and BM ${bm}."
+                            sleep 1
                         done
                     done
                 done
             done
         fi
     done
+
+    # SRC_PRE="hybrid-buffer-test-cdf-star-tc1-07"
+    # for src in "$CUR_DIR"/*; do
+    #     if [[ "$src" == *"$SRC_PRE"*".cc" ]]; then
+    #         src_name_ext=$(basename $src)
+    #         src_name="${src_name_ext%.*}"
+    #         # run this program only when no same program is running
+    #         for m in ${HBM_MAPPER[@]}
+    #         do
+    #             for i in ${NORMAL_CDFLOAD[@]}
+    #             do
+    #                 for bm in ${BM_ALGORITHM[@]}
+    #                 do
+    #                     for s in ${senders[@]}
+    #                     do
+    #                         for q in ${qNum[@]}
+    #                         do
+    #                             if [ ! -d "${OUTPUT_PREDIR}${bm}/${src_name}-load-${i}-${m}-${s}-${q}" ]; then
+    #                                 mkdir -p "${OUTPUT_PREDIR}${bm}/${src_name}-load-${i}-${m}-${s}-${q}"
+    #                                 echo "Created directory: ${OUTPUT_PREDIR}${bm}/${src_name}-load-${i}-${m}-${s}-${q}"
+    #                             fi
+    #                             cp "${NS3}/switch_HBM_config_${m}.yaml" "${OUTPUT_PREDIR}${bm}/${src_name}-load-${i}-${m}-${s}-${q}/switch_HBM_config.yaml"
+    #                             output_file="${OUTPUT_PREDIR}${bm}/${src_name}-load-${i}-${m}-${s}-${q}/${src_name}.txt"
+    #                             (./ns3 run --cwd="${OUTPUT_PREDIR}${bm}/${src_name}-load-${i}-${m}-${s}-${q}" "${src_name} --CDFFilePath=${CUR_DIR}/../flowsize-cdfs/${CDF_FILENAME} --CDFNormalload=${i} --BM=${bm} --senders=${s} --qNum=${q}") > ${output_file} 2>&1 &
+    #                             echo "run ${src_name} test in load ${i} and BM ${bm}."
+    #                             sleep 1
+    #                         done
+    #                     done
+    #                 done
+    #             done
+    #         done
+    #     fi
+    # done
 }
 
 RmScoreNotRelatedFile()
@@ -176,6 +203,25 @@ plotAll()
     #     fi
     # done
 
+    # SRC_PRE="hybrid-buffer-test-cdf-star-tc2-05"
+    # for src in "$CUR_DIR"/*; do
+    #     if [[ "$src" == *"$SRC_PRE"*".cc" ]]; then
+    #         src_name_ext=$(basename $src)
+    #         src_name="${src_name_ext%.*}"
+    #         # run this program only when no same program is running
+    #         for m in ${HBM_MAPPER[@]}
+    #         do
+    #             for bm in ${BM_ALGORITHM[@]}
+    #             do
+    #                 if [ ! -d "${OUTPUT_PREDIR}${bm}/${src_name}-${m}" ]; then
+    #                     continue
+    #                 fi
+    #                 python3 hb-plot.py "${OUTPUT_PREDIR}${bm}/${src_name}-${m}"
+    #             done
+    #         done
+    #     fi
+    # done
+
     SRC_PRE="hybrid-buffer-test-cdf-star-tc1-07"
     for src in "$CUR_DIR"/*; do
         if [[ "$src" == *"$SRC_PRE"*".cc" ]]; then
@@ -208,19 +254,22 @@ plotAll()
 analyzeBm()
 {
     cd $PLOT_DIR
-    SRC_PRE="hybrid-buffer-test-cdf-symmetric-star-"
+    SRC_PRE="hybrid-buffer-test-cdf-star-tc2-05"
     for src in "$CUR_DIR"/*; do
         if [[ "$src" == *"$SRC_PRE"*".cc" ]]; then
             src_name_ext=$(basename $src)
             src_name="${src_name_ext%.*}"
             # run this program only when no same program is running
-            if [[ $(ps aux | grep ${src_name_ext} | grep -v grep | wc -l) -eq 0 ]]; then
-                if [ ! -d "${OUTPUT_DIR}/${src_name}" ]; then
-                    continue
-                fi 
-                echo "analyze ${OUTPUT_DIR}/${src_name}"
-                python3 analyze-bm-result.py "${OUTPUT_DIR}/${src_name}" > "${OUTPUT_DIR}/${src_name}/analyzeBm_result.txt"
-            fi
+            for m in ${HBM_MAPPER[@]}
+            do
+                for bm in ${BM_ALGORITHM[@]}
+                do
+                    if [ ! -d "${OUTPUT_PREDIR}${bm}/${src_name}-${m}" ]; then
+                        continue
+                    fi
+                    python3 analyze-bm-result.py "${OUTPUT_PREDIR}${bm}/${src_name}-${m}"
+                done
+            done
         fi
     done
 

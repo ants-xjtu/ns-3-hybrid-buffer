@@ -83,7 +83,7 @@ StarSimHelperTc105::SetupRouterPacketFilter()
     // Install packet filters for each output port
     for (uint32_t i = 0; i < m_nSpokes; i++)
     {
-        std::vector<uint8_t> priCls(20, 0);
+        std::vector<uint8_t> priCls(32, 0);
         Ptr<QueueDisc> rootQdisc = tc->GetRootQueueDiscOnDevice(m_hubDevices.Get(i));
         // root classify rule: one flow goto hp, another goto lp
         Ptr<FiveTuplePacketFilter> rootFilter = CreateObject<FiveTuplePacketFilter>();
@@ -105,7 +105,7 @@ StarSimHelperTc105::SetupRouterPacketFilter()
         for (uint32_t l2id = 0; l2id < rootQdisc->GetNQueueDiscClasses(); l2id++)
         {
             // layer 2 (hp)
-            std::vector<uint8_t> qCls(20, 0);
+            std::vector<uint8_t> qCls(32, 0);
             Ptr<QueueDiscClass> l2Cls = rootQdisc->GetQueueDiscClass(l2id);
             Ptr<QueueDisc> l2Qdisc = l2Cls->GetQueueDisc();
             Ptr<FiveTuplePacketFilter> l2Filter = CreateObject<FiveTuplePacketFilter>();
@@ -151,6 +151,7 @@ main(int argc, char* argv[])
     std::string csvFile;
     double load = 0.85;
     uint64_t trafficDuration = 20;
+    uint32_t senders = 20;
     std::string BM = "YSL";
 
     CommandLine cmd(__FILE__);
@@ -158,16 +159,17 @@ main(int argc, char* argv[])
     cmd.AddValue("CDFNormalload", "CDFload.", load);
     cmd.AddValue("TrafficDuration", "trafficDuration.", trafficDuration);
     cmd.AddValue("BM", "BM", BM);
+    cmd.AddValue("senders", "senders", senders);
     cmd.Parse(argc, argv);
 
-    uint32_t numSpokes = 40;
-    uint32_t numReceivers = 20;
+    uint32_t numSpokes = 64;
+    uint32_t numReceivers = 32;
     DataRate recvLinkCapacity = DataRate("100Gbps");
     Time recvLinkDelay = MicroSeconds(1);
     DataRate sendLinkCapacity = DataRate("200Gbps");
     Time sendLinkDelay = MicroSeconds(1);
 
-    hb::StarSimHelperTc105 simHelper("test-tc1-05", Seconds(0), Seconds(1.008));
+    hb::StarSimHelperTc105 simHelper("test-tc1-05", Seconds(0), Seconds(0.002));
     Config::SetDefault("ns3::SwitchMmu::BMAlgorithm", StringValue(BM));
 
     simHelper.ConfigTopology(numSpokes,
@@ -177,34 +179,26 @@ main(int argc, char* argv[])
                              sendLinkCapacity,
                              sendLinkDelay);
 
-    for (uint32_t recvId = 0; recvId < numReceivers; recvId++)
+    for (uint32_t recvId = 0; recvId < senders; recvId++)
     {
         uint32_t sendId = recvId + numReceivers;
-        if (recvId >= 8)
-        {
-            simHelper.AddFlow(sendId, recvId, Seconds(1.0000), Seconds(1.0006), DataRate("100Gbps"));
-            simHelper.AddFlow(sendId, recvId, Seconds(1.0006), Seconds(1.0009), DataRate("110Gbps"));
-            simHelper.AddFlow(sendId, recvId, Seconds(1.0009), Seconds(1.008), DataRate("100Gbps"));
-        }
-        else
-        {
-            simHelper.AddFlow(sendId, recvId, Seconds(1), Seconds(1.008), DataRate("180Gbps"), 0,
-                             "ns3::ConstantRandomVariable[Constant=0.0005]",
-                             "ns3::ConstantRandomVariable[Constant=0.0005]",
-                             1500);
-        }
+        simHelper.AddFlow(sendId, recvId, Seconds(0), Seconds(0.002), DataRate("180Gbps"), 0,
+                            "ns3::ConstantRandomVariable[Constant=0.0005]",
+                            "ns3::ConstantRandomVariable[Constant=0.0005]",
+                            1500);
+        // }
+        // else
+        // {
+        //     simHelper.AddFlow(sendId, recvId, Seconds(0), Seconds(0.0006), DataRate("100Gbps"));
+        //     simHelper.AddFlow(sendId, recvId, Seconds(0), Seconds(0.0009), DataRate("110Gbps"));
+        //     simHelper.AddFlow(sendId, recvId, Seconds(0), Seconds(0.002), DataRate("100Gbps"));
+        // }
     }
 
     simHelper.EnableHbmThroughputTracing();
     simHelper.EnableBufferUsageTracing();
     simHelper.EnableBmResultTracing();
     simHelper.EnablePortThroughputTracing();
-    simHelper.EnableQueueThroughputTracing();
-    simHelper.EnableWCacheThroughputTracing();
-    simHelper.EnableSramThroughputTracing();
-    simHelper.EnableQueueWCacheTracing();
-    simHelper.EnableQueueSramTracing();
-    simHelper.EnableQueueHbmTracing();
     simHelper.EnableDramRowBufferTracing();
     simHelper.EnablePacketTracing();
 

@@ -115,7 +115,7 @@ StarSimHelperTc107::SetupRouterPacketFilter()
         Ptr<FiveTuplePacketFilter> rootFilter = CreateObject<FiveTuplePacketFilter>();
         for (uint32_t sid = m_nReceivers; sid < m_nSpokes; sid++)
         {
-            for (uint32_t p = 0; p < 800; p++)
+            for (uint32_t p = 0; p < sqNum; p++)
             {
                 rootFilter->AddClassifyRule(UdpL4Protocol::PROT_NUMBER,
                                             m_spokeInterfaces.GetAddress(sid),
@@ -126,43 +126,47 @@ StarSimHelperTc107::SetupRouterPacketFilter()
                                             0xffff,
                                             1000u + p,
                                             1000u + p,
-                                            p/8);
+                                            p);
             }
         }
         rootQdisc->AddPacketFilter(rootFilter);
 
         for (uint32_t l2id = 0; l2id < rootQdisc->GetNQueueDiscClasses(); l2id++)
         {
-            // layer 2 (sq)
+            // layer 3 (rc)
             Ptr<QueueDiscClass> l2Cls = rootQdisc->GetQueueDiscClass(l2id);
             Ptr<QueueDisc> l2Qdisc = l2Cls->GetQueueDisc();
             Ptr<FiveTuplePacketFilter> l2Filter = CreateObject<FiveTuplePacketFilter>();
             for (uint32_t sid = m_nReceivers; sid < m_nSpokes; sid++)
             {
-                l2Filter->AddClassifyRule(UdpL4Protocol::PROT_NUMBER,
-                                          m_spokeInterfaces.GetAddress(sid),
-                                          m_spokeInterfaces.GetAddress(sid - m_nReceivers),
-                                          Ipv4Mask::GetOnes(),
-                                          Ipv4Mask::GetOnes(),
-                                          0,
-                                          0xffff,
-                                          0,
-                                          0xffff,
-                                          0);
+                for (uint32_t p = 0; p < sqNum; p++)
+                {
+                    int32_t priCls = p % 8 > 2 ? 1 : 0; 
+                    l2Filter->AddClassifyRule(UdpL4Protocol::PROT_NUMBER,
+                                            m_spokeInterfaces.GetAddress(sid),
+                                            m_spokeInterfaces.GetAddress(sid - m_nReceivers),
+                                            Ipv4Mask::GetOnes(),
+                                            Ipv4Mask::GetOnes(),
+                                            0,
+                                            0xffff,
+                                            1000u + p,
+                                            1000u + p,
+                                            priCls);
+                }
             }
             l2Qdisc->AddPacketFilter(l2Filter);
 
-            for (uint32_t l3id = 0; l3id < l2Qdisc->GetNQueueDiscClasses(); l3id++)
+            for (uint32_t l4id = 0; l4id < l2Qdisc->GetNQueueDiscClasses(); l4id++)
             {
-                // layer 3 (rc)
-                Ptr<QueueDiscClass> l3Cls = l2Qdisc->GetQueueDiscClass(l3id);
+                // layer 4 (prio)
+                Ptr<QueueDiscClass> l3Cls = l2Qdisc->GetQueueDiscClass(l4id);
                 Ptr<QueueDisc> l3Qdisc = l3Cls->GetQueueDisc();
                 Ptr<FiveTuplePacketFilter> l3Filter = CreateObject<FiveTuplePacketFilter>();
                 for (uint32_t sid = m_nReceivers; sid < m_nSpokes; sid++)
                 {
-                    for (uint32_t p = 0; p < 800; p++)
+                    for (uint32_t p = 0; p < sqNum; p++)
                     {
-                        int32_t priCls = p % 8 > 2 ? 1 : 0; 
+                        int32_t qCls = p % 8 > 2 ? ((p % 8) - 3) : (p % 8);
                         l3Filter->AddClassifyRule(UdpL4Protocol::PROT_NUMBER,
                                                 m_spokeInterfaces.GetAddress(sid),
                                                 m_spokeInterfaces.GetAddress(sid - m_nReceivers),
@@ -172,36 +176,10 @@ StarSimHelperTc107::SetupRouterPacketFilter()
                                                 0xffff,
                                                 1000u + p,
                                                 1000u + p,
-                                                priCls);
+                                                qCls);
                     }
                 }
                 l3Qdisc->AddPacketFilter(l3Filter);
-
-                for (uint32_t l4id = 0; l4id < l3Qdisc->GetNQueueDiscClasses(); l4id++)
-                {
-                    // layer 4 (prio)
-                    Ptr<QueueDiscClass> l4Cls = l3Qdisc->GetQueueDiscClass(l4id);
-                    Ptr<QueueDisc> l4Qdisc = l4Cls->GetQueueDisc();
-                    Ptr<FiveTuplePacketFilter> l4Filter = CreateObject<FiveTuplePacketFilter>();
-                    for (uint32_t sid = m_nReceivers; sid < m_nSpokes; sid++)
-                    {
-                        for (uint32_t p = 0; p < 800; p++)
-                        {
-                            int32_t qCls = p % 8 > 2 ? ((p % 8) - 3) : (p % 8);
-                            l4Filter->AddClassifyRule(UdpL4Protocol::PROT_NUMBER,
-                                                    m_spokeInterfaces.GetAddress(sid),
-                                                    m_spokeInterfaces.GetAddress(sid - m_nReceivers),
-                                                    Ipv4Mask::GetOnes(),
-                                                    Ipv4Mask::GetOnes(),
-                                                    0,
-                                                    0xffff,
-                                                    1000u + p,
-                                                    1000u + p,
-                                                    qCls);
-                        }
-                    }
-                    l4Qdisc->AddPacketFilter(l4Filter);
-                }
             }
         }
     }
@@ -228,9 +206,6 @@ StarSimHelperTc107::SetupRouterQueueDisc()
     tcHelper.SetRootQueueDisc("ns3::DrrQueueDisc");
     QueueDiscContainer rootQdiscs = tcHelper.Install(m_hubDevices);
 
-    std::string rate = std::to_string(double(100) / double(sqNum)) + "Gbps";
-    DataRate shapeRate = DataRate(rate);
-    uint32_t quantum = 1;
     // Install qdiscs for each output port
     for (uint32_t i = 0; i < m_nSpokes; i++)
     {
@@ -239,73 +214,59 @@ StarSimHelperTc107::SetupRouterQueueDisc()
         rootQdisc->SetLayerId(QueueDisc::sq);
 
         {
-            // layer 2 (sq): htbf shaper
-            for (uint32_t sq = 0; sq < sqNum; sq++)
+            for (uint32_t sq = 0; sq <= sqNum; sq++)
             {
-                Ptr<HtbfQueueDisc> sqQdisc = CreateObject<HtbfQueueDisc> ();
-                sqQdisc->SetLayerId(QueueDisc::rc);
-                sqQdisc->SetAttribute ("Burst", UintegerValue (9600));
-                sqQdisc->SetAttribute ("Mtu", UintegerValue (1500));
-                sqQdisc->SetAttribute ("Rate", DataRateValue (shapeRate));
-                sqQdisc->SetAttribute ("PeakRate", DataRateValue (DataRate ("0KB/s")));
-                sqQdisc->SetRootQdisc (rootQdisc);
-                Ptr<DrrFlow> sqCls = CreateObject<DrrFlow>();
-                sqCls->SetQuantum(quantum);
-                sqCls->SetQueueDisc(sqQdisc);
-                rootQdisc->AddQueueDiscClass(sqCls);
+                // layer 3 (rc): sp scheduler
+                Ptr<PrioQueueDisc> rcQdisc = CreateObject<PrioQueueDisc>();
+                rcQdisc->SetLayerId(QueueDisc::priority);
+                Ptr<DrrFlow> rcCls = CreateObject<DrrFlow>();
+                rcCls->SetQuantum(1);
+                rcCls->SetQueueDisc(rcQdisc);
+                rootQdisc->AddQueueDiscClass(rcCls);
 
                 {
-                    // layer 3 (rc): sp scheduler
-                    Ptr<PrioQueueDisc> rcQdisc = CreateObject<PrioQueueDisc>();
-                    rcQdisc->SetLayerId(QueueDisc::priority);
-                    Ptr<QueueDiscClass> rcCls = CreateObject<QueueDiscClass>();
-                    rcCls->SetQueueDisc(rcQdisc);
-                    sqQdisc->AddQueueDiscClass(rcCls);
+                    // layer 4 (hp): sp scheduler
+                    Ptr<PrioQueueDisc> hpQdisc = CreateObject<PrioQueueDisc>();
+                    hpQdisc->SetLayerId(QueueDisc::queue);
+                    Ptr<QueueDiscClass> hpCls = CreateObject<QueueDiscClass>();
+                    hpCls->SetQueueDisc(hpQdisc);
+                    rcQdisc->AddQueueDiscClass(hpCls);
 
                     {
-                        // layer 4 (hp): sp scheduler
-                        Ptr<PrioQueueDisc> hpQdisc = CreateObject<PrioQueueDisc>();
-                        hpQdisc->SetLayerId(QueueDisc::queue);
-                        Ptr<QueueDiscClass> hpCls = CreateObject<QueueDiscClass>();
-                        hpCls->SetQueueDisc(hpQdisc);
-                        rcQdisc->AddQueueDiscClass(hpCls);
-
+                        // layer 5 (cs0-cs2): 3 fifo queues
+                        for (uint32_t cs = 0; cs < 3; cs++)
                         {
-                            // layer 5 (cs0-cs2): 3 fifo queues
-                            for (uint32_t cs = 0; cs < 3; cs++)
-                            {
-                                Ptr<FifoQueueDisc> leafQdisc = m_routerFifoQdiscFactory.Create<FifoQueueDisc>();
-                                leafQdisc->SetLayerId(QueueDisc::fifo);
-                                Ptr<QueueDiscClass> leafCls = CreateObject<QueueDiscClass>();
-                                leafCls->SetQueueDisc(leafQdisc);
-                                hpQdisc->AddQueueDiscClass(leafCls);
-                            }
+                            Ptr<FifoQueueDisc> leafQdisc = m_routerFifoQdiscFactory.Create<FifoQueueDisc>();
+                            leafQdisc->SetLayerId(QueueDisc::fifo);
+                            Ptr<QueueDiscClass> leafCls = CreateObject<QueueDiscClass>();
+                            leafCls->SetQueueDisc(leafQdisc);
+                            hpQdisc->AddQueueDiscClass(leafCls);
                         }
                     }
+                }
 
+                {
+                    // layer 4 (lp): drr scheduler
+                    Ptr<DrrQueueDisc> lpQdisc = CreateObject<DrrQueueDisc>();
+                    lpQdisc->SetLayerId(QueueDisc::queue);
+                    Ptr<QueueDiscClass> lpCls = CreateObject<QueueDiscClass>();
+                    lpCls->SetQueueDisc(lpQdisc);
+                    rcQdisc->AddQueueDiscClass(lpCls);
+
+                    // layer 5 (cs3-cs7): 5 fifo queues
                     {
-                        // layer 4 (lp): drr scheduler
-                        Ptr<DrrQueueDisc> lpQdisc = CreateObject<DrrQueueDisc>();
-                        lpQdisc->SetLayerId(QueueDisc::queue);
-                        Ptr<QueueDiscClass> lpCls = CreateObject<QueueDiscClass>();
-                        lpCls->SetQueueDisc(lpQdisc);
-                        rcQdisc->AddQueueDiscClass(lpCls);
-
-                        // layer 5 (cs3-cs7): 5 fifo queues
+                        uint32_t quantums[5] = {2, 2, 1, 1, 1};
+                        for (uint32_t cs = 0; cs < 5; cs++)
                         {
-                            uint32_t quantums[5] = {2, 2, 1, 1, 1};
-                            for (uint32_t cs = 0; cs < 5; cs++)
-                            {
-                                Ptr<FifoQueueDisc> leafQdisc = m_routerFifoQdiscFactory.Create<FifoQueueDisc>();
-                                leafQdisc->SetLayerId(QueueDisc::fifo);
-                                Ptr<DrrFlow> leafCls = CreateObject<DrrFlow>();
-                                leafCls->SetQuantum(quantums[cs]);
-                                leafCls->SetQueueDisc(leafQdisc);
-                                lpQdisc->AddQueueDiscClass(leafCls);
-                            }
+                            Ptr<FifoQueueDisc> leafQdisc = m_routerFifoQdiscFactory.Create<FifoQueueDisc>();
+                            leafQdisc->SetLayerId(QueueDisc::fifo);
+                            Ptr<DrrFlow> leafCls = CreateObject<DrrFlow>();
+                            leafCls->SetQuantum(quantums[cs]);
+                            leafCls->SetQueueDisc(leafQdisc);
+                            lpQdisc->AddQueueDiscClass(leafCls);
                         }
                     }
-                } 
+                }
             }
         }
     }
@@ -354,7 +315,7 @@ main(int argc, char* argv[])
     DataRate sendLinkCapacity = DataRate("200Gbps");
     Time sendLinkDelay = MicroSeconds(1);
 
-    hb::StarSimHelperTc107 simHelper("test-tc1-07", Seconds(0), Seconds(0.02));
+    hb::StarSimHelperTc107 simHelper("test-tc1-07", Seconds(0), Seconds(0.002));
     Config::SetDefault("ns3::PointToPointNetDevice::Mtu", UintegerValue(1500));
     Config::SetDefault("ns3::SwitchMmu::BMAlgorithm", StringValue(BM));
     simHelper.sqNum = qNum;
@@ -373,7 +334,9 @@ main(int argc, char* argv[])
         {
             uint32_t rate = rand() % 100 + 100;
             std::string senderRate = std::to_string(double(rate) / double(qNum)) + "Gbps";
-            simHelper.AddFlow(src, src - numReceivers, Seconds(0), Seconds(0.02), DataRate(senderRate));
+            simHelper.AddFlow(src, src - numReceivers, Seconds(0), Seconds(0.002), DataRate(senderRate), 0,
+                          "ns3::ConstantRandomVariable[Constant=0.0005]",
+                          "ns3::ConstantRandomVariable[Constant=0.0005]");
         }
     }
 
