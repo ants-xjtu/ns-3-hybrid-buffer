@@ -13,10 +13,10 @@ fi
 
 NS3="$(pwd)/../../.."
 CUR_DIR="$(pwd)"
-OUTPUT_PREDIR="/home/slyang/tmp-log1/"
-OUTPUT_DIR="/home/slyang/tmp-log1/YSL"
-ANALYZE_DIR="/home/slyang/tmp-log1/"
-SCORE_DIR="/home/slyang/tmp-log1/score"
+OUTPUT_PREDIR="/home/ttang/tmp-log-50-10/"
+OUTPUT_DIR="/home/ttang/tmp-log-50-10/YSL"
+ANALYZE_DIR="/home/ttang/tmp-log-50-10/"
+SCORE_DIR="/home/ttang/tmp-log-50-10/score"
 PLOT_DIR="$CUR_DIR/analysis"
 CDF_FILENAME="ms_search.csv"
 
@@ -59,10 +59,10 @@ cleanFile()
 }
 
 NORMAL_CDFLOAD=(0.9)
-BM_ALGORITHM=("FLOWTYPEORIENTED" "YSL")
+BM_ALGORITHM=("YSL")
 HBM_MAPPER=("coch" "chco")
 FULLMESHTESTCASE=()
-senders=(4 6 8 10 12 14 16 18)
+senders=(16)
 qNum=(1 5 10 15 20 30 40 50 60 70 80 90 100)
 
 
