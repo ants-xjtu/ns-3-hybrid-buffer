@@ -1,5 +1,7 @@
 #include "memory-system.h"
 
+#include "ramulator/src/base/config.h"
+
 #include "ns3/log.h"
 
 namespace ns3
@@ -107,5 +109,32 @@ MemorySystem::GetCurrentTime()
     return (uint64_t)(((double)m_memorySystem->get_clk()) * m_memorySystem->get_tCK());
 }
 
+std::vector<size_t>
+MemorySystem::GetRowReadMissTimes() const { 
+    NS_LOG_FUNCTION(this);
+        
+    return m_memorySystem->get_row_read_miss_times();
+}
+
+std::vector<size_t> 
+MemorySystem::GetRowReadAccessTimes() const {
+    NS_LOG_FUNCTION(this);
+        
+    return m_memorySystem->get_row_read_access_times();
+}
+
+std::vector<size_t> 
+MemorySystem::GetRowWriteMissTimes() const {
+    NS_LOG_FUNCTION(this);
+        
+    return m_memorySystem->get_row_write_miss_times();
+}
+
+std::vector<size_t> 
+MemorySystem::GetRowWriteAccessTimes() const {
+    NS_LOG_FUNCTION(this);
+        
+    return m_memorySystem->get_row_write_access_times();
+}
 
 }

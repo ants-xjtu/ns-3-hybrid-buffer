@@ -161,49 +161,6 @@ if(NOT ramulator_POPULATED)
     add_subdirectory(${ramulator_SOURCE_DIR} ${ramulator_BINARY_DIR})
 endif()
 
-set (libramulator 
-    ramulator
-)
-
-# # 引入标准路径变量 (CMAKE_INSTALL_LIBDIR 等)
-# include(GNUInstallDirs)
-
-# # 1. 为 ramulator 目标添加安装规则
-# install(TARGETS ramulator
-#     EXPORT ns3ExportTargets              # 关键：加入 ns-3 的导出集合
-#     LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
-#     ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
-#     RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
-#     INCLUDES DESTINATION ${CMAKE_INSTALL_INCLUDEDIR} # 导出头文件搜索路径
-# )
-
-# # 2. 如果你的代码里有其他模块需要 include ramulator 的头文件
-# # 将 ramulator 的头文件也安装到系统路径
-# install(DIRECTORY src/ DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/ramulator
-#         FILES_MATCHING PATTERN "*.h" PATTERN "*.hpp")
-
-# set(NS3_WITH_RAMULATOR
-#     "${PROJECT_SOURCE_DIR}/third-party/ramulator"
-# )
-
-# find_external_library(
-#   DEPENDENCY_NAME ramulator
-#   HEADER_NAMES base.h request.h config.h frontend.h memory_system.h spdlog.h yaml.h
-#   LIBRARY_NAME ramulator
-#   SEARCH_PATHS ${NS3_WITH_RAMULATOR}
-#   PATH_SUFFIXES src/base src/frontend src/memory_system spdlog/ yaml-cpp/
-# )
-
-# if(${ramulator_FOUND})
-#   set(NS3_RAMULATOR
-#     "ON"
-#     CACHE INTERNAL
-#           "ON if Click is found in NS3_WITH_RAMULATOR"
-# )
-# endif()
-
-# include_directories(${ramulator_INCLUDE_DIRS})
-
 # Define core lib sources
 set(source_files
     ${int64x64_sources}

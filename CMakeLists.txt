@@ -132,6 +132,16 @@ filter_enabled_and_disabled_modules(
 # ##############################################################################
 process_options()
 
+# 全局include第三方库
+# 更优雅的方式是target include, 不过ns3的库太多, 依赖太复杂, 目前这样简单处理
+include_directories(
+  $<BUILD_INTERFACE:${CMAKE_SOURCE_DIR}/third-party>
+  $<BUILD_INTERFACE:${CMAKE_SOURCE_DIR}/third-party/ramulator/src>
+  $<BUILD_INTERFACE:${CMAKE_SOURCE_DIR}/third-party/ramulator/ext/spdlog/include>
+  $<BUILD_INTERFACE:${CMAKE_SOURCE_DIR}/third-party/ramulator/ext/yaml-cpp/include>
+)
+
+
 # ##############################################################################
 # Add subdirectories                  #
 # ##############################################################################
