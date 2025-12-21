@@ -247,3 +247,6 @@ tags
 ### others
 /.ccls-cache/
 /compile_commands.json
+
+### external libraries
+third-party

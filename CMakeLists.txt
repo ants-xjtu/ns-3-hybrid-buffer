@@ -147,8 +147,6 @@ add_subdirectory(scratch)
 # Build test utils
 add_subdirectory(utils)
 
-include_directories(${PROJECT_SOURCE_DIR}/ramulator2/src)
-
 write_lock()
 write_configtable()
 
