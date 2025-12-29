@@ -1,0 +1,203 @@
+#include "virtual-output-queue-manager.h"
+#include "eviction-control.h"
+#include "hybrid-virtual-output-queue.h"
+#include "virtual-output-queue.h"
+#include "ns3/object-factory.h"
+#include <cstdint>
+
+namespace ns3 
+{
+
+NS_LOG_COMPONENT_DEFINE("VirtualOutputQueueManager");
+
+NS_OBJECT_ENSURE_REGISTERED(VirtualOutputQueueManager);
+
+TypeId
+VirtualOutputQueueManager::GetTypeId()
+{
+    static TypeId tid =
+        TypeId("ns3::SwitchMmu")
+            .SetParent<Object>()
+            .SetGroupName("Network")
+            .AddConstructor<VirtualOutputQueueManager>()
+            .AddAttribute(
+                "PortNum",
+                "Number of ports",
+                UintegerValue(32),
+                MakeUintegerAccessor(&VirtualOutputQueueManager::SetNPort, &VirtualOutputQueueManager::GetNPort),
+                MakeUintegerChecker<uint64_t>())
+            .AddAttribute(
+                "PriorityNum",
+                "Number of priority per port",
+                UintegerValue(8),
+                MakeUintegerAccessor(&VirtualOutputQueueManager::SetNPriority, &VirtualOutputQueueManager::GetNPriority),
+                MakeUintegerChecker<uint64_t>())
+            .AddAttribute("MaxSize",
+                          "The max queue size",
+                          QueueSizeValue(QueueSize("16MB")),
+                          MakeQueueSizeAccessor(&VirtualOutputQueueManager::SetMaxSize, &VirtualOutputQueueManager::GetMaxSize),
+                          MakeQueueSizeChecker());
+    ;
+
+    return tid;
+}
+
+void
+VirtualOutputQueueManager::DoInitialize()
+{
+    NS_LOG_FUNCTION(this);
+    
+    NS_ASSERT_MSG(m_nPort > 0, "port number can not be zero");
+    NS_ASSERT_MSG(m_nPriority > 0, "port number can not be zero");
+
+    m_voq.clear();
+    m_voq.resize(m_nPort);
+    for (uint32_t port = 0; port < m_nPort; port++) {
+        m_voq[port].resize(m_nPriority);
+        for (uint32_t priority = 0; priority < m_nPriority; priority++) {
+            // only support one queue per priority now
+            m_voq[port][priority].resize(1);
+            if (GetInternalQueue(port, priority) == nullptr) {
+                AddInternalQueue(
+                port,
+                priority,
+                CreateObjectWithAttributes<HybridVirtualOutputQueue>("MaxSize",
+                                                 QueueSizeValue(GetMaxSize())));
+            }
+        }
+    }
+
+    Object::DoInitialize();
+}
+
+void
+VirtualOutputQueueManager::DoDispose()
+{
+    NS_LOG_FUNCTION(this);
+    m_voq.clear();
+    Object::DoDispose();
+}
+
+void
+VirtualOutputQueueManager::AddInternalQueue(uint32_t port, uint32_t prio, Ptr<InternalQueue> queue)
+{
+    NS_LOG_FUNCTION(this);
+    m_voq[port][prio].emplace_back(queue);
+}
+
+Ptr<VirtualOutputQueue>
+VirtualOutputQueueManager::GetInternalQueue(uint32_t port, uint32_t prio)
+{
+    NS_LOG_FUNCTION(this);
+    return m_voq[port][prio][0];
+}
+
+void
+VirtualOutputQueueManager::SetMaxSize(QueueSize size)
+{
+    NS_LOG_FUNCTION(this);
+    m_maxSize = size;
+}
+
+QueueSize
+VirtualOutputQueueManager::GetMaxSize() const
+{
+    NS_LOG_FUNCTION(this);
+    return m_maxSize;
+}
+
+void
+VirtualOutputQueueManager::DropBeforeEnqueue(Ptr<QueueDiscItem> item)
+{
+    NS_LOG_FUNCTION(this << item);
+    uint32_t port = item->GetPacket()->GetMmuUsedPort();
+    uint32_t prio = item->GetPacket()->GetMmuUsedPriority();
+
+    Ptr<VirtualOutputQueue> voq = GetInternalQueue(port, prio);
+    NS_ASSERT_MSG(voq, "VirtualOutputQueueManager::Enqueue: can not get voq");
+
+    voq->DropBeforeEnqueue(item);
+}
+
+void
+VirtualOutputQueueManager::Enqueue(Ptr<QueueDiscItem> item)
+{
+    NS_LOG_FUNCTION(this << item);
+    uint32_t port = item->GetPacket()->GetMmuUsedPort();
+    uint32_t prio = item->GetPacket()->GetMmuUsedPriority();
+
+    Ptr<VirtualOutputQueue> voq = GetInternalQueue(port, prio);
+    NS_ASSERT_MSG(voq, "VirtualOutputQueueManager::Enqueue: can not get voq");
+
+    bool ok = voq->Enqueue(item);
+    NS_ASSERT_MSG(ok, "VirtualOutputQueueManager::Enqueue: voq enqueue failed");
+
+    m_enqueueCallback(port);
+}
+
+bool
+VirtualOutputQueueManager::Dequeue(uint32_t port, uint64_t &credit, std::vector<Ptr<QueueDiscItem>>& items)
+{
+    NS_LOG_FUNCTION(this);
+
+    Ptr<VirtualOutputQueue> voq;
+    bool ok = false;
+    // 0 is the highest priority
+    for (uint32_t prio = 0; prio < m_nPriority; prio++) {
+        voq = GetInternalQueue(port, prio);
+        NS_ASSERT_MSG(voq, "VirtualOutputQueueManager::Enqueue: can not get voq");
+        ok = voq->Dequeue(credit, items);
+        if (ok && items.empty()) {
+            // skip this empty queue
+            continue;
+        } else {
+            break;
+        }
+    }
+    return ok;
+}
+
+void
+VirtualOutputQueueManager::Run(uint32_t port, uint64_t credit)
+{
+    NS_LOG_FUNCTION(this);
+
+    std::vector<Ptr<QueueDiscItem>> items;
+
+    while (true) {
+        items.clear();
+        bool ok = Dequeue(port, credit, items);
+        if (ok) {
+            // send to egress
+            m_send(port, items);
+        } else {
+            // can not send, stop
+            break;
+        }
+    }
+}
+
+void
+VirtualOutputQueueManager::Evict()
+{
+    NS_LOG_FUNCTION(this);
+    Ptr<EvictionControl> evict_control = GetObject<EvictionControl>();
+    evict_control->CheckEviction();
+}
+
+void
+VirtualOutputQueueManager::SetSendCallback(VirtualOutputQueueManager::SendCallback func)
+{
+    NS_LOG_FUNCTION(this);
+    m_send = func;
+}
+
+void
+VirtualOutputQueueManager::SetEnqueueCallback(VirtualOutputQueueManager::EnqueueCallback func)
+{
+    NS_LOG_FUNCTION(this);
+    m_enqueueCallback = func;
+}
+
+
+} // namespace ns3

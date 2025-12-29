@@ -20,7 +20,6 @@
 #include "point-to-point-reorder-net-device.h"
 
 #include "point-to-point-channel.h"
-#include "ppp-header.h"
 
 #include "ns3/error-model.h"
 #include "ns3/llc-snap-header.h"

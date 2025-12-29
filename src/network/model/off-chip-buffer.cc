@@ -19,7 +19,8 @@
 
 #include "off-chip-buffer.h"
 
-#include "switch-mmu.h"
+#include "buffer-pool.h"
+#include "packet.h"
 
 #include "ns3/double.h"
 #include "ns3/enum.h"
@@ -28,22 +29,95 @@
 #include "ns3/simulator.h"
 #include "ns3/trace-source-accessor.h"
 #include "ns3/uinteger.h"
+#include "ns3/pointer.h"
 
-#include <algorithm>
-#include <iostream>
-
-//using namespace Ramulator;
+#include <cstddef>
+#include <cstdint>
+#include <vector>
 
 namespace ns3 
 {
 NS_LOG_COMPONENT_DEFINE("OffChipBuffer");
-  
+
 NS_OBJECT_ENSURE_REGISTERED(OffChipBuffer);
 
-OffChipBuffer::Stats::Stats()
-    : nTotalDramStoredPackets(0),
-    nTotalWcacheStoredPackets(0)
+DramRequestScheduler::DramRequestScheduler()
 {
+    NS_LOG_FUNCTION(this);
+    m_currentType = MemorySystem::ReqType::READ;
+}
+
+DramRequestScheduler::DramRequestScheduler(int controllerId)
+{
+    NS_LOG_FUNCTION(this);
+    m_controllerId = controllerId;
+}
+
+DramRequestScheduler::~DramRequestScheduler()
+{
+    NS_LOG_FUNCTION(this);
+}
+
+void
+DramRequestScheduler::EnqueueBatch(int batchId, MemorySystem::ReqType type, uint64_t baseAddr, uint64_t batchSize)
+{
+    NS_LOG_FUNCTION(this << batchId << type << baseAddr << batchSize);
+    Ptr<MemorySystem::BatchReq> batch = Create<MemorySystem::BatchReq>(batchId, type, baseAddr, batchSize);
+
+    bool success = true;
+
+    if (type == MemorySystem::ReqType::READ) {
+        success = m_readRequestQueue.Enqueue(batch);
+    } else if (type == MemorySystem::ReqType::WRITE) {
+        success = m_writeRequestQueue.Enqueue(batch);
+    }
+
+    NS_ASSERT_MSG(success, "DramRequestScheduler: EnqueuBatch failed");
+
+    // try to schedule;
+    schedule_next_batch();
+}
+
+void
+DramRequestScheduler::schedule_next_batch()
+{
+    NS_LOG_FUNCTION(this);
+
+    Ptr<MemorySystem::BatchReq> batch;
+    if (!m_readRequestQueue.IsEmpty()) {
+        m_currentType = MemorySystem::ReqType::READ;
+        batch = m_readRequestQueue.Peek();
+    } else if (!m_writeRequestQueue.IsEmpty()) {
+        m_currentType = MemorySystem::ReqType::WRITE;
+        batch = m_writeRequestQueue.Peek();
+    }
+
+    // send batch request
+    if (batch) {
+        if (m_sendRequest(batch)) {
+            if (batch->m_type == MemorySystem::ReqType::READ) {
+                m_readRequestQueue.Dequeue();
+            } else if (batch->m_type == MemorySystem::ReqType::WRITE) {
+                m_writeRequestQueue.Dequeue();
+                // update write buffer
+                m_freeWriteBuffer(batch);
+            }
+        }
+    }
+}
+
+void
+DramRequestScheduler::SetSendRequestCallback(Callback<bool, Ptr<MemorySystem::BatchReq>> sendRequest)
+{
+    NS_LOG_FUNCTION(this << sendRequest);
+    m_sendRequest = sendRequest;
+}
+
+void
+DramRequestScheduler::SetFreeWriteBufferCallback(Callback<bool, Ptr<MemorySystem::BatchReq>> freeWriteBuffer)
+{
+    NS_LOG_FUNCTION(this);
+    m_freeWriteBuffer = freeWriteBuffer;
 }
 
 TypeId
@@ -55,25 +129,35 @@ OffChipBuffer::GetTypeId()
             .SetGroupName("Network")
             .AddConstructor<OffChipBuffer>()
             .AddAttribute(
-                    "WcacheSize",
-                    "The Write-in Cache Buffer Size",
-                    // I don't why, but without static_cast, there will be linking error
-                    UintegerValue(static_cast<uint64_t>(DEFAULT_WCACHE_SIZE)),
-                    MakeUintegerAccessor(&OffChipBuffer::SetWcacheSize, &OffChipBuffer::GetWcacheSize),
-                    MakeUintegerChecker<uint64_t>())
-            .AddTraceSource("WCacheWriteComplete",
-                    "A part of Packet has been written from the DRAM",
-                    MakeTraceSourceAccessor(&OffChipBuffer::m_traceWcacheWriteComplete),
-                    "ns3::Packet::TracedCallback")                            
-
+                "DramCurrentSize",
+                "Current Dram Size",
+                UintegerValue(0),
+                MakeUintegerAccessor(&OffChipBuffer::GetDramCurrentSize),
+                MakeUintegerChecker<uint64_t>())
+            .AddAttribute(
+                "OffChipBufferPool",
+                "Buffer Pool for Off Chip Buffer",
+                PointerValue(),
+                MakePointerAccessor(&OffChipBuffer::SetOffChipBufferPool, &OffChipBuffer::GetOffChipBufferPool),
+                MakePointerChecker<BufferPool>())
+            .AddAttribute(
+                "WriteBufferPool",
+                "Buffer Pool for Write Buffer",
+                PointerValue(),
+                MakePointerAccessor(&OffChipBuffer::SetWriteBufferPool, &OffChipBuffer::GetWriteBufferPool),
+                MakePointerChecker<BufferPool>())
+            .AddAttribute(
+                "MemorySystem",
+                "Dram Simulator in the back",
+                PointerValue(),
+                MakePointerAccessor(&OffChipBuffer::SetMemorySystem, &OffChipBuffer::GetMemorySystem),
+                MakePointerChecker<MemorySystem>())
     ;
     
     return tid;
 }
 
 OffChipBuffer::OffChipBuffer()
-    : m_wcacheUsed(0),
-    m_stats()
 {
     NS_LOG_FUNCTION(this);
 }
@@ -83,208 +167,273 @@ OffChipBuffer::~OffChipBuffer()
     NS_LOG_FUNCTION(this);
 }
 
-const OffChipBuffer::Stats&
-OffChipBuffer::GetStats()
+void
+OffChipBuffer::DoInitialize()
 {
     NS_LOG_FUNCTION(this);
-    return m_stats;
-}
-
-bool
-OffChipBuffer::SetMmu(Ptr<SwitchMmu> mmu)
-{
-    NS_LOG_FUNCTION(this << mmu);
-
-    NS_ASSERT(mmu != nullptr);
-    
-    m_mmu = mmu;
-    return true;
-}
-
-Ptr<SwitchMmu>
-OffChipBuffer::GetMmu() const
-{
-    NS_LOG_FUNCTION(this);
-    return m_mmu;
+    Object::DoInitialize();
 }
 
 void
-OffChipBuffer::SetNode(Ptr<Node> node)
+OffChipBuffer::DoDispose()
 {
     NS_LOG_FUNCTION(this);
-
-    NS_ASSERT(node != nullptr);
-
-    m_node = node;
-}
-
-bool
-OffChipBuffer::SetWcacheSize(uint32_t size)
-{
-    NS_LOG_FUNCTION(this << size);
-    m_wcacheSize = size;
-
-    return true;
-}
-
-uint32_t
-OffChipBuffer::GetWcacheSize() const
-{
-    NS_LOG_FUNCTION(this);
-    return m_wcacheSize;
+    m_memorySystem = nullptr;
+    m_offChipBufferPool = nullptr;
+    Object::DoDispose();
 }
 
 void
-OffChipBuffer::SetDramSize(uint64_t size)
+OffChipBuffer::SetDramMaxSize(uint64_t size)
 {
     NS_LOG_FUNCTION(this << size);
-
-    m_bufferPool->SetDramSize(size);
+    m_memorySystem->SetDramMaxSize(size);
 }
 
 uint64_t
-OffChipBuffer::GetDramSize() const
+OffChipBuffer::GetDramMaxSize() const
 {
     NS_LOG_FUNCTION(this);
+    return m_memorySystem->GetDramMaxSize();
+}
 
-    return m_bufferPool->GetDramSize();
+uint64_t
+OffChipBuffer::GetOffChipBufferSize() const
+{
+    NS_LOG_FUNCTION(this);
+    return m_offChipBufferPool->GetBufferSize();
+}
+
+uint64_t
+OffChipBuffer::GetNFreeOffChipBuffer() const
+{
+    NS_LOG_FUNCTION(this);
+    return m_offChipBufferPool->GetNFreeBuffer();
+}
+
+uint64_t
+OffChipBuffer::GetWriteBufferSize() const
+{
+    NS_LOG_FUNCTION(this);
+    return m_writeBufferPool->GetBufferSize();
+}
+
+uint64_t
+OffChipBuffer::GetNFreeWriteBuffer() const
+{
+    NS_LOG_FUNCTION(this);
+    return m_writeBufferPool->GetNFreeBuffer();
 }
 
 void
-OffChipBuffer::WritetoWcache(Ptr<Packet> packet) 
+OffChipBuffer::Write(PacketBundle &packetBundle)
 {
-    NS_LOG_FUNCTION(this << packet);
-    NS_LOG_DEBUG("Write Request Send Begin!");
-    NS_LOG_DEBUG("The HBM Packet of Write Req is (" << packet->GetUid() << ")");
+    NS_LOG_FUNCTION(this << packetBundle.m_sramBufferOccupy << packetBundle.m_dramBufferOccupy);
+    std::vector<Ptr<Packet>> &packet_stored = packetBundle.m_packetStored;
+    uint64_t sram_buffer_occupy = packetBundle.m_sramBufferOccupy;
+    uint64_t dram_buffer_occupy = packetBundle.m_dramBufferOccupy;
 
-    uint32_t psize = packet->GetSize() + SwitchMmu::IPV4_INPUT_PKTSIZE_CORRECTION;
+    // allocate write buffer
+    uint64_t write_buffer_id;
+    NS_ASSERT_MSG(
+        m_writeBufferPool->Alloc(packet_stored, sram_buffer_occupy, write_buffer_id),
+        "OffChipBuffer: Write Buffer Allocate failed"
+    );
 
-    // Check if wcache is still enough for the packet;
-    NS_LOG_DEBUG("\tWcache Size:: " << m_wcacheSize << " usedWcacheSize:: " << m_wcacheUsed << " psize: " << psize);
-    // WCache-Overflow ASSERT.
-    NS_ASSERT_MSG((m_wcacheSize - m_wcacheUsed) > psize,
-                "The Packet Size should be smaller"
-                "than the Remained wcache Size!");
-
-    // Write in the wcache First.
-    // First, Modify some Wcache counters.
-    uint32_t opsize = m_bufferPool->GetDramOpsize();
-    m_wcacheUsed += ((psize / opsize + ((psize % opsize == 0) ? 0 : 1)) * opsize);
-
-    // Second, add the Address Map.
-    // set the Map to be 1 to represent the Packet is in wcache.
-    packet->SetLocation(Packet::WCACHE);
-    
-    m_traceWcacheWriteComplete(packet, m_node);
-}
-
-bool
-OffChipBuffer::Write(Ptr<Packet> packet)
-{
-    NS_LOG_FUNCTION(this << packet);
-
-    uint32_t port = packet->GetMmuUsedPort();
-    uint32_t qIndex = packet->GetMmuUsedQueueId();
-    uint32_t priority = packet->GetMmuUsedPriority();
-    Packet::Location location = packet->GetLocation();
-
-    // If already in the OFFCHIP or Wcache, Write should return error.
-    if (location == Packet::WRITINGTOOFFCHIPBUFFER ||
-        location == Packet::OFFCHIPBUFFER ||
-        location == Packet::WCACHE)
-    {
-        return false;
+    // allocate dram buffer
+    uint64_t dram_buffer_id;
+    NS_ASSERT_MSG(
+        m_offChipBufferPool->Alloc(packet_stored, dram_buffer_occupy, dram_buffer_id),
+        "OffChipBuffer: Dram Buffer Allocate failed"
+    );
+    // send write batch to scheduler
+    uint64_t buffer_size = m_offChipBufferPool->GetBufferSize();
+    uint64_t base_addr = dram_buffer_id * buffer_size;
+    std::size_t num_scheduler = GetNScheduler();
+    uint64_t sub_buffer_size = buffer_size / num_scheduler;
+    for (auto &scheduler : m_schedulers) {
+      scheduler->EnqueueBatch(dram_buffer_id, MemorySystem::WRITE, base_addr, sub_buffer_size);
+      base_addr += sub_buffer_size;
     }
+}
 
-    NS_LOG_DEBUG("OffChipBuffer: Write.");
-    NS_LOG_DEBUG("Write Start Time: " << Simulator::Now().As(Time::S));
-    NS_LOG_DEBUG("The Write Packet Uid: (" << packet->GetUid() << ")");
-    NS_LOG_DEBUG("\tThe input Packet's output port: " << port << " Queue Index: " << qIndex
-                << " Packet Priority: " << priority);
+void
+OffChipBuffer::Read(PacketBundle &packetBundle)
+{
+    NS_LOG_FUNCTION(this << packetBundle.m_sramBufferOccupy << packetBundle.m_dramBufferOccupy);
+    std::vector<Ptr<Packet>> &packet_stored = packetBundle.m_packetStored;
 
-    WritetoWcache(packet);
+    // get dram buffer attribute
+    int buffer_id = packet_stored[0]->GetDramBufferId();
+    uint64_t buffer_size = m_offChipBufferPool->GetBufferSize();
+
+    // send read batch to scheduler
+    uint64_t base_addr = buffer_id * buffer_size;
+    std::size_t num_scheduler = GetNScheduler();
+    uint64_t sub_buffer_size = buffer_size / num_scheduler;
+    for (auto &scheduler : m_schedulers) {
+      scheduler->EnqueueBatch(buffer_id, MemorySystem::READ, base_addr, sub_buffer_size);
+      base_addr += sub_buffer_size;
+    }
+}
+
+void
+OffChipBuffer::SetOffChipBufferPool(Ptr<BufferPool> offChipBufferPool) 
+{
+    NS_LOG_FUNCTION(this << offChipBufferPool);
+    m_offChipBufferPool = offChipBufferPool;
+}
+
+Ptr<BufferPool>
+OffChipBuffer::GetOffChipBufferPool() const
+{
+    NS_LOG_FUNCTION(this);
+    return m_offChipBufferPool;
+}
+
+void
+OffChipBuffer::SetWriteBufferPool(Ptr<BufferPool> writeBufferPool) 
+{
+    NS_LOG_FUNCTION(this << writeBufferPool);
+    m_writeBufferPool = writeBufferPool;
+}
+
+Ptr<BufferPool>
+OffChipBuffer::GetWriteBufferPool() const
+{
+    NS_LOG_FUNCTION(this);
+    return m_writeBufferPool;
+}
+
+void
+OffChipBuffer::SetMemorySystem(Ptr<MemorySystem> memorySystem)
+{
+    NS_LOG_FUNCTION(this);
+    m_memorySystem = memorySystem;
     
-    m_bufferPool->Write(packet);
+    // set callback
+    m_memorySystem->SetReqSendCallback(MakeCallback(&OffChipBuffer::SendDone, this));
+    m_memorySystem->SetReqDoneCallback(MakeCallback(&OffChipBuffer::RequestDone, this));
+}
 
-    return true;
+Ptr<MemorySystem>
+OffChipBuffer::GetMemorySystem() const
+{
+    NS_LOG_FUNCTION(this);
+    return m_memorySystem;
+}
+
+std::size_t
+OffChipBuffer::GetNScheduler()
+{
+    NS_LOG_FUNCTION(this);
+    return m_schedulers.size();
 }
 
 bool
-OffChipBuffer::Read(Ptr<Packet> packet)
+OffChipBuffer::Send(Ptr<MemorySystem::BatchReq> batch)
 {
-    NS_LOG_FUNCTION(this << packet);
-    uint32_t port = packet->GetMmuUsedPort();
-    uint32_t qIndex = packet->GetMmuUsedQueueId();
-    uint32_t priority = packet->GetMmuUsedPriority();
-    Packet::Location location = packet->GetLocation();
+    NS_LOG_FUNCTION(this);
+    return m_memorySystem->Send(batch);
+}
 
-    // Not in OffChipBuffer.
-    if (location != Packet::WRITINGTOOFFCHIPBUFFER &&
-        location != Packet::OFFCHIPBUFFER &&
-        location != Packet::WCACHE)
-    {
-        NS_LOG_ERROR("Could not read the packet which is not in OFFCHIPBUFFER!\n");
-        return false;
+void
+OffChipBuffer::SendDone(int controllerId)
+{
+    NS_LOG_FUNCTION(this);
+
+    Ptr<DramRequestScheduler> scheduler = m_schedulers[controllerId];
+    NS_ASSERT(scheduler);
+
+    scheduler->schedule_next_batch();
+}
+
+void
+OffChipBuffer::RequestDone(int bufferId, MemorySystem::ReqType reqType)
+{
+    NS_LOG_FUNCTION(this);
+
+    if (reqType == MemorySystem::ReqType::READ) {
+        ReadCallback(bufferId);
+    } else if (reqType == MemorySystem::ReqType::WRITE) {
+        WriteCallback(bufferId);
     }
-
-    NS_LOG_DEBUG("OffChipBuffer: Read!");
-    NS_LOG_DEBUG("Read Start Time: " << Simulator::Now().As(Time::S));
-    NS_LOG_DEBUG("The Read Packet Uid: (" << packet->GetUid() << ")");
-    NS_LOG_DEBUG("\tThe input Packet's Output port: " << port << " Queue Index: " << qIndex
-                << " Packet Priority: " << priority);
-
-    m_bufferPool->Read(packet);
-
-    return true;
 }
 
-uint64_t
-OffChipBuffer::GetWcacheUsed() const
+void
+OffChipBuffer::WriteCallback(int bufferId)
 {
     NS_LOG_FUNCTION(this);
-    return m_wcacheUsed;
+    // m_traceDramWriteComplete(packet, m_node);
 }
 
-uint64_t
-OffChipBuffer::GetDramRemain() const
+void
+OffChipBuffer::ReadCallback(int bufferId)
 {
     NS_LOG_FUNCTION(this);
-    
-    return m_bufferPool->GetDramRemain();
+
+    std::vector<Ptr<Packet>> packet_stored;
+    uint64_t read_size = m_memorySystem->GetDramAtomicOpsize();
+
+    if (m_offChipBufferPool->Free(bufferId, read_size, packet_stored)) {
+        // read complete
+        for (auto &packet : packet_stored) {
+            packet->SetLocation(Packet::Location::ONCHIPBUFFER);
+        }
+
+        // callback
+        for (auto &packet : packet_stored) {
+            m_readComplete(packet);
+        }
+    }
 }
 
 void
-OffChipBuffer::SubtractWcacheUsed(uint32_t size) 
+OffChipBuffer::FreeWriteBuffer(MemorySystem::BatchReq batch) 
 {
-    NS_LOG_FUNCTION(this << size);
+    NS_LOG_FUNCTION(this);
+    int buffer_id = batch.m_batchId;
+    uint64_t size = batch.m_batchSize;
+    std::vector<Ptr<Packet>> packet_stored_dram;
+    std::vector<Ptr<Packet>> packet_stored_write_buffer;
 
-    m_wcacheUsed -= size;
+    if (m_offChipBufferPool->Free(buffer_id, size, packet_stored_dram, true)) {
+        // one batch has been send to dram, evict next batch from voq
+        
+        // free write buffer
+        int write_buffer_id = packet_stored_dram[0]->GetSramBufferId();
+        m_writeBufferPool->Free(write_buffer_id, GetWriteBufferSize(), packet_stored_write_buffer);
+
+        // update location
+        for (auto &packet : packet_stored_dram) {
+            packet->SetLocation(Packet::Location::OFFCHIPBUFFER);
+        }
+
+        // call back
+        m_evictNextBatch();
+        m_dramEnqueue();
+    }
 }
 
 void
-OffChipBuffer::AttachBufferPool(Ptr<BufferPool> bufferPool) 
+OffChipBuffer::SetEvictCallback(EvictCallback evictCallback)
 {
-    NS_LOG_FUNCTION(this << bufferPool);
-    
-    NS_ASSERT(bufferPool != nullptr);
-    
-    m_bufferPool = bufferPool;
+    NS_LOG_FUNCTION(this);
+    m_evictNextBatch = evictCallback;
 }
 
 void
-OffChipBuffer::ReadComplete(Ptr<Packet> packet) 
+OffChipBuffer::SetDramEnqueueCallback(DramEnqueueCallback dramEnqueueCallback)
 {
-    NS_LOG_FUNCTION(this << packet);
+    NS_LOG_FUNCTION(this);
+    m_dramEnqueue = dramEnqueueCallback;
+}
 
-    // After Finished the Packet HBM Read Modify some counters
-    m_mmu->FetchComplete(packet);
-
-    // Add target netdevice enqueue to tell the netdevice that
-    // Packet has been Read from Buffer. It is Time to send it.
-    uint32_t port = packet->GetMmuUsedPort();
-    Ptr<NetDevice> dev = m_node->GetDevice(port);
-
-    m_mmu->HandleRequest(dev);
+void
+OffChipBuffer::SetReadCompleteCallback(ReadCompleteCallback readCompleteCallback)
+{
+    NS_LOG_FUNCTION(this);
+    m_readComplete = readCompleteCallback;
 }
 
 } // namespace ns3

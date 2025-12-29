@@ -1,0 +1,117 @@
+#include "output-queue-manager.h"
+#include "ns3/pointer.h"
+
+namespace ns3 
+{
+NS_LOG_COMPONENT_DEFINE("OutputQueueManager");
+
+NS_OBJECT_ENSURE_REGISTERED(OutputQueueManager);
+
+TypeId
+OutputQueueManager::GetTypeId()
+{
+    static TypeId tid = TypeId("ns3::OutputQueueManager")
+                            .SetParent<Object>()
+                            .SetGroupName("Network")
+                            .AddConstructor<OutputQueueManager>()
+                            .AddAttribute("QueueDisc",
+                                          "The queue disc attached to the class",
+                                          PointerValue(),
+                                          MakePointerAccessor(&OutputQueueManager::m_queueDisc),
+                                          MakePointerChecker<QueueDisc>());
+
+    return tid;
+}
+
+OutputQueueManager::OutputQueueManager()
+{
+    NS_LOG_FUNCTION(this);
+}
+
+OutputQueueManager::~OutputQueueManager()
+{
+    NS_LOG_FUNCTION(this);
+}
+
+void
+OutputQueueManager::DoDispose()
+{
+    NS_LOG_FUNCTION(this);
+    m_queueDisc = nullptr;
+    Object::DoDispose();
+}
+
+void
+OutputQueueManager::DoInitialize()
+{
+    NS_LOG_FUNCTION(this);
+    Object::DoDispose();
+}
+
+void
+OutputQueueManager::SetRootQueueDisc(Ptr<QueueDisc> queueDisc)
+{
+    NS_LOG_FUNCTION(this);
+    m_queueDisc = queueDisc;
+
+    // connect trace
+    m_queueDisc->TraceConnectWithoutContext("Dequeue", 
+        MakeCallback(&OutputQueueManager::CreditGrant, this));
+}
+
+bool
+OutputQueueManager::Enqueue(Ptr<QueueDiscItem> item)
+{
+    NS_LOG_FUNCTION(this);
+    bool success = m_queueDisc->Enqueue(item);
+    if (!success) {
+        NS_LOG_ERROR("OutputQueueManager: enqueue failed!");
+        return false;
+    }
+    // dequeue batch to netdevice
+    m_queueDisc->Run();
+    return true; 
+}
+
+Ptr<QueueDisc>
+OutputQueueManager::GetRootQueueDisc()
+{
+    NS_LOG_FUNCTION(this);
+    return m_queueDisc;
+}
+
+void
+OutputQueueManager::CreditGrant()
+{
+    NS_LOG_FUNCTION(this);
+    
+    NS_ASSERT(m_queueDisc->GetMaxSize().GetUnit() == QueueSizeUnit::BYTES);
+    uint64_t credit_value = m_queueDisc->GetMaxSize().GetValue() - m_queueDisc->GetCurrentSize().GetValue();
+    QueueSize credit = 
+        QueueSize(QueueSizeUnit::BYTES, credit_value);
+
+    m_sendCredit(m_portId, credit);
+}
+
+void
+OutputQueueManager::CreditRequest()
+{
+    NS_LOG_FUNCTION(this);
+    CreditGrant();
+}
+
+void
+OutputQueueManager::SetSendCreditCallback(OutputQueueManager::SendCreditCallback func)
+{
+    NS_LOG_FUNCTION(this);
+    m_sendCredit = func;
+}
+
+void
+OutputQueueManager::Run()
+{
+    NS_LOG_FUNCTION(this);
+    m_queueDisc->Run();
+}
+
+}

@@ -1,66 +1,68 @@
 #ifndef BUFFERPOOL_H
 #define BUFFERPOOL_H
 
+#include "node.h"
+#include "packet.h"
 #include "ns3/object.h"
 #include "ns3/ptr.h"
 #include "ns3/packet.h"
 #include "ns3/nstime.h"
+#include "ns3/memory-system.h"
+#include "ns3/node.h"
+#include "ns3/traced-callback.h"
+
+#include <cstdint>
+#include <vector>
 
 namespace ns3 
 {
+
 class BufferPool : public Object 
 {
   public:
+    struct BufferDescripter
+    {
+        int m_bufferId;
+        uint64_t m_bufferStoredSize;
+        uint64_t m_bufferCachedSize;
+        std::vector<Ptr<Packet>> m_packetStored;
+    };
+  public:
     static TypeId GetTypeId();
+
+    BufferPool();
     ~BufferPool() override;
-    /**
-     * \brief Write one packet to the dram. Buffer pool should take charge of allocating buffers, 
-     * setting parameters of the buffer, moving it into assigned buffer pool and eventually sending
-     * write requests to underlying memory system.
-     *
-     * \param packet The packet going to be written-in.
-     */
-    virtual void Write(Ptr<Packet> packet) = 0;
+    
+    void SetBufferSize(uint64_t bufferSize);
 
-    /**
-     * \brief Read one packet from the dram. Buffer pool should take charge of freeing assigned
-     * buffers, sending read requests and eventually restoring states of the buffer when it need to
-     * be freed.
-     *
-     * \param packet The packet to be read.
-     */
-    virtual void Read(Ptr<Packet> packet) = 0;
+    void SetBufferNum(uint64_t bufferNum);
 
-    /**
-     * \brief Get Dram size.
-     *
-     * \return Total Dram size.
-     */
-    virtual uint64_t GetDramSize() const = 0;
+    uint64_t GetBufferSize() const;
 
-    /**
-     * \brief Set Dram size.
-     *
-     * \prarm size Dram size need to be set.
-     */
-    virtual void SetDramSize(uint64_t dramSize) = 0;
+    uint64_t GetNTotalBuffer() const;
 
-    /*
-     * \brief Get unused dram size.
-     *
-     * \return dram remained size.
-     */
-    virtual uint64_t GetDramRemain() const = 0;
+    uint64_t GetNFreeBuffer() const;
 
-    /**
-     * \brief Get the data width of one dram operation.
-     *
-     * \return Data width of one dram operation. 
-     */
-    virtual uint64_t GetDramOpsize() const = 0;
+    uint64_t GetNAllocatedBuffer() const;
 
+    bool Alloc(std::vector<Ptr<Packet>> &packetStored, uint64_t bufferOccupy, uint64_t &bufferId, bool allocCache = false);
 
-    virtual Time GetCurrentTime() const = 0;
+    bool Alloc(Ptr<Packet> &packet, uint64_t bufferOccupy, uint64_t &bufferId, bool allocCache = false);
+
+    bool Free(uint64_t bufferId, uint64_t size, std::vector<Ptr<Packet>> &packetStored, bool isCached = false);
+  protected:
+    void DoDispose() override;
+    void DoInitialize() override;
+        
+    uint64_t m_bufferSize; //!< Size of one buffer(unit: byte)
+    uint64_t m_nTotalBufferNum; //!< Number of total buffers
+    uint64_t m_nFreeBufferNum;
+
+    TracedCallback<uint64_t> m_traceAllocBuffer;
+    TracedCallback<uint64_t> m_traceFreeBuffer;
+  private:
+    virtual int DoAlloc(std::vector<Ptr<Packet>> &packetStored, bool allocCache) = 0;
+    virtual bool DoFree(uint64_t bufferId, uint64_t size, std::vector<Ptr<Packet>> &packetStored, bool isCached, uint64_t &bufferFreed) = 0;
 };
 } //namespace ns3
 

@@ -24,6 +24,7 @@
 
 
 #include <cstdarg>
+#include <cstdint>
 #include <string>
 
 namespace ns3
@@ -149,8 +150,7 @@ Packet::Packet()
        * global UID
        */
       m_metadata(static_cast<uint64_t>(Simulator::GetSystemId()) << 32 | m_globalUid, 0),
-      m_nixVector(nullptr),
-      m_mmuDramStoredSize(0)
+      m_nixVector(nullptr)
 {
     m_globalUid++;
 }
@@ -160,8 +160,7 @@ Packet::Packet(const Packet& o)
       m_location(NOTINBUFFER),
       m_byteTagList(o.m_byteTagList),
       m_packetTagList(o.m_packetTagList),
-      m_metadata(o.m_metadata),
-      m_mmuDramStoredSize(o.m_mmuDramStoredSize)
+      m_metadata(o.m_metadata)
 {
     o.m_nixVector ? m_nixVector = o.m_nixVector->Copy() : m_nixVector = nullptr;
 }
@@ -177,7 +176,6 @@ Packet::operator=(const Packet& o)
     m_byteTagList = o.m_byteTagList;
     m_packetTagList = o.m_packetTagList;
     m_metadata = o.m_metadata;
-    m_mmuDramStoredSize = o.m_mmuDramStoredSize;
     o.m_nixVector ? m_nixVector = o.m_nixVector->Copy() : m_nixVector = nullptr;
     return *this;
 }
@@ -194,8 +192,7 @@ Packet::Packet(uint32_t size)
        * global UID
        */
       m_metadata(static_cast<uint64_t>(Simulator::GetSystemId()) << 32 | m_globalUid, size),
-      m_nixVector(nullptr),
-      m_mmuDramStoredSize(0)
+      m_nixVector(nullptr)
 {
     m_globalUid++;
 }
@@ -206,8 +203,7 @@ Packet::Packet(const uint8_t* buffer, uint32_t size, bool magic)
       m_byteTagList(),
       m_packetTagList(),
       m_metadata(0, 0),
-      m_nixVector(nullptr),
-      m_mmuDramStoredSize(0)
+      m_nixVector(nullptr)
 {
     NS_ASSERT(magic);
     Deserialize(buffer, size);
@@ -225,8 +221,7 @@ Packet::Packet(const uint8_t* buffer, uint32_t size)
        * global UID
        */
       m_metadata(static_cast<uint64_t>(Simulator::GetSystemId()) << 32 | m_globalUid, size),
-      m_nixVector(nullptr),
-      m_mmuDramStoredSize(0)
+      m_nixVector(nullptr)
 {
     m_globalUid++;
     m_buffer.AddAtStart(size);
@@ -243,8 +238,7 @@ Packet::Packet(const Buffer& buffer,
       m_byteTagList(byteTagList),
       m_packetTagList(packetTagList),
       m_metadata(metadata),
-      m_nixVector(nullptr),
-      m_mmuDramStoredSize(0)
+      m_nixVector(nullptr)
 {
 }
 
@@ -1142,47 +1136,60 @@ Packet::GetLocation() const
     return m_location;
 }
 
+void 
+Packet::SetDramBufferId(int bufferId) 
+{
+    NS_LOG_FUNCTION(this);
+    m_dramBufferId = bufferId;
+}
+
+int 
+Packet::GetDramBufferId() const 
+{
+    NS_LOG_FUNCTION(this);
+    return m_dramBufferId;
+}
+
 void
-Packet::AddMmuDramStoredSize(uint32_t size)
+Packet::SetSramBufferId(int bufferId) 
 {
     NS_LOG_FUNCTION(this);
+    m_sramBufferId = bufferId;
+}
 
-    // TODO: It may need a Assert here, but for mmu input, there will
-    // be packet fix size(add up packet header), so this assert may
-    // be often violated.
-    // NS_ASSERT(m_mmuDramStoredSize + size <= GetSize());
-    m_mmuDramStoredSize += size;
+int 
+Packet::GetSramBufferId() const 
+{
+    NS_LOG_FUNCTION(this);
+    return m_sramBufferId;
 }
 
 void
-Packet::SubtractMmuDramStoredSize(uint32_t size)
+Packet::ResetSramBufferOccupy() 
 {
     NS_LOG_FUNCTION(this);
-    NS_ASSERT(m_mmuDramStoredSize - size >= 0);
-
-    m_mmuDramStoredSize -= size;
+    m_sramBufferOccupy = 0;
 }
 
-uint32_t
-Packet::GetDramStoredSize() const
+void
+Packet::IncreaseSramBufferOccupy() 
 {
     NS_LOG_FUNCTION(this);
-
-    return m_mmuDramStoredSize;
+    m_sramBufferOccupy += 1;
 }
 
-void Packet::SetDramStoredAddr(uint64_t addr) {
+uint64_t
+Packet::GetSramBufferOccupy() const 
+{
     NS_LOG_FUNCTION(this);
-    //NS_ASSERT(addr >= 0);
-    //NS_ASSERT(addr < MAX_DRAM_ADDR)
-  
-    m_mmuDramStoredAddr = addr;
+    return m_sramBufferOccupy;
 }
 
-uint64_t Packet::GetDramStoredAddr() const {
+uint64_t
+Packet::GetDramStoredSize() const 
+{
     NS_LOG_FUNCTION(this);
-  
-    return m_mmuDramStoredAddr;
+    return m_dramStoredSize;
 }
 
 uint64_t Packet::GetReadDelay() const {

@@ -466,16 +466,9 @@ TrafficControlLayer::Send(Ptr<NetDevice> device, Ptr<QueueDiscItem> item)
             pkt->SetMmuUsedQueueId(qIndex);
             pkt->SetMmuUsedPriority(prior);
             pkt->SetMmuUsedSqId(sq);
-            SwitchMmu::BmResult result = mmu->CheckIngressAdmission(pkt);
-	        if (result == SwitchMmu::TO_OFFCHIPBUFFER || result == SwitchMmu::TO_ONCHIPBUFFER)
-            {
-                mmu->Store(pkt, result);
-                qDisc->Enqueue(item);
-                qDisc->Run();
-            } else {
-                // Drop it.
-                m_dropped(pkt);
-            }
+
+            // check admission and it will automaticlly enqueue
+            mmu->CheckAdmission(item);
         }
     }
 }

@@ -1,0 +1,61 @@
+#ifndef OUTPUT_QUEUE_MANAGER_H
+#define OUTPUT_QUEUE_MANAGER_H
+
+#include "ns3/object-factory.h"
+#include "ns3/queue-disc.h"
+#include "ns3/queue-item.h"
+
+namespace ns3
+{
+
+/**
+ * \ingroup traffic-control
+ *
+ * Output Queue Manager in router, operating with a set of queues of one port
+ *
+ */
+class OutputQueueManager : public Object
+{
+  public:
+    /**
+     * \brief Get the type ID.
+     * \return the object TypeId
+     */
+    static TypeId GetTypeId();
+  
+    OutputQueueManager();
+    ~OutputQueueManager() override;
+
+    // Delete copy constructor
+    OutputQueueManager(const OutputQueueManager&) = delete;
+    OutputQueueManager& operator=(const OutputQueueManager&) = delete;
+  
+    void SetRootQueueDisc(Ptr<QueueDisc> queueDisc);
+
+    Ptr<QueueDisc> GetRootQueueDisc();
+
+    bool Enqueue(Ptr<QueueDiscItem> item);
+
+    void CreditRequest();
+
+    void CreditGrant();
+
+    void Run();
+
+    using SendCreditCallback = Callback<void, int, QueueSize>;
+    void SetSendCreditCallback(SendCreditCallback func);
+    
+  protected:
+    void DoDispose() override;
+
+    void DoInitialize() override;
+  private:
+    Ptr<QueueDisc> m_queueDisc;
+    int m_portId;
+    SendCreditCallback m_sendCredit;
+};
+
+}; // namespace ns3
+
+
+#endif /* OUTPUT_QUEUE_MANAGER_H */

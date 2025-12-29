@@ -20,8 +20,8 @@
 #ifndef OFF_CHIP_BUFFER_H
 #define OFF_CHIP_BUFFER_H
 
-#include "switch-mmu.h"
 #include "buffer-pool.h"
+#include "node.h"
 
 #include "ns3/callback.h"
 #include "ns3/data-rate.h"
@@ -30,14 +30,44 @@
 #include "ns3/nstime.h"
 #include "ns3/ptr.h"
 #include "ns3/traced-callback.h"
+#include "ns3/drop-tail-queue.h"
+#include "ns3/memory-system.h"
 
-#include <unordered_map>
+#include <cstddef>
+#include <cstdint>
+#include <vector>
 
 namespace ns3 {
 
 class Packet;
-class SwitchMmu;
 class BufferPool;
+
+class DramRequestScheduler
+{
+  public:
+    DramRequestScheduler();
+    DramRequestScheduler(int controllerId);
+
+    ~DramRequestScheduler();
+
+    void EnqueueBatch(int batchId, MemorySystem::ReqType type, uint64_t baseAddr, uint64_t batchSize);
+    void schedule_next_batch();
+
+    void SetSendRequestCallback(Callback<bool, Ptr<MemorySystem::BatchReq>> sendRequest);
+    void SetFreeWriteBufferCallback(Callback<bool, Ptr<MemorySystem::BatchReq>> freeWriteBuffer);
+  private:
+    int m_controllerId;
+    MemorySystem::ReqType m_currentType;
+
+    // request queue
+    DropTailQueue<MemorySystem::BatchReq> m_writeRequestQueue;
+    DropTailQueue<MemorySystem::BatchReq> m_readRequestQueue;
+    
+    // callback
+    Callback<bool, Ptr<MemorySystem::BatchReq>> m_sendRequest;
+    Callback<bool, Ptr<MemorySystem::BatchReq>> m_freeWriteBuffer;
+};
+
 
 /**
 *
@@ -112,175 +142,72 @@ class BufferPool;
 class OffChipBuffer : public Object 
 {
   public:
-    /// \brief Structure that keeps the MMU statistics
-    struct Stats {
-      uint64_t nTotalDramStoredPackets;   //!< The Total Packets Num stored into off-chip buffer (including those have left)
-      uint64_t nTotalWcacheStoredPackets; //!< The total number of packets stored into wcache (including those have left)
-      
-      //TODO: add more statics
-      
-      /// constructor
-      Stats();
+    struct PacketBundle 
+    {
+      std::vector<Ptr<Packet>> m_packetStored;
+      uint64_t m_sramBufferOccupy;
+      uint64_t m_dramBufferOccupy;
     };
-   
-    /**
-     * \brief Get the TypeId
-     *
-     * \return The TypeId for this class
-     */
+  public:
     static TypeId GetTypeId();
 
-    /**
-     * \brief Contruct a OffChipBuffer.
-     */
     OffChipBuffer();
-
-    /**
-     * \brief Destroy a offChipBuffer.
-     */
     ~OffChipBuffer() override;
 
-    /**
-     * \brief Retrieve all the collected statistics.
-     * \return the collected statistics.
-     */
-    const Stats& GetStats();
+    void Write(PacketBundle &packetBundle);
+    void Read(PacketBundle &packetBundle);
 
-    /**
-     * \brief Store a packet from Switch MMU.
-     *
-     * \param packet:the Ptr to Packet about the Ingress Packet.
-     * \return true if the Switch Store operation is successful.
-     */
-    bool Write(Ptr<Packet> packet);
+    uint64_t GetWriteBufferSize() const;
+    uint64_t GetNFreeWriteBuffer() const;
 
-    /**
-     * \brief Write packet to wcache. This should be called in ahead of actually writing to dram
-     *
-     * \param packet The ptr to packet about to write
-     */
-    void WritetoWcache(Ptr<Packet> packet);
-    
-    /**
-     * \brief Fetch a packet from Model.
-     *
-     * \param packet:the Ptr to Packet about the Ingress Packet.
-     * \return true if the Switch Fetch operation is successful.
-     */
-    bool Read(Ptr<Packet> packet);
+    void SetDramMaxSize(uint64_t size);
+    uint64_t GetDramMaxSize() const;
+    uint64_t GetDramCurrentSize() const;
+    uint64_t GetOffChipBufferSize() const;
+    uint64_t GetNFreeOffChipBuffer() const;
 
-    /**
-     * \brief Callback from buffer pool.
-     *
-     * \param packet The packet that finished reading.
-     */
-    void ReadComplete(Ptr<Packet> pcaket);
-  
-    /**
-     * \brief Set the SwitchMMU that owns this OffChipBuffer.
-     *
-     * \param mmu the mmu owns this OffChipBuffer.
-     */
-    bool SetMmu(Ptr<SwitchMmu> mmu);
+    void SetOffChipBufferPool(Ptr<BufferPool> offChipBufferPool);
+    Ptr<BufferPool> GetOffChipBufferPool() const;
 
-    /**
-     * \brief Get the SwicthMMU Reference that owns this OffChipBuffer.
-     *
-     * \return Ptr to SwitchMMU.
-     */
-    Ptr<SwitchMmu> GetMmu() const;
+    void SetWriteBufferPool(Ptr<BufferPool> writeBufferPool);
+    Ptr<BufferPool> GetWriteBufferPool() const;
 
-    void SetNode(Ptr<Node> node);
+    void SetMemorySystem(Ptr<MemorySystem> memorySystem);
 
-    /**
-     * \brief Set the Write-in Cache Size.
-     *
-     * \param size The setting size of Write-in Cache. Write-in Cache
-     * won't be larger than 1GB, so uint32_t will be enough.
-     * \return true if the setting size is legal for Write-in Cache.
-     */
-    bool SetWcacheSize(uint32_t size);
+    Ptr<MemorySystem> GetMemorySystem() const;
 
-    /**
-     * \brief Get the Write-in Cache Size in this OffChipBuffer.
-     *
-     * \return size of the Write-in Cache.
-     */
-    uint32_t GetWcacheSize() const;
+    std::size_t GetNScheduler();
 
-    /**
-     * \brief Set the DRAM size in this OffChipBuffer.
-     *
-     * \param size The setting size of offchip buffer.
-     * Offchip buffer may be very large even larger than 8GB,
-     * so using uint64_t instead of uint32_t.
-     *
-     * \return true if the setting size is legal.
-     */
-    void SetDramSize(uint64_t size);
+    bool Send(Ptr<MemorySystem::BatchReq> batch);
 
-    /**
-     * \brief Get the DRAM Size in this OffChipBuffer.
-     *
-     * \return the setting size.
-     */
-    uint64_t GetDramSize() const;
+    void SendDone(int controllerId);
+    void RequestDone(int bufferId, MemorySystem::ReqType);
 
-    /**
-     * \brief Get the used bytes of wcache.
-     *
-     * \return the used bytes of wcache.
-     */
-    uint64_t GetWcacheUsed() const;
+    void ReadCallback(int bufferId);
+    void WriteCallback(int bufferId);
 
-    /**
-     * \brief Subtract write cache used size. This method should be called when a write request is 
-     * finished or or read request hitting in write buffer.
-     *
-     * \param size The size that need to be subtracted.
-     */
-    void SubtractWcacheUsed(uint32_t size);
-    
-    /**
-     * \brief Get the remain bytes of DRAM.
-     *
-     * \return the remain bytes of DRAM.
-     */
-    uint64_t GetDramRemain() const;
+    void FreeWriteBuffer(MemorySystem::BatchReq batch);
 
-    /**
-     * \brief Connect buffer pool and off chip buffer.
-     *
-     * \param bufferpool The ptr to buffer pool to be attached.
-     */
-    void AttachBufferPool(Ptr<BufferPool> bufferPool);
+    using EvictCallback = std::function<void()>;
+    using DramEnqueueCallback = std::function<void()>;
+    using ReadCompleteCallback = std::function<void(Ptr<Packet>)>;
+
+    void SetEvictCallback(EvictCallback evictCallback);
+    void SetDramEnqueueCallback(DramEnqueueCallback dramEnqueueCallback);
+    void SetReadCompleteCallback(ReadCompleteCallback readCompleteCallback);
+  protected:
+    void DoInitialize() override;
+    void DoDispose() override;
   private:
-    static const uint64_t DEFAULT_WCACHE_SIZE = 400L << 10;       // 400KB
+    Ptr<BufferPool> m_offChipBufferPool; //<! Ptr to buffer pool which the OffChipBuffer attach to.
+    Ptr<BufferPool> m_writeBufferPool;
+    std::vector<Ptr<DramRequestScheduler>> m_schedulers;
+    Ptr<MemorySystem> m_memorySystem;
 
-    Ptr<SwitchMmu> m_mmu; //<! Ptr to SwitchMmu Owning this OffChipBuffer.
-
-    Ptr<Node> m_node; //<! Ptr to node which the OffChipBuffer attach to.
-
-    Ptr<BufferPool> m_bufferPool; //<! Ptr to buffer pool which the OffChipBuffer attach to.
-
-    uint32_t m_wcacheSize; //<! The Wcache Size
-
-    uint32_t m_wcacheUsed; //<! Used Write-in Cache size.
+    Callback<void> m_dramEnqueue;
+    Callback<void> m_evictNextBatch;
+    Callback<void, Ptr<Packet>> m_readComplete;
     
-    Stats m_stats; //!< The collected statistics
-
-    /** OffChipBuffer read start trace source */
-    // TracedCallback<Ptr<const Packet>> m_traceDramReadStart;
-
-    /**
-     * OffChipBuffer write start trace source
-     */
-    // TracedCallback<Ptr<const Packet>> m_traceDramWriteStart;
-
-    /**
-     * OffChipBuffer WCache Write Complete trace source.
-     */
-    TracedCallback<Ptr<const Packet>, Ptr<const Node>> m_traceWcacheWriteComplete;
 };
 } // namespace ns3
 

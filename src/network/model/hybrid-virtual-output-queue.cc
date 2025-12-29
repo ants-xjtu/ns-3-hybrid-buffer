@@ -1,0 +1,170 @@
+#include "hybrid-virtual-output-queue.h"
+#include "packet.h"
+#include "virtual-output-queue.h"
+#include "ns3/drop-tail-queue.h"
+#include "ns3/object-factory.h"
+
+#include <cstdint>
+
+namespace ns3 
+{
+NS_LOG_COMPONENT_DEFINE("HybridVirtualOutputQueue");
+
+NS_OBJECT_ENSURE_REGISTERED(HybridVirtualOutputQueue);
+
+TypeId 
+HybridVirtualOutputQueue::GetTypeId()
+{
+    TypeId tid = 
+        TypeId("ns3::HybridVirtualOuputQueue")
+            .SetParent<VirtualOutputQueue>()
+            .SetGroupName("Network")
+            .AddConstructor<HybridVirtualOutputQueue>()
+        ;
+
+    return tid;
+}
+
+void
+HybridVirtualOutputQueue::DoDispose()
+{
+    NS_LOG_FUNCTION(this);
+    m_secondaryQueue = nullptr;
+    VirtualOutputQueue::DoDispose();
+}
+
+HybridVirtualOutputQueue::HybridVirtualOutputQueue()
+{
+    NS_LOG_FUNCTION(this);
+}
+
+HybridVirtualOutputQueue::~HybridVirtualOutputQueue()
+{
+    NS_LOG_FUNCTION(this);
+}
+
+void
+HybridVirtualOutputQueue::SetSecondaryQueue(Ptr<InternalQueue> queue)
+{
+    NS_LOG_FUNCTION(this);
+    m_secondaryQueue = queue;
+}
+
+Ptr<HybridVirtualOutputQueue::InternalQueue>
+HybridVirtualOutputQueue::GetSecondaryQueue() const
+{
+    NS_LOG_FUNCTION(this);
+    return m_secondaryQueue;
+}
+
+bool
+HybridVirtualOutputQueue::DoEnqueue(Ptr<QueueDiscItem> item)
+{
+    NS_LOG_FUNCTION(this);
+    return GetPrimaryQueue()->Enqueue(item);
+}
+
+bool
+HybridVirtualOutputQueue::DoDequeue(uint64_t &credit, std::vector<Ptr<QueueDiscItem>> &packetDequeued)
+{
+    NS_LOG_FUNCTION(this);
+
+    Stats stats = GetStats();
+    if (GetState() == State::STABLE && stats.GetNDramTotalBytes() == 0) {
+        // dequeue from sram voq
+        Ptr<QueueDiscItem> item = GetPrimaryQueue()->Peek();
+        // check if voq is empty
+        if (item == nullptr) {
+            // note: we need return true here
+            // so that upper level scheduler will skip empty queue
+            return true;
+        }
+
+        if (item->GetSize() > credit) {
+            // can not dequeue
+            return false;
+        }
+        // dequeue one packet
+        credit -= item->GetSize();
+        packetDequeued.emplace_back(item);
+        GetPrimaryQueue()->Dequeue();
+    } else {
+        // dequeue from dram voq
+        Ptr<QueueDiscItem> item = GetSecondaryQueue()->Peek();
+        // check if voq is empty
+        if (item == nullptr) {
+            return true;
+        }
+
+        Ptr<Packet> packet = item->GetPacket();
+        // check whether packet has been written into dram
+        if (packet->GetLocation() == Packet::Location::ONCHIPBUFFER) {
+            return false;
+        }
+
+        int buffer_id = packet->GetDramBufferId();
+        if (packet->GetDramStoredSize() > credit) {
+            return false;
+        }
+        credit -= packet->GetDramStoredSize();
+        // dequeue batch packets
+        while (item && (buffer_id == item->GetPacket()->GetDramBufferId())) {
+            packetDequeued.emplace_back(item);
+            GetSecondaryQueue()->Dequeue();
+            item = GetSecondaryQueue()->Peek();
+        }
+    }
+
+    return true;
+}
+
+bool
+HybridVirtualOutputQueue::DoEvict(uint64_t maxPackets, uint64_t maxBytes, std::vector<Ptr<QueueDiscItem>> &packetEvicted)
+{
+    NS_LOG_FUNCTION(this);
+
+    if (GetState() != CONGEST) {
+        // only do evict in congest state
+        return false;
+    }
+
+    uint64_t batch_packets = 0;
+    uint64_t batch_bytes = 0;
+    // evict from sram voq
+    Ptr<QueueDiscItem> item = GetPrimaryQueue()->Peek();
+    while (item && batch_packets < maxPackets && batch_bytes + item->GetSize() <= maxBytes) {
+        // enqueue it to dram voq
+        GetSecondaryQueue()->Enqueue(item);
+        
+        batch_bytes += item->GetSize();
+        batch_packets += 1;
+
+        packetEvicted.emplace_back(item);
+        GetPrimaryQueue()->Dequeue();
+        item = GetPrimaryQueue()->Peek();
+    }
+
+    return !packetEvicted.empty();
+}
+
+bool
+HybridVirtualOutputQueue::CheckConfig()
+{
+    NS_LOG_FUNCTION(this);
+
+    if (GetPrimaryQueue() == nullptr) {
+        SetPrimaryQueue(
+            CreateObjectWithAttributes<DropTailQueue<QueueDiscItem>>("MaxSize",
+                                                                     QueueSizeValue(GetMaxSize())));
+    }
+
+    if (GetPrimaryQueue() == nullptr) {
+        SetSecondaryQueue(
+            CreateObjectWithAttributes<DropTailQueue<QueueDiscItem>>("MaxSize",
+                                                                     QueueSizeValue(GetMaxSize())));
+    }
+
+    return true;
+}
+
+} // namespace ns3

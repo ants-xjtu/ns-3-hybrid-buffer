@@ -1,12 +1,15 @@
 #ifndef MEMORY_SYSTEM_H
 #define MEMORY_SYSTEM_H
 
+#include "callback.h"
 #include "ramulator/src/base/base.h"
-#include "ramulator/src/base/request.h"
 #include "ramulator/src/frontend/frontend.h"
 #include "ramulator/src/memory_system/memory_system.h"
 
 #include "ns3/object.h"
+#include "ns3/nstime.h"
+#include <cstdint>
+#include <sys/types.h>
 
 namespace ns3
 {
@@ -15,26 +18,46 @@ namespace ns3
 class MemorySystem : public Object 
 {
   public:
+    enum ReqType {
+      READ,
+      WRITE
+    };
+
+    struct BatchReq {
+      int m_batchId;
+      ReqType m_type;
+      uint64_t m_baseAddr;
+      uint64_t m_batchSize;
+    };
+  public:
     static TypeId GetTypeId();
     ~MemorySystem();
 
     MemorySystem();
 
     void Setup(const std::string& config_path);
-    
-    void Send(int req_type_id, uint64_t addr, int source_id, std::function<void(Ramulator::Request&)> callback);
+
+    bool Send(Ptr<BatchReq> batch);
 
     void Tick();
 
     void Finalize();
 
-    int GetClockRatio();
+    int GetClockRatio() const;
 
-    float GetTCK();
+    float GetTCK() const;
 
-    uint64_t GetNCK();
+    uint64_t GetNCK() const;
 
-    uint64_t GetCurrentTime();
+    Time GetCurrentTime() const;
+
+    void SetDramMaxSize(uint64_t size);
+
+    uint64_t GetDramMaxSize() const;
+
+    void SetDramAtomicOpsize(uint64_t size);
+
+    uint64_t GetDramAtomicOpsize() const;
 
     std::vector<size_t> GetRowReadMissTimes() const;
 
@@ -43,9 +66,20 @@ class MemorySystem : public Object
     std::vector<size_t> GetRowWriteMissTimes() const;
 
     std::vector<size_t> GetRowWriteAccessTimes() const;
+
+    void SetReqSendCallback(Callback<void, int> reqSendCallback);
+
+    void SetReqDoneCallback(Callback<void, int, ReqType> reqDoneCallback);
   private:
     Ramulator::IMemorySystem* m_memorySystem; //<! Ptr to memory system of HBM 
     Ramulator::IFrontEnd* m_frontEnd;
+
+    // callback
+    Callback<void, int> m_reqSendCallback;
+    Callback<void, int, ReqType> m_reqDoneCallback;
+ 
+    uint32_t m_dramSize = 2 << 30; // 2GB
+    uint32_t m_dramAtomicOpSize = 32; //<! one atomic operation data size is 32B 
 };
 
 }

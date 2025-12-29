@@ -1,0 +1,121 @@
+#include <cstdint>
+#include <vector>
+
+#include "sram-buffer-pool.h"
+#include "packet.h"
+
+#include "ns3/log.h"
+#include "ns3/uinteger.h"
+#include "ns3/simulator.h"
+
+namespace ns3 
+{
+NS_LOG_COMPONENT_DEFINE("SramBufferPool");
+
+NS_OBJECT_ENSURE_REGISTERED(SramBufferPool);
+
+TypeId
+SramBufferPool::GetTypeId()
+{
+    static TypeId tid = 
+        TypeId("ns3::ContiguousBufferPool")
+            .SetParent<BufferPool>()
+            .SetGroupName("Network")
+            .AddConstructor<SramBufferPool>()
+    ;
+
+    return tid;
+}
+
+SramBufferPool::SramBufferPool()
+{
+    NS_LOG_FUNCTION(this);
+
+    m_freeBufferPool.clear();
+    m_allocatedBufferPool.clear();
+}
+
+SramBufferPool::~SramBufferPool() 
+{
+    NS_LOG_FUNCTION(this);
+}
+
+void
+SramBufferPool::Setup() 
+{
+    NS_LOG_FUNCTION(this);
+
+    //initial free buffer pool
+    for (size_t i = 0; i < m_nTotalBufferNum; i++) 
+    {
+        BufferDescripter bd;
+        bd.m_bufferId = i;
+        bd.m_bufferStoredSize = 0;
+        bd.m_bufferCachedSize = 0;
+        m_freeBufferPool.emplace_back(std::move(bd));
+    }
+
+    //reserve room for assigned buffer pool
+    m_allocatedBufferPool.clear();
+}
+
+int
+SramBufferPool::DoAlloc(std::vector<Ptr<Packet>> &packetStored, bool allocCache)
+{
+    NS_LOG_FUNCTION(this);
+    
+    std::vector<BufferDescripter> allocate_buffer_link;
+    for (auto &packet: packetStored) {
+        uint64_t psize = packet->GetSize();
+        packet->ResetSramBufferOccupy();
+        while (psize > 0) {
+            BufferDescripter bd = m_freeBufferPool.front();
+            m_freeBufferPool.pop_front();
+
+            if (packet->GetSramBufferOccupy() == 0) {
+                packet->SetSramBufferId(bd.m_bufferId);
+            }
+            packet->IncreaseSramBufferOccupy();
+
+            bd.m_bufferStoredSize = GetBufferSize();
+            bd.m_bufferCachedSize = 0;
+            bd.m_packetStored.emplace_back(packet);
+
+            allocate_buffer_link.emplace_back(std::move(bd));
+
+            psize -= std::min(psize, GetBufferSize());
+        }
+    }
+
+    NS_ASSERT(!allocate_buffer_link.empty());
+
+    int first_buffer_id = allocate_buffer_link[0].m_bufferId;
+    m_allocatedBufferPool[first_buffer_id] = std::move(allocate_buffer_link);
+
+    return first_buffer_id;
+}
+
+bool 
+SramBufferPool::DoFree(uint64_t bufferId, uint64_t size, std::vector<Ptr<Packet>> &packetStored, bool isCached, uint64_t &bufferFreed)
+{
+    NS_LOG_FUNCTION(this);
+
+    auto it = m_allocatedBufferPool.find(bufferId);
+    NS_ASSERT(it != m_allocatedBufferPool.end());
+
+    std::vector<BufferDescripter> &allocate_buffer_link = it->second;
+
+    bufferFreed = allocate_buffer_link.size();
+
+    for (BufferDescripter &bd : allocate_buffer_link) {
+        bd.m_bufferCachedSize = 0;
+        bd.m_bufferStoredSize = 0;
+        bd.m_packetStored.clear();
+
+        m_freeBufferPool.emplace_back(std::move(bd));
+    }
+
+    return true;
+}
+
+} // namespace ns3

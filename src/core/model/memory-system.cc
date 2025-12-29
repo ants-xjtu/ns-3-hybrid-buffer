@@ -1,8 +1,17 @@
 #include "memory-system.h"
+#include "callback.h"
+#include "log-macros-enabled.h"
+#include "log.h"
+#include "nstime.h"
+#include "simulator.h"
 
+#include "base/request.h"
 #include "ramulator/src/base/config.h"
+#include "uinteger.h"
 
 #include "ns3/log.h"
+#include <cstdint>
+#include <vector>
 
 namespace ns3
 {
@@ -20,6 +29,18 @@ MemorySystem::GetTypeId()
             .SetParent<Object>()
             .SetGroupName("MemorySystem")
             .AddConstructor<MemorySystem>()
+            .AddAttribute(
+                "DramSize",
+                "The total capacity of dram",
+                UintegerValue(static_cast<uint64_t>(2L << 30)), // 2G
+                MakeUintegerAccessor(&MemorySystem::GetDramMaxSize, &MemorySystem::SetDramMaxSize),
+                MakeUintegerChecker<uint64_t>())
+            .AddAttribute(
+                "DramAtomicOpsize",
+                "Atomic Operating Size of dram",
+                UintegerValue(static_cast<uint64_t>(1L << 5)), // 32B
+                MakeUintegerAccessor(&MemorySystem::SetDramAtomicOpsize, &MemorySystem::GetDramAtomicOpsize),
+                MakeUintegerChecker<uint64_t>())
     ;
     return tid;
 }
@@ -38,7 +59,8 @@ MemorySystem::MemorySystem()
 }
 
 void
-MemorySystem::Setup(const std::string& config_path) {
+MemorySystem::Setup(const std::string& config_path) 
+{
     if (m_memorySystem != nullptr) 
     {
         NS_FATAL_ERROR("Memory system has already been initialized!");
@@ -51,14 +73,47 @@ MemorySystem::Setup(const std::string& config_path) {
 
     m_memorySystem->connect_frontend(m_frontEnd);
     m_frontEnd->connect_memory_system(m_memorySystem);
+
+    m_memorySystem->set_wakeup_callback([&](int controllerId) {
+        m_reqSendCallback(controllerId);
+    });
 }
 
-void 
-MemorySystem::Send(int req_type_id, uint64_t addr, int source_id, std::function<void(Ramulator::Request&)> callback)
+bool
+MemorySystem::Send(Ptr<MemorySystem::BatchReq> batch)
 {
-    //NS_LOG_FUNCTION(this << req_type_id << addr << source_id << callback);
+    NS_LOG_FUNCTION(this);
+    std::vector<Ramulator::Request> batch_req;
+    
+    // make ramulator batch
+    uint64_t opsize = batch->m_batchSize / m_dramAtomicOpSize;
+    for (int i = 0; i < opsize; i++) {
+        uint64_t addr = batch->m_baseAddr + i * m_dramAtomicOpSize;
+        batch_req.emplace_back(addr, batch->m_type, batch->m_batchId, [&](Ramulator::Request& req){
+            Simulator::Schedule(GetCurrentTime() - Simulator::Now(),
+                &m_reqDoneCallback,
+                this,
+                req.source_id,
+                req.type_id
+            );
+        });
+    }
 
-    m_frontEnd->receive_external_requests(req_type_id, addr, source_id, callback);
+    return m_memorySystem->send_batch(batch_req);
+}
+
+void
+MemorySystem::SetReqSendCallback(Callback<void, int> reqSendCallback)
+{
+    NS_LOG_FUNCTION(this);
+    m_reqSendCallback = reqSendCallback;
+}
+
+void
+MemorySystem::SetReqDoneCallback(Callback<void, int, ReqType> reqDoneCallback)
+{
+    NS_LOG_FUNCTION(this);
+    m_reqDoneCallback = reqDoneCallback;
 }
 
 void 
@@ -78,7 +133,7 @@ MemorySystem::Finalize()
 }
 
 int
-MemorySystem::GetClockRatio()
+MemorySystem::GetClockRatio() const
 {
     NS_LOG_FUNCTION(this);
 
@@ -86,7 +141,7 @@ MemorySystem::GetClockRatio()
 }
 
 float
-MemorySystem::GetTCK()
+MemorySystem::GetTCK() const
 {
     NS_LOG_FUNCTION(this);
 
@@ -94,19 +149,19 @@ MemorySystem::GetTCK()
 }
 
 uint64_t
-MemorySystem::GetNCK()
+MemorySystem::GetNCK() const
 {
     NS_LOG_FUNCTION(this);
 
     return m_memorySystem->get_clk();
 }
 
-uint64_t
-MemorySystem::GetCurrentTime()
+Time
+MemorySystem::GetCurrentTime() const
 {
     NS_LOG_FUNCTION(this);
 
-    return (uint64_t)(((double)m_memorySystem->get_clk()) * m_memorySystem->get_tCK());
+    return TimeStep((uint64_t)(((double)m_memorySystem->get_clk()) * m_memorySystem->get_tCK()));
 }
 
 std::vector<size_t>
@@ -135,6 +190,34 @@ MemorySystem::GetRowWriteAccessTimes() const {
     NS_LOG_FUNCTION(this);
         
     return m_memorySystem->get_row_write_access_times();
+}
+
+void
+MemorySystem::SetDramMaxSize(uint64_t size)
+{
+    NS_LOG_FUNCTION(this);
+    m_dramSize = size;
+}
+
+uint64_t
+MemorySystem::GetDramMaxSize() const
+{
+    NS_LOG_FUNCTION(this);
+    return m_dramSize;
+}
+
+void
+MemorySystem::SetDramAtomicOpsize(uint64_t size)
+{
+    NS_LOG_FUNCTION(this);
+    m_dramAtomicOpSize = size;
+}
+
+uint64_t
+MemorySystem::GetDramAtomicOpsize() const
+{
+    NS_LOG_FUNCTION(this);
+    return m_dramAtomicOpSize;
 }
 
 }

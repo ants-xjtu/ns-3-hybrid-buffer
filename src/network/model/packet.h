@@ -36,6 +36,7 @@
 #include "ns3/mac48-address.h"
 #include "ns3/ptr.h"
 
+#include <cstdint>
 #include <stdint.h>
 
 namespace ns3
@@ -803,8 +804,6 @@ class Packet : public SimpleRefCount<Packet>
                                //!< like channel or ingress netdeive...
         OFFCHIPBUFFER,         //!< The Packet are in OFFCHIP DRAM.
         ONCHIPBUFFER,          //!< The Packet are in ONCHIP Buffer.
-        WCACHE,                //!< The Packet are in WCACHE.
-        WRITINGTOOFFCHIPBUFFER //!< The Packet are part in WCache Part in OffChipBuffer.
     } Location;
 
     /**
@@ -821,41 +820,22 @@ class Packet : public SimpleRefCount<Packet>
      */
     Location GetLocation() const;
 
-    /**
-     * \brief Add the Dram Stored Size
-     *
-     * \param size The size that add to dram stored.
-     */
-    void AddMmuDramStoredSize(uint32_t size);
+    void SetDramBufferId(int bufferId);
 
-    /**
-     * \brief Subtract the Dram Stored Size
-     *
-     * \param size The size that subtracted.
-     */
-    void SubtractMmuDramStoredSize(uint32_t size);
+    int GetDramBufferId() const;
 
-    /**
-     * \brief Get the Dram Stored Size
-     *
-     * \returns Return the Packet Dram Stored Size.
-     */
-    uint32_t GetDramStoredSize() const;
+    void SetSramBufferId(int bufferId);
 
-    /**
-     * \brief Set the start address where the packet is going to be stored
-     *
-     * \param addr The start address
-     */
-    void SetDramStoredAddr(uint64_t addr);
+    int GetSramBufferId() const;
 
-    /**
-     * \brief Get the start address where the packet is actually stored
-     *
-     * \returns Return the start address
-     */
-    uint64_t GetDramStoredAddr() const;
+    void ResetSramBufferOccupy();
+
+    void IncreaseSramBufferOccupy();
+
+    uint64_t GetSramBufferOccupy() const;
  
+    uint64_t GetDramStoredSize() const;
+
     uint64_t GetReadDelay() const;
  
     void SetReadDelay(uint64_t delay);
@@ -966,9 +946,13 @@ class Packet : public SimpleRefCount<Packet>
     uint32_t m_mmuQueueId;  //!< the queue index in passing switch
     uint32_t m_mmuPriority; //!< the priority in passing switch
     uint32_t m_mmuSqId;     //!< the sq index in passing switch
-    uint32_t m_mmuDramStoredSize; //!< The Packet Size which stored in dram.
-    uint64_t m_mmuDramStoredAddr; //!< The start address where the packet is stored in dram.
     
+    int m_dramBufferId;
+    int m_sramBufferId;
+
+    uint64_t m_sramBufferOccupy;
+    uint64_t m_dramStoredSize;
+
     uint64_t m_readDelay;
     uint64_t m_readStart;
     uint64_t m_readEnd;
