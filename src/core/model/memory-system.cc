@@ -75,7 +75,7 @@ MemorySystem::Setup(const std::string& config_path)
     m_frontEnd->connect_memory_system(m_memorySystem);
 
     m_memorySystem->set_wakeup_callback([&](int controllerId) {
-        m_reqSendCallback(controllerId);
+        sendRequestDone(controllerId);
     });
 }
 
@@ -218,6 +218,16 @@ MemorySystem::GetDramAtomicOpsize() const
 {
     NS_LOG_FUNCTION(this);
     return m_dramAtomicOpSize;
+}
+
+void
+MemorySystem::sendRequestDone(int controllerId)
+{
+    NS_LOG_FUNCTION(this);
+    
+    if (m_reqSendCallback) {
+        Simulator::ScheduleNow(&MemorySystem::m_reqSendCallback, this);
+    }
 }
 
 }

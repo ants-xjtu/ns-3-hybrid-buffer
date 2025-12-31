@@ -158,6 +158,7 @@ OffChipBuffer::GetTypeId()
 }
 
 OffChipBuffer::OffChipBuffer()
+    : m_needWake(false)
 {
     NS_LOG_FUNCTION(this);
 }
@@ -246,6 +247,19 @@ OffChipBuffer::Write(PacketBundle &packetBundle)
         m_offChipBufferPool->Alloc(packet_stored, dram_buffer_occupy, dram_buffer_id),
         "OffChipBuffer: Dram Buffer Allocate failed"
     );
+
+    // check if need wakeup
+    uint64_t write_buffer_size = m_writeBufferPool->GetWriteBufferSize();
+    uint64_t dram_buffer_size = m_offChipBufferPool->GetOffChipBufferPool();
+    uint64_t write_buffer_min = dram_buffer_size / write_buffer_size;
+    uint64_t write_buffer_remain = m_writeBufferPool->GetNFreeWriteBuffer();
+    uint64_t dram_buffer_remain = m_offChipBufferPool->GetNFreeOffChipBuffer();
+
+    if (write_buffer_remain < write_buffer_min || dram_buffer_remain < 1) {
+        // stop evict to off chip
+        m_needWake = true;
+    }
+
     // send write batch to scheduler
     uint64_t buffer_size = m_offChipBufferPool->GetBufferSize();
     uint64_t base_addr = dram_buffer_id * buffer_size;
@@ -405,7 +419,12 @@ OffChipBuffer::FreeWriteBuffer(MemorySystem::BatchReq batch)
         m_writeBufferPool->Free(write_buffer_id, GetWriteBufferSize(), packet_stored_write_buffer);
 
         // evict next batch
-        m_evictNextBatch();
+        if (m_needWake && !m_evictNextBatch.isNull()) {
+            // prevent wakeup storm
+            m_needWake = false;
+            // schedule it to the last of event list
+            Simulator::ScheduleNow(&OffChipBuffer::m_evictNextBatch, this);
+        }
 
         // dram enqueue
         m_dramEnqueue(packet_stored_dram);

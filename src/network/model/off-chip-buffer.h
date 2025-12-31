@@ -207,7 +207,8 @@ class OffChipBuffer : public Object
     DramEnqueueCallback m_dramEnqueue;
     EvictCallback m_evictNextBatch;
     ReadCompleteCallback m_readComplete;
-    
+
+    bool m_needWake;
 };
 } // namespace ns3
 

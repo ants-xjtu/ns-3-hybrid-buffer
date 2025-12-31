@@ -71,6 +71,8 @@ class MemorySystem : public Object
 
     void SetReqDoneCallback(Callback<void, int, ReqType> reqDoneCallback);
   private:
+    void sendRequestDone(int controlId);
+
     Ramulator::IMemorySystem* m_memorySystem; //<! Ptr to memory system of HBM 
     Ramulator::IFrontEnd* m_frontEnd;
 
