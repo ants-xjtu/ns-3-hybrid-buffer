@@ -300,17 +300,6 @@ class NetDeviceQueueInterface : public Object
      * by a multi-queue device.
      */
     SelectQueueCallback GetSelectQueueCallback() const;
-
-    /**
-     * \brief Set the mmu pointer attached to this interface.
-     */
-    void SetMmu(Ptr<SwitchMmu> mmu);
-
-    /**
-     * \brief Get the mmu pointer attached to this interface.
-     */
-    Ptr<SwitchMmu> GetMmu();
-
   protected:
     /**
      * \brief Dispose of the object
@@ -325,8 +314,6 @@ class NetDeviceQueueInterface : public Object
     ObjectFactory m_txQueues;                          //!< Device transmission queues TypeId
     std::vector<Ptr<NetDeviceQueue>> m_txQueuesVector; //!< Device transmission queues
     SelectQueueCallback m_selectQueueCallback;         //!< Select queue callback
-
-    Ptr<SwitchMmu> m_mmu; //!< SwitchMmu attached to this interface
 };
 
 /**

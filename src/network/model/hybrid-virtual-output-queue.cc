@@ -72,7 +72,10 @@ HybridVirtualOutputQueue::DoDequeue(uint64_t &credit, std::vector<Ptr<QueueDiscI
     Stats stats = GetStats();
     if (GetState() == State::STABLE && stats.GetNDramTotalBytes() == 0) {
         // dequeue from sram voq
-        Ptr<QueueDiscItem> item = GetPrimaryQueue()->Peek();
+        Ptr<Queue<QueueDiscItem>> sram_voq = GetPrimaryQueue();
+        NS_ASSERT_MSG(sram_voq, "HybridVirtualOutputQueue::DoDequeue: can not get sram voq");
+
+        Ptr<QueueDiscItem> item = sram_voq->Peek();
         // check if voq is empty
         if (item == nullptr) {
             // note: we need return true here
@@ -87,10 +90,13 @@ HybridVirtualOutputQueue::DoDequeue(uint64_t &credit, std::vector<Ptr<QueueDiscI
         // dequeue one packet
         credit -= item->GetSize();
         packetDequeued.emplace_back(item);
-        GetPrimaryQueue()->Dequeue();
+        sram_voq->Dequeue();
     } else {
         // dequeue from dram voq
-        Ptr<QueueDiscItem> item = GetSecondaryQueue()->Peek();
+        Ptr<Queue<QueueDiscItem>> dram_voq = GetSecondaryQueue();
+        NS_ASSERT_MSG(dram_voq, "HybridVirtualOutputQueue::DoDequeue: can not get dram voq");
+
+        Ptr<QueueDiscItem> item = dram_voq->Peek();
         // check if voq is empty
         if (item == nullptr) {
             return true;
@@ -110,8 +116,8 @@ HybridVirtualOutputQueue::DoDequeue(uint64_t &credit, std::vector<Ptr<QueueDiscI
         // dequeue batch packets
         while (item && (buffer_id == item->GetPacket()->GetDramBufferId())) {
             packetDequeued.emplace_back(item);
-            GetSecondaryQueue()->Dequeue();
-            item = GetSecondaryQueue()->Peek();
+            dram_voq->Dequeue();
+            item = dram_voq->Peek();
         }
     }
 
@@ -128,23 +134,39 @@ HybridVirtualOutputQueue::DoEvict(uint64_t maxPackets, uint64_t maxBytes, std::v
         return false;
     }
 
+    Ptr<Queue<QueueDiscItem>> sram_voq = GetPrimaryQueue();
+    NS_ASSERT_MSG(sram_voq, "HybridVirtualOutputQueue::DoEvict: can not get sram voq");
+
+    Ptr<Queue<QueueDiscItem>> dram_voq = GetSecondaryQueue();
+    NS_ASSERT_MSG(dram_voq, "HybridVirtualOutputQueue::DoDequeue: can not get dram voq");
+
+    uint32_t current_pkts = sram_voq->GetNPackets();   
+    uint32_t current_bytes = sram_voq->GetNBytes();
+
+    // can not fill up one batch
+    if (current_bytes < maxBytes && current_pkts < maxPackets) {
+        return false;
+    }
+
     uint64_t batch_packets = 0;
     uint64_t batch_bytes = 0;
     // evict from sram voq
-    Ptr<QueueDiscItem> item = GetPrimaryQueue()->Peek();
+    Ptr<QueueDiscItem> item = sram_voq->Peek();
     while (item && batch_packets < maxPackets && batch_bytes + item->GetSize() <= maxBytes) {
         // enqueue it to dram voq
-        GetSecondaryQueue()->Enqueue(item);
+        dram_voq->Enqueue(item);
         
         batch_bytes += item->GetSize();
         batch_packets += 1;
 
         packetEvicted.emplace_back(item);
-        GetPrimaryQueue()->Dequeue();
-        item = GetPrimaryQueue()->Peek();
+        sram_voq->Dequeue();
+        item = sram_voq->Peek();
     }
 
-    return !packetEvicted.empty();
+    NS_ASSERT_MSG(!packetEvicted.empty(), "HybridVirtualOutputQueue::DoEvict: can not evict empty batch");
+
+    return true;
 }
 
 bool

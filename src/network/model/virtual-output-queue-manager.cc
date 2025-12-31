@@ -86,10 +86,87 @@ VirtualOutputQueueManager::AddInternalQueue(uint32_t port, uint32_t prio, Ptr<In
 }
 
 Ptr<VirtualOutputQueue>
-VirtualOutputQueueManager::GetInternalQueue(uint32_t port, uint32_t prio)
+VirtualOutputQueueManager::GetInternalQueue(uint32_t port, uint32_t prio) const
 {
     NS_LOG_FUNCTION(this);
     return m_voq[port][prio][0];
+}
+
+uint64_t
+VirtualOutputQueueManager::GetNSramTotalBytes(uint32_t port, uint32_t prio) const
+{
+    NS_LOG_FUNCTION(this);
+
+    Ptr<VirtualOutputQueue> voq = GetInternalQueue(port, prio);
+    NS_ASSERT_MSG(voq, "VirtualOutputQueueManager::Enqueue: can not get voq");
+
+    return voq->GetStats().GetNSramTotalBytes();
+}
+
+uint64_t
+VirtualOutputQueueManager::GetNTotalBytes(uint32_t port, uint32_t prio) const
+{
+    NS_LOG_FUNCTION(this);
+
+    Ptr<VirtualOutputQueue> voq = GetInternalQueue(port, prio);
+    NS_ASSERT_MSG(voq, "VirtualOutputQueueManager::Enqueue: can not get voq");
+
+    return voq->GetStats().GetNTotalBytes();
+}
+
+uint64_t
+VirtualOutputQueueManager::GetNDramTotalBytes(uint32_t port, uint32_t prio) const
+{
+    NS_LOG_FUNCTION(this);
+
+    Ptr<VirtualOutputQueue> voq = GetInternalQueue(port, prio);
+    NS_ASSERT_MSG(voq, "VirtualOutputQueueManager::Enqueue: can not get voq");
+
+    return voq->GetStats().GetNDramTotalBytes();
+}
+
+uint64_t
+VirtualOutputQueueManager::GetNSramBufferOccupy(uint32_t port, uint32_t prio) const
+{
+    NS_LOG_FUNCTION(this);
+
+    Ptr<VirtualOutputQueue> voq = GetInternalQueue(port, prio);
+    NS_ASSERT_MSG(voq, "VirtualOutputQueueManager::Enqueue: can not get voq");
+
+    return voq->GetStats().GetNSramBufferOccupy();
+}
+
+uint64_t
+VirtualOutputQueueManager::GetNDramBufferOccupy(uint32_t port, uint32_t prio) const
+{
+    NS_LOG_FUNCTION(this);
+    
+    Ptr<VirtualOutputQueue> voq = GetInternalQueue(port, prio);
+    NS_ASSERT_MSG(voq, "VirtualOutputQueueManager::Enqueue: can not get voq");
+
+    return voq->GetStats().GetNDramBufferOccupy();
+}
+
+uint64_t
+VirtualOutputQueueManager::GetNTotalDroppedBytes(uint32_t port, uint32_t prio) const
+{
+    NS_LOG_FUNCTION(this);
+    
+    Ptr<VirtualOutputQueue> voq = GetInternalQueue(port, prio);
+    NS_ASSERT_MSG(voq, "VirtualOutputQueueManager::Enqueue: can not get voq");
+
+    return voq->GetStats().GetNTotalDroppedBytes();
+}
+
+uint64_t
+VirtualOutputQueueManager::GetNTotalDroppedPackets(uint32_t port, uint32_t prio) const
+{
+    NS_LOG_FUNCTION(this);
+    
+    Ptr<VirtualOutputQueue> voq = GetInternalQueue(port, prio);
+    NS_ASSERT_MSG(voq, "VirtualOutputQueueManager::Enqueue: can not get voq");
+
+    return voq->GetStats().GetNTotalDroppedPackets();
 }
 
 void
@@ -104,6 +181,39 @@ VirtualOutputQueueManager::GetMaxSize() const
 {
     NS_LOG_FUNCTION(this);
     return m_maxSize;
+}
+
+void
+VirtualOutputQueueManager::SetState(uint32_t port, uint32_t prio, VirtualOutputQueue::State state)
+{
+    NS_LOG_FUNCTION(this);
+
+    Ptr<VirtualOutputQueue> voq = GetInternalQueue(port, prio);
+    NS_ASSERT_MSG(voq, "VirtualOutputQueueManager::Enqueue: can not get voq");
+
+    voq->SetState(state);
+}
+
+VirtualOutputQueue::State
+VirtualOutputQueueManager::GetState(uint32_t port, uint32_t prio) const
+{
+    NS_LOG_FUNCTION(this);
+
+    Ptr<VirtualOutputQueue> voq = GetInternalQueue(port, prio);
+    NS_ASSERT_MSG(voq, "VirtualOutputQueueManager::Enqueue: can not get voq");
+
+    return voq->GetState();
+}
+
+bool
+VirtualOutputQueueManager::TryEvictOneBatch(uint32_t port, uint32_t prio, uint64_t maxPackets, uint64_t maxBytes, std::vector<Ptr<QueueDiscItem>> &packetEvicted)
+{
+    NS_LOG_FUNCTION(this);
+
+    Ptr<VirtualOutputQueue> voq = GetInternalQueue(port, prio);
+    NS_ASSERT_MSG(voq, "VirtualOutputQueueManager::Enqueue: can not get voq");
+
+    return voq->Evict(maxPackets, maxBytes, packetEvicted);
 }
 
 void
@@ -182,7 +292,20 @@ VirtualOutputQueueManager::Evict()
 {
     NS_LOG_FUNCTION(this);
     Ptr<EvictionControl> evict_control = GetObject<EvictionControl>();
-    evict_control->CheckEviction();
+    
+    std::vector<Ptr<QueueDiscItem>> items;
+
+    while (true) {
+        items.clear();
+        bool ok = evict_control->CheckEviction(items);
+        if (ok) {
+            // evict to dram
+            m_evict(items);
+        } else {
+            // can not evict, stop
+            break;
+        }
+    }
 }
 
 void
@@ -190,6 +313,13 @@ VirtualOutputQueueManager::SetSendCallback(VirtualOutputQueueManager::SendCallba
 {
     NS_LOG_FUNCTION(this);
     m_send = func;
+}
+
+void
+VirtualOutputQueueManager::SetEvictCallback(VirtualOutputQueueManager::EvictCallback func)
+{
+    NS_LOG_FUNCTION(this);
+    m_evict = func;
 }
 
 void

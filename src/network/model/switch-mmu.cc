@@ -22,7 +22,6 @@
 #include "off-chip-buffer.h"
 #include "output-queue-manager.h"
 #include "packet.h"
-#include "virtual-output-queue.h"
 
 #include "ns3/simulator.h"
 #include "ns3/boolean.h"
@@ -257,7 +256,11 @@ void
 SwitchMmu::SetOffChipBuffer(Ptr<OffChipBuffer> offChipBuffer)
 {
     NS_LOG_FUNCTION(this);
+
     offChipBuffer->SetReadCompleteCallback(MakeCallback(&SwitchMmu::ReadComplete, this));
+    offChipBuffer->SetEvictCallback(MakeCallback(&SwitchMmu::EvictNextBatch, this));
+    offChipBuffer->SetDramEnqueueCallback(MakeCallback(&SwitchMmu::PacketEnqueuedDram, this));
+
     m_offChipBuffer = offChipBuffer;
 }
 
@@ -320,6 +323,7 @@ SwitchMmu::SetVOQManager(Ptr<VirtualOutputQueueManager> voqManager)
     // set callback
     m_voqManager->SetSendCallback(MakeCallback(&SwitchMmu::PacketDequeued, this));
     m_voqManager->SetEnqueueCallback(MakeCallback(&SwitchMmu::PacketEnqueued, this));
+    m_voqManager->SetEvictCallback(MakeCallback(&SwitchMmu::PacketEvicted, this));
 }
 
 Ptr<VirtualOutputQueueManager> 
@@ -482,6 +486,7 @@ SwitchMmu::PacketAdmissionChecked(Ptr<QueueDiscItem> item, AdmissionControl::Adm
         // enqueue it to sram
 
         // note: allocate buffer first
+        // sram buffer id and occupy should be set first
         m_onChipBuffer->Write(item->GetPacket());
 
         // then enqueue it to voq
@@ -499,7 +504,10 @@ SwitchMmu::PacketEnqueued(uint32_t port)
     // send credit on packet enqueue
     Ptr<OutputQueueManager> oq_manager = GetOQManager(port);
     oq_manager->CreditRequest();
-} 
+
+    // check eviction
+    m_voqManager->Evict();
+}
 
 void
 SwitchMmu::CreditReceived(uint32_t portId, uint64_t credit)
@@ -517,7 +525,9 @@ SwitchMmu::PacketDequeued(uint32_t port, std::vector<Ptr<QueueDiscItem>> &items)
 
     Ptr<OutputQueueManager> oq_manager = GetOQManager(port);
     for (auto &item : items) {
+        // read from sram
         m_onChipBuffer->Read(item->GetPacket());
+        // send it to egress
         oq_manager->Enqueue(item);
     }
 }
@@ -542,6 +552,31 @@ SwitchMmu::PacketEvicted(std::vector<Ptr<QueueDiscItem>> &items)
         // send to off chip buffer
         m_offChipBuffer->Write(bundle);
     }
+}
+
+void
+SwitchMmu::PacketEnqueuedDram(std::vector<Ptr<Packet>> &packetStored)
+{
+    NS_LOG_FUNCTION(this);
+
+    // update location
+    for (auto &packet : packetStored) {
+        packet->SetLocation(Packet::Location::OFFCHIPBUFFER);
+    }
+    
+    uint32_t port = packetStored[0]->GetMmuUsedPort();
+
+    // try to dequeue packet, in case voq stuck on dram packets
+    Ptr<OutputQueueManager> oqManager = GetOQManager(port);
+    oqManager->CreditRequest();
+}
+
+void
+SwitchMmu::EvictNextBatch()
+{
+    NS_LOG_FUNCTION(this);
+    // evict next batch
+    m_voqManager->Evict();
 }
 
 void

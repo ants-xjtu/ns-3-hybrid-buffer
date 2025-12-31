@@ -4,7 +4,6 @@
 #include "ns3/object.h"
 #include "virtual-output-queue.h"
 #include <cstdint>
-#include <functional>
 #include <vector>
 
 namespace ns3 
@@ -28,7 +27,20 @@ class VirtualOutputQueueManager : public Object
 
     using InternalQueue = VirtualOutputQueue;
     void AddInternalQueue(uint32_t port, uint32_t prio, Ptr<InternalQueue> queue);
-    Ptr<InternalQueue> GetInternalQueue(uint32_t port, uint32_t prio);
+    Ptr<InternalQueue> GetInternalQueue(uint32_t port, uint32_t prio) const;
+
+    uint64_t GetNTotalBytes(uint32_t port, uint32_t prio) const;
+    uint64_t GetNSramTotalBytes(uint32_t port, uint32_t prio) const;
+    uint64_t GetNDramTotalBytes(uint32_t port, uint32_t prio) const;
+
+    uint64_t GetNSramBufferOccupy(uint32_t port, uint32_t prio) const;
+    uint64_t GetNDramBufferOccupy(uint32_t port, uint32_t prio) const;
+
+    uint64_t GetNTotalDroppedPackets(uint32_t port, uint32_t prio) const;
+    uint64_t GetNTotalDroppedBytes(uint32_t port, uint32_t prio) const;
+
+    void SetState(uint32_t port, uint32_t prio, VirtualOutputQueue::State state);
+    VirtualOutputQueue::State GetState(uint32_t port, uint32_t prio) const;
 
     void DropBeforeEnqueue(Ptr<QueueDiscItem> item);
 
@@ -36,12 +48,17 @@ class VirtualOutputQueueManager : public Object
 
     bool Dequeue(uint32_t port, uint64_t &credit, std::vector<Ptr<QueueDiscItem>>& items);
 
+    bool TryEvictOneBatch(uint32_t port, uint32_t prio, uint64_t maxPackets, uint64_t maxBytes, std::vector<Ptr<QueueDiscItem>> &packetEvicted);
+
     void Run(uint32_t port, uint64_t credit);
 
     void Evict();
 
     using SendCallback = Callback<void, uint32_t, std::vector<Ptr<QueueDiscItem>>>;
     void SetSendCallback(SendCallback func);
+
+    using EvictCallback = Callback<void, std::vector<Ptr<QueueDiscItem>>>;
+    void SetEvictCallback(EvictCallback func);
 
     using EnqueueCallback = Callback<void, uint32_t>;
     void SetEnqueueCallback(EnqueueCallback func);
@@ -57,6 +74,7 @@ class VirtualOutputQueueManager : public Object
     QueueSize m_maxSize;
 
     SendCallback m_send;
+    EvictCallback m_evict;
     EnqueueCallback m_enqueueCallback;
 };
 

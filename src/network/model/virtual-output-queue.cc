@@ -20,49 +20,49 @@ VirtualOutputQueue::Stats::Stats()
 }
 
 uint64_t
-VirtualOutputQueue::Stats::GetNSramTotalBytes()
+VirtualOutputQueue::Stats::GetNSramTotalBytes() const
 {
     NS_LOG_FUNCTION(this);
     return nSramTotalBytes;
 }
 
 uint64_t
-VirtualOutputQueue::Stats::GetNTotalBytes()
+VirtualOutputQueue::Stats::GetNTotalBytes() const
 {
     NS_LOG_FUNCTION(this);
     return nTotalBytes;
 }
 
 uint64_t
-VirtualOutputQueue::Stats::GetNDramTotalBytes()
+VirtualOutputQueue::Stats::GetNDramTotalBytes() const
 {
     NS_LOG_FUNCTION(this);
     return nTotalBytes - nSramTotalBytes;
 }
 
 uint64_t
-VirtualOutputQueue::Stats::GetNSramBufferOccupy()
+VirtualOutputQueue::Stats::GetNSramBufferOccupy() const
 {
     NS_LOG_FUNCTION(this);
     return nSramBufferOccupy;
 }
 
 uint64_t
-VirtualOutputQueue::Stats::GetNDramBufferOccupy()
+VirtualOutputQueue::Stats::GetNDramBufferOccupy() const
 {
     NS_LOG_FUNCTION(this);
     return nDramBufferOccupy;
 }
 
 uint64_t
-VirtualOutputQueue::Stats::GetNTotalDroppedBytes()
+VirtualOutputQueue::Stats::GetNTotalDroppedBytes() const
 {
     NS_LOG_FUNCTION(this);
     return nTotalDroppedBytes;
 }
 
 uint64_t
-VirtualOutputQueue::Stats::GetNTotalDroppedPackets()
+VirtualOutputQueue::Stats::GetNTotalDroppedPackets() const
 {
     NS_LOG_FUNCTION(this);
     return nTotalDroppedPackets;

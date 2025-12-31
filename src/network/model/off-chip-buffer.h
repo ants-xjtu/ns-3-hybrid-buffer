@@ -188,9 +188,9 @@ class OffChipBuffer : public Object
 
     void FreeWriteBuffer(MemorySystem::BatchReq batch);
 
-    using EvictCallback = std::function<void()>;
-    using DramEnqueueCallback = std::function<void()>;
-    using ReadCompleteCallback = std::function<void(Ptr<Packet>)>;
+    using EvictCallback = Callback<void>;
+    using DramEnqueueCallback = Callback<void, std::vector<Ptr<Packet>>&>;
+    using ReadCompleteCallback = Callback<void, Ptr<Packet>>;
 
     void SetEvictCallback(EvictCallback evictCallback);
     void SetDramEnqueueCallback(DramEnqueueCallback dramEnqueueCallback);
@@ -204,9 +204,9 @@ class OffChipBuffer : public Object
     std::vector<Ptr<DramRequestScheduler>> m_schedulers;
     Ptr<MemorySystem> m_memorySystem;
 
-    Callback<void> m_dramEnqueue;
-    Callback<void> m_evictNextBatch;
-    Callback<void, Ptr<Packet>> m_readComplete;
+    DramEnqueueCallback m_dramEnqueue;
+    EvictCallback m_evictNextBatch;
+    ReadCompleteCallback m_readComplete;
     
 };
 } // namespace ns3

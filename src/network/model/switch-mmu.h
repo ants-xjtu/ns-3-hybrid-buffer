@@ -203,6 +203,8 @@ class SwitchMmu : public Object
     void PacketDequeued(uint32_t port, std::vector<Ptr<QueueDiscItem>> &items);
     void PacketEvicted(std::vector<Ptr<QueueDiscItem>> &items);
     void CreditReceived(uint32_t portId, uint64_t credit);
+    void EvictNextBatch();
+    void PacketEnqueuedDram(std::vector<Ptr<Packet>> &packetStored);
     void ReadComplete(Ptr<Packet> packet);
 
     uint32_t m_nPort; // Number of router ports

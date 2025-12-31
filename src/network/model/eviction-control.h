@@ -2,9 +2,7 @@
 #define EVICTION_CONTROL_H
 
 #include "ns3/object.h"
-#include "ns3/node.h"
-#include "ns3/traced-callback.h"
-#include <vector>
+#include "ns3/queue-item.h"
 
 namespace ns3 
 {
@@ -14,10 +12,10 @@ class EvictionControl : public Object
   public:
     static TypeId GetTypeId();
 
-    void CheckEviction();
+    bool CheckEviction(std::vector<Ptr<QueueDiscItem>> &packetEvicted);
 
   private:
-    virtual void DoCheckEviction(std::vector<uint64_t> &evictSet);
+    virtual bool DoCheckEviction(std::vector<Ptr<QueueDiscItem>> &packetEvicted) = 0;
 };
 
 } // namespace ns3

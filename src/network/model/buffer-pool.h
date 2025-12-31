@@ -57,9 +57,6 @@ class BufferPool : public Object
     uint64_t m_bufferSize; //!< Size of one buffer(unit: byte)
     uint64_t m_nTotalBufferNum; //!< Number of total buffers
     uint64_t m_nFreeBufferNum;
-
-    TracedCallback<uint64_t> m_traceAllocBuffer;
-    TracedCallback<uint64_t> m_traceFreeBuffer;
   private:
     virtual int DoAlloc(std::vector<Ptr<Packet>> &packetStored, bool allocCache) = 0;
     virtual bool DoFree(uint64_t bufferId, uint64_t size, std::vector<Ptr<Packet>> &packetStored, bool isCached, uint64_t &bufferFreed) = 0;

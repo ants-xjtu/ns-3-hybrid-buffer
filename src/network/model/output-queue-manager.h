@@ -42,17 +42,20 @@ class OutputQueueManager : public Object
 
     void Run();
 
-    using SendCreditCallback = Callback<void, int, QueueSize>;
+    using SendCreditCallback = Callback<void, int, uint64_t>;
     void SetSendCreditCallback(SendCreditCallback func);
     
   protected:
     void DoDispose() override;
-
     void DoInitialize() override;
   private:
+    void PacketDequeued(Ptr<QueueDiscItem> item);
+
     Ptr<QueueDisc> m_queueDisc;
     int m_portId;
     SendCreditCallback m_sendCredit;
+
+    bool m_needWake;
 };
 
 }; // namespace ns3

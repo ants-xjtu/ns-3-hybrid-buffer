@@ -404,14 +404,11 @@ OffChipBuffer::FreeWriteBuffer(MemorySystem::BatchReq batch)
         int write_buffer_id = packet_stored_dram[0]->GetSramBufferId();
         m_writeBufferPool->Free(write_buffer_id, GetWriteBufferSize(), packet_stored_write_buffer);
 
-        // update location
-        for (auto &packet : packet_stored_dram) {
-            packet->SetLocation(Packet::Location::OFFCHIPBUFFER);
-        }
-
-        // call back
+        // evict next batch
         m_evictNextBatch();
-        m_dramEnqueue();
+
+        // dram enqueue
+        m_dramEnqueue(packet_stored_dram);
     }
 }
 

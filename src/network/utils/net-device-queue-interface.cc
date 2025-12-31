@@ -61,7 +61,6 @@ bool
 NetDeviceQueue::IsStopped() const
 {
     NS_LOG_FUNCTION(this);
-    Ptr<SwitchMmu> mmu = m_ndqi->GetMmu();
     return m_stoppedByDevice || m_stoppedByQueueLimits;
 }
 
@@ -279,18 +278,6 @@ void
 NetDeviceQueueInterface::SetSelectQueueCallback(SelectQueueCallback cb)
 {
     m_selectQueueCallback = cb;
-}
-
-void
-NetDeviceQueueInterface::SetMmu(Ptr<SwitchMmu> mmu)
-{
-    m_mmu = mmu;
-}
-
-Ptr<SwitchMmu>
-NetDeviceQueueInterface::GetMmu()
-{
-    return m_mmu;
 }
 
 NetDeviceQueueInterface::SelectQueueCallback

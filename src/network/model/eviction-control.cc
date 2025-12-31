@@ -1,6 +1,4 @@
 #include "eviction-control.h"
-#include <cstdint>
-#include <vector>
 
 namespace ns3 
 {
@@ -12,30 +10,19 @@ TypeId
 EvictionControl::GetTypeId()
 {
     static TypeId tid = 
-        TypeId("ns3::AdmissionControl")
+        TypeId("ns3::EvictionControl")
             .SetParent<Object>()
             .SetGroupName("network")
-            .AddConstructor<EvictionControl>()
     ;
 
     return tid;
 }
 
-void
-EvictionControl::SetEvictionCallback(EvictionCallback func)
+bool
+EvictionControl::CheckEviction(std::vector<Ptr<QueueDiscItem>> &packetEvicted)
 {
     NS_LOG_FUNCTION(this);
-    m_EvictCallback = func;
+    return DoCheckEviction(packetEvicted);
 }
-
-void
-EvictionControl::CheckEviction(std::vector<uint64_t> &evictSet)
-{
-    NS_LOG_FUNCTION(this);
-
-    DoCheckEviction(evictSet);
-    m_EvictCallback(evictSet);
-}
-
 
 } // namespace ns3

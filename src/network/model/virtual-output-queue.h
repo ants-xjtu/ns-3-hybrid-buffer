@@ -31,15 +31,15 @@ class VirtualOutputQueue : public Object
         
         Stats();
 
-        uint64_t GetNSramTotalBytes();
-        uint64_t GetNTotalBytes();
-        uint64_t GetNDramTotalBytes();
+        uint64_t GetNSramTotalBytes() const;
+        uint64_t GetNTotalBytes() const;
+        uint64_t GetNDramTotalBytes() const;
 
-        uint64_t GetNSramBufferOccupy();
-        uint64_t GetNDramBufferOccupy();
+        uint64_t GetNSramBufferOccupy() const;
+        uint64_t GetNDramBufferOccupy() const;
 
-        uint64_t GetNTotalDroppedPackets();
-        uint64_t GetNTotalDroppedBytes();
+        uint64_t GetNTotalDroppedPackets() const;
+        uint64_t GetNTotalDroppedBytes() const;
     };
 
     static TypeId GetTypeId();

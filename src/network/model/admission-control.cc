@@ -13,17 +13,9 @@ AdmissionControl::GetTypeId()
         TypeId("ns3::AdmissionControl")
             .SetParent<Object>()
             .SetGroupName("network")
-            .AddConstructor<AdmissionControl>()
     ;
 
     return tid;
-}
-
-void
-AdmissionControl::SetPacketAdmissionCallback(PacketAdmissionCallback func)
-{
-    NS_LOG_FUNCTION(this);
-    m_PacketAdmission = func;
 }
 
 AdmissionControl::AdmissionCheckResult

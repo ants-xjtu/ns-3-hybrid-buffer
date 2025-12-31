@@ -129,8 +129,6 @@ BufferPool::Alloc(std::vector<Ptr<Packet>> &packetStored, uint64_t bufferOccupy,
     m_nFreeBufferNum -= bufferOccupy;
     bufferId = DoAlloc(packetStored, allocCache);
 
-    m_traceAllocBuffer(bufferOccupy);
-
     return true;
 }
 
@@ -151,7 +149,6 @@ BufferPool::Free(uint64_t bufferId, uint64_t size, std::vector<Ptr<Packet>> &pac
     uint64_t buffer_freed;
     if (DoFree(bufferId, size, packetStored, isCached, buffer_freed)) {
         m_nFreeBufferNum += buffer_freed;
-        m_traceFreeBuffer(buffer_freed);
         return true;
     }
 

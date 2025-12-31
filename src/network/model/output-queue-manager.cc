@@ -1,5 +1,6 @@
 #include "output-queue-manager.h"
 #include "ns3/pointer.h"
+#include "ns3/simulator.h"
 
 namespace ns3 
 {
@@ -24,6 +25,7 @@ OutputQueueManager::GetTypeId()
 }
 
 OutputQueueManager::OutputQueueManager()
+    : m_needWake(false)
 {
     NS_LOG_FUNCTION(this);
 }
@@ -56,7 +58,7 @@ OutputQueueManager::SetRootQueueDisc(Ptr<QueueDisc> queueDisc)
 
     // connect trace
     m_queueDisc->TraceConnectWithoutContext("Dequeue", 
-        MakeCallback(&OutputQueueManager::CreditGrant, this));
+        MakeCallback(&OutputQueueManager::PacketDequeued, this));
 }
 
 bool
@@ -68,8 +70,23 @@ OutputQueueManager::Enqueue(Ptr<QueueDiscItem> item)
         NS_LOG_ERROR("OutputQueueManager: enqueue failed!");
         return false;
     }
-    // dequeue batch to netdevice
+
+    // dequeue batch to net device
     m_queueDisc->Run();
+
+    // update flag
+    QueueSize size = m_queueDisc->GetMaxSize();
+    if (size.GetUnit() == QueueSizeUnit::PACKETS) {
+        if (m_queueDisc->GetNPackets() + 1 > size.GetValue()) {
+            // no room for incoming packets
+            m_needWake = true;
+        }
+    } else {
+        if (m_queueDisc->GetNBytes() + 64 > size.GetValue()) {
+            m_needWake = true;
+        }
+    }
+
     return true; 
 }
 
@@ -86,11 +103,11 @@ OutputQueueManager::CreditGrant()
     NS_LOG_FUNCTION(this);
     
     NS_ASSERT(m_queueDisc->GetMaxSize().GetUnit() == QueueSizeUnit::BYTES);
-    uint64_t credit_value = m_queueDisc->GetMaxSize().GetValue() - m_queueDisc->GetCurrentSize().GetValue();
-    QueueSize credit = 
-        QueueSize(QueueSizeUnit::BYTES, credit_value);
+    uint64_t credit_value = m_queueDisc->GetMaxSize().GetValue() - m_queueDisc->GetNBytes();
 
-    m_sendCredit(m_portId, credit);
+    if (!m_sendCredit.IsNull()) {
+        m_sendCredit(m_portId, credit_value);
+    }
 }
 
 void
@@ -112,6 +129,20 @@ OutputQueueManager::Run()
 {
     NS_LOG_FUNCTION(this);
     m_queueDisc->Run();
+}
+
+void
+OutputQueueManager::PacketDequeued(Ptr<QueueDiscItem> item)
+{
+    NS_LOG_FUNCTION(this);
+    
+    if (m_needWake) {
+        // wake up: fetch next batch packets from voq
+        // add this to the end of event list
+        Simulator::ScheduleNow(&OutputQueueManager::CreditGrant, this);
+        // switch to false, prevent wake up storm
+        m_needWake = false;
+    }
 }
 
 }
