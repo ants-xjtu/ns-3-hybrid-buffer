@@ -15,7 +15,7 @@ TypeId
 OutputQueueDisc::GetTypeId()
 {
     static TypeId tid =
-        TypeId("ns3::FifoQueueDisc")
+        TypeId("ns3::OutputQueueDisc")
             .SetParent<QueueDisc>()
             .SetGroupName("TrafficControl")
             .AddConstructor<OutputQueueDisc>()

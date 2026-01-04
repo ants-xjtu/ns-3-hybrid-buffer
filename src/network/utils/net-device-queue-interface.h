@@ -25,7 +25,6 @@
 #include "ns3/object-factory.h"
 #include "ns3/object.h"
 #include "ns3/ptr.h"
-#include "ns3/switch-mmu.h"
 
 #include <functional>
 #include <vector>

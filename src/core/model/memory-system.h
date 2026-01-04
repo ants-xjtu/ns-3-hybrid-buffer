@@ -9,6 +9,7 @@
 #include "ns3/object.h"
 #include "ns3/nstime.h"
 #include <cstdint>
+#include <string>
 #include <sys/types.h>
 
 namespace ns3
@@ -31,11 +32,12 @@ class MemorySystem : public Object
     };
   public:
     static TypeId GetTypeId();
-    ~MemorySystem();
 
     MemorySystem();
+    ~MemorySystem();
 
-    void Setup(const std::string& config_path);
+    void SetConfig(const std::string& config_path);
+    const std::string& GetConfig() const;
 
     bool Send(Ptr<BatchReq> batch);
 
@@ -70,6 +72,9 @@ class MemorySystem : public Object
     void SetReqSendCallback(Callback<void, int> reqSendCallback);
 
     void SetReqDoneCallback(Callback<void, int, ReqType> reqDoneCallback);
+  protected:
+    void DoDispose() override;
+    void DoInitialize() override;
   private:
     void sendRequestDone(int controlId);
 
@@ -82,6 +87,8 @@ class MemorySystem : public Object
  
     uint32_t m_dramSize = 2 << 30; // 2GB
     uint32_t m_dramAtomicOpSize = 32; //<! one atomic operation data size is 32B 
+
+    std::string m_config;
 };
 
 }

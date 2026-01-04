@@ -20,22 +20,22 @@ build_lib(
   SOURCE_FILES
     ${mpi_sources}
     helper/point-to-point-helper.cc
-    helper/point-to-point-reorder-helper.cc
+    # helper/point-to-point-reorder-helper.cc
     model/point-to-point-channel.cc
     model/point-to-point-net-device.cc
     model/ppp-header.cc
-    model/point-to-point-reorder-net-device.cc
+    # model/point-to-point-reorder-net-device.cc
   HEADER_FILES
     ${mpi_headers}
     helper/point-to-point-helper.h
-    helper/point-to-point-reorder-helper.h
+    # helper/point-to-point-reorder-helper.h
     model/point-to-point-channel.h
     model/point-to-point-net-device.h
     model/ppp-header.h
-    model/point-to-point-reorder-net-device.h
+    # model/point-to-point-reorder-net-device.h
   LIBRARIES_TO_LINK ${libnetwork}
                     ${mpi_libraries}
   TEST_SOURCES
   test/point-to-point-test.cc
-  test/point-to-point-reorder-test.cc
+  # test/point-to-point-reorder-test.cc
 )

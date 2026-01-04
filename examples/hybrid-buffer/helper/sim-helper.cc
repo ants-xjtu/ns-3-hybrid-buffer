@@ -33,7 +33,7 @@ SimHelper::SimHelper(std::string simName, Time start, Time stop)
     m_startTime = start;
     m_stopTime = stop;
     m_simName = simName;
-    m_reorderQueueSize = QueueSize("50KB");
+    // m_reorderQueueSize = QueueSize("50KB");
 }
 
 SimHelper::~SimHelper()
@@ -145,11 +145,11 @@ SimHelper::Setup()
     SetupConfig("switch_HBM_config.yaml");
     SetupSimulator();
     CreateTopology();
-    SetupSwitch();
-    AttachMemorySystem();
     SetupHostQueueDisc();
     SetupRouterQueueDisc();
     SetupRouterPacketFilter();
+    SetupSwitch();
+    AttachMemorySystem();
     PopulateRoutingTables();
     CreateTraffic();
     SetupTracing();
@@ -166,7 +166,7 @@ SimHelper::Run()
     Simulator::Run();
     time_t end = time(NULL);
     std::cout << "Simulation Done" << std::endl;
-    std::cout << "Real time123123: " << end - start << "s, " << (end - start) / 60 << "min" << std::endl;
+    std::cout << "Real time: " << end - start << "s, " << (end - start) / 60 << "min" << std::endl;
     Finish();
     Simulator::Destroy();
 }

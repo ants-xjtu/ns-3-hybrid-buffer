@@ -19,7 +19,17 @@ OutputQueueManager::GetTypeId()
                                           "The queue disc attached to the class",
                                           PointerValue(),
                                           MakePointerAccessor(&OutputQueueManager::m_queueDisc),
-                                          MakePointerChecker<QueueDisc>());
+                                          MakePointerChecker<QueueDisc>())
+                            .AddAttribute("Port",
+                                          "Output Port Number",
+                                          UintegerValue(0),
+                                          MakeUintegerAccessor(&OutputQueueManager::SetPortId, &OutputQueueManager::GetPortId),
+                                          MakeUintegerChecker<uint32_t>())
+                            .AddTraceSource("PacketDequeue",
+                                "send a packet to netdevice",
+                                MakeTraceSourceAccessor(&OutputQueueManager::m_tracePortSend),
+                                "ns3::OutputQueueManager::TracedCallback")
+    ;
 
     return tid;
 }
@@ -47,7 +57,8 @@ void
 OutputQueueManager::DoInitialize()
 {
     NS_LOG_FUNCTION(this);
-    Object::DoDispose();
+    NS_ASSERT_MSG(m_queueDisc, "OutputQueueManager::DoInitialize: queue disc not set");
+    Object::DoInitialize();
 }
 
 void
@@ -136,6 +147,8 @@ OutputQueueManager::PacketDequeued(Ptr<QueueDiscItem> item)
 {
     NS_LOG_FUNCTION(this);
     
+    m_tracePortSend(item->GetPacket());
+
     if (m_needWake) {
         // wake up: fetch next batch packets from voq
         // add this to the end of event list

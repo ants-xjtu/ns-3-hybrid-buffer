@@ -31,15 +31,13 @@ class DramBufferPool : public BufferPool
 
     DramBufferPool();
     ~DramBufferPool() override;
-
-    /**
-     * \brief Setup the buffer pool, initialize free buffer pool.
-     */
-    void Setup();
-
+  protected:
+    void DoInitialize() override;
   private:
     int DoAlloc(std::vector<Ptr<Packet>> &packetStored, bool allocCache) override;
     bool DoFree(uint64_t bufferId, uint64_t size, std::vector<Ptr<Packet>> &packetStored, bool isCached, uint64_t &bufferFreed) override;
+    void DoAddStoredSize(uint64_t bufferId, uint64_t size) override;
+    uint64_t DoGetStoredSize(uint64_t bufferId) override;
 
     using FreeBufferPool = std::deque<BufferDescripter>;
     using AllocatedBufferPool = std::unordered_map<int, BufferDescripter>;

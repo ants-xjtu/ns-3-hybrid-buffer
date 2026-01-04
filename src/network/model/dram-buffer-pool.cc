@@ -17,7 +17,7 @@ TypeId
 DramBufferPool::GetTypeId() 
 {
     static TypeId tid = 
-        TypeId("ns3::ContiguousBufferPool")
+        TypeId("ns3::DramBufferPool")
             .SetParent<BufferPool>()
             .SetGroupName("Network")
             .AddConstructor<DramBufferPool>()
@@ -40,13 +40,15 @@ DramBufferPool::~DramBufferPool()
 }
 
 void
-DramBufferPool::Setup() 
+DramBufferPool::DoInitialize() 
 {
     NS_LOG_FUNCTION(this);
 
-    //initial free buffer pool
-    for (size_t i = 0; i < m_nTotalBufferNum; i++) 
-    {
+    NS_ASSERT_MSG(m_nTotalBufferNum > 0, "DramBufferPool::DoInitialize: buffer num can not be 0");
+    NS_ASSERT_MSG(m_bufferSize > 0, "DramBufferPool::DoInitialize: buffer size can not be 0");
+
+    // initial free buffer pool
+    for (size_t i = 0; i < m_nTotalBufferNum; i++) {
         BufferDescripter bd;
         bd.m_bufferId = i;
         bd.m_bufferStoredSize = 0;
@@ -70,7 +72,7 @@ DramBufferPool::DoAlloc(std::vector<Ptr<Packet>> &packetStored, bool allocCache)
     m_freeBufferPool.pop_front();
 
     // update metadata
-    bd.m_bufferStoredSize = GetBufferSize();
+    bd.m_bufferStoredSize = 0; // dram write can not be done immediately
     if (allocCache) {
         bd.m_bufferCachedSize = GetBufferSize();
     }
@@ -97,6 +99,7 @@ DramBufferPool::DoFree(uint64_t bufferId, uint64_t size, std::vector<Ptr<Packet>
 
     BufferDescripter &bd = it->second;
     NS_ASSERT(bd.m_bufferId == bufferId);
+    NS_ASSERT(bd.m_bufferStoredSize > 0);
 
     bufferFreed = 0;
     if (isCached) {
@@ -123,6 +126,33 @@ DramBufferPool::DoFree(uint64_t bufferId, uint64_t size, std::vector<Ptr<Packet>
     }
 
     return false;
+}
+
+void
+DramBufferPool::DoAddStoredSize(uint64_t bufferId, uint64_t size)
+{
+    NS_LOG_FUNCTION(this);
+    
+    auto it = m_allocatedBufferPool.find(bufferId);
+    NS_ASSERT(it != m_allocatedBufferPool.end());
+
+    BufferDescripter &bd = it->second;
+    NS_ASSERT(bd.m_bufferId == bufferId);
+
+    bd.m_bufferStoredSize += size;
+}
+
+uint64_t
+DramBufferPool::DoGetStoredSize(uint64_t bufferId)
+{
+    NS_LOG_FUNCTION(this);
+    auto it = m_allocatedBufferPool.find(bufferId);
+    NS_ASSERT(it != m_allocatedBufferPool.end());
+
+    BufferDescripter &bd = it->second;
+    NS_ASSERT(bd.m_bufferId == bufferId);
+    
+    return bd.m_bufferStoredSize;
 }
 
 } // namespace ns3

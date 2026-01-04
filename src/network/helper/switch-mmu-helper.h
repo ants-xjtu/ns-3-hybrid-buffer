@@ -25,9 +25,12 @@
 #include "ns3/object.h"
 #include "ns3/switch-mmu.h"
 #include "ns3/buffer-pool.h"
+#include "ns3/admission-control.h"
+#include "ns3/eviction-control.h"
 #include "ns3/off-chip-buffer.h"
-#include "ns3/contiguous-buffer-pool.h"
 #include "ns3/object-factory.h"
+#include "ns3/net-device.h"
+#include "ns3/traffic-control-layer.h"
 
 namespace ns3
 {
@@ -57,17 +60,24 @@ class SwitchMmuHelper : public Object
     /**
      * Install SwitchMmu at a Node.
      */
-    Ptr<SwitchMmu> Install(Ptr<Node> node) const;
+    Ptr<SwitchMmu> Install(Ptr<Node> node);
 
     /**
      * Install SwitchMmu for every Node in NodeContainer.
      */
     // TODO: return a switch mmu container
-    void Install(NodeContainer c) const;
+    void Install(NodeContainer c);
   private:
     ObjectFactory m_mmuFactory;
     ObjectFactory m_offChipBufferFactory;
-    ObjectFactory m_bufferPoolFactory;
+    ObjectFactory m_onChipBufferFactory;
+    ObjectFactory m_sramBufferPoolFactory;
+    ObjectFactory m_writeBufferPoolFactory;
+    ObjectFactory m_dramBufferPoolFactory;
+    ObjectFactory m_voqManagerFactory;
+    ObjectFactory m_oqManagerFactory;
+    ObjectFactory m_admissionControlFactory;
+    ObjectFactory m_evictionControlFactory;
     ObjectFactory m_memorySystemFactory;
 
     std::string m_configPath;                //!< Dram configuration

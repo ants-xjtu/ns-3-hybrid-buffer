@@ -18,7 +18,7 @@ TypeId
 SramBufferPool::GetTypeId()
 {
     static TypeId tid = 
-        TypeId("ns3::ContiguousBufferPool")
+        TypeId("ns3::SramBufferPool")
             .SetParent<BufferPool>()
             .SetGroupName("Network")
             .AddConstructor<SramBufferPool>()
@@ -41,13 +41,15 @@ SramBufferPool::~SramBufferPool()
 }
 
 void
-SramBufferPool::Setup() 
+SramBufferPool::DoInitialize() 
 {
     NS_LOG_FUNCTION(this);
 
-    //initial free buffer pool
-    for (size_t i = 0; i < m_nTotalBufferNum; i++) 
-    {
+    NS_ASSERT_MSG(m_nTotalBufferNum > 0, "SramBufferPool::DoInitialize: buffer num can not be 0");
+    NS_ASSERT_MSG(m_bufferSize > 0, "SramBufferPool::DoInitialize: buffer size can not be 0");
+
+    // initial free buffer pool
+    for (size_t i = 0; i < m_nTotalBufferNum; i++) {
         BufferDescripter bd;
         bd.m_bufferId = i;
         bd.m_bufferStoredSize = 0;
@@ -57,6 +59,8 @@ SramBufferPool::Setup()
 
     //reserve room for assigned buffer pool
     m_allocatedBufferPool.clear();
+
+    Object::DoInitialize();
 }
 
 int
@@ -116,6 +120,21 @@ SramBufferPool::DoFree(uint64_t bufferId, uint64_t size, std::vector<Ptr<Packet>
     }
 
     return true;
+}
+
+void
+SramBufferPool::DoAddStoredSize(uint64_t bufferId, uint64_t size)
+{
+    NS_LOG_FUNCTION(this);
+    // do nothing
+}
+
+uint64_t
+SramBufferPool::DoGetStoredSize(uint64_t bufferId)
+{
+    NS_LOG_FUNCTION(this);
+    // do nothing
+    return 0;
 }
 
 } // namespace ns3

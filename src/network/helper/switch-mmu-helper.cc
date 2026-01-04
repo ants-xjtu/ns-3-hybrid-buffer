@@ -32,7 +32,14 @@ SwitchMmuHelper::SwitchMmuHelper(const std::string& config_path)
     NS_LOG_FUNCTION(this);
     m_mmuFactory.SetTypeId("ns3::SwitchMmu");
     m_offChipBufferFactory.SetTypeId("ns3::OffChipBuffer");
-    m_bufferPoolFactory.SetTypeId("ns3::ContiguousBufferPool");
+    m_onChipBufferFactory.SetTypeId("ns3::OnChipBuffer");
+    m_sramBufferPoolFactory.SetTypeId("ns3::SramBufferPool");
+    m_writeBufferPoolFactory.SetTypeId("ns3::SramBufferPool");
+    m_dramBufferPoolFactory.SetTypeId("ns3::DramBufferPool");
+    m_voqManagerFactory.SetTypeId("ns3::VirtualOutputQueueManager");
+    m_oqManagerFactory.SetTypeId("ns3::OutputQueueManager");
+    m_admissionControlFactory.SetTypeId("ns3::DTAdmissionControl");
+    m_evictionControlFactory.SetTypeId("ns3::DTEvictionControl");
     m_memorySystemFactory.SetTypeId("ns3::MemorySystem");
 }
 
@@ -42,39 +49,44 @@ SwitchMmuHelper::~SwitchMmuHelper()
 }
 
 Ptr<SwitchMmu>
-SwitchMmuHelper::Install(Ptr<Node> node) const
+SwitchMmuHelper::Install(Ptr<Node> node)
 {
     if (node->GetObject<SwitchMmu>())
     {
         NS_FATAL_ERROR("SwitchMmuHelper:Install (): Aggregating "
                        "an switch mmu to a node with an existing SwitchMmu object");
     }
+    
     Ptr<SwitchMmu> mmu = m_mmuFactory.Create<SwitchMmu>();
- 
     Ptr<OffChipBuffer> offChipBuffer = m_offChipBufferFactory.Create<OffChipBuffer>();
-    Ptr<ContiguousBufferPool> bufferPool = m_bufferPoolFactory.Create<ContiguousBufferPool>();
-    Ptr<MemorySystem> memorySystem = m_memorySystemFactory.Create<MemorySystem>();
-       
-    node->AggregateObject(mmu->GetObject<Object>());
-   
-    mmu->AttachOffChipBuffer(offChipBuffer);
+    Ptr<OffChipBuffer> onChipBuffer = m_onChipBufferFactory.Create<OnChipBuffer>();
+    Ptr<AdmissionControl> admissionControl = m_admissionControlFactory.Create<DTAdmissionControl>();
+    Ptr<EvictionControl> evictionControl = m_evictionControlFactory.Create<DTEvictionControl>();
+    Ptr<VirtualOutputQueueManager> voqManager = m_voqManagerFactory.Create<VirtualOutputQueueManager>();
+    
+    mmu->AggregateObject(offChipBuffer);
+    mmu->AggregateObject(onChipBuffer);
+    mmu->AggregateObject(admissionControl);
+    mmu->AggregateObject(evictionControl);
+    mmu->AggregateObject(voqManager);
 
-    memorySystem->Setup(m_configPath);
+    for (uint32_t port; port < node->GetNDevices(); port++) {
+        Ptr<NetDevice> dev = node->GetDevice(port);
+        Ptr<TrafficControlLayer> tc = node->GetObject<TrafficControlLayer>();
+        Ptr<QueueDisc> qd = tc->GetRootQueueDiscOnDevice(dev);
+        m_oqManagerFactory.Set("Port", UintegerValue(port));
+        Ptr<OutputQueueManager> oqManager = m_oqManagerFactory.Create<OutputQueueManager>();
+        oqManager->SetRootQueueDisc(qd);
+        mmu->AddOQManager(oqManager);
+    }
 
-    bufferPool->Setup();
-    bufferPool->SetMemorySystem(memorySystem);
-
-    offChipBuffer->AttachBufferPool(bufferPool);
-    bufferPool->SetOffChipBuffer(offChipBuffer);
-
-    mmu->AddBufferPool(bufferPool);
-    mmu->AddMemorySystem(memorySystem);
+    node->AggregateObject(mmu);
 
     return mmu;
 }
 
 void
-SwitchMmuHelper::Install(NodeContainer c) const
+SwitchMmuHelper::Install(NodeContainer c)
 {
     for (NodeContainer::Iterator i = c.Begin(); i != c.End(); ++i)
     {

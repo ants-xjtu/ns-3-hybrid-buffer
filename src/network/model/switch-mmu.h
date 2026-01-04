@@ -199,13 +199,15 @@ class SwitchMmu : public Object
     void DoInitialize() override;
   private:
     void PacketAdmissionChecked(Ptr<QueueDiscItem> item, AdmissionControl::AdmissionCheckResult res);
-    void PacketEnqueued(uint32_t port);
+    void PacketDropped(Ptr<Packet> packet);
+    void PacketEnqueued(uint32_t port, Ptr<Packet> packet);
     void PacketDequeued(uint32_t port, std::vector<Ptr<QueueDiscItem>> &items);
     void PacketEvicted(std::vector<Ptr<QueueDiscItem>> &items);
     void CreditReceived(uint32_t portId, uint64_t credit);
     void EvictNextBatch();
     void PacketEnqueuedDram(std::vector<Ptr<Packet>> &packetStored);
     void ReadComplete(Ptr<Packet> packet);
+    void PortSend(Ptr<Packet> packet);
 
     uint32_t m_nPort; // Number of router ports
     uint32_t m_nPriority; // Number of priorities per port
@@ -218,6 +220,13 @@ class SwitchMmu : public Object
     Ptr<VirtualOutputQueueManager> m_voqManager;
 
     Stats m_stats;
+
+    // trace per voq status
+    TracedCallback<Ptr<Packet>, Ptr<Node>> m_tracePacketDropped;
+    TracedCallback<Ptr<Packet>, Ptr<Node>> m_tracePacketEnqueued;
+    TracedCallback<Ptr<Packet>, Ptr<Node>> m_tracePacketDequeued;
+    TracedCallback<Ptr<Packet>, Ptr<Node>> m_tracePacketEvicted;
+    TracedCallback<Ptr<Packet>, Ptr<Node>> m_tracePortSend;
 };
 } // namespace ns3
 

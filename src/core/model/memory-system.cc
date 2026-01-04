@@ -3,6 +3,7 @@
 #include "log-macros-enabled.h"
 #include "log.h"
 #include "nstime.h"
+#include "object.h"
 #include "simulator.h"
 
 #include "base/request.h"
@@ -11,6 +12,7 @@
 
 #include "ns3/log.h"
 #include <cstdint>
+#include <string>
 #include <vector>
 
 namespace ns3
@@ -48,25 +50,18 @@ MemorySystem::GetTypeId()
 MemorySystem::~MemorySystem() 
 {
     NS_LOG_FUNCTION(this);
-
-    m_memorySystem = nullptr;
 }
 
 MemorySystem::MemorySystem()
-    : m_memorySystem(nullptr)
 {
     NS_LOG_FUNCTION(this);
 }
 
 void
-MemorySystem::Setup(const std::string& config_path) 
+MemorySystem::DoInitialize()
 {
-    if (m_memorySystem != nullptr) 
-    {
-        NS_FATAL_ERROR("Memory system has already been initialized!");
-    }
-
-    YAML::Node config = Ramulator::Config::parse_config_file(config_path, {});
+    NS_LOG_FUNCTION(this);
+    YAML::Node config = Ramulator::Config::parse_config_file(m_config, {});
     
     m_memorySystem = Ramulator::Factory::create_memory_system(config);
     m_frontEnd = Ramulator::Factory::create_frontend(config);
@@ -77,6 +72,31 @@ MemorySystem::Setup(const std::string& config_path)
     m_memorySystem->set_wakeup_callback([&](int controllerId) {
         sendRequestDone(controllerId);
     });
+
+    Object::DoInitialize();
+}
+
+void
+MemorySystem::DoDispose()
+{
+    NS_LOG_FUNCTION(this);
+    delete m_memorySystem;
+    delete m_frontEnd;
+    Object::DoDispose();
+}
+
+void
+MemorySystem::SetConfig(const std::string& config_path) 
+{
+    NS_LOG_FUNCTION(this << config_path);
+    m_config = config_path;
+}
+
+const std::string&
+MemorySystem::GetConfig() const
+{
+    NS_LOG_FUNCTION(this);
+    return m_config;
 }
 
 bool

@@ -5,6 +5,7 @@
 #include "ns3/log.h"
 #include "ns3/uinteger.h"
 #include "ns3/pointer.h"
+#include <cstdint>
 #include <vector>
 
 namespace ns3 
@@ -153,6 +154,20 @@ BufferPool::Free(uint64_t bufferId, uint64_t size, std::vector<Ptr<Packet>> &pac
     }
 
     return false;
+}
+
+void
+BufferPool::AddStoredSize(uint64_t bufferId, uint64_t size)
+{
+    NS_LOG_FUNCTION(this);
+    DoAddStoredSize(bufferId, size);
+}
+
+uint64_t
+BufferPool::GetStoredSize(uint64_t bufferId)
+{
+    NS_LOG_FUNCTION(this);
+    return DoGetStoredSize(bufferId);
 }
 
 } //namespace ns3

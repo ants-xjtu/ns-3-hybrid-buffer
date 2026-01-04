@@ -16,7 +16,7 @@ TypeId
 VirtualOutputQueueManager::GetTypeId()
 {
     static TypeId tid =
-        TypeId("ns3::SwitchMmu")
+        TypeId("ns3::VirtualOutputQueueManager")
             .SetParent<Object>()
             .SetGroupName("Network")
             .AddConstructor<VirtualOutputQueueManager>()
@@ -34,7 +34,7 @@ VirtualOutputQueueManager::GetTypeId()
                 MakeUintegerChecker<uint64_t>())
             .AddAttribute("MaxSize",
                           "The max queue size",
-                          QueueSizeValue(QueueSize("16MB")),
+                          QueueSizeValue(QueueSize("100MB")),
                           MakeQueueSizeAccessor(&VirtualOutputQueueManager::SetMaxSize, &VirtualOutputQueueManager::GetMaxSize),
                           MakeQueueSizeChecker());
     ;
@@ -47,16 +47,31 @@ VirtualOutputQueueManager::DoInitialize()
 {
     NS_LOG_FUNCTION(this);
     
-    NS_ASSERT_MSG(m_nPort > 0, "port number can not be zero");
-    NS_ASSERT_MSG(m_nPriority > 0, "port number can not be zero");
+    NS_ASSERT_MSG(m_nPort > 0, "VirtualOutputQueueManager::DoInitialize: port number can not be 0");
+    NS_ASSERT_MSG(m_nPriority > 0, "VirtualOutputQueueManager::DoInitialize: priority number can not be 0");
 
-    m_voq.clear();
-    m_voq.resize(m_nPort);
+    if (m_voq.empty() || m_voq.size() != m_nPort) {
+        m_voq.clear();
+        m_voq.resize(m_nPort);
+    }
+
     for (uint32_t port = 0; port < m_nPort; port++) {
-        m_voq[port].resize(m_nPriority);
+        if (m_voq[port].empty() || m_voq[port].size() != m_nPriority) {
+            m_voq[port].clear();
+            m_voq[port].resize(m_nPriority);
+        }
+        
+        for (uint32_t priority = 0; priority < m_nPriority; priority++) {
+            if (m_voq[port][priority].empty() || m_voq[port][priority].size() != 1) {
+                m_voq[port][priority].clear();
+                m_voq[port][priority].resize(1);
+            }
+        }
+    }
+    
+    for (uint32_t port = 0; port < m_nPort; port++) {
         for (uint32_t priority = 0; priority < m_nPriority; priority++) {
             // only support one queue per priority now
-            m_voq[port][priority].resize(1);
             if (GetInternalQueue(port, priority) == nullptr) {
                 AddInternalQueue(
                 port,
@@ -64,6 +79,9 @@ VirtualOutputQueueManager::DoInitialize()
                 CreateObjectWithAttributes<HybridVirtualOutputQueue>("MaxSize",
                                                  QueueSizeValue(GetMaxSize())));
             }
+            NS_ASSERT_MSG(m_voq[port][priority][0], "VirtualOutputQueueManager::DoInitialize: internal voq not set");
+            // call voq initialize
+            m_voq[port][priority][0]->Initialize();
         }
     }
 

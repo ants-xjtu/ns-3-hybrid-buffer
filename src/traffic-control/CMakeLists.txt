@@ -20,6 +20,8 @@ build_lib(
     model/drr-queue-disc.cc
     model/htbf-queue-disc.cc
     model/traffic-control-layer.cc
+    # hybrid buffer
+    model/output-queue-disc.cc
   HEADER_FILES
     helper/queue-disc-container.h
     helper/traffic-control-helper.h
@@ -40,6 +42,8 @@ build_lib(
     model/drr-queue-disc.h
     model/htbf-queue-disc.h
     model/traffic-control-layer.h
+    # hybrid buffer
+    model/output-queue-disc.h
   LIBRARIES_TO_LINK ${libnetwork}
                     ${libcore}
   TEST_SOURCES

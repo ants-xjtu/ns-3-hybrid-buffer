@@ -35,6 +35,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <sys/stat.h>
 #include <vector>
 
 namespace ns3 {
@@ -42,30 +43,44 @@ namespace ns3 {
 class Packet;
 class BufferPool;
 
-class DramRequestScheduler
+class DramRequestScheduler : public Object
 {
   public:
     DramRequestScheduler();
-    DramRequestScheduler(int controllerId);
-
     ~DramRequestScheduler();
+
+    static TypeId GetTypeId();
 
     void EnqueueBatch(int batchId, MemorySystem::ReqType type, uint64_t baseAddr, uint64_t batchSize);
     void schedule_next_batch();
 
-    void SetSendRequestCallback(Callback<bool, Ptr<MemorySystem::BatchReq>> sendRequest);
-    void SetFreeWriteBufferCallback(Callback<bool, Ptr<MemorySystem::BatchReq>> freeWriteBuffer);
+    using SendCallback = Callback<bool, Ptr<MemorySystem::BatchReq>>;
+    using FreeWriteBufferCallback = Callback<bool, Ptr<MemorySystem::BatchReq>>;
+    void SetSendRequestCallback(SendCallback sendRequest);
+    void SetFreeWriteBufferCallback(FreeWriteBufferCallback freeWriteBuffer);
+    
+    void SetControllerId(uint32_t controllerId);
+    uint32_t GetControllerId() const;
+
+    void SetWriteQueue(Ptr<Queue<MemorySystem::BatchReq>> queue);
+    Ptr<Queue<MemorySystem::BatchReq>> GetWriteQueue() const;
+
+    void SetReadQueue(Ptr<Queue<MemorySystem::BatchReq>> queue);
+    Ptr<Queue<MemorySystem::BatchReq>> GetReadQueue() const;
+  protected:
+    void DoInitialize() override;
+    void DoDispose() override;
   private:
-    int m_controllerId;
+    uint32_t m_controllerId;
     MemorySystem::ReqType m_currentType;
 
     // request queue
-    DropTailQueue<MemorySystem::BatchReq> m_writeRequestQueue;
-    DropTailQueue<MemorySystem::BatchReq> m_readRequestQueue;
+    Ptr<Queue<MemorySystem::BatchReq>> m_writeRequestQueue;
+    Ptr<Queue<MemorySystem::BatchReq>> m_readRequestQueue;
     
     // callback
-    Callback<bool, Ptr<MemorySystem::BatchReq>> m_sendRequest;
-    Callback<bool, Ptr<MemorySystem::BatchReq>> m_freeWriteBuffer;
+    SendCallback m_sendRequest;
+    FreeWriteBufferCallback m_freeWriteBuffer;
 };
 
 
@@ -157,14 +172,19 @@ class OffChipBuffer : public Object
     void Write(PacketBundle &packetBundle);
     void Read(PacketBundle &packetBundle);
 
+    void SetNDramChannel(uint32_t nDramChannel);
+    uint32_t GetNDramChannel() const;
+
     uint64_t GetWriteBufferSize() const;
     uint64_t GetNFreeWriteBuffer() const;
+    uint64_t GetNAllocatedWriteBuffer() const;
 
     void SetDramMaxSize(uint64_t size);
     uint64_t GetDramMaxSize() const;
-    uint64_t GetDramCurrentSize() const;
+
     uint64_t GetOffChipBufferSize() const;
     uint64_t GetNFreeOffChipBuffer() const;
+    uint64_t GetNAllocatedOffChipBuffer() const;
 
     void SetOffChipBufferPool(Ptr<BufferPool> offChipBufferPool);
     Ptr<BufferPool> GetOffChipBufferPool() const;
@@ -204,11 +224,21 @@ class OffChipBuffer : public Object
     std::vector<Ptr<DramRequestScheduler>> m_schedulers;
     Ptr<MemorySystem> m_memorySystem;
 
+    uint32_t m_nDramChannel;
+
     DramEnqueueCallback m_dramEnqueue;
     EvictCallback m_evictNextBatch;
     ReadCompleteCallback m_readComplete;
 
     bool m_needWake;
+    
+    // trace buffer usage
+    TracedCallback<Ptr<Node>> m_traceWriteBufferWrite;
+    TracedCallback<Ptr<Node>> m_traceWriteBufferRead;
+    TracedCallback<Ptr<Node>> m_traceDramBufferWrite;
+    TracedCallback<Ptr<Node>> m_traceDramBufferRead;
+    TracedCallback<Ptr<Node>> m_traceDramBufferWriteDone;
+    TracedCallback<Ptr<Node>> m_traceDramBufferReadDone;
 };
 } // namespace ns3
 

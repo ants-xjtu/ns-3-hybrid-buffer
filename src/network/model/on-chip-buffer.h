@@ -22,14 +22,22 @@ class OnChipBuffer : public Object
 
     uint64_t GetOnChipBufferSize() const;
     uint64_t GetNFreeOnChipBuffer() const;
+    uint64_t GetNAllocatedOnChipBuffer() const;
 
     using ReadCompleteCallback = std::function<void(Ptr<Packet>)>;
 
     void SetReadCompleteCallback(ReadCompleteCallback readCompleteCallback);
+  protected:
+    void DoInitialize() override;
+    void DoDispose() override;
   private:
     Ptr<BufferPool> m_onChipBufferPool;
 
     Callback<void, Ptr<Packet>> m_readComplete;
+
+    // trace buffer usage
+    TracedCallback<Ptr<Node>> m_traceBufferWrite;
+    TracedCallback<Ptr<Node>> m_traceBufferRead;
 };
 
 } // namespace ns3

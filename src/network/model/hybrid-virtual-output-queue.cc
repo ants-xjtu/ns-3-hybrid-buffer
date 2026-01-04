@@ -180,7 +180,7 @@ HybridVirtualOutputQueue::CheckConfig()
                                                                      QueueSizeValue(GetMaxSize())));
     }
 
-    if (GetPrimaryQueue() == nullptr) {
+    if (GetSecondaryQueue() == nullptr) {
         SetSecondaryQueue(
             CreateObjectWithAttributes<DropTailQueue<QueueDiscItem>>("MaxSize",
                                                                      QueueSizeValue(GetMaxSize())));

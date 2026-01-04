@@ -50,16 +50,21 @@ class BufferPool : public Object
     bool Alloc(Ptr<Packet> &packet, uint64_t bufferOccupy, uint64_t &bufferId, bool allocCache = false);
 
     bool Free(uint64_t bufferId, uint64_t size, std::vector<Ptr<Packet>> &packetStored, bool isCached = false);
+  
+    void AddStoredSize(uint64_t bufferId, uint64_t size);
+    uint64_t GetStoredSize(uint64_t bufferId);
   protected:
     void DoDispose() override;
     void DoInitialize() override;
-        
+
     uint64_t m_bufferSize; //!< Size of one buffer(unit: byte)
     uint64_t m_nTotalBufferNum; //!< Number of total buffers
     uint64_t m_nFreeBufferNum;
   private:
     virtual int DoAlloc(std::vector<Ptr<Packet>> &packetStored, bool allocCache) = 0;
     virtual bool DoFree(uint64_t bufferId, uint64_t size, std::vector<Ptr<Packet>> &packetStored, bool isCached, uint64_t &bufferFreed) = 0;
+    virtual void DoAddStoredSize(uint64_t bufferId, uint64_t size) = 0;
+    virtual uint64_t DoGetStoredSize(uint64_t bufferId) = 0;
 };
 } //namespace ns3
 

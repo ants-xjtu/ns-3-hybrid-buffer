@@ -102,6 +102,8 @@ class SimHelper : public Object
     virtual void TraceSocket() = 0;
     virtual void TraceMmu() = 0;
     virtual void TraceOffChipBuffer() = 0;
+    virtual void TraceOnChipBuffer() = 0;
+    virtual void TracePort() = 0;
     virtual void TraceFlows();
 
     virtual Time GetRtt() = 0;

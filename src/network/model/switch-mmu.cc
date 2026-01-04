@@ -19,9 +19,13 @@
 
 #include "switch-mmu.h"
 #include "admission-control.h"
+#include "DT-admission-control.h"
+#include "eviction-control.h"
+#include "DT-eviction-control.h"
 #include "off-chip-buffer.h"
 #include "output-queue-manager.h"
 #include "packet.h"
+#include "virtual-output-queue-manager.h"
 
 #include "ns3/simulator.h"
 #include "ns3/boolean.h"
@@ -132,6 +136,26 @@ SwitchMmu::GetTypeId()
                 UintegerValue(8),
                 MakeUintegerAccessor(&SwitchMmu::SetNPriority, &SwitchMmu::GetNPriority),
                 MakeUintegerChecker<uint64_t>())
+            .AddTraceSource("PacketEnqueue",
+                            "Enqueue a packet to VOQ",
+                            MakeTraceSourceAccessor(&SwitchMmu::m_tracePacketEnqueued),
+                            "ns3::SwitchMmu::TracedCallback")
+            .AddTraceSource("PacketDequeue",
+                            "Dequeue a packet from VOQ",
+                            MakeTraceSourceAccessor(&SwitchMmu::m_tracePacketDequeued),
+                            "ns3::SwitchMmu::TracedCallback")
+            .AddTraceSource("PacketDrop",
+                            "Drop one packet before enqueue",
+                            MakeTraceSourceAccessor(&SwitchMmu::m_tracePacketDropped),
+                            "ns3::SwitchMmu::TracedCallback")
+            .AddTraceSource("PacketEvict",
+                            "Evict a packet to dram",
+                            MakeTraceSourceAccessor(&SwitchMmu::m_tracePacketEvicted),
+                            "ns3::SwitchMmu::TracedCallback")
+            .AddTraceSource("PortSend",
+                            "Dequeue a packet from output queue",
+                            MakeTraceSourceAccessor(&SwitchMmu::m_tracePortSend),
+                            "ns3::SwitchMmu::TracedCallback")
         ;
 
     return tid;
@@ -220,6 +244,55 @@ void
 SwitchMmu::DoInitialize()
 {
     NS_LOG_FUNCTION(this);
+
+    if (!m_offChipBuffer) {
+        m_offChipBuffer = CreateObjectWithAttributes<OffChipBuffer>();
+        NS_ASSERT_MSG(m_offChipBuffer, "SwitchMmu::DoInitialize: off chip buffer not set");
+        AggregateObject(m_offChipBuffer);
+    }
+
+    if (!m_onChipBuffer) {
+        m_onChipBuffer = CreateObjectWithAttributes<OnChipBuffer>();
+        NS_ASSERT_MSG(m_onChipBuffer, "SwitchMmu::DoInitialize: on chip buffer not set");
+        AggregateObject(m_onChipBuffer);
+    }
+
+    if (!m_evictionControl) {
+        // default DT eviction
+        m_evictionControl = CreateObjectWithAttributes<DTEvictionControl>(
+            "PortNum", UintegerValue(32),
+            "PriorityNum", UintegerValue(8)
+        );
+        NS_ASSERT_MSG(m_evictionControl, "SwitchMmu::DoInitialize: eviction control not set");
+        AggregateObject(m_evictionControl);
+    }
+
+    if (!m_admissionControl) {
+        // default DT admission
+        m_admissionControl = CreateObjectWithAttributes<DTAdmissionControl>(
+            "PriorityNum", UintegerValue(8)
+        );
+        NS_ASSERT_MSG(m_admissionControl, "SwitchMmu::DoInitialize: admission control not set");
+        AggregateObject(m_admissionControl);
+    }
+
+    if (!m_voqManager) {
+        m_voqManager = CreateObjectWithAttributes<VirtualOutputQueueManager>(
+            "PortNum", UintegerValue(32),
+            "PriorityNum", UintegerValue(8),
+            "MaxSize", "100MB"
+        );
+        NS_ASSERT_MSG(m_voqManager, "SwitchMmu::DoInitialize: VOQ manager not set");
+        AggregateObject(m_voqManager);
+    }
+
+    NS_ASSERT_MSG(m_oqManager.size() == m_nPort, "SwitchMmu::DoInitialize: OQ manager size mismatch");
+    for (uint32_t port = 0; port < m_nPort; port++) {
+        Ptr<OutputQueueManager> oqManager = GetOQManager(port);
+        NS_ASSERT_MSG(oqManager, "SwitchMmu::DoInitialize: OQ manager not set");
+        // initialize OQ manager
+        oqManager->Initialize();
+    }
 
     Object::DoInitialize();
 }
@@ -346,6 +419,11 @@ SwitchMmu::AddOQManager(Ptr<OutputQueueManager> oqManager)
     NS_LOG_FUNCTION(this);
 
     oqManager->SetSendCreditCallback(MakeCallback(&SwitchMmu::CreditReceived, this));
+    oqManager->TraceConnectWithoutContext(
+        "PacketDequeue", 
+        MakeCallback(&SwitchMmu::PortSend, this)
+    );
+    
     m_oqManager.emplace_back(oqManager);
 }
 
@@ -482,6 +560,8 @@ SwitchMmu::PacketAdmissionChecked(Ptr<QueueDiscItem> item, AdmissionControl::Adm
     if (res == AdmissionControl::AdmissionCheckResult::DROP) {
         // drop this packet
         m_voqManager->DropBeforeEnqueue(item);
+        
+        PacketDropped(item->GetPacket());
     } else if (res == AdmissionControl::AdmissionCheckResult::ENQUEUE_SRAM) {
         // enqueue it to sram
 
@@ -497,9 +577,29 @@ SwitchMmu::PacketAdmissionChecked(Ptr<QueueDiscItem> item, AdmissionControl::Adm
 }
 
 void
-SwitchMmu::PacketEnqueued(uint32_t port)
+SwitchMmu::PacketDropped(Ptr<Packet> packet)
 {
     NS_LOG_FUNCTION(this);
+
+    // update statistic
+    m_stats.nTotalDroppedBytes += packet->GetSize();
+    m_stats.nTotalDroppedPackets += 1;
+    
+    m_tracePacketDropped(packet, GetObject<Node>());
+}
+
+void
+SwitchMmu::PacketEnqueued(uint32_t port, Ptr<Packet> packet)
+{
+    NS_LOG_FUNCTION(this);
+
+    // update statistic
+    m_stats.nTotalSramBufferedBytes += packet->GetSize();
+    m_stats.nTotalSramBufferedPackets += 1;
+    m_stats.nTotalBufferedPackets += 1;
+    m_stats.nTotalBufferedBytes += packet->GetSize();
+
+    m_tracePacketEnqueued(packet, GetObject<Node>());
     
     // send credit on packet enqueue
     Ptr<OutputQueueManager> oq_manager = GetOQManager(port);
@@ -525,6 +625,20 @@ SwitchMmu::PacketDequeued(uint32_t port, std::vector<Ptr<QueueDiscItem>> &items)
 
     Ptr<OutputQueueManager> oq_manager = GetOQManager(port);
     for (auto &item : items) {
+        Ptr<Packet> packet = item->GetPacket();
+        if (packet->GetLocation() == Packet::Location::ONCHIPBUFFER) {
+            // dequeue from sram
+            m_stats.nTotalSramBufferedBytes -= packet->GetSize();
+            m_stats.nTotalSramBufferedPackets -= 1;
+        } else if (packet->GetLocation() == Packet::Location::OFFCHIPBUFFER) {
+            // dequeue from dram
+            m_stats.nTotalDramBufferedBytes -= packet->GetSize();
+            m_stats.nTotalDramBufferedPackets -= 1;
+        }
+        m_stats.nTotalBufferedPackets -= 1;
+        m_stats.nTotalBufferedBytes -= packet->GetSize();
+
+        m_tracePacketDequeued(item->GetPacket(), GetObject<Node>());
         // read from sram
         m_onChipBuffer->Read(item->GetPacket());
         // send it to egress
@@ -547,6 +661,13 @@ SwitchMmu::PacketEvicted(std::vector<Ptr<QueueDiscItem>> &items)
     }
 
     for (auto &item : items) {
+        Ptr<Packet> packet = item->GetPacket();
+        m_stats.nTotalSramBufferedBytes -= packet->GetSize();
+        m_stats.nTotalSramBufferedPackets -= 1;
+        m_stats.nTotalDramBufferedBytes += packet->GetSize();
+        m_stats.nTotalDramBufferedPackets += 1;
+
+        m_tracePacketEvicted(item->GetPacket(), GetObject<Node>());
         // read from sram
         m_onChipBuffer->Read(item->GetPacket()); 
         // send to off chip buffer
@@ -591,6 +712,14 @@ SwitchMmu::ReadComplete(Ptr<Packet> packet)
     // try to schedule from output queue
     Ptr<OutputQueueManager> oq_manager = GetOQManager(port);
     oq_manager->Run();
+}
+
+void
+SwitchMmu::PortSend(Ptr<Packet> packet)
+{
+    NS_LOG_FUNCTION(this);
+
+    m_tracePortSend(packet, GetObject<Node>());
 }
 
 // void

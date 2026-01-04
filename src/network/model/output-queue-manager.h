@@ -1,9 +1,12 @@
 #ifndef OUTPUT_QUEUE_MANAGER_H
 #define OUTPUT_QUEUE_MANAGER_H
 
+#include "packet.h"
 #include "ns3/object-factory.h"
 #include "ns3/queue-disc.h"
 #include "ns3/queue-item.h"
+#include "ns3/node.h"
+#include <cstdint>
 
 namespace ns3
 {
@@ -34,6 +37,9 @@ class OutputQueueManager : public Object
 
     Ptr<QueueDisc> GetRootQueueDisc();
 
+    void SetPortId(uint32_t portId);
+    uint32_t GetPortId() const;
+
     bool Enqueue(Ptr<QueueDiscItem> item);
 
     void CreditRequest();
@@ -52,10 +58,12 @@ class OutputQueueManager : public Object
     void PacketDequeued(Ptr<QueueDiscItem> item);
 
     Ptr<QueueDisc> m_queueDisc;
-    int m_portId;
+    uint32_t m_portId;
     SendCreditCallback m_sendCredit;
 
     bool m_needWake;
+    
+    TracedCallback<Ptr<Packet>> m_tracePortSend;
 };
 
 }; // namespace ns3
