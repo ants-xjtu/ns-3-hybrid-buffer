@@ -3,7 +3,6 @@
 
 #include "sim-helper.h"
 
-#include <algorithm>
 #include <cstdint>
 
 namespace ns3
@@ -22,27 +21,26 @@ class StarSimBase : public SimHelper
 
     void ConfigTopology() override
     {
-        ConfigTopology(3, DataRate("40Gbps"), MicroSeconds(100));
+        ConfigTopology(3, DataRate("100Gbps"), MicroSeconds(10));
     }
 
-    void ConfigTopology(uint32_t numSpokes, DataRate linkCapacity, Time linkDelay);
+    void ConfigTopology(uint32_t nHost, DataRate linkCapacity, Time linkDelay);
 
-    void ConfigTopology(uint32_t numSpokes,
-                        uint32_t numReceivers,
+    void ConfigTopology(uint32_t nHost,
                         DataRate recvLinkCapacity,
                         Time recvLinkDelay,
                         DataRate sendLinkCapacity,
                         Time sendLinkDelay);
 
     void CreateTopology() override;
-    void SetupConfig(const std::string& config_path) override;
+    // void SetupConfig(const std::string& config_path) override;
     void SetupHostQueueDisc() override;
     void SetupRouterQueueDisc() override;
     void SetupSimulator() override;
     void AttachMemorySystem() override;
     void SetupSwitch() override;
 
-    void TraceSocket() override;
+    // void TraceSocket() override;
     void TraceMmu() override;
     void TraceOffChipBuffer() override;
     void TraceOnChipBuffer() override;
@@ -50,93 +48,113 @@ class StarSimBase : public SimHelper
 
     void Finish() override;    
 
-    Time GetRtt() override
-    {
-        return 2 * (m_recvLinkDelay + m_sendLinkDelay);
-    }
+    Time GetRtt() override;
 
-    uint64_t GetBdp() override
-    {
-        DataRate bottleLinkCapacity = std::min(m_recvLinkCapacity, m_sendLinkCapacity);
-        return static_cast<uint64_t>(bottleLinkCapacity * GetRtt() / 8);
-    }
+    uint64_t GetBdp() override;
 
-    void EnableHbmThroughputTracing(Time measureWindow = MicroSeconds(10))
-    {
-        m_enableHbmThroughputTracing = true;
-        m_hbmThroughputMeasureWindow = measureWindow;
-    }
+    void EnableHbmThroughputTracing(Time measureWindow = MicroSeconds(10));
 
-    void EnableWBufferThroughputTracing(Time measureWindow = MilliSeconds(1))
-    {
-        m_enableWBufferThroughputTracing = true;
-        m_wbufferThroughputMeasureWindow = measureWindow;
-    }
+    void EnableWBufferThroughputTracing(Time measureWindow = MilliSeconds(1));
 
-    void EnableSramThroughputTracing(Time measureWindow = MilliSeconds(1))
-    {
-        m_enableSramThroughputTracing = true;
-        m_sramThroughputMeasureWindow = measureWindow;
-    }
+    void EnableSramThroughputTracing(Time measureWindow = MilliSeconds(1));
 
-    void EnableSramBufferUsageTracing()
-    {
-        m_enableSramBufferUsageTracing = true;
-    }
+    void EnableSramBufferUsageTracing();
 
-    void EnableDramBufferUsageTracing()
-    {
-        m_enableDramBufferUsageTracing = true;
-    }
+    void EnableDramBufferUsageTracing();
 
-    void EnableWriteBufferUsageTracing()
-    {
-        m_enableWriteBufferUsageTracing = true;
-    }
+    void EnableWriteBufferUsageTracing();
 
-    void EnableVOQUsageTracing()
-    {
-        m_enableVOQUsageTracing = true;
-    }
+    void EnableVOQUsageTracing();
 
-    void EnablePortThroughputTracing(Time measureWindow = MicroSeconds(1))
-    {
-        m_enablePortThroughputTracing = true;
-        m_portThroughputMeasureWindow = measureWindow;
-    }
+    void EnablePortThroughputTracing(Time measureWindow = MicroSeconds(1));
 
-    Ptr<Node> GetSpokeNode(uint32_t i)
-    {
-        return m_spokes.Get(i);
-    }
+    Ptr<Node> GetHostNode(uint32_t i) const;
 
-    Ptr<NetDevice> GetSpokeDevice(uint32_t i)
-    {
-        return m_spokeDevices.Get(i);
-    }
+    Ptr<NetDevice> GetHostDevice(uint32_t i) const;
+
+    void SetRouterConfig(SwitchMmu::RouterConfig& routerConfig);
+
+    const SwitchMmu::RouterConfig& GetRouterConfig() const;
+
+    void SetNPort(uint32_t nPort);
+
+    uint32_t GetNPort() const;
+
+    void SetNPriority(uint32_t nPriority);
+
+    uint32_t GetNPriority() const;
+
+    void SetSramBufferSize(uint64_t sramBufferSize);
+
+    uint64_t GetSramBufferSize() const;
+
+    void SetSramBufferNum(uint64_t sramBufferNum);
+
+    uint64_t GetSramBufferNum() const;
+
+    void SetDramBufferSize(uint64_t dramBufferSize);
+
+    uint64_t GetDramBufferSize() const;
+
+    void SetDramBufferNum(uint64_t dramBufferNum);
+
+    uint64_t GetDramBufferNum() const;
+
+    void SetWriteBufferSize(uint64_t writeBufferSize);
+
+    uint64_t GetWriteBufferSize() const;
+
+    void SetWriteBufferNum(uint64_t writeBufferNum);
+
+    uint64_t GetWriteBufferNum() const;
+
+    void SetDramAtomicOpsize(uint32_t dramAtomicOpsize);
+
+    uint32_t GetDramAtomicOpsize() const;
+
+    void SetNDramChannel(uint32_t nDramChannel);
+
+    uint32_t GetNDramChannel() const;
+
+    void SetDramConfigPath(std::string& configPath);
+
+    const std::string& GetDramConfigPath() const;
+
+    void SetPrefetchBufferSize(QueueSize size);
+
+    QueueSize GetPrefetchBufferSize() const;
+
+    void SetAdmissionPolicy(SwitchMmu::AdmissionPolicy policy);
+
+    SwitchMmu::AdmissionPolicy GetAdmissionPolicy() const;
+
+    void SetEvictionPolicy(SwitchMmu::EvictionPolicy policy);
+
+    SwitchMmu::EvictionPolicy GetEvictionPolicy() const;
 
   protected:
     // topology parameters
-    uint32_t m_nSpokes;                         //!< Number of spoke nodes
-    uint32_t m_nReceivers;                      //!< Number of receivers (the first m_nReceivers spoke nodes are
-                                                //!< receivers and others are senders)
-    DataRate m_recvLinkCapacity;                //!< Link capacity between the hub node and each receiver node
-    Time m_recvLinkDelay;                       //!< Link delay between the hub node and each receiver node
-    DataRate m_sendLinkCapacity;                //!< Link capacity between the hub node and each receiver node
-    Time m_sendLinkDelay;                       //!< Link delay between the hub node and each receiver node
+    uint32_t m_nHost;                           //!< Number of host nodes (router ports)
 
-    Ptr<Node> m_hub;                            //!< Hub node
-    NetDeviceContainer m_hubDevices;            //!< Hub node NetDevices
-    NodeContainer m_spokes;                     //!< Spoke nodes
-    NetDeviceContainer m_spokeDevices;          //!< Spoke nodes NetDevices
-    Ipv4InterfaceContainer m_hubInterfaces;     //!< IPv4 hub interfaces
-    Ipv4InterfaceContainer m_spokeInterfaces;   //!< IPv4 spoke nodes interfaces
+    DataRate m_routerRecvLinkCapacity;          //!< Link capacity between the hub node and each receiver node
+    Time m_routerRecvLinkDelay;                 //!< Link delay between the hub node and each receiver node
+    DataRate m_routerSendLinkCapacity;          //!< Link capacity between the hub node and each receiver node
+    Time m_routerSendLinkDelay;                 //!< Link delay between the hub node and each receiver node
 
-    Ptr<SwitchSimulatorImpl> m_switch_star_sim;
+    Ptr<Node> m_router;                         //!< Router node
+    NetDeviceContainer m_routerDevices;         //!< Router node NetDevices
+    NodeContainer m_host;                       //!< Host nodes
+    NetDeviceContainer m_hostDevices;           //!< Host nodes NetDevices
+    Ipv4InterfaceContainer m_routerInterfaces;  //!< IPv4 hub interfaces
+    Ipv4InterfaceContainer m_hostInterfaces;    //!< IPv4 spoke nodes interfaces
+
+    Ptr<SwitchSimulatorImpl> m_starSim;         //! < Ns3 simulator for star topology 
 
     ObjectFactory m_routerQdiscFactory;
+    ObjectFactory m_simulatorFactory;
 
-    ObjectFactory m_simulatorFactory; 
+    SwitchMmu::RouterConfig m_routerConfig;
+
     // Tracing
     // Throughput
     bool m_enableHbmThroughputTracing;
@@ -325,10 +343,10 @@ TraceGlobalStats(Ptr<OutputStreamWrapper> stream,
     *stream->GetStream() 
         << now.GetSeconds() << "," 
         << nSramBufferedBytes << ","
-        << nDramBufferedBytes << ","
-        << nTotalBufferedBytes << ","
         << nSramBufferedPackets << ","
+        << nDramBufferedBytes << ","
         << nDramBufferedPackets << ","
+        << nTotalBufferedBytes << ","
         << nTotalBufferedPackets << ","
         << nTotalDroppedBytes << ","
         << nTotalDroppedPackets << ","
@@ -360,9 +378,9 @@ TraceVOQUsage(Ptr<OutputStreamWrapper> stream,
         << prio << ","
         << nSramTotalBytes << ","
         << nDramTotalBytes << ","
-        << nTotalBytes << ","
         << nSramBufferOccupy << ","
         << nDramBufferOccupy << ","
+        << nTotalBytes << ","
         << nTotalDroppedBytes << ","
         << nTotalDroppedPackets << ","
         << std::endl;
@@ -493,31 +511,31 @@ TraceThroughput(Ptr<OutputStreamWrapper> stream,
 }
 
 // Note that an event function has 6 arguments at most
-inline void
-TraceQueueBufferThroughput(Ptr<OutputStreamWrapper> stream,
-                           uint64_t* pBytes,
-                           uint64_t prevBytes,
-                           uint32_t pri,
-                           uint32_t queue,
-                           Time measureWindow)
-{
-    if (*pBytes > prevBytes)
-    {
-        Time now = Simulator::Now();
-        uint64_t Rate = (*pBytes - prevBytes) * 8L / measureWindow.GetSeconds();
-        *stream->GetStream() << (now - measureWindow).GetSeconds() << "," << now.GetSeconds() << ","
-                             << pri << "," << queue << ","
-                             << Rate << std::endl;
-    }
-    Simulator::Schedule(measureWindow,
-                        &TraceQueueBufferThroughput,
-                        stream,
-                        pBytes,
-                        *pBytes,
-                        pri,
-                        queue,
-                        measureWindow);
-}
+// inline void
+// TraceQueueBufferThroughput(Ptr<OutputStreamWrapper> stream,
+//                            uint64_t* pBytes,
+//                            uint64_t prevBytes,
+//                            uint32_t pri,
+//                            uint32_t queue,
+//                            Time measureWindow)
+// {
+//     if (*pBytes > prevBytes)
+//     {
+//         Time now = Simulator::Now();
+//         uint64_t Rate = (*pBytes - prevBytes) * 8L / measureWindow.GetSeconds();
+//         *stream->GetStream() << (now - measureWindow).GetSeconds() << "," << now.GetSeconds() << ","
+//                              << pri << "," << queue << ","
+//                              << Rate << std::endl;
+//     }
+//     Simulator::Schedule(measureWindow,
+//                         &TraceQueueBufferThroughput,
+//                         stream,
+//                         pBytes,
+//                         *pBytes,
+//                         pri,
+//                         queue,
+//                         measureWindow);
+// }
 
 // inline void
 // TraceMmuDecision(Ptr<OutputStreamWrapper> stream,

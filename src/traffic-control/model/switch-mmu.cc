@@ -23,8 +23,8 @@
 #include "eviction-control.h"
 #include "DT-eviction-control.h"
 #include "off-chip-buffer.h"
+#include "on-chip-buffer.h"
 #include "output-queue-manager.h"
-#include "packet.h"
 #include "virtual-output-queue-manager.h"
 
 #include "ns3/simulator.h"
@@ -33,7 +33,6 @@
 #include "ns3/log.h"
 #include "ns3/object.h"
 #include "ns3/packet.h"
-#include "ns3/point-to-point-reorder-net-device.h"
 #include "ns3/string.h"
 #include "ns3/uinteger.h"
 #include "ns3/callback.h"
@@ -46,6 +45,24 @@ namespace ns3
 NS_LOG_COMPONENT_DEFINE("SwitchMmu");
 
 NS_OBJECT_ENSURE_REGISTERED(SwitchMmu);
+
+SwitchMmu::RouterConfig::RouterConfig()
+    : nPort(SwitchMmu::MAX_PORT_NUM),
+    nPriority(SwitchMmu::MAX_PRIORITY_NUM),
+    sramBufferSize(OnChipBuffer::DEFAULT_SRAM_BUFFER_SIZE),
+    sramBufferNum(OnChipBuffer::DEFAULT_SRAM_BUFFER_NUM),
+    dramBufferSize(OffChipBuffer::DEFAULT_DRAM_BUFFER_SIZE),
+    dramBufferNum(OffChipBuffer::DEFAULT_DRAM_BUFFER_NUM),
+    dramAtomicOpsize(MemorySystem::DEFAULT_DRAM_ATOMIC_OPSIZE),
+    dramConfigPath(MemorySystem::DEFAULT_DRAM_CONFIG_PATH),
+    writeBufferSize(OffChipBuffer::DEFAULT_WRITE_BUFFER_SIZE),
+    writeBufferNum(OffChipBuffer::DEFAULT_WRITE_BUFFER_NUM),
+    prefetchBufferSize(SwitchMmu::DEFAULT_PREFETCH_BUFFER_SIZE),
+    admissionPolicy(SwitchMmu::DEFAULT_ADMISSION_POLICY),
+    evictionPolicy(SwitchMmu::DEFAULT_EVICTION_POLICY)
+{
+    NS_LOG_FUNCTION(this);
+}
 
 SwitchMmu::Stats::Stats()
     : nTotalBufferedPackets(0),
@@ -122,20 +139,20 @@ SwitchMmu::GetTypeId()
     static TypeId tid =
         TypeId("ns3::SwitchMmu")
             .SetParent<Object>()
-            .SetGroupName("Network")
+            .SetGroupName("TrafficControl")
             .AddConstructor<SwitchMmu>()
             .AddAttribute(
                 "PortNum",
                 "Number of ports",
-                UintegerValue(32),
+                UintegerValue(SwitchMmu::MAX_PORT_NUM),
                 MakeUintegerAccessor(&SwitchMmu::SetNPort, &SwitchMmu::GetNPort),
-                MakeUintegerChecker<uint64_t>())
+                MakeUintegerChecker<uint32_t>(1, SwitchMmu::MAX_PORT_NUM))
             .AddAttribute(
                 "PriorityNum",
                 "Number of priority per port",
-                UintegerValue(8),
+                UintegerValue(SwitchMmu::MAX_PRIORITY_NUM),
                 MakeUintegerAccessor(&SwitchMmu::SetNPriority, &SwitchMmu::GetNPriority),
-                MakeUintegerChecker<uint64_t>())
+                MakeUintegerChecker<uint32_t>(1, SwitchMmu::MAX_PRIORITY_NUM))
             .AddTraceSource("PacketEnqueue",
                             "Enqueue a packet to VOQ",
                             MakeTraceSourceAccessor(&SwitchMmu::m_tracePacketEnqueued),
@@ -280,7 +297,7 @@ SwitchMmu::DoInitialize()
         m_voqManager = CreateObjectWithAttributes<VirtualOutputQueueManager>(
             "PortNum", UintegerValue(32),
             "PriorityNum", UintegerValue(8),
-            "MaxSize", "100MB"
+            "MaxSize", QueueSizeValue(QueueSize("100MB"))
         );
         NS_ASSERT_MSG(m_voqManager, "SwitchMmu::DoInitialize: VOQ manager not set");
         AggregateObject(m_voqManager);

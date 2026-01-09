@@ -6,7 +6,6 @@ set(source_files
     helper/packet-socket-helper.cc
     helper/simple-net-device-helper.cc
     helper/trace-helper.cc
-    helper/switch-mmu-helper.cc
     model/address.cc
     model/application.cc
     model/buffer.cc
@@ -27,22 +26,6 @@ set(source_files
     model/tag-buffer.cc
     model/tag.cc
     model/trailer.cc
-    ### hybrid buffer
-    model/switch-mmu.cc
-    model/buffer-pool.cc
-    model/sram-buffer-pool.cc
-    model/dram-buffer-pool.cc
-    model/off-chip-buffer.cc
-    model/on-chip-buffer.cc
-    model/output-queue-manager.cc
-    model/virtual-output-queue-manager.cc
-    model/virtual-output-queue.cc
-    model/hybrid-virtual-output-queue.cc
-    model/eviction-control.cc
-    model/admission-control.cc
-    model/DT-eviction-control.cc
-    model/DT-admission-control.cc
-    ###
     utils/address-utils.cc
     utils/bit-deserializer.cc
     utils/bit-serializer.cc
@@ -95,7 +78,6 @@ set(header_files
     helper/packet-socket-helper.h
     helper/simple-net-device-helper.h
     helper/trace-helper.h
-    helper/switch-mmu-helper.h
     model/address.h
     model/application.h
     model/buffer.h
@@ -116,22 +98,6 @@ set(header_files
     model/tag-buffer.h
     model/tag.h
     model/trailer.h
-    ### hybrid buffer
-    model/switch-mmu.h
-    model/buffer-pool.h
-    model/sram-buffer-pool.h
-    model/dram-buffer-pool.h
-    model/off-chip-buffer.h
-    model/on-chip-buffer.h
-    model/output-queue-manager.h
-    model/virtual-output-queue-manager.h
-    model/virtual-output-queue.h
-    model/hybrid-virtual-output-queue.h
-    model/eviction-control.h
-    model/admission-control.h
-    model/DT-eviction-control.h
-    model/DT-admission-control.h
-    ###
     test/header-serialization-test.h
     utils/address-utils.h
     utils/bit-deserializer.h
@@ -202,5 +168,5 @@ build_lib(
     test/pcap-file-test-suite.cc
     test/sequence-number-test-suite.cc
     test/test-data-rate.cc
-    test/switch-mmu-test-suite.cc
+    # test/switch-mmu-test-suite.cc
 )

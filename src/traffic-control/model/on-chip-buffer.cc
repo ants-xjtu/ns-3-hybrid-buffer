@@ -1,7 +1,8 @@
 #include "on-chip-buffer.h"
 #include "sram-buffer-pool.h"
-#include "node.h"
-#include "packet.h"
+
+#include "ns3/node.h"
+#include "ns3/packet.h"
 #include "ns3/object-factory.h"
 #include "ns3/pointer.h"
 #include <cstdint>
@@ -19,7 +20,7 @@ OnChipBuffer::GetTypeId()
     static TypeId tid = 
         TypeId("ns3::OnChipBuffer")
             .SetParent<Object>()
-            .SetGroupName("Network")
+            .SetGroupName("TrafficControl")
             .AddConstructor<OnChipBuffer>()
             .AddAttribute(
                 "OffChipBufferPool",
@@ -49,8 +50,8 @@ OnChipBuffer::DoInitialize()
     if (!m_onChipBufferPool) {
         // default 2MB on chip buffer
         m_onChipBufferPool = CreateObjectWithAttributes<SramBufferPool>(
-            "BufferSize", UintegerValue(1 << 9),
-            "TotalBufferNum", UintegerValue(1 << 12)
+            "BufferSize", UintegerValue(DEFAULT_SRAM_BUFFER_SIZE),
+            "TotalBufferNum", UintegerValue(DEFAULT_SRAM_BUFFER_NUM)
         );
     }
 
@@ -135,6 +136,13 @@ OnChipBuffer::Read(Ptr<Packet> packet)
     );
 
     m_traceBufferRead(GetObject<Node>());
+}
+
+void
+OnChipBuffer::SetReadCompleteCallback(ReadCompleteCallback func)
+{
+    NS_LOG_FUNCTION(this);
+    m_readComplete = func;
 }
 
 } // namespace ns3

@@ -18,6 +18,8 @@
  */
 
 #include "switch-mmu-helper.h"
+#include "ns3/DT-admission-control.h"
+#include "ns3/DT-eviction-control.h"
 
 #include "ns3/log.h"
 
@@ -26,21 +28,69 @@ namespace ns3
 
 NS_LOG_COMPONENT_DEFINE("SwitchMmuHelper");
 
-SwitchMmuHelper::SwitchMmuHelper(const std::string& config_path)
-    : m_configPath(config_path)
+SwitchMmuHelper::SwitchMmuHelper(SwitchMmu::RouterConfig routerConfig)
+    : m_routerConfig(routerConfig)
 {
     NS_LOG_FUNCTION(this);
+    Setup();
+}
+
+void
+SwitchMmuHelper::Setup()
+{
+    NS_LOG_FUNCTION(this);
+    // mmu
     m_mmuFactory.SetTypeId("ns3::SwitchMmu");
+    m_mmuFactory.Set("PortNum", UintegerValue(m_routerConfig.nPort));
+    m_mmuFactory.Set("PriorityNum", UintegerValue(m_routerConfig.nPriority));
+    // off chip buffer
     m_offChipBufferFactory.SetTypeId("ns3::OffChipBuffer");
-    m_onChipBufferFactory.SetTypeId("ns3::OnChipBuffer");
-    m_sramBufferPoolFactory.SetTypeId("ns3::SramBufferPool");
+
     m_writeBufferPoolFactory.SetTypeId("ns3::SramBufferPool");
+    m_writeBufferPoolFactory.Set("BufferSize", UintegerValue(m_routerConfig.writeBufferSize));
+    m_writeBufferPoolFactory.Set("TotalBufferNum", UintegerValue(m_routerConfig.writeBufferNum));
+    
     m_dramBufferPoolFactory.SetTypeId("ns3::DramBufferPool");
-    m_voqManagerFactory.SetTypeId("ns3::VirtualOutputQueueManager");
-    m_oqManagerFactory.SetTypeId("ns3::OutputQueueManager");
-    m_admissionControlFactory.SetTypeId("ns3::DTAdmissionControl");
-    m_evictionControlFactory.SetTypeId("ns3::DTEvictionControl");
+    m_dramBufferPoolFactory.Set("BufferSize", UintegerValue(m_routerConfig.dramBufferSize));
+    m_dramBufferPoolFactory.Set("TotalBufferNum", UintegerValue(m_routerConfig.dramBufferNum));
+
     m_memorySystemFactory.SetTypeId("ns3::MemorySystem");
+    m_memorySystemFactory.Set("DramAtomicOpsize", UintegerValue(m_routerConfig.dramAtomicOpsize));
+    // on chip buffer
+    m_onChipBufferFactory.SetTypeId("ns3::OnChipBuffer");
+
+    m_sramBufferPoolFactory.SetTypeId("ns3::SramBufferPool");
+    m_sramBufferPoolFactory.Set("BufferSize", UintegerValue(m_routerConfig.sramBufferSize));
+    m_sramBufferPoolFactory.Set("TotalBufferNum", UintegerValue(m_routerConfig.sramBufferNum));
+    // voq
+    m_voqManagerFactory.SetTypeId("ns3::VirtualOutputQueueManager");
+    m_voqManagerFactory.Set("PortNum", UintegerValue(m_routerConfig.nPort));
+    m_voqManagerFactory.Set("PriorityNum", UintegerValue(m_routerConfig.nPriority));
+    // prefetch
+    m_oqManagerFactory.SetTypeId("ns3::OutputQueueManager");
+    // bm
+    switch (m_routerConfig.admissionPolicy) {
+        case (SwitchMmu::AdmissionPolicy::DT): {
+            m_admissionControlFactory.SetTypeId("ns3::DTAdmissionControl");
+            m_admissionControlFactory.Set("PriorityNum", UintegerValue(m_routerConfig.nPriority));
+        }
+        default: {
+            // do nothing
+            NS_ASSERT_MSG(false, "SwitchMmuHelper: unknown admission policy");
+        }
+    }
+
+    switch (m_routerConfig.evictionPolicy) {
+        case (SwitchMmu::EvictionPolicy::DT): {
+            m_evictionControlFactory.SetTypeId("ns3::DTEvictionControl");
+            m_evictionControlFactory.Set("PortNum", UintegerValue(m_routerConfig.nPort));
+            m_evictionControlFactory.Set("PriorityNum", UintegerValue(m_routerConfig.nPriority));
+        }
+        default: {
+            // do nothing
+            NS_ASSERT_MSG(false, "SwitchMmuHelper: unknown admission policy");
+        }
+    }
 }
 
 SwitchMmuHelper::~SwitchMmuHelper()
@@ -51,15 +101,14 @@ SwitchMmuHelper::~SwitchMmuHelper()
 Ptr<SwitchMmu>
 SwitchMmuHelper::Install(Ptr<Node> node)
 {
-    if (node->GetObject<SwitchMmu>())
-    {
+    if (node->GetObject<SwitchMmu>()) {
         NS_FATAL_ERROR("SwitchMmuHelper:Install (): Aggregating "
                        "an switch mmu to a node with an existing SwitchMmu object");
     }
     
     Ptr<SwitchMmu> mmu = m_mmuFactory.Create<SwitchMmu>();
     Ptr<OffChipBuffer> offChipBuffer = m_offChipBufferFactory.Create<OffChipBuffer>();
-    Ptr<OffChipBuffer> onChipBuffer = m_onChipBufferFactory.Create<OnChipBuffer>();
+    Ptr<OnChipBuffer> onChipBuffer = m_onChipBufferFactory.Create<OnChipBuffer>();
     Ptr<AdmissionControl> admissionControl = m_admissionControlFactory.Create<DTAdmissionControl>();
     Ptr<EvictionControl> evictionControl = m_evictionControlFactory.Create<DTEvictionControl>();
     Ptr<VirtualOutputQueueManager> voqManager = m_voqManagerFactory.Create<VirtualOutputQueueManager>();
@@ -70,7 +119,7 @@ SwitchMmuHelper::Install(Ptr<Node> node)
     mmu->AggregateObject(evictionControl);
     mmu->AggregateObject(voqManager);
 
-    for (uint32_t port; port < node->GetNDevices(); port++) {
+    for (uint32_t port = 0; port < node->GetNDevices(); port++) {
         Ptr<NetDevice> dev = node->GetDevice(port);
         Ptr<TrafficControlLayer> tc = node->GetObject<TrafficControlLayer>();
         Ptr<QueueDisc> qd = tc->GetRootQueueDiscOnDevice(dev);

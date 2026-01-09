@@ -11,24 +11,25 @@ NS_OBJECT_ENSURE_REGISTERED(OutputQueueManager);
 TypeId
 OutputQueueManager::GetTypeId()
 {
-    static TypeId tid = TypeId("ns3::OutputQueueManager")
-                            .SetParent<Object>()
-                            .SetGroupName("Network")
-                            .AddConstructor<OutputQueueManager>()
-                            .AddAttribute("QueueDisc",
-                                          "The queue disc attached to the class",
-                                          PointerValue(),
-                                          MakePointerAccessor(&OutputQueueManager::m_queueDisc),
-                                          MakePointerChecker<QueueDisc>())
-                            .AddAttribute("Port",
-                                          "Output Port Number",
-                                          UintegerValue(0),
-                                          MakeUintegerAccessor(&OutputQueueManager::SetPortId, &OutputQueueManager::GetPortId),
-                                          MakeUintegerChecker<uint32_t>())
-                            .AddTraceSource("PacketDequeue",
-                                "send a packet to netdevice",
-                                MakeTraceSourceAccessor(&OutputQueueManager::m_tracePortSend),
-                                "ns3::OutputQueueManager::TracedCallback")
+    static TypeId tid = 
+        TypeId("ns3::OutputQueueManager")
+        .SetParent<Object>()
+        .SetGroupName("TrafficControl")
+        .AddConstructor<OutputQueueManager>()
+        .AddAttribute("QueueDisc",
+            "The queue disc attached to the class",
+            PointerValue(),
+            MakePointerAccessor(&OutputQueueManager::m_queueDisc),
+            MakePointerChecker<QueueDisc>())
+            .AddAttribute("Port",
+                "Output Port Number",
+                UintegerValue(0),
+                MakeUintegerAccessor(&OutputQueueManager::SetPortId, &OutputQueueManager::GetPortId),
+                MakeUintegerChecker<uint32_t>())
+            .AddTraceSource("PacketDequeue",
+                "Send a packet to netdevice",
+                MakeTraceSourceAccessor(&OutputQueueManager::m_tracePortSend),
+                "ns3::OutputQueueManager::TracedCallback")
     ;
 
     return tid;
@@ -106,6 +107,20 @@ OutputQueueManager::GetRootQueueDisc()
 {
     NS_LOG_FUNCTION(this);
     return m_queueDisc;
+}
+
+void
+OutputQueueManager::SetPortId(uint32_t portId)
+{
+    NS_LOG_FUNCTION(this);
+    m_portId = portId;
+}
+
+uint32_t
+OutputQueueManager::GetPortId() const
+{
+    NS_LOG_FUNCTION(this);
+    return m_portId;
 }
 
 void

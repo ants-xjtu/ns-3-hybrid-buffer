@@ -1,6 +1,7 @@
 #include "virtual-output-queue-manager.h"
 #include "eviction-control.h"
 #include "hybrid-virtual-output-queue.h"
+#include "switch-mmu.h"
 #include "virtual-output-queue.h"
 #include "ns3/object-factory.h"
 #include <cstdint>
@@ -18,20 +19,20 @@ VirtualOutputQueueManager::GetTypeId()
     static TypeId tid =
         TypeId("ns3::VirtualOutputQueueManager")
             .SetParent<Object>()
-            .SetGroupName("Network")
+            .SetGroupName("TrafficControl")
             .AddConstructor<VirtualOutputQueueManager>()
             .AddAttribute(
                 "PortNum",
                 "Number of ports",
-                UintegerValue(32),
+                UintegerValue(SwitchMmu::MAX_PORT_NUM),
                 MakeUintegerAccessor(&VirtualOutputQueueManager::SetNPort, &VirtualOutputQueueManager::GetNPort),
-                MakeUintegerChecker<uint64_t>())
+                MakeUintegerChecker<uint64_t>(1, SwitchMmu::MAX_PORT_NUM))
             .AddAttribute(
                 "PriorityNum",
                 "Number of priority per port",
-                UintegerValue(8),
+                UintegerValue(SwitchMmu::MAX_PRIORITY_NUM),
                 MakeUintegerAccessor(&VirtualOutputQueueManager::SetNPriority, &VirtualOutputQueueManager::GetNPriority),
-                MakeUintegerChecker<uint64_t>())
+                MakeUintegerChecker<uint64_t>(1, SwitchMmu::MAX_PRIORITY_NUM))
             .AddAttribute("MaxSize",
                           "The max queue size",
                           QueueSizeValue(QueueSize("100MB")),
@@ -347,5 +348,32 @@ VirtualOutputQueueManager::SetEnqueueCallback(VirtualOutputQueueManager::Enqueue
     m_enqueueCallback = func;
 }
 
+void 
+VirtualOutputQueueManager::SetNPort(uint32_t nPort)
+{
+    NS_LOG_FUNCTION(this);
+    m_nPort = nPort;
+}
+
+uint32_t 
+VirtualOutputQueueManager::GetNPort() const
+{
+    NS_LOG_FUNCTION(this);
+    return m_nPort;
+}
+
+void 
+VirtualOutputQueueManager::SetNPriority(uint32_t nPriority)
+{
+    NS_LOG_FUNCTION(this);
+    m_nPriority = nPriority;
+}
+
+uint32_t 
+VirtualOutputQueueManager::GetNPriority() const
+{
+    NS_LOG_FUNCTION(this);
+    return m_nPriority;
+}
 
 } // namespace ns3

@@ -3,6 +3,7 @@ build_lib(
   SOURCE_FILES
     helper/queue-disc-container.cc
     helper/traffic-control-helper.cc
+    helper/switch-mmu-helper.cc
     model/cobalt-queue-disc.cc
     model/codel-queue-disc.cc
     model/fifo-queue-disc.cc
@@ -20,11 +21,26 @@ build_lib(
     model/drr-queue-disc.cc
     model/htbf-queue-disc.cc
     model/traffic-control-layer.cc
-    # hybrid buffer
+    ### hybrid buffer
+    model/switch-mmu.cc
+    model/buffer-pool.cc
+    model/sram-buffer-pool.cc
+    model/dram-buffer-pool.cc
+    model/off-chip-buffer.cc
+    model/on-chip-buffer.cc
+    model/virtual-output-queue-manager.cc
+    model/virtual-output-queue.cc
+    model/hybrid-virtual-output-queue.cc
+    model/eviction-control.cc
+    model/admission-control.cc
+    model/DT-eviction-control.cc
+    model/DT-admission-control.cc
     model/output-queue-disc.cc
+    model/output-queue-manager.cc
   HEADER_FILES
     helper/queue-disc-container.h
     helper/traffic-control-helper.h
+    helper/switch-mmu-helper.h
     model/cobalt-queue-disc.h
     model/codel-queue-disc.h
     model/fifo-queue-disc.h
@@ -42,8 +58,20 @@ build_lib(
     model/drr-queue-disc.h
     model/htbf-queue-disc.h
     model/traffic-control-layer.h
-    # hybrid buffer
-    model/output-queue-disc.h
+    ### hybrid buffer
+    model/switch-mmu.h
+    model/buffer-pool.h
+    model/sram-buffer-pool.h
+    model/dram-buffer-pool.h
+    model/off-chip-buffer.h
+    model/on-chip-buffer.h
+    model/virtual-output-queue-manager.h
+    model/virtual-output-queue.h
+    model/hybrid-virtual-output-queue.h
+    model/eviction-control.h
+    model/admission-control.h
+    model/DT-eviction-control.h
+    model/DT-admission-control.h
   LIBRARIES_TO_LINK ${libnetwork}
                     ${libcore}
   TEST_SOURCES

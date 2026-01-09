@@ -1,4 +1,5 @@
 #include "memory-system.h"
+#include "assert.h"
 #include "callback.h"
 #include "log-macros-enabled.h"
 #include "log.h"
@@ -32,15 +33,9 @@ MemorySystem::GetTypeId()
             .SetGroupName("MemorySystem")
             .AddConstructor<MemorySystem>()
             .AddAttribute(
-                "DramSize",
-                "The total capacity of dram",
-                UintegerValue(static_cast<uint64_t>(2L << 30)), // 2G
-                MakeUintegerAccessor(&MemorySystem::GetDramMaxSize, &MemorySystem::SetDramMaxSize),
-                MakeUintegerChecker<uint64_t>())
-            .AddAttribute(
                 "DramAtomicOpsize",
                 "Atomic Operating Size of dram",
-                UintegerValue(static_cast<uint64_t>(1L << 5)), // 32B
+                UintegerValue(DEFAULT_DRAM_ATOMIC_OPSIZE), // 32B
                 MakeUintegerAccessor(&MemorySystem::SetDramAtomicOpsize, &MemorySystem::GetDramAtomicOpsize),
                 MakeUintegerChecker<uint64_t>())
     ;
@@ -100,18 +95,18 @@ MemorySystem::GetConfig() const
 }
 
 bool
-MemorySystem::Send(Ptr<MemorySystem::BatchReq> batch)
+MemorySystem::Send(BatchReq& batch)
 {
     NS_LOG_FUNCTION(this);
     std::vector<Ramulator::Request> batch_req;
     
     // make ramulator batch
-    uint64_t opsize = batch->m_batchSize / m_dramAtomicOpSize;
+    uint64_t opsize = batch.m_batchSize / m_dramAtomicOpSize;
     for (int i = 0; i < opsize; i++) {
-        uint64_t addr = batch->m_baseAddr + i * m_dramAtomicOpSize;
-        batch_req.emplace_back(addr, batch->m_type, batch->m_batchId, [&](Ramulator::Request& req){
+        uint64_t addr = batch.m_baseAddr + i * m_dramAtomicOpSize;
+        batch_req.emplace_back(addr, batch.m_type, batch.m_batchId, [&](Ramulator::Request& req){
             Simulator::Schedule(GetCurrentTime() - Simulator::Now(),
-                &m_reqDoneCallback,
+                &MemorySystem::RequestFinished,
                 this,
                 req.source_id,
                 req.type_id
@@ -213,20 +208,6 @@ MemorySystem::GetRowWriteAccessTimes() const {
 }
 
 void
-MemorySystem::SetDramMaxSize(uint64_t size)
-{
-    NS_LOG_FUNCTION(this);
-    m_dramSize = size;
-}
-
-uint64_t
-MemorySystem::GetDramMaxSize() const
-{
-    NS_LOG_FUNCTION(this);
-    return m_dramSize;
-}
-
-void
 MemorySystem::SetDramAtomicOpsize(uint64_t size)
 {
     NS_LOG_FUNCTION(this);
@@ -245,8 +226,23 @@ MemorySystem::sendRequestDone(int controllerId)
 {
     NS_LOG_FUNCTION(this);
     
-    if (m_reqSendCallback) {
-        Simulator::ScheduleNow(&MemorySystem::m_reqSendCallback, this);
+    if (!m_reqSendCallback.IsNull()) {
+        Simulator::ScheduleNow(&MemorySystem::m_reqSendCallback, this, controllerId);
+    }
+}
+
+void
+MemorySystem::RequestFinished(int sourceId, int typeId)
+{
+    NS_LOG_FUNCTION(this);
+    if (typeId == 0) {
+        // read
+        m_reqDoneCallback(sourceId, ReqType::READ);
+    } else if (typeId == 1) {
+        // write
+        m_reqDoneCallback(sourceId, ReqType::WRITE);
+    } else {
+        NS_ASSERT_MSG(false, "MemorySystem: Unknown request type");
     }
 }
 

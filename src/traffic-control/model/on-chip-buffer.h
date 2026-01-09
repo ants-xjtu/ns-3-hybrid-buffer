@@ -2,8 +2,10 @@
 #define ON_CHIP_BUFFER_H
 
 #include "buffer-pool.h"
-#include "packet.h"
+
+#include "ns3/packet.h"
 #include "ns3/object.h"
+
 #include <cstdint>
 
 namespace ns3 
@@ -27,6 +29,9 @@ class OnChipBuffer : public Object
     using ReadCompleteCallback = std::function<void(Ptr<Packet>)>;
 
     void SetReadCompleteCallback(ReadCompleteCallback readCompleteCallback);
+  
+    static const inline uint64_t DEFAULT_SRAM_BUFFER_NUM = 1L << 12; // 4K sram buffers
+    static const inline uint64_t DEFAULT_SRAM_BUFFER_SIZE = 1L << 9; // 512B
   protected:
     void DoInitialize() override;
     void DoDispose() override;

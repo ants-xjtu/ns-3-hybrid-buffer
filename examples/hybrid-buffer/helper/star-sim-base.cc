@@ -17,12 +17,10 @@ StarSimBase::StarSimBase(std::string simName, Time start, Time stop)
     NS_LOG_FUNCTION(this << simName);
 
     m_simulatorFactory.SetTypeId("ns3::SwitchSimulatorImpl");
-        
+
     m_routerQdiscFactory.SetTypeId("ns3::OutputQueueDisc");
-    // Set The FIFO leaf Max Size to be 100,000 packet to avoid unnecessary
-    // scheduler drops.
-    // Prefetch Buffer Size
-    m_routerQdiscFactory.Set("MaxSize", QueueSizeValue(QueueSize("64KB")));
+    // Prefetch Buffer Size, default 64KB per port
+    m_routerQdiscFactory.Set("MaxSize", QueueSizeValue(m_routerConfig.prefetchBufferSize));
 
     m_enableHbmThroughputTracing = false;
     m_enableWBufferThroughputTracing = false;
@@ -48,100 +46,381 @@ StarSimBase::~StarSimBase()
     NS_LOG_FUNCTION(this);
 }
 
+Time 
+StarSimBase::GetRtt()
+{
+    NS_LOG_FUNCTION(this);
+    return 2 * (m_routerRecvLinkDelay + m_routerSendLinkDelay);
+}
+
+uint64_t 
+StarSimBase::GetBdp()
+{
+    NS_LOG_FUNCTION(this);
+    DataRate bottleLinkCapacity = std::min(m_routerRecvLinkCapacity, m_routerSendLinkCapacity);
+    return static_cast<uint64_t>(bottleLinkCapacity * GetRtt() / 8);
+}
+
+void 
+StarSimBase::EnableHbmThroughputTracing(Time measureWindow)
+{
+    NS_LOG_FUNCTION(this);
+    m_enableHbmThroughputTracing = true;
+    m_hbmThroughputMeasureWindow = measureWindow;
+}
+
+void 
+StarSimBase::EnableWBufferThroughputTracing(Time measureWindow)
+{
+    NS_LOG_FUNCTION(this);
+    m_enableWBufferThroughputTracing = true;
+    m_wbufferThroughputMeasureWindow = measureWindow;
+}
+
+void 
+StarSimBase::EnableSramThroughputTracing(Time measureWindow)
+{
+    NS_LOG_FUNCTION(this);
+    m_enableSramThroughputTracing = true;
+    m_sramThroughputMeasureWindow = measureWindow;
+}
+
+void 
+StarSimBase::EnableSramBufferUsageTracing()
+{
+    NS_LOG_FUNCTION(this);
+    m_enableSramBufferUsageTracing = true;
+}
+
+void 
+StarSimBase::EnableDramBufferUsageTracing()
+{
+    NS_LOG_FUNCTION(this);
+    m_enableDramBufferUsageTracing = true;
+}
+
+void 
+StarSimBase::EnableWriteBufferUsageTracing()
+{
+    NS_LOG_FUNCTION(this);
+    m_enableWriteBufferUsageTracing = true;
+}
+
+void 
+StarSimBase::EnableVOQUsageTracing()
+{
+    NS_LOG_FUNCTION(this);
+    m_enableVOQUsageTracing = true;
+}
+
+void 
+StarSimBase::EnablePortThroughputTracing(Time measureWindow)
+{
+    NS_LOG_FUNCTION(this);
+    m_enablePortThroughputTracing = true;
+    m_portThroughputMeasureWindow = measureWindow;
+}
+
+Ptr<Node> 
+StarSimBase::GetHostNode(uint32_t i) const
+{
+    NS_LOG_FUNCTION(this);
+    return m_host.Get(i);
+}
+
+Ptr<NetDevice> 
+StarSimBase::GetHostDevice(uint32_t i) const
+{
+    NS_LOG_FUNCTION(this);
+    return m_hostDevices.Get(i);
+}
+
+void 
+StarSimBase::SetRouterConfig(SwitchMmu::RouterConfig& routerConfig)
+{
+    NS_LOG_FUNCTION(this);
+    m_routerConfig = routerConfig;
+}
+
+const SwitchMmu::RouterConfig& 
+StarSimBase::GetRouterConfig() const
+{
+    return m_routerConfig;
+}
+
+void 
+StarSimBase::SetNPort(uint32_t nPort)
+{
+    NS_LOG_FUNCTION(this);
+    m_routerConfig.nPort = nPort;
+}
+
+uint32_t 
+StarSimBase::GetNPort() const
+{
+    NS_LOG_FUNCTION(this);
+    return m_routerConfig.nPort;
+}
+
+void 
+StarSimBase::SetNPriority(uint32_t nPriority)
+{
+    NS_LOG_FUNCTION(this);
+    m_routerConfig.nPriority = nPriority;
+}
+
+uint32_t 
+StarSimBase::GetNPriority() const
+{
+    NS_LOG_FUNCTION(this);
+    return m_routerConfig.nPriority;
+}
+
+void 
+StarSimBase::SetSramBufferSize(uint64_t sramBufferSize)
+{
+    NS_LOG_FUNCTION(this);
+    m_routerConfig.sramBufferSize = sramBufferSize;
+}
+
+uint64_t 
+StarSimBase::GetSramBufferSize() const
+{
+    NS_LOG_FUNCTION(this);
+    return m_routerConfig.sramBufferSize;
+}
+
+void 
+StarSimBase::SetSramBufferNum(uint64_t sramBufferNum)
+{
+    NS_LOG_FUNCTION(this);
+    m_routerConfig.sramBufferNum = sramBufferNum;
+}
+
+uint64_t 
+StarSimBase::GetSramBufferNum() const
+{
+    NS_LOG_FUNCTION(this);
+    return m_routerConfig.sramBufferNum;
+}
+
+void 
+StarSimBase::SetDramBufferSize(uint64_t dramBufferSize)
+{
+    NS_LOG_FUNCTION(this);
+    m_routerConfig.dramBufferSize = dramBufferSize;
+}
+
+uint64_t 
+StarSimBase::GetDramBufferSize() const
+{
+    NS_LOG_FUNCTION(this);
+    return m_routerConfig.dramBufferSize;
+}
+
+void 
+StarSimBase::SetDramBufferNum(uint64_t dramBufferNum)
+{
+    NS_LOG_FUNCTION(this);
+    m_routerConfig.dramBufferNum = dramBufferNum;
+}
+
+uint64_t 
+StarSimBase::GetDramBufferNum() const
+{
+    NS_LOG_FUNCTION(this);
+    return m_routerConfig.dramBufferNum;
+}
+
+void 
+StarSimBase::SetWriteBufferSize(uint64_t writeBufferSize)
+{
+    NS_LOG_FUNCTION(this);
+    m_routerConfig.writeBufferSize = writeBufferSize;
+}
+
+uint64_t 
+StarSimBase::GetWriteBufferSize() const
+{
+    NS_LOG_FUNCTION(this);
+    return m_routerConfig.writeBufferSize;
+}
+
+void 
+StarSimBase::SetWriteBufferNum(uint64_t writeBufferNum)
+{
+    NS_LOG_FUNCTION(this);
+    m_routerConfig.writeBufferNum = writeBufferNum;
+}
+
+uint64_t 
+StarSimBase::GetWriteBufferNum() const
+{
+    NS_LOG_FUNCTION(this);
+    return m_routerConfig.writeBufferNum;
+}
+
+void 
+StarSimBase::SetDramAtomicOpsize(uint32_t dramAtomicOpsize)
+{
+    NS_LOG_FUNCTION(this);
+    m_routerConfig.dramAtomicOpsize = dramAtomicOpsize;
+}
+
+uint32_t 
+StarSimBase::GetDramAtomicOpsize() const
+{
+    NS_LOG_FUNCTION(this);
+    return m_routerConfig.dramAtomicOpsize;
+}
+
+void 
+StarSimBase::SetNDramChannel(uint32_t nDramChannel)
+{
+    NS_LOG_FUNCTION(this);
+    m_routerConfig.dramChannelNum = nDramChannel;
+}
+
+uint32_t 
+StarSimBase::GetNDramChannel() const
+{
+    NS_LOG_FUNCTION(this);
+    return m_routerConfig.dramChannelNum;
+}
+
+void 
+StarSimBase::SetDramConfigPath(std::string& configPath)
+{
+    NS_LOG_FUNCTION(this);
+    m_routerConfig.dramConfigPath = configPath;
+}
+
+const std::string& 
+StarSimBase::GetDramConfigPath() const
+{
+    NS_LOG_FUNCTION(this);
+    return m_routerConfig.dramConfigPath;
+}
+
+void 
+StarSimBase::SetPrefetchBufferSize(QueueSize size)
+{
+    NS_LOG_FUNCTION(this);
+    m_routerConfig.prefetchBufferSize = size;
+}
+
+QueueSize 
+StarSimBase::GetPrefetchBufferSize() const
+{
+    NS_LOG_FUNCTION(this);
+    return m_routerConfig.prefetchBufferSize;
+}
+
+void 
+StarSimBase::SetAdmissionPolicy(SwitchMmu::AdmissionPolicy policy)
+{
+    NS_LOG_FUNCTION(this);
+    m_routerConfig.admissionPolicy = policy;
+}
+
+SwitchMmu::AdmissionPolicy 
+StarSimBase::GetAdmissionPolicy() const
+{
+    NS_LOG_FUNCTION(this);
+    return m_routerConfig.admissionPolicy;
+}
+
+void 
+StarSimBase::SetEvictionPolicy(SwitchMmu::EvictionPolicy policy)
+{
+    NS_LOG_FUNCTION(this);
+    m_routerConfig.evictionPolicy = policy;
+}
+
+SwitchMmu::EvictionPolicy 
+StarSimBase::GetEvictionPolicy() const
+{
+    NS_LOG_FUNCTION(this);
+    return m_routerConfig.evictionPolicy;
+}
+
 void
 StarSimBase::ConfigTopology(uint32_t numSpokes, DataRate linkCapacity, Time linkDelay)
 {
     NS_LOG_FUNCTION(this << numSpokes << linkCapacity << linkDelay);
-    ConfigTopology(numSpokes, 1, linkCapacity, linkDelay, linkCapacity, linkDelay);
+    ConfigTopology(numSpokes, linkCapacity, linkDelay, linkCapacity, linkDelay);
 }
 
 void
-StarSimBase::ConfigTopology(uint32_t numSpokes,
-                              uint32_t numReceivers,
+StarSimBase::ConfigTopology(uint32_t nHost,
                               DataRate recvLinkCapacity,
                               Time recvLinkDelay,
                               DataRate sendLinkCapacity,
                               Time sendLinkDelay)
 {
-    NS_LOG_FUNCTION(this << numSpokes << numReceivers << recvLinkCapacity << recvLinkDelay
+    NS_LOG_FUNCTION(this << nHost << recvLinkCapacity << recvLinkDelay
                          << sendLinkCapacity << sendLinkDelay);
-    NS_ASSERT(numReceivers > 0);
-    NS_ASSERT(numSpokes > numReceivers);
-    m_nReceivers = numReceivers;
-    m_nSpokes = numSpokes;
-    m_recvLinkCapacity = recvLinkCapacity;
-    m_recvLinkDelay = recvLinkDelay;
-    m_sendLinkCapacity = sendLinkCapacity;
-    m_sendLinkDelay = sendLinkDelay;
+    NS_ASSERT(nHost > 0);
+    
+    m_nHost = nHost;
+    SetNPort(m_nHost);
+    m_routerRecvLinkCapacity = recvLinkCapacity;
+    m_routerRecvLinkDelay = recvLinkDelay;
+    m_routerSendLinkCapacity = sendLinkCapacity;
+    m_routerSendLinkDelay = sendLinkDelay;
 }
 
 void
 StarSimBase::CreateTopology()
 {
     NS_LOG_FUNCTION(this);
-    m_hub = CreateObject<Node>();
-    m_spokes.Create(m_nSpokes);
-
-    PointToPointHelper sendP2pHelper;
-    sendP2pHelper.SetDeviceAttribute("DataRate", DataRateValue(m_sendLinkCapacity));
-    sendP2pHelper.SetChannelAttribute("Delay", TimeValue(m_sendLinkDelay));
-    sendP2pHelper.SetQueue("ns3::DropTailQueue", "MaxSize", QueueSizeValue(QueueSize("2p")));
-
-    PointToPointHelper recvP2pHelper;
-    recvP2pHelper.SetDeviceAttribute("DataRate", DataRateValue(m_recvLinkCapacity));
-    recvP2pHelper.SetChannelAttribute("Delay", TimeValue(m_recvLinkDelay));
-    recvP2pHelper.SetQueue("ns3::DropTailQueue", "MaxSize", QueueSizeValue(m_reorderQueueSize));
+    m_router = CreateObject<Node>();
+    m_host.Create(m_nHost);
 
     NS_LOG_LOGIC("Install links");
-    for (uint32_t i = 0; i < m_nReceivers; ++i)
-    {
-        NetDeviceContainer nd = recvP2pHelper.Install(m_hub, m_spokes.Get(i));
-        m_hubDevices.Add(nd.Get(0));
-        m_spokeDevices.Add(nd.Get(1));
-    }
+    PointToPointHelper p2pHelper;
+    p2pHelper.SetQueue("ns3::DropTailQueue", "MaxSize", QueueSizeValue(QueueSize("2p"))); // default 2 packets of tx queue
+    for (uint32_t port = 0; port < m_nHost; port++) {
+        NetDeviceContainer nd = p2pHelper.Install(m_router, GetHostNode(port));
+        Ptr<NetDevice> routerDevice = nd.Get(0);
+        Ptr<NetDevice> hostDevice = nd.Get(1);
 
-    for (uint32_t i = m_nReceivers; i < m_nSpokes; ++i)
-    {
-        NetDeviceContainer nd = sendP2pHelper.Install(m_hub, m_spokes.Get(i));
-        m_hubDevices.Add(nd.Get(0));
-        m_spokeDevices.Add(nd.Get(1));
+        routerDevice->SetAttribute("DataRate", DataRateValue(m_routerSendLinkCapacity));
+        routerDevice->SetAttribute("Delay", TimeValue(m_routerSendLinkDelay));
+    
+        hostDevice->SetAttribute("DataRate", DataRateValue(m_routerRecvLinkCapacity));
+        hostDevice->SetAttribute("Delay", TimeValue(m_routerRecvLinkDelay));
+        
+        m_routerDevices.Add(routerDevice);
+        m_hostDevices.Add(hostDevice);
     }
 
     NS_LOG_LOGIC("Install Internet stack");
     InternetStackHelper stackHelper;
-    stackHelper.Install(m_hub);
-    stackHelper.Install(m_spokes);
+    stackHelper.Install(m_router);
+    stackHelper.Install(m_host);
 
     NS_LOG_LOGIC("Assign addresses");
     Ipv4AddressHelper addrHelper("10.1.1.0", "255.255.255.0");
-    for (uint32_t i = 0; i < m_spokes.GetN(); ++i)
+    for (uint32_t i = 0; i < m_host.GetN(); ++i)
     {
-        m_hubInterfaces.Add(addrHelper.Assign(m_hubDevices.Get(i)));
-        m_spokeInterfaces.Add(addrHelper.Assign(m_spokeDevices.Get(i)));
+        m_routerInterfaces.Add(addrHelper.Assign(m_routerDevices.Get(i)));
+        m_hostInterfaces.Add(addrHelper.Assign(m_hostDevices.Get(i)));
         addrHelper.NewNetwork();
     }
-    
 }
 
 void
 StarSimBase::SetupSwitch()
 {
     NS_LOG_FUNCTION(this);
-    SwitchMmuHelper mmuHelper(m_configPath);
-    Ptr<SwitchMmu> mmu = mmuHelper.Install(m_hub);
+    SwitchMmuHelper mmuHelper(m_routerConfig);
+    Ptr<SwitchMmu> mmu = mmuHelper.Install(m_router);
 
     uint32_t nPort = mmu->GetNPort();
-    // uint32_t nPriority = mmu->GetNPriority();
-
+    NS_ASSERT_MSG(nPort == m_nHost, "StarSimBase: router port num misbatch");
+    
     m_portSendBytes.resize(nPort, 0);
-}
-
-void
-StarSimBase::SetupConfig(const std::string& configPath) 
-{
-    NS_LOG_FUNCTION(this);
-
-    m_configPath = configPath;
 }
 
 void
@@ -149,9 +428,9 @@ StarSimBase::SetupSimulator()
 {
     NS_LOG_FUNCTION(this);
 
-    m_switch_star_sim = m_simulatorFactory.Create<SwitchSimulatorImpl>();
+    m_starSim = m_simulatorFactory.Create<SwitchSimulatorImpl>();
 
-    Simulator::SetImplementation(m_switch_star_sim);
+    Simulator::SetImplementation(m_starSim);
 }
 
 void
@@ -159,10 +438,10 @@ StarSimBase::AttachMemorySystem()
 {
     NS_LOG_FUNCTION(this);
     
-    Ptr<OffChipBuffer> off_chip_buffer = m_hub->GetObject<OffChipBuffer>();
+    Ptr<OffChipBuffer> off_chip_buffer = m_router->GetObject<OffChipBuffer>();
     Ptr<MemorySystem> memorySystem = off_chip_buffer->GetMemorySystem();
 
-    m_switch_star_sim->SetMemorySystem(memorySystem);
+    m_starSim->SetMemorySystem(memorySystem);
 }
 
 void
@@ -170,7 +449,7 @@ StarSimBase::Finish()
 {
     NS_LOG_FUNCTION(this);
     
-    Ptr<OffChipBuffer> off_chip_buffer = m_hub->GetObject<OffChipBuffer>();
+    Ptr<OffChipBuffer> off_chip_buffer = m_router->GetObject<OffChipBuffer>();
     Ptr<MemorySystem> memorySystem = off_chip_buffer->GetMemorySystem();
 
     memorySystem->Finalize();
@@ -182,22 +461,18 @@ StarSimBase::SetupHostQueueDisc()
 {
     NS_LOG_FUNCTION(this);
     TrafficControlHelper tcHelper;
-    // Never drop packets inside the host queue
-    // tcHelper.SetRootQueueDisc("ns3::FifoQueueDisc",
-    //                           "MaxSize",
-    //                           QueueSizeValue(QueueSize(QueueSizeUnit::BYTES, 3 * GetMaxCwnd())));
     
     tcHelper.SetRootQueueDisc("ns3::FifoQueueDisc",
                               "MaxSize",
                               QueueSizeValue(QueueSize(QueueSizeUnit::BYTES, 1500 << 10)));
 
-    for (uint32_t i = 0; i < m_nSpokes; i++)
+    for (uint32_t i = 0; i < m_nHost; i++)
     {
         NS_LOG_LOGIC("Install traffic control on host " << i);
 
         // Delete the existing root qdisc
         // The root queue qidsc was installed when assigning IP addresses
-        Ptr<Node> node = m_spokes.Get(i);
+        Ptr<Node> node = m_host.Get(i);
         Ptr<NetDevice> dev = node->GetDevice(0);
         Ptr<TrafficControlLayer> tc = node->GetObject<TrafficControlLayer>();
         tc->DeleteRootQueueDiscOnDevice(dev);
@@ -212,10 +487,10 @@ StarSimBase::SetupRouterQueueDisc()
     NS_LOG_FUNCTION(this);
     // Delete the existing root qdisc
     // The root queue qidsc was installed when assigning IP addresses
-    Ptr<TrafficControlLayer> tc = m_hub->GetObject<TrafficControlLayer>();
-    for (uint32_t i = 0; i < m_nSpokes; i++)
+    Ptr<TrafficControlLayer> tc = m_router->GetObject<TrafficControlLayer>();
+    for (uint32_t i = 0; i < m_nHost; i++)
     {
-        Ptr<NetDevice> dev = m_hubDevices.Get(i);
+        Ptr<NetDevice> dev = m_routerDevices.Get(i);
         tc->DeleteRootQueueDiscOnDevice(dev);
     }
 
@@ -223,17 +498,17 @@ StarSimBase::SetupRouterQueueDisc()
     // 2nd layer: cs0, cs1, cs2, cs3, cs4, cs5, cs6, cs7
     TrafficControlHelper tcHelper;
     tcHelper.SetRootQueueDisc("ns3::PrioQueueDisc");
-    QueueDiscContainer rootQdiscs = tcHelper.Install(m_hubDevices);
+    QueueDiscContainer rootQdiscs = tcHelper.Install(m_routerDevices);
 
     // Install qdiscs for each output port
-    for (uint32_t i = 0; i < m_nSpokes; i++)
+    for (uint32_t i = 0; i < m_nHost; i++)
     {
         // layer 1: sp scheduler
         Ptr<PrioQueueDisc> rootQdisc = rootQdiscs.Get(i)->GetObject<PrioQueueDisc>();
         rootQdisc->SetLayerId(QueueDisc::priority);
 
         // layer 2: 8 priority
-        for (uint32_t prio = 0; prio < 8; prio++) {
+        for (uint32_t prio = 0; prio < SwitchMmu::MAX_PRIORITY_NUM; prio++) {
             Ptr<FifoQueueDisc> leafQdisc = m_routerQdiscFactory.Create<FifoQueueDisc>();
             Ptr<QueueDiscClass> leafCls = CreateObject<QueueDiscClass>();
             leafCls->SetQueueDisc(leafQdisc);
@@ -337,7 +612,7 @@ void
 StarSimBase::TraceMmu()
 {
     NS_LOG_FUNCTION(this);
-    Ptr<SwitchMmu> mmu = m_hub->GetObject<SwitchMmu>();
+    Ptr<SwitchMmu> mmu = m_router->GetObject<SwitchMmu>();
     
     if (m_enableGlobalStatsTracing)
     {
@@ -365,33 +640,26 @@ StarSimBase::TraceMmu()
     }
 
     if (m_enableVOQUsageTracing) {
-        uint32_t nPort = mmu->GetNPort();
-        uint32_t nPriority = mmu->GetNPriority();
+        AsciiTraceHelper ascii;
+        std::stringstream traceFname;
+        traceFname << "voq-stats-" << m_simName  << ".csv";
+        Ptr<OutputStreamWrapper> stream = ascii.CreateFileStream(traceFname.str());
+        *stream->GetStream() 
+            << "time,port,priority,sram_buffered_bytes,sram_buffer_occupy,dram_buffered_bytes,dram_buffer_occupy,total_buffered_bytes,total_dropped_bytes,total_dropped_pkts" 
+            << std::endl;
 
-        for (uint32_t port = 0; port < nPort; port++) {
-            for (uint32_t prio = 0; prio < nPriority; prio++) {
-                AsciiTraceHelper ascii;
-                std::stringstream traceFname;
-                traceFname << "voq-stats-" << m_simName << "-port" << port << "-prio" << prio << ".csv";
-                Ptr<OutputStreamWrapper> stream = ascii.CreateFileStream(traceFname.str());
-                *stream->GetStream() 
-                    << "time,sram_buffered_bytes,sram_buffered_pkts,dram_buffered_bytes,dram_buffered_pkts,total_buffered_bytes,total_buffered_pkts,total_dropped_bytes,total_dropped_pkts" 
-                    << std::endl;
-
-                mmu->TraceConnectWithoutContext(
-                    "PacketDrop",
-                    MakeBoundCallback(&TraceVOQUsage, stream));
-                mmu->TraceConnectWithoutContext(
-                    "PacketEnqueue",
-                    MakeBoundCallback(&TraceVOQUsage, stream));
-                mmu->TraceConnectWithoutContext(
-                    "PacketDequeue",
-                    MakeBoundCallback(&TraceVOQUsage, stream));
-                mmu->TraceConnectWithoutContext(
-                    "PacketEvict",
-                    MakeBoundCallback(&TraceVOQUsage, stream));
-            }
-        }
+        mmu->TraceConnectWithoutContext(
+            "PacketDrop",
+            MakeBoundCallback(&TraceVOQUsage, stream));
+        mmu->TraceConnectWithoutContext(
+            "PacketEnqueue",
+            MakeBoundCallback(&TraceVOQUsage, stream));
+        mmu->TraceConnectWithoutContext(
+            "PacketDequeue",
+            MakeBoundCallback(&TraceVOQUsage, stream));
+        mmu->TraceConnectWithoutContext(
+            "PacketEvict",
+            MakeBoundCallback(&TraceVOQUsage, stream));
     }
 }
 
@@ -400,8 +668,8 @@ StarSimBase::TraceOnChipBuffer()
 {
     NS_LOG_FUNCTION(this);
 
-    Ptr<SwitchMmu> mmu = m_hub->GetObject<SwitchMmu>();
-    Ptr<OnChipBuffer> onChipBuffer = m_hub->GetObject<OnChipBuffer>();
+    Ptr<SwitchMmu> mmu = m_router->GetObject<SwitchMmu>();
+    Ptr<OnChipBuffer> onChipBuffer = m_router->GetObject<OnChipBuffer>();
 
     if (m_enableSramBufferUsageTracing)
     {
@@ -409,7 +677,7 @@ StarSimBase::TraceOnChipBuffer()
         std::stringstream traceFname;
         traceFname << "sram-buffer-usage-" << m_simName << ".csv";
         Ptr<OutputStreamWrapper> stream = ascii.CreateFileStream(traceFname.str());
-        *stream->GetStream() << "time,on_chip_buffer" << std::endl;
+        *stream->GetStream() << "time,free_sram_buffer,allocated_sram_buffer,sram_buffer_size" << std::endl;
 
         onChipBuffer->TraceConnectWithoutContext(
             "SramWrite",
@@ -507,8 +775,8 @@ void
 StarSimBase::TraceOffChipBuffer()
 {
     NS_LOG_FUNCTION(this);
-    Ptr<SwitchMmu> mmu = m_hub->GetObject<SwitchMmu>();
-    Ptr<OffChipBuffer> offChipBuffer = m_hub->GetObject<OffChipBuffer>();
+    Ptr<SwitchMmu> mmu = m_router->GetObject<SwitchMmu>();
+    Ptr<OffChipBuffer> offChipBuffer = m_router->GetObject<OffChipBuffer>();
 
     if (m_enableWriteBufferUsageTracing)
     {
@@ -516,7 +784,7 @@ StarSimBase::TraceOffChipBuffer()
         std::stringstream traceFname;
         traceFname << "write-buffer-usage-" << m_simName << ".csv";
         Ptr<OutputStreamWrapper> stream = ascii.CreateFileStream(traceFname.str());
-        *stream->GetStream() << "time,write_buffer" << std::endl;
+        *stream->GetStream() << "time,free_write_buffer,allocated_write_buffer,write_buffer_size" << std::endl;
 
         offChipBuffer->TraceConnectWithoutContext(
             "WriteBufferWrite",
@@ -532,7 +800,7 @@ StarSimBase::TraceOffChipBuffer()
         std::stringstream traceFname;
         traceFname << "dram-buffer-usage-" << m_simName << ".csv";
         Ptr<OutputStreamWrapper> stream = ascii.CreateFileStream(traceFname.str());
-        *stream->GetStream() << "time,dram_buffer" << std::endl;
+        *stream->GetStream() << "time,free_dram_buffer,allocated_dram_buffer,dram_buffer_size" << std::endl;
 
         offChipBuffer->TraceConnectWithoutContext(
             "DramWrite",
@@ -757,10 +1025,10 @@ void
 StarSimBase::TracePort()
 {
     NS_LOG_FUNCTION(this);
-    Ptr<SwitchMmu> mmu = m_hub->GetObject<SwitchMmu>();
+    Ptr<SwitchMmu> mmu = m_router->GetObject<SwitchMmu>();
 
     if (m_enablePortThroughputTracing) {
-        for (uint32_t pid = 0; pid < m_hubDevices.GetN(); pid++)
+        for (uint32_t pid = 0; pid < m_routerDevices.GetN(); pid++)
         {
             AsciiTraceHelper ascii;
             std::stringstream traceFname;

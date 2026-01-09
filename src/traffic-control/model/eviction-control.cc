@@ -12,7 +12,7 @@ EvictionControl::GetTypeId()
     static TypeId tid = 
         TypeId("ns3::EvictionControl")
             .SetParent<Object>()
-            .SetGroupName("network")
+            .SetGroupName("TrafficControl")
     ;
 
     return tid;

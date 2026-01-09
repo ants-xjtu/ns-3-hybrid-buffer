@@ -24,7 +24,7 @@ class AdmissionControl : public Object
     AdmissionCheckResult CheckAdmission(Ptr<QueueDiscItem> item);
 
   private:
-    virtual AdmissionCheckResult DoCheckAdmission(Ptr<QueueDiscItem> item);
+    virtual AdmissionCheckResult DoCheckAdmission(Ptr<QueueDiscItem> item) = 0;
 };
 
 } // namespace ns3

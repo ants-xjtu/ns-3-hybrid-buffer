@@ -23,10 +23,9 @@ class StarSimHelper : public StarSimBase
     void ConfigTraffic(uint64_t flowSize);
     void CreateTraffic() override;
 
-    void SetupRouterPacketFilter();
-    void SetupRouterPacketFilterCS7();
-    void SetupRouterPacketFilterBE();
-    void SetupRouterPacketFilter8COS(); 
+    void SetupRouterPacketFilter() override;
+    void SetupRouterPacketFilter8COS(); // classify flow into 8 clos
+    void SetupRouterPacketFilterDefault(); // all flow to clos 4
   private:
     void SetupDefaultTraffic();
 };

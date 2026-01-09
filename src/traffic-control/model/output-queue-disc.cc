@@ -66,7 +66,7 @@ OutputQueueDisc::DoDequeue()
 {
     NS_LOG_FUNCTION(this);
 
-    Ptr<QueueDiscItem> item = GetInternalQueue(0)->Peek();
+    Ptr<const QueueDiscItem> item = GetInternalQueue(0)->Peek();
 
     if (!item)
     {
@@ -81,8 +81,7 @@ OutputQueueDisc::DoDequeue()
         return nullptr;
     }
 
-    item = GetInternalQueue(0)->Dequeue();
-    return item;
+    return GetInternalQueue(0)->Dequeue();
 }
 
 Ptr<const QueueDiscItem>

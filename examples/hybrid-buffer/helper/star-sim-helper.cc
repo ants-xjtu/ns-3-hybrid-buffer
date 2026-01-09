@@ -14,7 +14,6 @@ StarSimHelper::StarSimHelper(std::string simName, Time start, Time stop)
     : StarSimBase(simName, start, stop)
 {
     NS_LOG_FUNCTION(this << simName);
-    
     Initialize();
 }
 
@@ -31,14 +30,14 @@ StarSimHelper::ConfigTraffic(uint64_t flowSize)
 }
 
 void
-StarSimHelper::SetupRouterPacketFilterCS7()
+StarSimHelper::SetupRouterPacketFilterDefault()
 {
     NS_LOG_FUNCTION(this);
-    Ptr<TrafficControlLayer> tc = m_hub->GetObject<TrafficControlLayer>();
+    Ptr<TrafficControlLayer> tc = m_router->GetObject<TrafficControlLayer>();
     // Install packet filters for each output port
-    for (uint32_t i = 0; i < m_nSpokes; i++)
+    for (uint32_t i = 0; i < m_nHost; i++)
     {
-        Ptr<QueueDisc> rootQdisc = tc->GetRootQueueDiscOnDevice(m_hubDevices.Get(i));
+        Ptr<QueueDisc> rootQdisc = tc->GetRootQueueDiscOnDevice(m_routerDevices.Get(i));
         // root classify rule: All flows goto hp
         Ptr<FiveTuplePacketFilter> rootFilter = CreateObject<FiveTuplePacketFilter>();
         rootFilter->AddClassifyRule(UdpL4Protocol::PROT_NUMBER,
@@ -50,71 +49,8 @@ StarSimHelper::SetupRouterPacketFilterCS7()
                                     0xffff,
                                     0,
                                     0xffff,
-                                    0);
+                                    4);
         rootQdisc->AddPacketFilter(rootFilter);
-
-        for (uint32_t l2id = 0; l2id < rootQdisc->GetNQueueDiscClasses(); l2id++)
-        {
-            // layer 2 classify rule: all flows go to queue 0
-            Ptr<QueueDiscClass> l2Cls = rootQdisc->GetQueueDiscClass(l2id);
-            Ptr<QueueDisc> l2Qdisc = l2Cls->GetQueueDisc();
-            Ptr<FiveTuplePacketFilter> l2Filter = CreateObject<FiveTuplePacketFilter>();
-            l2Filter->AddClassifyRule(UdpL4Protocol::PROT_NUMBER,
-                                      Ipv4Address::GetAny(),
-                                      Ipv4Address::GetAny(),
-                                      Ipv4Mask::GetZero(),
-                                      Ipv4Mask::GetZero(),
-                                      0,
-                                      0xffff,
-                                      0,
-                                      0xffff,
-                                      0);
-            l2Qdisc->AddPacketFilter(l2Filter);
-        }
-    }
-}
-
-void
-StarSimHelper::SetupRouterPacketFilterBE()
-{
-    NS_LOG_FUNCTION(this);
-    Ptr<TrafficControlLayer> tc = m_hub->GetObject<TrafficControlLayer>();
-    // Install packet filters for each output port
-    for (uint32_t i = 0; i < m_nSpokes; i++)
-    {
-        Ptr<QueueDisc> rootQdisc = tc->GetRootQueueDiscOnDevice(m_hubDevices.Get(i));
-        // root classify rule: All flows goto lp
-        Ptr<FiveTuplePacketFilter> rootFilter = CreateObject<FiveTuplePacketFilter>();
-        rootFilter->AddClassifyRule(UdpL4Protocol::PROT_NUMBER,
-                                    Ipv4Address::GetAny(),
-                                    Ipv4Address::GetAny(),
-                                    Ipv4Mask::GetZero(),
-                                    Ipv4Mask::GetZero(),
-                                    0,
-                                    0xffff,
-                                    0,
-                                    0xffff,
-                                    1);
-        rootQdisc->AddPacketFilter(rootFilter);
-
-        for (uint32_t l2id = 0; l2id < rootQdisc->GetNQueueDiscClasses(); l2id++)
-        {
-            // layer 2 classify rule: all flows go to queue 4
-            Ptr<QueueDiscClass> l2Cls = rootQdisc->GetQueueDiscClass(l2id);
-            Ptr<QueueDisc> l2Qdisc = l2Cls->GetQueueDisc();
-            Ptr<FiveTuplePacketFilter> l2Filter = CreateObject<FiveTuplePacketFilter>();
-            l2Filter->AddClassifyRule(UdpL4Protocol::PROT_NUMBER,
-                                      Ipv4Address::GetAny(),
-                                      Ipv4Address::GetAny(),
-                                      Ipv4Mask::GetZero(),
-                                      Ipv4Mask::GetZero(),
-                                      0,
-                                      0xffff,
-                                      0,
-                                      0xffff,
-                                      4);
-            l2Qdisc->AddPacketFilter(l2Filter);
-        }
     }
 }
 
@@ -122,11 +58,11 @@ void
 StarSimHelper::SetupRouterPacketFilter8COS()
 {
     NS_LOG_FUNCTION(this);
-    Ptr<TrafficControlLayer> tc = m_hub->GetObject<TrafficControlLayer>();
+    Ptr<TrafficControlLayer> tc = m_router->GetObject<TrafficControlLayer>();
     // Install packet filters for each output port
-    for (uint32_t i = 0; i < m_nSpokes; i++)
+    for (uint32_t i = 0; i < m_nHost; i++)
     {
-        Ptr<QueueDisc> rootQdisc = tc->GetRootQueueDiscOnDevice(m_hubDevices.Get(i));
+        Ptr<QueueDisc> rootQdisc = tc->GetRootQueueDiscOnDevice(m_routerDevices.Get(i));
         // root classify rule: one flow goto hp, another goto lp
         Ptr<FiveTuplePacketFilter> rootFilter = CreateObject<FiveTuplePacketFilter>();
         for (uint32_t dport = 0; dport <= 65535; dport++) {
@@ -139,29 +75,9 @@ StarSimHelper::SetupRouterPacketFilter8COS()
                                         0xffff,
                                         dport,
                                         dport,
-                                        dport % 8 > 2 ? 1 : 0);
+                                        dport % 8);
         }
         rootQdisc->AddPacketFilter(rootFilter);
-
-        for (uint32_t l2id = 0; l2id < rootQdisc->GetNQueueDiscClasses(); l2id++)
-        {
-            Ptr<QueueDiscClass> l2Cls = rootQdisc->GetQueueDiscClass(l2id);
-            Ptr<QueueDisc> l2Qdisc = l2Cls->GetQueueDisc();
-            Ptr<FiveTuplePacketFilter> l2Filter = CreateObject<FiveTuplePacketFilter>();
-            for (uint32_t dport = 0; dport <= 65535; dport++) {
-                l2Filter->AddClassifyRule(UdpL4Protocol::PROT_NUMBER,
-                                          Ipv4Address::GetZero(),
-                                          Ipv4Address::GetZero(),
-                                          Ipv4Mask::GetZero(),
-                                          Ipv4Mask::GetZero(),
-                                          0,
-                                          0xffff,
-                                          dport,
-                                          dport,
-                                          dport % 8 > 2 ? (dport % 8) - 3 : (dport % 8));
-            }
-            l2Qdisc->AddPacketFilter(l2Filter);
-        }
     }
 }
 
@@ -169,7 +85,7 @@ void
 StarSimHelper::SetupRouterPacketFilter()
 {
     NS_LOG_FUNCTION(this);
-    SetupRouterPacketFilterCS7();
+    SetupRouterPacketFilterDefault();
 }
 
 void
@@ -177,9 +93,9 @@ StarSimHelper::SetupDefaultTraffic()
 {
     NS_LOG_FUNCTION(this);
     // The first m_nReceivers nodes are receivers and the others are senders
-    for (uint32_t sendid = m_nReceivers; sendid < m_nSpokes; sendid++)
+    for (uint32_t sendid = 0; sendid < m_nHost; sendid++)
     {
-        uint32_t recvid = (sendid - m_nReceivers) % m_nReceivers;
+        uint32_t recvid = (sendid + 1) % m_nHost;
         AddFlow(sendid, recvid, m_startTime, m_stopTime, 0, m_flowSize);
     }
 }
@@ -197,29 +113,34 @@ StarSimHelper::CreateTraffic()
     for (auto& flow : m_flows)
     {
         NS_LOG_LOGIC(flow);
-        uint16_t listenPort = baseListenPort + m_spokes.Get(flow.dstId)->GetNApplications();
+        if (flow.rate != 0) {
+            Ptr<NetDevice> nd = m_hostDevices.Get(flow.srcId);
+            nd->SetAttribute("DataRate", DataRateValue(flow.rate));
+        }
+
+        uint16_t listenPort = baseListenPort + m_host.Get(flow.dstId)->GetNApplications();
         Address sinkLocalAddress(InetSocketAddress(Ipv4Address::GetAny(), listenPort));
         ApplicationContainer sinkApp;
 
         AddressValue recvAddress(
-            InetSocketAddress(m_spokeInterfaces.GetAddress(flow.dstId), listenPort));
+            InetSocketAddress(m_hostInterfaces.GetAddress(flow.dstId), listenPort));
         ApplicationContainer sourceApp;
         if (m_socketType == "tcp")
         {
             PacketSinkHelper sinkHelper("ns3::TcpSocketFactory", sinkLocalAddress);
-            sinkApp = sinkHelper.Install(m_spokes.Get(flow.dstId));
+            sinkApp = sinkHelper.Install(m_host.Get(flow.dstId));
             uint32_t payload = flow.pktSize ? flow.pktSize : TCPPAYLOAD_BYTES;
 
             BulkSendHelper tcpSendHelper("ns3::TcpSocketFactory", Address());
             tcpSendHelper.SetAttribute("Remote", recvAddress);
             tcpSendHelper.SetAttribute("SendSize", UintegerValue(payload));
             tcpSendHelper.SetAttribute("MaxBytes", UintegerValue(flow.size));
-            sourceApp = tcpSendHelper.Install(m_spokes.Get(flow.srcId));
+            sourceApp = tcpSendHelper.Install(m_host.Get(flow.srcId));
         }
         else
         {
             PacketSinkHelper sinkHelper("ns3::UdpSocketFactory", sinkLocalAddress);
-            sinkApp = sinkHelper.Install(m_spokes.Get(flow.dstId));
+            sinkApp = sinkHelper.Install(m_host.Get(flow.dstId));
             int32_t payload = flow.pktSize ? flow.pktSize : UDPPAYLOAD_BYTES;
 
             OnOffHelper udpSendHelper("ns3::UdpSocketFactory", Address());
@@ -228,7 +149,7 @@ StarSimHelper::CreateTraffic()
             udpSendHelper.SetConstantRate(ConvertPhyRateToAppRate(flow.rate), payload);
             udpSendHelper.SetAttribute("OnTime", StringValue(flow.onTime));
             udpSendHelper.SetAttribute("OffTime", StringValue(flow.offTime));
-            sourceApp = udpSendHelper.Install(m_spokes.Get(flow.srcId));
+            sourceApp = udpSendHelper.Install(m_host.Get(flow.srcId));
         }
 
         sinkApp.Start(flow.startTime);

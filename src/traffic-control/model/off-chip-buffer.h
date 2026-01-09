@@ -21,12 +21,11 @@
 #define OFF_CHIP_BUFFER_H
 
 #include "buffer-pool.h"
-#include "node.h"
 
+#include "ns3/node.h"
 #include "ns3/callback.h"
 #include "ns3/data-rate.h"
 #include "ns3/event-id.h"
-#include "ns3/node.h"
 #include "ns3/nstime.h"
 #include "ns3/ptr.h"
 #include "ns3/traced-callback.h"
@@ -54,19 +53,14 @@ class DramRequestScheduler : public Object
     void EnqueueBatch(int batchId, MemorySystem::ReqType type, uint64_t baseAddr, uint64_t batchSize);
     void schedule_next_batch();
 
-    using SendCallback = Callback<bool, Ptr<MemorySystem::BatchReq>>;
-    using FreeWriteBufferCallback = Callback<bool, Ptr<MemorySystem::BatchReq>>;
+    using SendCallback = Callback<bool, MemorySystem::BatchReq>;
+    using FreeWriteBufferCallback = Callback<bool, MemorySystem::BatchReq>;
     void SetSendRequestCallback(SendCallback sendRequest);
     void SetFreeWriteBufferCallback(FreeWriteBufferCallback freeWriteBuffer);
     
     void SetControllerId(uint32_t controllerId);
     uint32_t GetControllerId() const;
 
-    void SetWriteQueue(Ptr<Queue<MemorySystem::BatchReq>> queue);
-    Ptr<Queue<MemorySystem::BatchReq>> GetWriteQueue() const;
-
-    void SetReadQueue(Ptr<Queue<MemorySystem::BatchReq>> queue);
-    Ptr<Queue<MemorySystem::BatchReq>> GetReadQueue() const;
   protected:
     void DoInitialize() override;
     void DoDispose() override;
@@ -75,8 +69,8 @@ class DramRequestScheduler : public Object
     MemorySystem::ReqType m_currentType;
 
     // request queue
-    Ptr<Queue<MemorySystem::BatchReq>> m_writeRequestQueue;
-    Ptr<Queue<MemorySystem::BatchReq>> m_readRequestQueue;
+    std::queue<MemorySystem::BatchReq> m_writeRequestQueue;
+    std::queue<MemorySystem::BatchReq> m_readRequestQueue;
     
     // callback
     SendCallback m_sendRequest;
@@ -179,9 +173,6 @@ class OffChipBuffer : public Object
     uint64_t GetNFreeWriteBuffer() const;
     uint64_t GetNAllocatedWriteBuffer() const;
 
-    void SetDramMaxSize(uint64_t size);
-    uint64_t GetDramMaxSize() const;
-
     uint64_t GetOffChipBufferSize() const;
     uint64_t GetNFreeOffChipBuffer() const;
     uint64_t GetNAllocatedOffChipBuffer() const;
@@ -198,7 +189,7 @@ class OffChipBuffer : public Object
 
     std::size_t GetNScheduler();
 
-    bool Send(Ptr<MemorySystem::BatchReq> batch);
+    bool Send(MemorySystem::BatchReq& batch);
 
     void SendDone(int controllerId);
     void RequestDone(int bufferId, MemorySystem::ReqType);
@@ -215,6 +206,12 @@ class OffChipBuffer : public Object
     void SetEvictCallback(EvictCallback evictCallback);
     void SetDramEnqueueCallback(DramEnqueueCallback dramEnqueueCallback);
     void SetReadCompleteCallback(ReadCompleteCallback readCompleteCallback);
+  
+    static const inline uint64_t DEFAULT_WRITE_BUFFER_NUM = 1L << 7; // 128 write buffers
+    static const inline uint64_t DEFAULT_WRITE_BUFFER_SIZE = 1L << 9; // 512B
+    static const inline uint64_t DEFAULT_DRAM_BUFFER_NUM = 1L << 18; // 256K dram buffers
+    static const inline uint64_t DEFAULT_DRAM_BUFFER_SIZE = 1L << 13; // 8KB
+    static const inline uint32_t DEFAULT_CHANNEL_NUM = 8; // 8 dram channels
   protected:
     void DoInitialize() override;
     void DoDispose() override;

@@ -49,28 +49,21 @@ NS_LOG_COMPONENT_DEFINE("HybridBufferExample");
 int
 main(int argc, char* argv[])
 {
-    LogComponentEnable("HybridBufferExample", LOG_LEVEL_ALL);
-    LogComponentEnable("SimHelper", LOG_LEVEL_ALL);
-    LogComponentEnable("StarSimHelper", LOG_LEVEL_ALL);
-    // LogComponentEnable("SwitchMmu", LOG_LEVEL_ALL);
-    // LogComponentEnable("OffChipBuffer", LOG_LEVEL_ALL);
-    // LogComponentEnable("PointToPointReorderNetDevice", LOG_LEVEL_ALL);
-    // LogComponentEnable("PointToPointReorderHelper", LOG_LEVEL_ALL);
-    // LogComponentEnable("PrioQueueDisc", ns3::LOG_LEVEL_ALL);
-    // LogComponentEnable("DrrQueueDisc", LOG_LEVEL_ALL);
-    // LogComponentEnable("FifoQueueDisc", LOG_LEVEL_ALL);
-    // LogComponentEnable("QueueDisc", LOG_LEVEL_ALL);
-    // LogComponentEnable("FiveTuplePacketFilter", LOG_LEVEL_ALL);
-    // LogComponentEnable("TrafficControlLayer", LOG_LEVEL_ALL);
-    // LogComponentEnable("PacketSink", LOG_LEVEL_ALL);
-
-    CommandLine cmd(__FILE__);
-    cmd.Parse(argc, argv);
-
     hb::StarSimHelper simHelper("example");
 
+    // buffer usage
+    simHelper.EnableSramBufferUsageTracing();
+    simHelper.EnableDramBufferUsageTracing();
+    simHelper.EnableWriteBufferUsageTracing();
+
+    // queue status
+    simHelper.EnableVOQUsageTracing();
+
+    // throughput
+    simHelper.EnablePortThroughputTracing();
+    simHelper.EnableSramThroughputTracing();
+    simHelper.EnableWBufferThroughputTracing();
     simHelper.EnableHbmThroughputTracing();
-    simHelper.EnableBufferUsageTracing();
 
     simHelper.Run();
 

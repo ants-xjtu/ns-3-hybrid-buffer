@@ -1,8 +1,8 @@
 #include <vector>
 
 #include "dram-buffer-pool.h"
-#include "packet.h"
 
+#include "ns3/packet.h"
 #include "ns3/log.h"
 #include "ns3/uinteger.h"
 #include "ns3/simulator.h"
@@ -19,7 +19,7 @@ DramBufferPool::GetTypeId()
     static TypeId tid = 
         TypeId("ns3::DramBufferPool")
             .SetParent<BufferPool>()
-            .SetGroupName("Network")
+            .SetGroupName("TrafficControl")
             .AddConstructor<DramBufferPool>()
     ;
 

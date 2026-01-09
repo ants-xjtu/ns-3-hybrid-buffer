@@ -39,7 +39,7 @@ class MemorySystem : public Object
     void SetConfig(const std::string& config_path);
     const std::string& GetConfig() const;
 
-    bool Send(Ptr<BatchReq> batch);
+    bool Send(BatchReq &batch);
 
     void Tick();
 
@@ -52,10 +52,6 @@ class MemorySystem : public Object
     uint64_t GetNCK() const;
 
     Time GetCurrentTime() const;
-
-    void SetDramMaxSize(uint64_t size);
-
-    uint64_t GetDramMaxSize() const;
 
     void SetDramAtomicOpsize(uint64_t size);
 
@@ -72,11 +68,15 @@ class MemorySystem : public Object
     void SetReqSendCallback(Callback<void, int> reqSendCallback);
 
     void SetReqDoneCallback(Callback<void, int, ReqType> reqDoneCallback);
+
+    static const inline uint32_t DEFAULT_DRAM_ATOMIC_OPSIZE = 32; // 32B
+    static const inline std::string DEFAULT_DRAM_CONFIG_PATH = "switch_HBM_confiG.yaml";
   protected:
     void DoDispose() override;
     void DoInitialize() override;
   private:
     void sendRequestDone(int controlId);
+    void RequestFinished(int sourceId, int typeId);
 
     Ramulator::IMemorySystem* m_memorySystem; //<! Ptr to memory system of HBM 
     Ramulator::IFrontEnd* m_frontEnd;
@@ -85,7 +85,6 @@ class MemorySystem : public Object
     Callback<void, int> m_reqSendCallback;
     Callback<void, int, ReqType> m_reqDoneCallback;
  
-    uint32_t m_dramSize = 2 << 30; // 2GB
     uint32_t m_dramAtomicOpSize = 32; //<! one atomic operation data size is 32B 
 
     std::string m_config;

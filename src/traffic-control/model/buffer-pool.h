@@ -1,14 +1,12 @@
 #ifndef BUFFERPOOL_H
 #define BUFFERPOOL_H
 
-#include "node.h"
-#include "packet.h"
+#include "ns3/node.h"
+#include "ns3/packet.h"
 #include "ns3/object.h"
 #include "ns3/ptr.h"
-#include "ns3/packet.h"
 #include "ns3/nstime.h"
 #include "ns3/memory-system.h"
-#include "ns3/node.h"
 #include "ns3/traced-callback.h"
 
 #include <cstdint>
@@ -28,10 +26,17 @@ class BufferPool : public Object
         std::vector<Ptr<Packet>> m_packetStored;
     };
   public:
-    static TypeId GetTypeId();
+    struct Stats {
+      uint64_t nFreeBufferNum;
+      uint64_t nAllocatedBufferNum;
 
-    BufferPool();
-    ~BufferPool() override;
+      Stats();
+
+      uint64_t GetNFreeBuffer() const;
+      uint64_t GetNAllocatedBuffer() const;
+    };
+
+    static TypeId GetTypeId();
     
     void SetBufferSize(uint64_t bufferSize);
 
@@ -53,14 +58,20 @@ class BufferPool : public Object
   
     void AddStoredSize(uint64_t bufferId, uint64_t size);
     uint64_t GetStoredSize(uint64_t bufferId);
+
+    const Stats& GetStats() const;
   protected:
     void DoDispose() override;
     void DoInitialize() override;
 
     uint64_t m_bufferSize; //!< Size of one buffer(unit: byte)
     uint64_t m_nTotalBufferNum; //!< Number of total buffers
-    uint64_t m_nFreeBufferNum;
+
+    Stats m_stats;
   private:
+    static const inline uint64_t DEFAULT_BUFFER_SIZE = 1 << 10; // 1KB
+    static const inline uint64_t DEFAULT_BUFFER_NUM = 1 << 10; // 1K buffers
+
     virtual int DoAlloc(std::vector<Ptr<Packet>> &packetStored, bool allocCache) = 0;
     virtual bool DoFree(uint64_t bufferId, uint64_t size, std::vector<Ptr<Packet>> &packetStored, bool isCached, uint64_t &bufferFreed) = 0;
     virtual void DoAddStoredSize(uint64_t bufferId, uint64_t size) = 0;

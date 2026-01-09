@@ -1,7 +1,7 @@
 #ifndef OUTPUT_QUEUE_MANAGER_H
 #define OUTPUT_QUEUE_MANAGER_H
 
-#include "packet.h"
+#include "ns3/packet.h"
 #include "ns3/object-factory.h"
 #include "ns3/queue-disc.h"
 #include "ns3/queue-item.h"

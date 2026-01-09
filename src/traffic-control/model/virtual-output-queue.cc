@@ -1,5 +1,5 @@
 #include "virtual-output-queue.h"
-#include "packet.h"
+#include "ns3/packet.h"
 #include <cstdint>
 
 namespace ns3
@@ -74,8 +74,7 @@ VirtualOutputQueue::GetTypeId()
     TypeId tid = 
         TypeId("ns3::VirtualOuputQueue")
             .SetParent<Object>()
-            .SetGroupName("Network")
-            .AddConstructor<VirtualOutputQueue>()
+            .SetGroupName("TrafficControl")
             .AddAttribute("MaxSize",
                           "The max queue size",
                           QueueSizeValue(QueueSize("16MB")),

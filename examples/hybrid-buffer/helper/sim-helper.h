@@ -87,7 +87,7 @@ class SimHelper : public Object
     virtual void ConfigTraffic() = 0;
     virtual void CreateTopology() = 0;
     virtual void SetupSwitch() = 0;
-    virtual void SetupConfig(const std::string& config_path) = 0;
+    // virtual void SetupConfig(const std::string& config_path) = 0;
     virtual void SetupHostQueueDisc() = 0;
     virtual void SetupRouterQueueDisc() = 0;
     virtual void SetupRouterPacketFilter() = 0;
@@ -99,7 +99,7 @@ class SimHelper : public Object
 
     virtual void SetupSimulator() = 0;
   
-    virtual void TraceSocket() = 0;
+    // virtual void TraceSocket() = 0;
     virtual void TraceMmu() = 0;
     virtual void TraceOffChipBuffer() = 0;
     virtual void TraceOnChipBuffer() = 0;
@@ -113,8 +113,6 @@ class SimHelper : public Object
     {
         return 10 * GetBdp();
     }
-
-    void SetReorderQueueSize(QueueSize queueSize);
  
     // Flow info
     struct FlowInfo
@@ -163,14 +161,10 @@ class SimHelper : public Object
   protected:
     Time m_startTime;
     Time m_stopTime;
-    
+
     std::string m_socketType;
     std::string m_ccType;
     std::string m_simName; 
-    
-    QueueSize m_reorderQueueSize;
-    
-    std::string m_configPath;
 
     // General Traffic
     uint64_t m_flowSize;

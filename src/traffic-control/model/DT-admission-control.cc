@@ -3,8 +3,11 @@
 #include "on-chip-buffer.h"
 #include "switch-mmu.h"
 #include "virtual-output-queue-manager.h"
+
 #include "ns3/uinteger.h"
+
 #include <cstdint>
+#include <ostream>
 
 namespace ns3
 {
@@ -12,20 +15,56 @@ NS_LOG_COMPONENT_DEFINE("DTAdmissionControl");
 
 NS_OBJECT_ENSURE_REGISTERED(DTAdmissionControl);
 
+ATTRIBUTE_HELPER_CPP(DTAdmissionPriomap);
+
+std::ostream&
+operator<<(std::ostream& os, const DTAdmissionPriomap& priomap)
+{
+    std::copy(priomap.begin(), priomap.end() - 1, std::ostream_iterator<uint16_t>(os, " "));
+    os << priomap.back();
+    return os;
+}
+
+std::istream&
+operator>>(std::istream& is, DTAdmissionPriomap& priomap)
+{
+    for (int i = 0; i < SwitchMmu::MAX_PRIORITY_NUM; i++)
+    {
+        if (!(is >> priomap[i]))
+        {
+            NS_FATAL_ERROR("Incomplete priomap specification ("
+                           << i << " values provided, 8 required)");
+        }
+    }
+    return is;
+}
+
 TypeId
 DTAdmissionControl::GetTypeId()
 {
     static TypeId tid = 
         TypeId("ns3::DTAdmissionControl")
             .SetParent<AdmissionControl>()
-            .SetGroupName("network")
+            .SetGroupName("TrafficControl")
             .AddConstructor<DTAdmissionControl>()
             .AddAttribute(
                 "PriorityNum",
                 "Number of priority per port",
-                UintegerValue(8),
+                UintegerValue(SwitchMmu::MAX_PRIORITY_NUM),
                 MakeUintegerAccessor(&DTAdmissionControl::SetNPriority, &DTAdmissionControl::GetNPriority),
-                MakeUintegerChecker<uint64_t>())
+                MakeUintegerChecker<uint64_t>(1, SwitchMmu::MAX_PRIORITY_NUM))
+            .AddAttribute(
+                "AlphaPriomap",
+                "The DT admission alpha for each priority",
+                DTAdmissionPriomapValue(DTAdmissionPriomap{{8, 4,  2, 1, 3.0 / 4, 5.0 / 8, 9.0 / 16, 17.0 / 32}}),
+                MakeDTAdmissionPriomapAccessor(&DTAdmissionControl::m_alphaPerPriority),
+                MakeDTAdmissionPriomapChecker())
+            .AddAttribute(
+                "WredPriomap",
+                "The WRED threshold for each priority",
+                DTAdmissionPriomapValue(DTAdmissionPriomap{{75 << 20L, 75 << 20L, 75 << 20L, 75 << 20L, 75 << 20L, 75 << 20L, 75 << 20L, 75 << 20L}}),
+                MakeDTAdmissionPriomapAccessor(&DTAdmissionControl::m_alphaPerPriority),
+                MakeDTAdmissionPriomapChecker());
     ;
     return tid;
 }
@@ -44,12 +83,6 @@ void
 DTAdmissionControl::DoInitialize()
 {
     NS_LOG_FUNCTION(this);
-    
-    m_alphaPerPriority.resize(m_nPriority);
-    m_alphaPerPriority = {8, 4,  2, 1, 3.0 / 4, 5.0 / 8, 9.0 / 16, 17.0 / 32};
-
-    m_wredThPerPriority.resize(m_nPriority);
-    m_wredThPerPriority = {75 << 20L, 75 << 20L, 75 << 20L, 75 << 20L, 75 << 20L, 75 << 20L, 75 << 20L, 75 << 20L};
 }
 
 void
@@ -106,7 +139,8 @@ DTAdmissionControl::DoCheckAdmission(Ptr<QueueDiscItem> item)
     Ptr<OnChipBuffer> onChipBuffer = GetObject<OnChipBuffer>();
     Ptr<VirtualOutputQueueManager> voqManager = GetObject<VirtualOutputQueueManager>();
 
-    uint64_t buffer_occupy = (item->GetSize() + onChipBuffer->GetOnChipBufferSize() - 1) / onChipBuffer->GetOnChipBufferSize();
+    uint64_t buffer_occupy = 
+        (item->GetSize() + onChipBuffer->GetOnChipBufferSize() - 1) / onChipBuffer->GetOnChipBufferSize();
 
     if (voqManager->GetNTotalBytes(port, priority) + item->GetSize() > GetPriorityWredTh(priority)) {
         // AQM drop

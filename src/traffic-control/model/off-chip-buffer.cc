@@ -22,7 +22,6 @@
 #include "buffer-pool.h"
 #include "dram-buffer-pool.h"
 #include "sram-buffer-pool.h"
-#include "packet.h"
 
 #include "ns3/double.h"
 #include "ns3/enum.h"
@@ -59,7 +58,7 @@ DramRequestScheduler::GetTypeId()
     static TypeId tid = 
         TypeId("ns3::DramRequestScheduler")
             .SetParent<Object>()
-            .SetGroupName("Network")
+            .SetGroupName("TrafficControl")
             .AddConstructor<DramRequestScheduler>()
             .AddAttribute(
                 "ControllerId",
@@ -76,8 +75,6 @@ void
 DramRequestScheduler::DoDispose()
 {
     NS_LOG_FUNCTION(this);
-    m_writeRequestQueue = nullptr;
-    m_readRequestQueue = nullptr;
     Object::DoDispose();
 }
 
@@ -85,20 +82,6 @@ void
 DramRequestScheduler::DoInitialize()
 {
     NS_LOG_FUNCTION(this);
-
-    if (GetWriteQueue() == nullptr) {
-        SetWriteQueue(
-            CreateObjectWithAttributes<DropTailQueue<QueueDiscItem>>("MaxSize", "1Kp"));
-    }
-
-    if (GetReadQueue() == nullptr) {
-        SetReadQueue(
-            CreateObjectWithAttributes<DropTailQueue<QueueDiscItem>>("MaxSize", "1Kp"));
-    }
-
-    NS_ASSERT_MSG(GetWriteQueue(), "DramRequestScheduler::DoInitialize: write queue not set");
-    NS_ASSERT_MSG(GetReadQueue(), "DramRequestScheduler::DoInitialize: read queue not set");
-
     Object::DoInitialize();
 }
 
@@ -106,17 +89,17 @@ void
 DramRequestScheduler::EnqueueBatch(int batchId, MemorySystem::ReqType type, uint64_t baseAddr, uint64_t batchSize)
 {
     NS_LOG_FUNCTION(this << batchId << type << baseAddr << batchSize);
-    Ptr<MemorySystem::BatchReq> batch = Create<MemorySystem::BatchReq>(batchId, type, baseAddr, batchSize);
-
-    bool success = true;
-
+    MemorySystem::BatchReq batch; 
+    batch.m_batchId = batchId;
+    batch.m_type = type;
+    batch.m_baseAddr = baseAddr;
+    batch.m_batchSize = batchSize;
+   
     if (type == MemorySystem::ReqType::READ) {
-        success = m_readRequestQueue->Enqueue(batch);
+        m_readRequestQueue.push(batch);
     } else if (type == MemorySystem::ReqType::WRITE) {
-        success = m_writeRequestQueue->Enqueue(batch);
+        m_writeRequestQueue.push(batch);
     }
-
-    NS_ASSERT_MSG(success, "DramRequestScheduler: EnqueuBatch failed");
 
     // try to schedule;
     schedule_next_batch();
@@ -127,22 +110,24 @@ DramRequestScheduler::schedule_next_batch()
 {
     NS_LOG_FUNCTION(this);
 
-    Ptr<MemorySystem::BatchReq> batch;
-    if (!m_readRequestQueue->IsEmpty()) {
+    MemorySystem::BatchReq batch;
+    bool ok = false;
+    if (!m_readRequestQueue.empty()) {
         m_currentType = MemorySystem::ReqType::READ;
-        batch = m_readRequestQueue->Peek();
-    } else if (!m_writeRequestQueue->IsEmpty()) {
+        batch = m_readRequestQueue.front();
+        ok = true;
+    } else if (!m_writeRequestQueue.empty()) {
         m_currentType = MemorySystem::ReqType::WRITE;
-        batch = m_writeRequestQueue->Peek();
+        batch = m_writeRequestQueue.front();
+        ok = true;
     }
 
     // send batch request
-    if (batch) {
+    if (ok) {
         if (m_sendRequest(batch)) {
-            if (batch->m_type == MemorySystem::ReqType::READ) {
-                m_readRequestQueue->Dequeue();
-            } else if (batch->m_type == MemorySystem::ReqType::WRITE) {
-                m_writeRequestQueue->Dequeue();
+            if (batch.m_type == MemorySystem::ReqType::READ) {
+                m_readRequestQueue.pop();
+            } else if (batch.m_type == MemorySystem::ReqType::WRITE) {
                 // update write buffer
                 m_freeWriteBuffer(batch);
             }
@@ -151,14 +136,14 @@ DramRequestScheduler::schedule_next_batch()
 }
 
 void
-DramRequestScheduler::SetSendRequestCallback(Callback<bool, Ptr<MemorySystem::BatchReq>> sendRequest)
+DramRequestScheduler::SetSendRequestCallback(SendCallback sendRequest)
 {
-    NS_LOG_FUNCTION(this << sendRequest);
+    NS_LOG_FUNCTION(this);
     m_sendRequest = sendRequest;
 }
 
 void
-DramRequestScheduler::SetFreeWriteBufferCallback(Callback<bool, Ptr<MemorySystem::BatchReq>> freeWriteBuffer)
+DramRequestScheduler::SetFreeWriteBufferCallback(FreeWriteBufferCallback freeWriteBuffer)
 {
     NS_LOG_FUNCTION(this);
     m_freeWriteBuffer = freeWriteBuffer;
@@ -170,40 +155,12 @@ DramRequestScheduler::SetControllerId(uint32_t controllerId)
     NS_LOG_FUNCTION(this);
     m_controllerId = controllerId;
 }
-    
+
 uint32_t 
 DramRequestScheduler::GetControllerId() const
 {
     NS_LOG_FUNCTION(this);
     return m_controllerId;
-}
-
-void 
-DramRequestScheduler::SetWriteQueue(Ptr<Queue<MemorySystem::BatchReq>> queue)
-{
-    NS_LOG_FUNCTION(this);
-    m_writeRequestQueue = queue;
-}
-    
-Ptr<Queue<MemorySystem::BatchReq>> 
-DramRequestScheduler::GetWriteQueue() const
-{
-    NS_LOG_FUNCTION(this);
-    return m_writeRequestQueue;
-}
-   
-void 
-DramRequestScheduler::SetReadQueue(Ptr<Queue<MemorySystem::BatchReq>> queue)
-{
-    NS_LOG_FUNCTION(this);
-    m_readRequestQueue = queue;
-}
-
-Ptr<Queue<MemorySystem::BatchReq>> 
-DramRequestScheduler::GetReadQueue() const
-{
-    NS_LOG_FUNCTION(this);
-    return m_readRequestQueue;
 }
 
 TypeId
@@ -212,7 +169,7 @@ OffChipBuffer::GetTypeId()
     static TypeId tid =
         TypeId("ns3::OffChipBuffer")
             .SetParent<Object>()
-            .SetGroupName("Network")
+            .SetGroupName("TrafficControl")
             .AddConstructor<OffChipBuffer>()
             .AddAttribute(
                 "OffChipBufferPool",
@@ -235,7 +192,7 @@ OffChipBuffer::GetTypeId()
             .AddAttribute(
                 "ChannelNum",
                 "Number of Dram Channels",
-                UintegerValue(8),
+                UintegerValue(DEFAULT_CHANNEL_NUM),
                 MakeUintegerAccessor(&OffChipBuffer::SetNDramChannel, &OffChipBuffer::GetNDramChannel),
                 MakeUintegerChecker<uint32_t>())
             .AddTraceSource("WriteBufferWrite",
@@ -289,8 +246,8 @@ OffChipBuffer::DoInitialize()
         // default 2GB dram with 8KB buffer
         // default 2MB on chip buffer
         m_offChipBufferPool = CreateObjectWithAttributes<DramBufferPool>(
-            "BufferSize", UintegerValue(1 << 13),
-            "TotalBufferNum", UintegerValue(1 << 18)
+            "BufferSize", UintegerValue(DEFAULT_DRAM_BUFFER_SIZE),
+            "TotalBufferNum", UintegerValue(DEFAULT_DRAM_BUFFER_NUM)    
         );
     }
 
@@ -298,8 +255,8 @@ OffChipBuffer::DoInitialize()
         // default 64KB write buffer
         // default 2MB on chip buffer
         m_writeBufferPool = CreateObjectWithAttributes<SramBufferPool>(
-            "BufferSize", UintegerValue(1 << 9),
-            "TotalBufferNum", UintegerValue(1 << 12)
+            "BufferSize", UintegerValue(DEFAULT_WRITE_BUFFER_SIZE),
+            "TotalBufferNum", UintegerValue(DEFAULT_WRITE_BUFFER_NUM)
         );
     }
 
@@ -342,20 +299,6 @@ OffChipBuffer::DoDispose()
     m_memorySystem = nullptr;
     m_offChipBufferPool = nullptr;
     Object::DoDispose();
-}
-
-void
-OffChipBuffer::SetDramMaxSize(uint64_t size)
-{
-    NS_LOG_FUNCTION(this << size);
-    m_memorySystem->SetDramMaxSize(size);
-}
-
-uint64_t
-OffChipBuffer::GetDramMaxSize() const
-{
-    NS_LOG_FUNCTION(this);
-    return m_memorySystem->GetDramMaxSize();
 }
 
 uint64_t
@@ -469,6 +412,20 @@ OffChipBuffer::Read(PacketBundle &packetBundle)
 }
 
 void
+OffChipBuffer::SetNDramChannel(uint32_t nDramChannel)
+{
+    NS_LOG_FUNCTION(this);
+    m_nDramChannel = nDramChannel;
+}
+
+uint32_t
+OffChipBuffer::GetNDramChannel() const
+{
+    NS_LOG_FUNCTION(this);
+    return m_nDramChannel;
+}
+
+void
 OffChipBuffer::SetOffChipBufferPool(Ptr<BufferPool> offChipBufferPool) 
 {
     NS_LOG_FUNCTION(this << offChipBufferPool);
@@ -522,7 +479,7 @@ OffChipBuffer::GetNScheduler()
 }
 
 bool
-OffChipBuffer::Send(Ptr<MemorySystem::BatchReq> batch)
+OffChipBuffer::Send(MemorySystem::BatchReq& batch)
 {
     NS_LOG_FUNCTION(this);
     return m_memorySystem->Send(batch);

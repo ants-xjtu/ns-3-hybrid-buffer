@@ -1,9 +1,8 @@
-#ifndef SRAM_BUFFER_POOL_H
-#define SRAM_BUFFER_POOL_H
+#ifndef DRAM_BUFFER_POOL_H
+#define DRAM_BUFFER_POOL_H
 
 #include "buffer-pool.h"
 #include "off-chip-buffer.h"
-#include "packet.h"
 
 #include "ns3/memory-system.h"
 #include "ns3/ptr.h"
@@ -18,7 +17,7 @@ namespace ns3
 {
 class BufferPool;
 
-class SramBufferPool : public BufferPool 
+class DramBufferPool : public BufferPool 
 {
   
   public:
@@ -29,8 +28,8 @@ class SramBufferPool : public BufferPool
      */
     static TypeId GetTypeId();
 
-    SramBufferPool();
-    ~SramBufferPool() override;
+    DramBufferPool();
+    ~DramBufferPool() override;
   protected:
     void DoInitialize() override;
   private:
@@ -40,11 +39,11 @@ class SramBufferPool : public BufferPool
     uint64_t DoGetStoredSize(uint64_t bufferId) override;
 
     using FreeBufferPool = std::deque<BufferDescripter>;
-    using AllocatedBufferPool = std::unordered_map<int, std::vector<BufferDescripter>>;
+    using AllocatedBufferPool = std::unordered_map<int, BufferDescripter>;
 
     FreeBufferPool m_freeBufferPool; //<! Free buffer pool
     AllocatedBufferPool m_allocatedBufferPool; //<! Assigned buffers
-};
+};  
 } // namespace ns3
 
-#endif /* SRAM_BUFFER_POOL_H */
+#endif /* DRAM_BUFFER_POOL_H */

@@ -50,7 +50,7 @@ class SwitchMmuHelper : public Object
     /**
      * Constructor: Create a new SwitchMmuHelper.
      */
-    SwitchMmuHelper(const std::string& config_path);
+    SwitchMmuHelper(SwitchMmu::RouterConfig routerConfig);
 
     /**
      * Destroy a SwitchMmuHelper.
@@ -68,6 +68,8 @@ class SwitchMmuHelper : public Object
     // TODO: return a switch mmu container
     void Install(NodeContainer c);
   private:
+    void Setup();
+
     ObjectFactory m_mmuFactory;
     ObjectFactory m_offChipBufferFactory;
     ObjectFactory m_onChipBufferFactory;
@@ -80,7 +82,7 @@ class SwitchMmuHelper : public Object
     ObjectFactory m_evictionControlFactory;
     ObjectFactory m_memorySystemFactory;
 
-    std::string m_configPath;                //!< Dram configuration
+    SwitchMmu::RouterConfig m_routerConfig;    
 };
 
 } // namespace ns3

@@ -36,6 +36,7 @@
 #include "ns3/memory-system.h"
 
 #include <cstdint>
+#include <sys/stat.h>
 #include <vector>
 
 namespace ns3
@@ -87,6 +88,45 @@ class OffChipBuffer;
 class SwitchMmu : public Object
 {
   public:
+    enum class AdmissionPolicy
+    {
+      DT,
+      NONE
+    };
+
+    enum class EvictionPolicy
+    {
+      DT,
+      NONE
+    };
+
+    struct RouterConfig
+    {
+        // used to configure attribute
+        // mmu
+        uint32_t nPort;
+        uint32_t nPriority;
+        // on chip buffer
+        uint64_t sramBufferSize;
+        uint64_t sramBufferNum;
+        // off chip buffer
+        uint64_t dramBufferSize;
+        uint32_t dramBufferNum;
+        uint32_t dramAtomicOpsize;
+        uint32_t dramChannelNum;
+        std::string dramConfigPath;
+        // write buffer
+        uint64_t writeBufferSize;
+        uint64_t writeBufferNum;
+        // prefetch buffer
+        QueueSize prefetchBufferSize;
+        // bm
+        AdmissionPolicy admissionPolicy;
+        EvictionPolicy evictionPolicy;
+
+        RouterConfig();
+    };
+
     struct Stats
     {
         uint64_t nTotalBufferedPackets; 
@@ -194,6 +234,11 @@ class SwitchMmu : public Object
 
     void CheckAdmission(Ptr<QueueDiscItem> item);
     
+    static const inline uint32_t MAX_PORT_NUM = 16;
+    static const inline uint32_t MAX_PRIORITY_NUM = 8;
+    static const inline QueueSize DEFAULT_PREFETCH_BUFFER_SIZE = QueueSize("64KB"); // 64KB
+    static const inline AdmissionPolicy DEFAULT_ADMISSION_POLICY = AdmissionPolicy::DT;
+    static const inline EvictionPolicy DEFAULT_EVICTION_POLICY = EvictionPolicy::DT;
   protected:
     void DoDispose() override;
     void DoInitialize() override;

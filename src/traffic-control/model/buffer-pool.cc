@@ -1,6 +1,4 @@
 #include "buffer-pool.h"
-#include "node.h"
-#include "packet.h"
 
 #include "ns3/log.h"
 #include "ns3/uinteger.h"
@@ -14,51 +12,49 @@ NS_LOG_COMPONENT_DEFINE("BufferPool");
 
 NS_OBJECT_ENSURE_REGISTERED(BufferPool);
 
+BufferPool::Stats::Stats()
+    : nFreeBufferNum(0),
+    nAllocatedBufferNum(0)
+{
+    NS_LOG_FUNCTION(this);
+}
+
+uint64_t
+BufferPool::Stats::GetNFreeBuffer() const
+{
+    NS_LOG_FUNCTION(this);
+    return nFreeBufferNum;
+}
+
+uint64_t
+BufferPool::Stats::GetNAllocatedBuffer() const
+{
+    NS_LOG_FUNCTION(this);
+    return nAllocatedBufferNum;
+}
+
 TypeId
 BufferPool::GetTypeId() 
 {
     static TypeId tid =
         TypeId("ns3::BufferPool")
             .SetParent<Object>()
-            .SetGroupName("network")
-            .AddConstructor<BufferPool>()
+            .SetGroupName("TrafficControl")
             .AddAttribute(
                 "BufferSize",
                 "The size of one Buffer slot",
-                UintegerValue(static_cast<uint64_t>(1 << 10)),
+                UintegerValue(DEFAULT_BUFFER_SIZE),
                 MakeUintegerAccessor(&BufferPool::SetBufferSize, &BufferPool::GetBufferSize),
                 MakeUintegerChecker<uint64_t>())
             .AddAttribute(
                 "TotalBufferNum",
                 "The total number of buffer slots",
-                UintegerValue(static_cast<uint64_t>(1 << 10)),
+                UintegerValue(DEFAULT_BUFFER_NUM),
                 MakeUintegerAccessor(&BufferPool::SetBufferNum, &BufferPool::GetNTotalBuffer),
-                MakeUintegerChecker<uint64_t>())
-            .AddAttribute(
-                "FreeBufferNum",
-                "The number of free buffer slots",
-                UintegerValue(static_cast<uint64_t>(1 << 10)),
-                MakeUintegerAccessor(&BufferPool::GetNFreeBuffer),
-                MakeUintegerChecker<uint64_t>())
-           .AddAttribute(
-                "AllocatedBufferNum",
-                "The number of allocated buffer slots",
-                UintegerValue(static_cast<uint64_t>(0)),
-                MakeUintegerAccessor(&BufferPool::GetNAllocatedBuffer),
                 MakeUintegerChecker<uint64_t>())
     ;
     
     return tid;
-}
-
-BufferPool::BufferPool() 
-{
-    NS_LOG_FUNCTION(this);
-}
-
-BufferPool::~BufferPool() 
-{
-    NS_LOG_FUNCTION(this);
 }
 
 void
@@ -107,14 +103,14 @@ uint64_t
 BufferPool::GetNFreeBuffer() const
 {
     NS_LOG_FUNCTION(this);
-    return m_nFreeBufferNum;
+    return m_stats.GetNFreeBuffer();
 }
 
 uint64_t
 BufferPool::GetNAllocatedBuffer() const
 {
     NS_LOG_FUNCTION(this);
-    return m_nTotalBufferNum - m_nFreeBufferNum;
+    return m_stats.GetNAllocatedBuffer();
 }
 
 bool
@@ -127,7 +123,8 @@ BufferPool::Alloc(std::vector<Ptr<Packet>> &packetStored, uint64_t bufferOccupy,
         return false;
     }
 
-    m_nFreeBufferNum -= bufferOccupy;
+    m_stats.nFreeBufferNum -= bufferOccupy;
+    m_stats.nAllocatedBufferNum += bufferOccupy;
     bufferId = DoAlloc(packetStored, allocCache);
 
     return true;
@@ -149,7 +146,8 @@ BufferPool::Free(uint64_t bufferId, uint64_t size, std::vector<Ptr<Packet>> &pac
 
     uint64_t buffer_freed;
     if (DoFree(bufferId, size, packetStored, isCached, buffer_freed)) {
-        m_nFreeBufferNum += buffer_freed;
+        m_stats.nFreeBufferNum += buffer_freed;
+        m_stats.nAllocatedBufferNum -= buffer_freed;
         return true;
     }
 
@@ -168,6 +166,13 @@ BufferPool::GetStoredSize(uint64_t bufferId)
 {
     NS_LOG_FUNCTION(this);
     return DoGetStoredSize(bufferId);
+}
+
+const BufferPool::Stats&
+BufferPool::GetStats() const
+{
+    NS_LOG_FUNCTION(this);
+    return m_stats;
 }
 
 } //namespace ns3

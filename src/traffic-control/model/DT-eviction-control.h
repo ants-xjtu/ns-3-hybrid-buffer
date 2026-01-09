@@ -4,12 +4,15 @@
 #include "eviction-control.h"
 #include "ns3/object.h"
 #include "ns3/queue-item.h"
+#include "switch-mmu.h"
 
 #include <cstdint>
 #include <vector>
 
 namespace ns3 
 {
+
+using DTEvictionPriomap = std::array<double, SwitchMmu::MAX_PRIORITY_NUM>;
 
 class DTEvictionControl : public EvictionControl
 {
@@ -38,10 +41,16 @@ class DTEvictionControl : public EvictionControl
     uint32_t m_nPort;
     uint32_t m_nPriority;
 
-    std::vector<double> m_alphaPerPriority;
-    std::vector<uint64_t> m_stopEvictThPerPriority;
+    DTEvictionPriomap m_alphaPerPriority;
+    DTEvictionPriomap m_stopEvictThPerPriority;
     std::vector<uint32_t> m_lastPort; // last send port, used in RR
 };
+
+std::ostream& operator<<(std::ostream& os, const DTEvictionPriomap& priomap);
+
+std::istream& operator>>(std::istream& is, DTEvictionPriomap& priomap);
+
+ATTRIBUTE_HELPER_HEADER(DTEvictionPriomap);
 
 } // namespace ns3
 

@@ -2,9 +2,12 @@
 #include "eviction-control.h"
 #include "off-chip-buffer.h"
 #include "on-chip-buffer.h"
+#include "switch-mmu.h"
 #include "virtual-output-queue-manager.h"
 #include "virtual-output-queue.h"
+
 #include "ns3/uinteger.h"
+
 #include <cstdint>
 #include <vector>
 
@@ -14,26 +17,62 @@ NS_LOG_COMPONENT_DEFINE("DTEvictionControl");
 
 NS_OBJECT_ENSURE_REGISTERED(DTEvictionControl);
 
+ATTRIBUTE_HELPER_CPP(DTEvictionPriomap);
+
+// std::ostream&
+// operator<<(std::ostream& os, const DTEvictionPriomap& priomap)
+// {
+//     std::copy(priomap.begin(), priomap.end() - 1, std::ostream_iterator<uint16_t>(os, " "));
+//     os << priomap.back();
+//     return os;
+// }
+
+// std::istream&
+// operator>>(std::istream& is, DTEvictionPriomap& priomap)
+// {
+//     for (int i = 0; i < SwitchMmu::MAX_PRIORITY_NUM; i++)
+//     {
+//         if (!(is >> priomap[i]))
+//         {
+//             NS_FATAL_ERROR("Incomplete priomap specification ("
+//                            << i << " values provided, 8 required)");
+//         }
+//     }
+//     return is;
+// }
+
 TypeId
 DTEvictionControl::GetTypeId()
 {
     static TypeId tid = 
         TypeId("ns3::DTEvictionControl")
             .SetParent<EvictionControl>()
-            .SetGroupName("network")
+            .SetGroupName("TrafficControl")
             .AddConstructor<DTEvictionControl>()
             .AddAttribute(
                 "PortNum",
                 "Number of port",
-                UintegerValue(32),
+                UintegerValue(SwitchMmu::MAX_PORT_NUM),
                 MakeUintegerAccessor(&DTEvictionControl::SetNPort, &DTEvictionControl::GetNPort),
-                MakeUintegerChecker<uint64_t>())
+                MakeUintegerChecker<uint64_t>(1, SwitchMmu::MAX_PRIORITY_NUM))
             .AddAttribute(
                 "PriorityNum",
                 "Number of priority per port",
-                UintegerValue(8),
+                UintegerValue(SwitchMmu::MAX_PRIORITY_NUM),
                 MakeUintegerAccessor(&DTEvictionControl::SetNPriority, &DTEvictionControl::GetNPriority),
-                MakeUintegerChecker<uint64_t>())
+                MakeUintegerChecker<uint64_t>(1, SwitchMmu::MAX_PRIORITY_NUM))
+            .AddAttribute(
+                "AlphaPriomap",
+                "The DT eviction alpha for each priority",
+                DTEvictionPriomapValue(DTEvictionPriomap{{6, 3,  3.0 / 2, 3.0 / 4, 9.0 / 16, 15.0 / 32, 27.0 / 64, 51.0 / 128}}),
+                MakeDTEvictionPriomapAccessor(&DTEvictionControl::m_alphaPerPriority),
+                MakeDTEvictionPriomapChecker())
+            .AddAttribute(
+                "WredPriomap",
+                "The WRED threshold for each priority",
+                DTEvictionPriomapValue(DTEvictionPriomap{{96L << 10, 88L << 10, 80L << 10, 72L << 10, 64L << 10, 56L << 10, 48L << 10, 40L << 10}}),
+                MakeDTEvictionPriomapAccessor(&DTEvictionControl::m_stopEvictThPerPriority),
+                MakeDTEvictionPriomapChecker());
     ;
     return tid;
 }
@@ -52,17 +91,7 @@ void
 DTEvictionControl::DoInitialize()
 {
     NS_LOG_FUNCTION(this);
-
-    NS_ASSERT_MSG(m_nPriority > 0, "DTEvictionControl::DoInitialize: should at leaset set one priority");
-    NS_ASSERT_MSG(m_nPort > 0, "DTEvictionControl::DoInitialize: should at leaset set one port");
     
-    m_alphaPerPriority.resize(m_nPriority);
-    m_alphaPerPriority = {6, 3,  3.0 / 2, 3.0 / 4, 9.0 / 16, 15.0 / 32, 27.0 / 64, 51.0 / 128};
-
-    m_stopEvictThPerPriority.resize(m_nPriority);
-    m_stopEvictThPerPriority = {96L << 10, 88L << 10, 80L << 10, 72L << 10, 64L << 10, 56L << 10, 48L << 10, 40L << 10, 32L << 10};
-
-    m_alphaPerPriority.resize(m_nPriority);
     for (uint32_t prio = 0; prio < m_nPriority; prio++) {
         m_lastPort[prio] = m_nPort - 1; 
     }

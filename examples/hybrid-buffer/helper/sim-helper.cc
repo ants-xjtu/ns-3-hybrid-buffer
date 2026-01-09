@@ -33,7 +33,6 @@ SimHelper::SimHelper(std::string simName, Time start, Time stop)
     m_startTime = start;
     m_stopTime = stop;
     m_simName = simName;
-    // m_reorderQueueSize = QueueSize("50KB");
 }
 
 SimHelper::~SimHelper()
@@ -114,12 +113,6 @@ SimHelper::ConfigTransport(std::string socketType, std::string ccType)
 }
 
 void
-SimHelper::SetReorderQueueSize(QueueSize queueSize) {
-    NS_LOG_FUNCTION(this << queueSize);
-    m_reorderQueueSize = queueSize;
-}
-
-void
 SimHelper::PopulateRoutingTables()
 {
     NS_LOG_FUNCTION(this);
@@ -132,9 +125,10 @@ SimHelper::SetupTracing()
 {
     NS_LOG_FUNCTION(this);
     Config::SetDefault("ns3::PcapFileWrapper::NanosecMode", BooleanValue(true));
-    TraceSocket();
+    // TraceSocket();
     TraceMmu();
     TraceOffChipBuffer();
+    TraceOnChipBuffer();
     TraceFlows();
 }
 
@@ -142,7 +136,6 @@ void
 SimHelper::Setup()
 {
     NS_LOG_FUNCTION(this);
-    SetupConfig("switch_HBM_config.yaml");
     SetupSimulator();
     CreateTopology();
     SetupHostQueueDisc();

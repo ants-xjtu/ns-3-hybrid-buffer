@@ -12,7 +12,7 @@ AdmissionControl::GetTypeId()
     static TypeId tid = 
         TypeId("ns3::AdmissionControl")
             .SetParent<Object>()
-            .SetGroupName("network")
+            .SetGroupName("TrafficControl")
     ;
 
     return tid;
