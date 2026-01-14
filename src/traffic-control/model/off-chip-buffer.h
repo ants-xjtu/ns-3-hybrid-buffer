@@ -53,7 +53,7 @@ class DramRequestScheduler : public Object
     void EnqueueBatch(int batchId, MemorySystem::ReqType type, uint64_t baseAddr, uint64_t batchSize);
     void schedule_next_batch();
 
-    using SendCallback = Callback<bool, MemorySystem::BatchReq>;
+    using SendCallback = Callback<bool, MemorySystem::BatchReq, uint32_t>;
     using FreeWriteBufferCallback = Callback<bool, MemorySystem::BatchReq>;
     void SetSendRequestCallback(SendCallback sendRequest);
     void SetFreeWriteBufferCallback(FreeWriteBufferCallback freeWriteBuffer);
@@ -153,9 +153,11 @@ class OffChipBuffer : public Object
   public:
     struct PacketBundle 
     {
-      std::vector<Ptr<Packet>> m_packetStored;
+      std::vector<Ptr<QueueDiscItem>> m_items;
       uint64_t m_sramBufferOccupy;
       uint64_t m_dramBufferOccupy;
+
+      PacketBundle();
     };
   public:
     static TypeId GetTypeId();
@@ -189,7 +191,7 @@ class OffChipBuffer : public Object
 
     std::size_t GetNScheduler();
 
-    bool Send(MemorySystem::BatchReq& batch);
+    bool Send(MemorySystem::BatchReq& batch, uint32_t channelId);
 
     void SendDone(int controllerId);
     void RequestDone(int bufferId, MemorySystem::ReqType);
@@ -200,8 +202,8 @@ class OffChipBuffer : public Object
     void FreeWriteBuffer(MemorySystem::BatchReq batch);
 
     using EvictCallback = Callback<void>;
-    using DramEnqueueCallback = Callback<void, std::vector<Ptr<Packet>>&>;
-    using ReadCompleteCallback = Callback<void, Ptr<Packet>>;
+    using DramEnqueueCallback = Callback<void, std::vector<Ptr<QueueDiscItem>>&>;
+    using ReadCompleteCallback = Callback<void, Ptr<QueueDiscItem>>;
 
     void SetEvictCallback(EvictCallback evictCallback);
     void SetDramEnqueueCallback(DramEnqueueCallback dramEnqueueCallback);
@@ -230,12 +232,14 @@ class OffChipBuffer : public Object
     bool m_needWake;
     
     // trace buffer usage
-    TracedCallback<Ptr<Node>> m_traceWriteBufferWrite;
-    TracedCallback<Ptr<Node>> m_traceWriteBufferRead;
-    TracedCallback<Ptr<Node>> m_traceDramBufferWrite;
-    TracedCallback<Ptr<Node>> m_traceDramBufferRead;
-    TracedCallback<Ptr<Node>> m_traceDramBufferWriteDone;
-    TracedCallback<Ptr<Node>> m_traceDramBufferReadDone;
+    TracedCallback<Ptr<const Node>> m_traceWriteBufferWrite;
+    TracedCallback<Ptr<const Node>> m_traceWriteBufferRead;
+    TracedCallback<uint64_t, Ptr<const Node>> m_traceWriteBufferWriteDone;
+    TracedCallback<uint64_t, Ptr<const Node>> m_traceWriteBufferReadDone;
+    TracedCallback<Ptr<const Node>> m_traceDramBufferWrite;
+    TracedCallback<Ptr<const Node>> m_traceDramBufferRead;
+    TracedCallback<uint64_t, Ptr<const Node>> m_traceDramBufferWriteDone;
+    TracedCallback<uint64_t, Ptr<const Node>> m_traceDramBufferReadDone;
 };
 } // namespace ns3
 

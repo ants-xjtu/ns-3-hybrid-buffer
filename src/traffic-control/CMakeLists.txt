@@ -72,6 +72,8 @@ build_lib(
     model/admission-control.h
     model/DT-eviction-control.h
     model/DT-admission-control.h
+    model/output-queue-disc.h
+    model/output-queue-manager.h
   LIBRARIES_TO_LINK ${libnetwork}
                     ${libcore}
   TEST_SOURCES

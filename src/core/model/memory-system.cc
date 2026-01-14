@@ -9,6 +9,7 @@
 
 #include "base/request.h"
 #include "ramulator/src/base/config.h"
+#include "string.h"
 #include "uinteger.h"
 
 #include "ns3/log.h"
@@ -38,6 +39,12 @@ MemorySystem::GetTypeId()
                 UintegerValue(DEFAULT_DRAM_ATOMIC_OPSIZE), // 32B
                 MakeUintegerAccessor(&MemorySystem::SetDramAtomicOpsize, &MemorySystem::GetDramAtomicOpsize),
                 MakeUintegerChecker<uint64_t>())
+            .AddAttribute(
+                "DramConfigPath",
+                "Dram Config File Path",
+                StringValue(DEFAULT_DRAM_CONFIG_PATH), // 32B
+                MakeStringAccessor(&MemorySystem::SetConfig, &MemorySystem::GetConfig),
+                MakeStringChecker())
     ;
     return tid;
 }
@@ -95,14 +102,14 @@ MemorySystem::GetConfig() const
 }
 
 bool
-MemorySystem::Send(BatchReq& batch)
+MemorySystem::Send(BatchReq& batch, uint32_t channelId)
 {
     NS_LOG_FUNCTION(this);
     std::vector<Ramulator::Request> batch_req;
     
     // make ramulator batch
     uint64_t opsize = batch.m_batchSize / m_dramAtomicOpSize;
-    for (int i = 0; i < opsize; i++) {
+    for (uint64_t i = 0; i < opsize; i++) {
         uint64_t addr = batch.m_baseAddr + i * m_dramAtomicOpSize;
         batch_req.emplace_back(addr, batch.m_type, batch.m_batchId, [&](Ramulator::Request& req){
             Simulator::Schedule(GetCurrentTime() - Simulator::Now(),
@@ -114,7 +121,7 @@ MemorySystem::Send(BatchReq& batch)
         });
     }
 
-    return m_memorySystem->send_batch(batch_req);
+    return m_memorySystem->send_batch(batch_req, static_cast<int>(channelId));
 }
 
 void
@@ -177,34 +184,6 @@ MemorySystem::GetCurrentTime() const
     NS_LOG_FUNCTION(this);
 
     return TimeStep((uint64_t)(((double)m_memorySystem->get_clk()) * m_memorySystem->get_tCK()));
-}
-
-std::vector<size_t>
-MemorySystem::GetRowReadMissTimes() const { 
-    NS_LOG_FUNCTION(this);
-        
-    return m_memorySystem->get_row_read_miss_times();
-}
-
-std::vector<size_t> 
-MemorySystem::GetRowReadAccessTimes() const {
-    NS_LOG_FUNCTION(this);
-        
-    return m_memorySystem->get_row_read_access_times();
-}
-
-std::vector<size_t> 
-MemorySystem::GetRowWriteMissTimes() const {
-    NS_LOG_FUNCTION(this);
-        
-    return m_memorySystem->get_row_write_miss_times();
-}
-
-std::vector<size_t> 
-MemorySystem::GetRowWriteAccessTimes() const {
-    NS_LOG_FUNCTION(this);
-        
-    return m_memorySystem->get_row_write_access_times();
 }
 
 void

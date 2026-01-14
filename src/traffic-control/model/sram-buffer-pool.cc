@@ -63,26 +63,26 @@ SramBufferPool::DoInitialize()
 }
 
 int
-SramBufferPool::DoAlloc(std::vector<Ptr<Packet>> &packetStored, bool allocCache)
+SramBufferPool::DoAlloc(std::vector<Ptr<QueueDiscItem>> &items, bool allocCache)
 {
     NS_LOG_FUNCTION(this);
     
     std::vector<BufferDescripter> allocate_buffer_link;
-    for (auto &packet: packetStored) {
-        uint64_t psize = packet->GetSize();
-        packet->ResetSramBufferOccupy();
+    for (auto &item: items) {
+        uint64_t psize = item->GetPacket()->GetSize();
+        item->GetPacket()->ResetSramBufferOccupy();
         while (psize > 0) {
             BufferDescripter bd = m_freeBufferPool.front();
             m_freeBufferPool.pop_front();
 
-            if (packet->GetSramBufferOccupy() == 0) {
-                packet->SetSramBufferId(bd.m_bufferId);
+            if (item->GetPacket()->GetSramBufferOccupy() == 0) {
+                item->GetPacket()->SetSramBufferId(bd.m_bufferId);
             }
-            packet->IncreaseSramBufferOccupy();
+            item->GetPacket()->IncreaseSramBufferOccupy();
 
             bd.m_bufferStoredSize = GetBufferSize();
             bd.m_bufferCachedSize = 0;
-            bd.m_packetStored.emplace_back(packet);
+            bd.m_items.emplace_back(item);
 
             allocate_buffer_link.emplace_back(std::move(bd));
 
@@ -99,7 +99,7 @@ SramBufferPool::DoAlloc(std::vector<Ptr<Packet>> &packetStored, bool allocCache)
 }
 
 bool 
-SramBufferPool::DoFree(uint64_t bufferId, uint64_t size, std::vector<Ptr<Packet>> &packetStored, bool isCached, uint64_t &bufferFreed)
+SramBufferPool::DoFree(uint64_t bufferId, uint64_t size, std::vector<Ptr<QueueDiscItem>> &packetStored, bool isCached, uint64_t &bufferFreed)
 {
     NS_LOG_FUNCTION(this);
 
@@ -113,7 +113,11 @@ SramBufferPool::DoFree(uint64_t bufferId, uint64_t size, std::vector<Ptr<Packet>
     for (BufferDescripter &bd : allocate_buffer_link) {
         bd.m_bufferCachedSize = 0;
         bd.m_bufferStoredSize = 0;
-        bd.m_packetStored.clear();
+
+        for (Ptr<QueueDiscItem> item : bd.m_items) {
+            item->GetPacket()->ResetSramBufferOccupy();
+        }
+        bd.m_items.clear();
 
         m_freeBufferPool.emplace_back(std::move(bd));
     }

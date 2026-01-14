@@ -61,11 +61,11 @@ DramBufferPool::DoInitialize()
 }
 
 int
-DramBufferPool::DoAlloc(std::vector<Ptr<Packet>> &packetStored, bool allocCache)
+DramBufferPool::DoAlloc(std::vector<Ptr<QueueDiscItem>> &items, bool allocCache)
 {
     NS_LOG_FUNCTION(this);
     
-    NS_ASSERT(!m_freeBufferPool.empty());
+    NS_ASSERT_MSG(!m_freeBufferPool.empty(), "DramBufferPool::DoAlloc: no free buffers");
     
     // alloc next buffer slot
     BufferDescripter bd = m_freeBufferPool.front();
@@ -76,45 +76,49 @@ DramBufferPool::DoAlloc(std::vector<Ptr<Packet>> &packetStored, bool allocCache)
     if (allocCache) {
         bd.m_bufferCachedSize = GetBufferSize();
     }
-    bd.m_packetStored = packetStored;
+    bd.m_items = items;
 
     // mark buffer as allcoated
     m_allocatedBufferPool[bd.m_bufferId] = bd;
 
     // record packet buffer id
-    for (auto &packet : packetStored) {
-      packet->SetDramBufferId(bd.m_bufferId);
+    for (auto &item : items) {
+        item->GetPacket()->SetDramBufferId(bd.m_bufferId);
     }
 
     return bd.m_bufferId;
 }
 
 bool 
-DramBufferPool::DoFree(uint64_t bufferId, uint64_t size, std::vector<Ptr<Packet>> &packetStored, bool isCached, uint64_t &bufferFreed)
+DramBufferPool::DoFree(uint64_t bufferId, uint64_t size, std::vector<Ptr<QueueDiscItem>> &items, bool isCached, uint64_t &bufferFreed)
 {
     NS_LOG_FUNCTION(this);
+    // std::cout << "free buffer " << (isCached ? "cache" : "") << ", id: " << bufferId << std::endl; 
 
     auto it = m_allocatedBufferPool.find(bufferId);
-    NS_ASSERT(it != m_allocatedBufferPool.end());
+    NS_ASSERT_MSG(it != m_allocatedBufferPool.end(), "DramBufferPool::DoFree: buffer not found");
 
     BufferDescripter &bd = it->second;
-    NS_ASSERT(bd.m_bufferId == bufferId);
-    NS_ASSERT(bd.m_bufferStoredSize > 0);
+    NS_ASSERT_MSG(bd.m_bufferId == bufferId, "DramBufferPool::DoFree: buffer id mismatch");
 
     bufferFreed = 0;
     if (isCached) {
+        // std::cout << bd.m_bufferId << ", " << bd.m_bufferCachedSize << ", " << size << std::endl;
+        // NS_ASSERT(false);
+        NS_ASSERT_MSG(bd.m_bufferCachedSize > 0, "DramBufferPool::DoFree: buffer cache already freed");
         bd.m_bufferCachedSize -= size;
         if (bd.m_bufferCachedSize == 0) {
-            packetStored = bd.m_packetStored;
+            items = bd.m_items;
             return true;
         }
     } else {
+        NS_ASSERT_MSG(bd.m_bufferStoredSize > 0, "DramBufferPool::DoFree: buffer already freed");
         bd.m_bufferStoredSize -= size;
         if (bd.m_bufferStoredSize == 0) {
             bufferFreed = 1;
-            packetStored = std::move(bd.m_packetStored);
+            items = std::move(bd.m_items);
             
-            bd.m_packetStored.clear();
+            bd.m_items.clear();
             bd.m_bufferStoredSize = 0;
             bd.m_bufferCachedSize = 0;
             

@@ -5,6 +5,8 @@
 #include "ns3/packet.h"
 #include "ns3/object-factory.h"
 #include "ns3/pointer.h"
+#include "ns3/simulator.h"
+
 #include <cstdint>
 #include <vector>
 
@@ -35,6 +37,14 @@ OnChipBuffer::GetTypeId()
             .AddTraceSource("SramRead",
                             "Read from Sram Buffer",
                             MakeTraceSourceAccessor(&OnChipBuffer::m_traceBufferRead),
+                            "ns3::OnChipBuffer::TracedCallback")
+            .AddTraceSource("SramWriteDone",
+                            "Sram Buffer Write Complete",
+                            MakeTraceSourceAccessor(&OnChipBuffer::m_traceBufferWriteDone),
+                            "ns3::OnChipBuffer::TracedCallback")
+            .AddTraceSource("SramReadDone",
+                            "Sram Buffer Read Complete",
+                            MakeTraceSourceAccessor(&OnChipBuffer::m_traceBufferReadDone),
                             "ns3::OnChipBuffer::TracedCallback")
 
         ;
@@ -106,36 +116,54 @@ OnChipBuffer::GetNAllocatedOnChipBuffer() const
 }
 
 void
-OnChipBuffer::Write(Ptr<Packet> packet)
+OnChipBuffer::Write(Ptr<QueueDiscItem> item)
 {
     NS_LOG_FUNCTION(this);
 
     uint64_t buffer_id;
-    uint64_t psize = packet->GetSize();
+    uint64_t psize = item->GetSize();
     uint64_t buffer_occupy = (psize + GetOnChipBufferSize() - 1) / GetOnChipBufferSize();
 
+    // std::cout << "sram write: " << buffer_occupy << std::endl;
     NS_ASSERT_MSG(
-        m_onChipBufferPool->Alloc(packet, buffer_occupy, buffer_id),
+        m_onChipBufferPool->Alloc(item, buffer_occupy, buffer_id),
         "OnChipBuffer: Buffer alloc failed" 
     );
 
+    NS_ASSERT_MSG(buffer_occupy == item->GetPacket()->GetSramBufferOccupy(), "OnChipBuffer::Write: sram buffer occupy mismatch");
+
+    // trace write start
     m_traceBufferWrite(GetObject<Node>());
+    // trace write done, sram write finished immediately
+    m_traceBufferWriteDone(buffer_occupy, GetObject<Node>());
+
+    // std::cout << "trace sram write done" << std::endl;
 }
 
 void
-OnChipBuffer::Read(Ptr<Packet> packet)
+OnChipBuffer::Read(Ptr<QueueDiscItem> item, bool toPort)
 {
     NS_LOG_FUNCTION(this);
 
-    int buffer_id = packet->GetSramBufferId();
-    std::vector<Ptr<Packet>> packet_stored;
+    int buffer_id = item->GetPacket()->GetSramBufferId();
+    std::vector<Ptr<QueueDiscItem>> items;
+    uint64_t buffer_occupy = item->GetPacket()->GetSramBufferOccupy();
 
     NS_ASSERT_MSG(
-        m_onChipBufferPool->Free(buffer_id, GetOnChipBufferSize(), packet_stored),
+        m_onChipBufferPool->Free(buffer_id, GetOnChipBufferSize(), items),
         "OnChipBuffer: Buffer free failed"
     );
 
+    NS_ASSERT_MSG(0 == item->GetPacket()->GetSramBufferOccupy(), "OnChipBuffer::Read: sram buffer occupy mismatch");
+
+    // trace read start
     m_traceBufferRead(GetObject<Node>());
+    // trace read done, sram write finished immediately
+    m_traceBufferReadDone(buffer_occupy, GetObject<Node>());
+
+    if (!m_readComplete.IsNull() && toPort) {
+        Simulator::ScheduleNow(&OnChipBuffer::m_readComplete, this, item);
+    } 
 }
 
 void

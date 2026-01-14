@@ -75,7 +75,7 @@ PrioQueueDisc::GetTypeId()
 }
 
 PrioQueueDisc::PrioQueueDisc()
-    : QueueDisc(QueueDiscSizePolicy::NO_LIMITS)
+    : QueueDisc(QueueDiscSizePolicy::MULTIPLE_QUEUES)
 {
     NS_LOG_FUNCTION(this);
 }

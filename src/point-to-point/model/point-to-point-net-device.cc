@@ -334,6 +334,7 @@ PointToPointNetDevice::Receive(Ptr<Packet> packet)
 {
     NS_LOG_FUNCTION(this << packet);
     uint16_t protocol = 0;
+    // std::cout << "ppp device reveive" << std::endl;
 
     if (m_receiveErrorModel && m_receiveErrorModel->IsCorrupt(packet))
     {
@@ -366,8 +367,9 @@ PointToPointNetDevice::Receive(Ptr<Packet> packet)
         // there is no difference in what the promisc callback sees and what the
         // normal receive callback sees.
         //
+        // std::cout << "before process header: " << packet->GetSize() << std::endl;
         ProcessHeader(packet, protocol);
-
+        // std::cout << "after process header: " << packet->GetSize() << std::endl;
         if (!m_promiscCallback.IsNull())
         {
             m_macPromiscRxTrace(originalPacket);
@@ -522,6 +524,7 @@ PointToPointNetDevice::Send(Ptr<Packet> packet, const Address& dest, uint16_t pr
     //
     if (IsLinkUp() == false)
     {
+        // std::cout << "link is down" << std::endl;
         m_macTxDropTrace(packet);
         return false;
     }
@@ -539,15 +542,20 @@ PointToPointNetDevice::Send(Ptr<Packet> packet, const Address& dest, uint16_t pr
     //
     if (m_queue->Enqueue(packet))
     {
+        // std::cout << "device enqueue" << std::endl;
         //
         // If the channel is ready for transition we send the packet right now
         //
         if (m_txMachineState == READY)
         {
+            // std::cout << "device dequeue" << std::endl;
             packet = m_queue->Dequeue();
             m_snifferTrace(packet);
             m_promiscSnifferTrace(packet);
             bool ret = TransmitStart(packet);
+            // if (ret) {
+            //     std::cout << "start transmit" << std::endl;
+            // }
             return ret;
         }
         return true;

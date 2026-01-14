@@ -1,0 +1,43 @@
+Frontend:
+  impl: ReadWritePacket
+  num_expected_insts: 10000000
+
+  Translation:
+    impl: NoTranslation
+    max_addr: 4294967296
+
+
+MemorySystem:
+  # impl: GenericDRAM
+  impl: HBMSystem
+  clock_ratio: 1
+
+  DRAM:
+    impl: HBM
+    org:
+      preset: HBM_2Gb
+      channel: 8
+    timing:
+      preset: HBM_2Gbps
+
+  Controller:
+    # impl: Generic
+    impl: HBMController
+    Scheduler:
+      # impl: FCFS
+      impl: FRFCFS
+    RefreshManager:
+      # impl: AllBank
+      impl: HBMRefresh
+    plugins:
+       
+  AddrMapper:
+    # impl: BgBaRoCo
+    # impl: RoBgBaCo
+    # impl: RoBaBgCo
+    impl: RoBaCoBg
+    # impl: RoCo3BaCo2Bg
+    # impl: RoCo2BaCo3Bg
+    # impl: RoCo4Bg1BaCo1Bg1
+    # impl: RoBg1BaCoBg1
+    # impl: RoCo3Bg1BaCo2Bg1

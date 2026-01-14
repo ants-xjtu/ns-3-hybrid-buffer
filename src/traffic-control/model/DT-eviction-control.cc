@@ -70,7 +70,7 @@ DTEvictionControl::GetTypeId()
             .AddAttribute(
                 "WredPriomap",
                 "The WRED threshold for each priority",
-                DTEvictionPriomapValue(DTEvictionPriomap{{96L << 10, 88L << 10, 80L << 10, 72L << 10, 64L << 10, 56L << 10, 48L << 10, 40L << 10}}),
+                DTEvictionPriomapValue(DTEvictionPriomap{{88L << 10, 80L << 10, 72L << 10, 64L << 10, 56L << 10, 48L << 10, 40L << 10, 32L << 10}}),
                 MakeDTEvictionPriomapAccessor(&DTEvictionControl::m_stopEvictThPerPriority),
                 MakeDTEvictionPriomapChecker());
     ;
@@ -92,6 +92,7 @@ DTEvictionControl::DoInitialize()
 {
     NS_LOG_FUNCTION(this);
     
+    m_lastPort.resize(m_nPriority);
     for (uint32_t prio = 0; prio < m_nPriority; prio++) {
         m_lastPort[prio] = m_nPort - 1; 
     }
@@ -157,7 +158,7 @@ bool
 DTEvictionControl::DoCheckEviction(std::vector<Ptr<QueueDiscItem>> &packetEvicted)
 {
     NS_LOG_FUNCTION(this);
-    
+
     Ptr<OffChipBuffer> offChipBuffer = GetObject<OffChipBuffer>();
     Ptr<OnChipBuffer> onChipBuffer = GetObject<OnChipBuffer>();
     Ptr<VirtualOutputQueueManager> voqManager = GetObject<VirtualOutputQueueManager>();
@@ -177,7 +178,8 @@ DTEvictionControl::DoCheckEviction(std::vector<Ptr<QueueDiscItem>> &packetEvicte
             double alpha = GetPriorityAlpha(prio);
             uint64_t stopEvictTh = GetPriorityStopEvictTh(prio);
             VirtualOutputQueue::State state = voqManager->GetState(port, prio);
-            
+            // std::cout << "check voq: " << port << " , " << prio << std::endl; 
+
             if (state == VirtualOutputQueue::State::STABLE) {
                 if (sram_buffer_occupy > alpha * sram_buffer_remain) {
                     // evict this voq
@@ -194,11 +196,13 @@ DTEvictionControl::DoCheckEviction(std::vector<Ptr<QueueDiscItem>> &packetEvicte
     // do evict
     if (dram_buffer_remain >= 1 && write_buffer_remain >= write_buffer_required) {
         // start from lowest priority
-        for (uint32_t prio = m_nPriority - 1; prio >= 0; prio--) {
+        for (uint32_t priority = m_nPriority; priority > 0; priority--) {
+            uint32_t prio = priority - 1;
             uint32_t last = m_lastPort[prio];
             // Round Rubin per port
             for (uint32_t i = 0; i < m_nPort; i++) {
                 uint32_t port = (last + i + 1) % GetNPort();
+                // std::cout << port << ", " << prio << std::endl;
                 if (voqManager->GetState(port, prio) == VirtualOutputQueue::State::CONGEST) {
                     // only evict congest voq
                     if (voqManager->TryEvictOneBatch(

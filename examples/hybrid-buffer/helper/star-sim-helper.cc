@@ -105,18 +105,18 @@ StarSimHelper::CreateTraffic()
 {
     NS_LOG_FUNCTION(this);
     uint16_t baseListenPort = 1000;
-    if (m_flows.size() == 0) // Set up default flow when no flow is added
-    {
-        SetupDefaultTraffic();
-    }
+    // if (m_flows.size() == 0) // Set up default flow when no flow is added
+    // {
+    //     SetupDefaultTraffic();
+    // }
 
     for (auto& flow : m_flows)
     {
         NS_LOG_LOGIC(flow);
-        if (flow.rate != 0) {
-            Ptr<NetDevice> nd = m_hostDevices.Get(flow.srcId);
-            nd->SetAttribute("DataRate", DataRateValue(flow.rate));
-        }
+
+        NS_ASSERT_MSG(flow.rate <= m_routerRecvLinkCapacity, "Flow rate exceeds device capacity");
+
+        std::cout << "flow rate: " << flow.rate << std::endl;
 
         uint16_t listenPort = baseListenPort + m_host.Get(flow.dstId)->GetNApplications();
         Address sinkLocalAddress(InetSocketAddress(Ipv4Address::GetAny(), listenPort));
@@ -127,6 +127,7 @@ StarSimHelper::CreateTraffic()
         ApplicationContainer sourceApp;
         if (m_socketType == "tcp")
         {
+            // std::cout << "socket is tcp" << std::endl;
             PacketSinkHelper sinkHelper("ns3::TcpSocketFactory", sinkLocalAddress);
             sinkApp = sinkHelper.Install(m_host.Get(flow.dstId));
             uint32_t payload = flow.pktSize ? flow.pktSize : TCPPAYLOAD_BYTES;
@@ -139,6 +140,7 @@ StarSimHelper::CreateTraffic()
         }
         else
         {
+            std::cout << "socket is udp" << std::endl;
             PacketSinkHelper sinkHelper("ns3::UdpSocketFactory", sinkLocalAddress);
             sinkApp = sinkHelper.Install(m_host.Get(flow.dstId));
             int32_t payload = flow.pktSize ? flow.pktSize : UDPPAYLOAD_BYTES;
@@ -152,8 +154,8 @@ StarSimHelper::CreateTraffic()
             sourceApp = udpSendHelper.Install(m_host.Get(flow.srcId));
         }
 
-        sinkApp.Start(flow.startTime);
-        sinkApp.Stop(flow.stopTime);
+        sinkApp.Start(m_startTime);
+        sinkApp.Stop(m_stopTime);
         sourceApp.Start(flow.startTime);
         sourceApp.Stop(flow.stopTime);
         m_sinkApps.push_back(sinkApp);

@@ -39,7 +39,7 @@ class MemorySystem : public Object
     void SetConfig(const std::string& config_path);
     const std::string& GetConfig() const;
 
-    bool Send(BatchReq &batch);
+    bool Send(BatchReq &batch, uint32_t channelId);
 
     void Tick();
 
@@ -57,20 +57,12 @@ class MemorySystem : public Object
 
     uint64_t GetDramAtomicOpsize() const;
 
-    std::vector<size_t> GetRowReadMissTimes() const;
-
-    std::vector<size_t> GetRowReadAccessTimes() const;
-
-    std::vector<size_t> GetRowWriteMissTimes() const;
-
-    std::vector<size_t> GetRowWriteAccessTimes() const;
-
     void SetReqSendCallback(Callback<void, int> reqSendCallback);
 
     void SetReqDoneCallback(Callback<void, int, ReqType> reqDoneCallback);
 
     static const inline uint32_t DEFAULT_DRAM_ATOMIC_OPSIZE = 32; // 32B
-    static const inline std::string DEFAULT_DRAM_CONFIG_PATH = "switch_HBM_confiG.yaml";
+    static const inline std::string DEFAULT_DRAM_CONFIG_PATH = "switch_HBM_config.yaml";
   protected:
     void DoDispose() override;
     void DoInitialize() override;

@@ -28,12 +28,10 @@ class StarSimBase : public SimHelper
 
     void ConfigTopology(uint32_t nHost,
                         DataRate recvLinkCapacity,
-                        Time recvLinkDelay,
                         DataRate sendLinkCapacity,
-                        Time sendLinkDelay);
+                        Time linkDelay);
 
     void CreateTopology() override;
-    // void SetupConfig(const std::string& config_path) override;
     void SetupHostQueueDisc() override;
     void SetupRouterQueueDisc() override;
     void SetupSimulator() override;
@@ -54,9 +52,9 @@ class StarSimBase : public SimHelper
 
     void EnableHbmThroughputTracing(Time measureWindow = MicroSeconds(10));
 
-    void EnableWBufferThroughputTracing(Time measureWindow = MilliSeconds(1));
+    void EnableWBufferThroughputTracing(Time measureWindow = MicroSeconds(10));
 
-    void EnableSramThroughputTracing(Time measureWindow = MilliSeconds(1));
+    void EnableSramThroughputTracing(Time measureWindow = MicroSeconds(10));
 
     void EnableSramBufferUsageTracing();
 
@@ -66,7 +64,9 @@ class StarSimBase : public SimHelper
 
     void EnableVOQUsageTracing();
 
-    void EnablePortThroughputTracing(Time measureWindow = MicroSeconds(1));
+    void EnableGlobalStatsTracing();
+
+    void EnablePortThroughputTracing(Time measureWindow = MicroSeconds(10));
 
     Ptr<Node> GetHostNode(uint32_t i) const;
 
@@ -137,9 +137,8 @@ class StarSimBase : public SimHelper
     uint32_t m_nHost;                           //!< Number of host nodes (router ports)
 
     DataRate m_routerRecvLinkCapacity;          //!< Link capacity between the hub node and each receiver node
-    Time m_routerRecvLinkDelay;                 //!< Link delay between the hub node and each receiver node
     DataRate m_routerSendLinkCapacity;          //!< Link capacity between the hub node and each receiver node
-    Time m_routerSendLinkDelay;                 //!< Link delay between the hub node and each receiver node
+    Time m_linkDelay;
 
     Ptr<Node> m_router;                         //!< Router node
     NetDeviceContainer m_routerDevices;         //!< Router node NetDevices
@@ -236,38 +235,34 @@ typedef enum
 // }
 
 inline void
-TraceSramRwComplete(uint64_t* pTotalBytes, Ptr<const Packet> packet, Ptr<const Node> node)
+TraceSramRwComplete(uint64_t* pTotalBytes, uint64_t bufferOccupy, Ptr<const Node> node)
 {
     // For Sram it read and write in a unit of Packet.
     Ptr<OnChipBuffer> onChipBuffer = node->GetObject<OnChipBuffer>();
     uint64_t sramBufferSize = onChipBuffer->GetOnChipBufferSize();
-    uint64_t sramBufferOccupy = packet->GetSramBufferOccupy();
 
-    *pTotalBytes += (sramBufferSize * sramBufferOccupy);
+    *pTotalBytes += (sramBufferSize * bufferOccupy);
 }
 
 inline void
-TraceWBufferRwComplete(uint64_t* pTotalBytes, Ptr<const Packet> packet, Ptr<const Node> node)
+TraceWBufferRwComplete(uint64_t* pTotalBytes, uint64_t bufferOccupy, Ptr<const Node> node)
 {
     // For Sram it read and write in a unit of Packet.
-    Ptr<OnChipBuffer> onChipBuffer = node->GetObject<OnChipBuffer>();
-    uint64_t sramBufferSize = onChipBuffer->GetOnChipBufferSize();
-    uint64_t sramBufferOccupy = packet->GetSramBufferOccupy();
+    Ptr<OffChipBuffer> offChipBuffer = node->GetObject<OffChipBuffer>();
+    uint64_t writeBufferSize = offChipBuffer->GetWriteBufferSize();
 
-    *pTotalBytes += (sramBufferSize * sramBufferOccupy);
+    *pTotalBytes += (writeBufferSize * bufferOccupy);
 }
 
 inline void
-TraceDramRwComplete(uint64_t* pTotalBytes, Ptr<const Packet> packet, Ptr<const Node> node)
+TraceDramRwComplete(uint64_t* pTotalBytes, uint64_t bufferOccupy, Ptr<const Node> node)
 {
     // For Sram it read and write in a unit of Packet.
-    Ptr<OnChipBuffer> onChipBuffer = node->GetObject<OnChipBuffer>();
-    uint64_t sramBufferSize = onChipBuffer->GetOnChipBufferSize();
-    uint64_t sramBufferOccupy = packet->GetSramBufferOccupy();
+    Ptr<OffChipBuffer> offChipBuffer = node->GetObject<OffChipBuffer>();
+    uint64_t dramBufferSize = offChipBuffer->GetOffChipBufferSize();
 
-    *pTotalBytes += (sramBufferSize * sramBufferOccupy);
+    *pTotalBytes += (dramBufferSize * bufferOccupy);
 }
-
 
 inline void
 TraceSramBufferUsage(Ptr<OutputStreamWrapper> stream, Ptr<const Node> node)
@@ -283,7 +278,7 @@ TraceSramBufferUsage(Ptr<OutputStreamWrapper> stream, Ptr<const Node> node)
         << now.GetSeconds() << "," 
         << nFreeSramBuffer << ","
         << nAllocatedSramBuffer << "," 
-        << nSramBufferSize << ","
+        << nSramBufferSize
         << std::endl;
 }
 
@@ -301,7 +296,7 @@ TraceWriteBufferUsage(Ptr<OutputStreamWrapper> stream, Ptr<const Node> node)
         << now.GetSeconds() << "," 
         << nFreeWriteBuffer << ","
         << nAllocatedWriteBuffer << "," 
-        << nWriteBufferSize << ","
+        << nWriteBufferSize
         << std::endl;
 }
 
@@ -319,13 +314,12 @@ TraceDramBufferUsage(Ptr<OutputStreamWrapper> stream, Ptr<const Node> node)
         << now.GetSeconds() << "," 
         << nFreeDramBuffer << ","
         << nAllocatedDramBuffer << "," 
-        << nDramBufferSize << ","
+        << nDramBufferSize
         << std::endl;
 }
 
 inline void
-TraceGlobalStats(Ptr<OutputStreamWrapper> stream,
-                Ptr<const Packet> packet, Ptr<const Node> node)
+TraceGlobalStats(Ptr<OutputStreamWrapper> stream, Ptr<const Node> node)
 {
     Time now = Simulator::Now();
     Ptr<SwitchMmu> mmu = node->GetObject<SwitchMmu>();
@@ -349,19 +343,15 @@ TraceGlobalStats(Ptr<OutputStreamWrapper> stream,
         << nTotalBufferedBytes << ","
         << nTotalBufferedPackets << ","
         << nTotalDroppedBytes << ","
-        << nTotalDroppedPackets << ","
+        << nTotalDroppedPackets
         << std::endl;
 }
 
 inline void
-TraceVOQUsage(Ptr<OutputStreamWrapper> stream,
-                Ptr<const Packet> packet, Ptr<const Node> node)
+TraceVOQUsage(Ptr<OutputStreamWrapper> stream, uint32_t port, uint32_t prio, Ptr<const Node> node)
 {
     Time now = Simulator::Now();
     Ptr<VirtualOutputQueueManager> voqManager = node->GetObject<VirtualOutputQueueManager>();
-    
-    uint32_t port = packet->GetMmuUsedPort();
-    uint32_t prio = packet->GetMmuUsedPriority();
     
     // acquire voq statics
     uint64_t nSramTotalBytes = voqManager->GetNSramTotalBytes(port, prio);
@@ -371,18 +361,20 @@ TraceVOQUsage(Ptr<OutputStreamWrapper> stream,
     uint64_t nDramBufferOccupy = voqManager->GetNDramBufferOccupy(port, prio);
     uint64_t nTotalDroppedBytes = voqManager->GetNTotalDroppedBytes(port, prio);
     uint64_t nTotalDroppedPackets = voqManager->GetNTotalDroppedPackets(port, prio);
+    int state = voqManager->GetState(port, prio);
 
     *stream->GetStream() 
         << now.GetSeconds() << "," 
         << port << "," 
         << prio << ","
         << nSramTotalBytes << ","
-        << nDramTotalBytes << ","
         << nSramBufferOccupy << ","
+        << nDramTotalBytes << ","
         << nDramBufferOccupy << ","
         << nTotalBytes << ","
         << nTotalDroppedBytes << ","
         << nTotalDroppedPackets << ","
+        << state
         << std::endl;
 }
 
@@ -485,7 +477,7 @@ TraceVOQUsage(Ptr<OutputStreamWrapper> stream,
 
 // Note that an event function has 6 arguments at most
 inline void
-TraceThroughput(Ptr<OutputStreamWrapper> stream,
+TraceMemoryThroughput(Ptr<OutputStreamWrapper> stream,
                    uint64_t* pReadBytes,
                    uint64_t* pWriteBytes,
                    uint64_t prevReadBytes,
@@ -498,10 +490,10 @@ TraceThroughput(Ptr<OutputStreamWrapper> stream,
         uint64_t readRate = (*pReadBytes - prevReadBytes) * 8L / measureWindow.GetSeconds();
         uint64_t writeRate = (*pWriteBytes - prevWriteBytes) * 8L / measureWindow.GetSeconds();
         *stream->GetStream() << (now - measureWindow).GetSeconds() << "," << now.GetSeconds() << ","
-                             << readRate << "," << writeRate << std::endl;
+                             << readRate << "," << writeRate << "," << readRate + writeRate << "" << std::endl;
     }
     Simulator::Schedule(measureWindow,
-                        &TraceThroughput,
+                        &TraceMemoryThroughput,
                         stream,
                         pReadBytes,
                         pWriteBytes,
@@ -549,17 +541,15 @@ TraceThroughput(Ptr<OutputStreamWrapper> stream,
 //     uint32_t qIndex = packet->GetMmuUsedQueueId();
 //     uint32_t sqId = packet->GetMmuUsedSqId();
 //     uint64_t qTotalRcvd = mmu->GetQueueTotalReceived(port, priority, qIndex);
-//     uint64_t qMaxUsed = mmu->GetQueueMaxUsedBuffer(port, priority, qIndex);
+//     uint64_t qMaxsUsed = mmu->GetQueueMaxUsedBuffer(port, priority, qIndex);
 //     uint64_t qSize = mmu->GetQueueUsedBuffer(port, priority, qIndex);
 //     *stream->GetStream() << now.GetSeconds() << "," << port << "," << sqId << "," << priority << "," << qIndex
 //                          << "," << result << "," << qTotalRcvd << "," << qMaxUsed << "," << qSize << std::endl;
 // }
 
 inline void
-TracePortTxComplete(std::vector<uint64_t>* pTotalBytes, Ptr<const Packet> packet, Ptr<const Node> node)
+TracePortTxComplete(std::vector<uint64_t>* pTotalBytes, uint32_t port, uint64_t psize, Ptr<const Node> node)
 {
-    uint32_t psize = packet->GetSize();
-    uint32_t port = packet->GetMmuUsedPort();
     (*pTotalBytes)[port] += psize;
 }
 

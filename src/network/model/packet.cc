@@ -22,7 +22,6 @@
 #include "ns3/log.h"
 #include "ns3/simulator.h"
 
-
 #include <cstdarg>
 #include <cstdint>
 #include <string>
@@ -1081,34 +1080,6 @@ Packet::GetMmuUsedPort() const
 }
 
 void
-Packet::SetMmuUsedQueueId(uint32_t qIndex)
-{
-    NS_LOG_FUNCTION(this);
-    m_mmuQueueId = qIndex;
-}
-
-uint32_t
-Packet::GetMmuUsedQueueId() const
-{
-    NS_LOG_FUNCTION(this);
-    return m_mmuQueueId;
-}
-
-uint32_t
-Packet::GetMmuUsedSqId() const
-{
-    NS_LOG_FUNCTION(this);
-    return m_mmuSqId;
-}
-
-void
-Packet::SetMmuUsedSqId(uint32_t sqId)
-{
-    NS_LOG_FUNCTION(this);
-    m_mmuSqId = sqId;
-}
-
-void
 Packet::SetMmuUsedPriority(uint32_t prior)
 {
     NS_LOG_FUNCTION(this);
@@ -1132,12 +1103,12 @@ Packet::SetLocation(Location location)
 Packet::Location
 Packet::GetLocation() const
 {
-    NS_LOG_FUNCTION(this);
+    NS_LOG_FUNCTION(this); 
     return m_location;
 }
 
 void 
-Packet::SetDramBufferId(int bufferId) 
+Packet::SetDramBufferId(uint64_t bufferId) 
 {
     NS_LOG_FUNCTION(this);
     m_dramBufferId = bufferId;
@@ -1151,7 +1122,7 @@ Packet::GetDramBufferId() const
 }
 
 void
-Packet::SetSramBufferId(int bufferId) 
+Packet::SetSramBufferId(uint64_t bufferId) 
 {
     NS_LOG_FUNCTION(this);
     m_sramBufferId = bufferId;
@@ -1185,11 +1156,18 @@ Packet::GetSramBufferOccupy() const
     return m_sramBufferOccupy;
 }
 
-uint64_t
-Packet::GetDramStoredSize() const 
+void
+Packet::SetPackedPacketSize(uint64_t size) 
 {
     NS_LOG_FUNCTION(this);
-    return m_dramStoredSize;
+    m_packedPacketSize = size;
+}
+
+uint64_t
+Packet::GetPackedPacketSize() const 
+{
+    NS_LOG_FUNCTION(this);
+    return m_packedPacketSize;
 }
 
 uint64_t Packet::GetReadDelay() const {

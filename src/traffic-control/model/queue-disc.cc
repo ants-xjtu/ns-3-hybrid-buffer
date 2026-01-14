@@ -999,6 +999,7 @@ QueueDisc::Restart()
     if (!item)
     {
         NS_LOG_LOGIC("No packet to send");
+        // std::cout << "no packet to send: " << m_nBytes << std::endl;
         return false;
     }
 
@@ -1011,6 +1012,11 @@ QueueDisc::DequeuePacket()
     NS_LOG_FUNCTION(this);
 
     Ptr<QueueDiscItem> item;
+
+    // if (m_devQueueIface && m_devQueueIface->GetTxQueue(0)->IsStopped()) {
+    //     std::cout << "device is stopped" << std::endl;
+    // }
+
 
     // First check if there is a requeued packet
     if (m_requeued)
@@ -1091,6 +1097,7 @@ QueueDisc::Transmit(Ptr<QueueDiscItem> item)
         item->GetPacket()->RemovePacketTag(priorityTag);
     }
     NS_ASSERT_MSG(m_send, "Send callback not set");
+    // std::cout << "qdisc send packet" << std::endl;
     m_send(item);
 
     // the behavior here slightly diverges from Linux. In Linux, it is advised that

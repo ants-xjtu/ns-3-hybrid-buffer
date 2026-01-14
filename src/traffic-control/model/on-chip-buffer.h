@@ -5,6 +5,7 @@
 
 #include "ns3/packet.h"
 #include "ns3/object.h"
+#include "ns3/queue-item.h"
 
 #include <cstdint>
 
@@ -19,14 +20,14 @@ class OnChipBuffer : public Object
     void SetOnChipBufferPool(Ptr<BufferPool> onChipBufferPool);
     Ptr<BufferPool> GetOnChipBufferPool() const;
 
-    void Write(Ptr<Packet> packet);
-    void Read(Ptr<Packet> packet);
+    void Write(Ptr<QueueDiscItem> item);
+    void Read(Ptr<QueueDiscItem> item, bool toPort = true);
 
     uint64_t GetOnChipBufferSize() const;
     uint64_t GetNFreeOnChipBuffer() const;
     uint64_t GetNAllocatedOnChipBuffer() const;
 
-    using ReadCompleteCallback = std::function<void(Ptr<Packet>)>;
+    using ReadCompleteCallback = Callback<void, Ptr<QueueDiscItem>>;
 
     void SetReadCompleteCallback(ReadCompleteCallback readCompleteCallback);
   
@@ -38,11 +39,13 @@ class OnChipBuffer : public Object
   private:
     Ptr<BufferPool> m_onChipBufferPool;
 
-    Callback<void, Ptr<Packet>> m_readComplete;
+    ReadCompleteCallback m_readComplete;
 
     // trace buffer usage
-    TracedCallback<Ptr<Node>> m_traceBufferWrite;
-    TracedCallback<Ptr<Node>> m_traceBufferRead;
+    TracedCallback<Ptr<const Node>> m_traceBufferWrite;
+    TracedCallback<Ptr<const Node>> m_traceBufferRead;
+    TracedCallback<uint64_t, Ptr<const Node>> m_traceBufferWriteDone;
+    TracedCallback<uint64_t, Ptr<const Node>> m_traceBufferReadDone;
 };
 
 } // namespace ns3

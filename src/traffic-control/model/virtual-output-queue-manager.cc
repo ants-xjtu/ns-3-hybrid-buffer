@@ -37,7 +37,23 @@ VirtualOutputQueueManager::GetTypeId()
                           "The max queue size",
                           QueueSizeValue(QueueSize("100MB")),
                           MakeQueueSizeAccessor(&VirtualOutputQueueManager::SetMaxSize, &VirtualOutputQueueManager::GetMaxSize),
-                          MakeQueueSizeChecker());
+                          MakeQueueSizeChecker())
+            .AddTraceSource("PacketEnqueue",
+                            "Enqueue a packet to VOQ",
+                            MakeTraceSourceAccessor(&VirtualOutputQueueManager::m_tracePacketEnqueued),
+                            "ns3::VirtualOutputQueueManager::TracedCallback")
+            .AddTraceSource("PacketDequeue",
+                            "Dequeue a packet from VOQ",
+                            MakeTraceSourceAccessor(&VirtualOutputQueueManager::m_tracePacketDequeued),
+                            "ns3::VirtualOutputQueueManager::TracedCallback")
+            .AddTraceSource("PacketDrop",
+                            "Drop one packet before enqueue",
+                            MakeTraceSourceAccessor(&VirtualOutputQueueManager::m_tracePacketDropped),
+                            "ns3::VirtualOutputQueueManager::TracedCallback")
+            .AddTraceSource("PacketEvict",
+                            "Evict a packet to dram",
+                            MakeTraceSourceAccessor(&VirtualOutputQueueManager::m_tracePacketEvicted),
+                            "ns3::VirtualOutputQueueManager::TracedCallback")
     ;
 
     return tid;
@@ -101,7 +117,22 @@ void
 VirtualOutputQueueManager::AddInternalQueue(uint32_t port, uint32_t prio, Ptr<InternalQueue> queue)
 {
     NS_LOG_FUNCTION(this);
-    m_voq[port][prio].emplace_back(queue);
+
+    // connect trace
+    queue->TraceConnectWithoutContext(
+        "PacketDrop",
+        MakeCallback(&VirtualOutputQueueManager::PacketDropped, this));
+    queue->TraceConnectWithoutContext(
+        "PacketEnqueue",
+        MakeCallback(&VirtualOutputQueueManager::PacketEnqueued, this));
+    queue->TraceConnectWithoutContext(
+        "PacketDequeue",
+        MakeCallback(&VirtualOutputQueueManager::PacketDequeued, this));
+    queue->TraceConnectWithoutContext(
+        "PacketEvict",
+        MakeCallback(&VirtualOutputQueueManager::PacketEvicted, this));
+
+    m_voq[port][prio][0] = queue;
 }
 
 Ptr<VirtualOutputQueue>
@@ -254,14 +285,20 @@ VirtualOutputQueueManager::Enqueue(Ptr<QueueDiscItem> item)
     NS_LOG_FUNCTION(this << item);
     uint32_t port = item->GetPacket()->GetMmuUsedPort();
     uint32_t prio = item->GetPacket()->GetMmuUsedPriority();
+    // std::cout << "voq enqueue" << std::endl;
 
     Ptr<VirtualOutputQueue> voq = GetInternalQueue(port, prio);
     NS_ASSERT_MSG(voq, "VirtualOutputQueueManager::Enqueue: can not get voq");
+    // std::cout << "got voq" << std::endl;
 
     bool ok = voq->Enqueue(item);
     NS_ASSERT_MSG(ok, "VirtualOutputQueueManager::Enqueue: voq enqueue failed");
+    // std::cout << "voq enqueue done" << std::endl;
 
-    m_enqueueCallback(port);
+    if (!m_enqueueCallback.IsNull()) {
+        // std::cout << "voq enqueue callback" << std::endl;
+        m_enqueueCallback(port, item);
+    }
 }
 
 bool
@@ -269,7 +306,9 @@ VirtualOutputQueueManager::Dequeue(uint32_t port, uint64_t &credit, std::vector<
 {
     NS_LOG_FUNCTION(this);
 
+    NS_ASSERT_MSG(items.empty(), "VirtualOutputQueueManager::Dequeue: items should be empty at begin");
     Ptr<VirtualOutputQueue> voq;
+    // std::cout << "prio: " << m_nPriority << std::endl;
     bool ok = false;
     // 0 is the highest priority
     for (uint32_t prio = 0; prio < m_nPriority; prio++) {
@@ -278,8 +317,10 @@ VirtualOutputQueueManager::Dequeue(uint32_t port, uint64_t &credit, std::vector<
         ok = voq->Dequeue(credit, items);
         if (ok && items.empty()) {
             // skip this empty queue
+            // std::cout << "skip empty queue" << std::endl;
             continue;
         } else {
+            // std::cout << "find one queue" << std::endl;
             break;
         }
     }
@@ -296,7 +337,7 @@ VirtualOutputQueueManager::Run(uint32_t port, uint64_t credit)
     while (true) {
         items.clear();
         bool ok = Dequeue(port, credit, items);
-        if (ok) {
+        if (ok && !items.empty()) {
             // send to egress
             m_send(port, items);
         } else {
@@ -304,6 +345,7 @@ VirtualOutputQueueManager::Run(uint32_t port, uint64_t credit)
             break;
         }
     }
+    // std::cout << "voq run finished" << std::endl;
 }
 
 void
@@ -374,6 +416,34 @@ VirtualOutputQueueManager::GetNPriority() const
 {
     NS_LOG_FUNCTION(this);
     return m_nPriority;
+}
+
+void
+VirtualOutputQueueManager::PacketDropped(Ptr<const QueueDiscItem> item)
+{
+    NS_LOG_FUNCTION(this);
+    m_tracePacketDropped(item->GetPacket()->GetMmuUsedPort(), item->GetPacket()->GetMmuUsedPriority(), GetObject<Node>());
+}
+
+void
+VirtualOutputQueueManager::PacketEnqueued(Ptr<const QueueDiscItem> item)
+{
+    NS_LOG_FUNCTION(this);
+    m_tracePacketEnqueued(item->GetPacket()->GetMmuUsedPort(), item->GetPacket()->GetMmuUsedPriority(), GetObject<Node>());
+}
+
+void
+VirtualOutputQueueManager::PacketDequeued(Ptr<const QueueDiscItem> item)
+{
+    NS_LOG_FUNCTION(this);
+    m_tracePacketDequeued(item->GetPacket()->GetMmuUsedPort(), item->GetPacket()->GetMmuUsedPriority(), GetObject<Node>());
+}
+
+void
+VirtualOutputQueueManager::PacketEvicted(Ptr<const QueueDiscItem> item)
+{
+    NS_LOG_FUNCTION(this);
+    m_tracePacketEvicted(item->GetPacket()->GetMmuUsedPort(), item->GetPacket()->GetMmuUsedPriority(), GetObject<Node>());
 }
 
 } // namespace ns3

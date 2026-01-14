@@ -1,8 +1,11 @@
 #ifndef VIRTUAL_OUTPUT_QUEUE_MANAGER_H
 #define VIRTUAL_OUTPUT_QUEUE_MANAGER_H
 
-#include "ns3/object.h"
 #include "virtual-output-queue.h"
+
+#include "ns3/object.h"
+#include "ns3/node.h"
+
 #include <cstdint>
 #include <vector>
 
@@ -54,20 +57,25 @@ class VirtualOutputQueueManager : public Object
 
     void Evict();
 
-    using SendCallback = Callback<void, uint32_t, std::vector<Ptr<QueueDiscItem>>>;
+    using SendCallback = Callback<void, uint32_t, std::vector<Ptr<QueueDiscItem>>&>;
     void SetSendCallback(SendCallback func);
 
-    using EvictCallback = Callback<void, std::vector<Ptr<QueueDiscItem>>>;
+    using EvictCallback = Callback<void, std::vector<Ptr<QueueDiscItem>>&>;
     void SetEvictCallback(EvictCallback func);
 
-    using EnqueueCallback = Callback<void, uint32_t>;
+    using EnqueueCallback = Callback<void, uint32_t, Ptr<QueueDiscItem>>;
     void SetEnqueueCallback(EnqueueCallback func);
   protected:
     void DoInitialize() override;
     void DoDispose() override;
   private:
+    void PacketDropped(Ptr<const QueueDiscItem> item);
+    void PacketEnqueued(Ptr<const QueueDiscItem> item);
+    void PacketDequeued(Ptr<const QueueDiscItem> item);
+    void PacketEvicted(Ptr<const QueueDiscItem> item);
+
     std::vector<std::vector<std::vector<Ptr<InternalQueue>>>> m_voq;
-    
+
     uint32_t m_nPort;
     uint32_t m_nPriority;
 
@@ -76,6 +84,12 @@ class VirtualOutputQueueManager : public Object
     SendCallback m_send;
     EvictCallback m_evict;
     EnqueueCallback m_enqueueCallback;
+
+    // trace per voq status
+    TracedCallback<uint32_t, uint32_t, Ptr<const Node>> m_tracePacketDropped;
+    TracedCallback<uint32_t, uint32_t, Ptr<const Node>> m_tracePacketEnqueued;
+    TracedCallback<uint32_t, uint32_t, Ptr<const Node>> m_tracePacketDequeued;
+    TracedCallback<uint32_t, uint32_t, Ptr<const Node>> m_tracePacketEvicted;
 };
 
 } // namespace ns3

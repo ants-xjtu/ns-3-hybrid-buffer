@@ -28,7 +28,7 @@ operator<<(std::ostream& os, const DTAdmissionPriomap& priomap)
 std::istream&
 operator>>(std::istream& is, DTAdmissionPriomap& priomap)
 {
-    for (int i = 0; i < SwitchMmu::MAX_PRIORITY_NUM; i++)
+    for (uint32_t i = 0; i < SwitchMmu::MAX_PRIORITY_NUM; i++)
     {
         if (!(is >> priomap[i]))
         {
@@ -62,8 +62,8 @@ DTAdmissionControl::GetTypeId()
             .AddAttribute(
                 "WredPriomap",
                 "The WRED threshold for each priority",
-                DTAdmissionPriomapValue(DTAdmissionPriomap{{75 << 20L, 75 << 20L, 75 << 20L, 75 << 20L, 75 << 20L, 75 << 20L, 75 << 20L, 75 << 20L}}),
-                MakeDTAdmissionPriomapAccessor(&DTAdmissionControl::m_alphaPerPriority),
+                DTAdmissionPriomapValue(DTAdmissionPriomap{{75L << 20, 75L << 20, 75L << 20, 75L << 20, 75L << 20, 75L << 20, 75L << 20, 75L << 20}}),
+                MakeDTAdmissionPriomapAccessor(&DTAdmissionControl::m_wredThPerPriority),
                 MakeDTAdmissionPriomapChecker());
     ;
     return tid;
@@ -142,15 +142,21 @@ DTAdmissionControl::DoCheckAdmission(Ptr<QueueDiscItem> item)
     uint64_t buffer_occupy = 
         (item->GetSize() + onChipBuffer->GetOnChipBufferSize() - 1) / onChipBuffer->GetOnChipBufferSize();
 
+    // std::cout << "buffer occupy: " << buffer_occupy << std::endl;
+    // std::cout << "free buffers: " << onChipBuffer->GetNFreeOnChipBuffer() << std::endl;
+
     if (voqManager->GetNTotalBytes(port, priority) + item->GetSize() > GetPriorityWredTh(priority)) {
         // AQM drop
+        // std::cout << "aqm drop" << std::endl;
         return AdmissionCheckResult::DROP;
     } else if (onChipBuffer->GetNFreeOnChipBuffer() < buffer_occupy) {
         // no enough buffers
+        // std::cout << "buffer overflow drop" << std::endl;
         return AdmissionCheckResult::DROP;
     } else if (voqManager->GetNSramBufferOccupy(port, priority) + buffer_occupy 
         > alpha * onChipBuffer->GetNFreeOnChipBuffer()) {
         // DT drop
+        // std::cout << "DT drop" << std::endl;
         return AdmissionCheckResult::DROP;
     } 
 

@@ -1,5 +1,6 @@
 #include "sim-helper.h"
 
+#include <cstddef>
 #include <ctime>
 
 namespace ns3
@@ -129,6 +130,7 @@ SimHelper::SetupTracing()
     TraceMmu();
     TraceOffChipBuffer();
     TraceOnChipBuffer();
+    TracePort();
     TraceFlows();
 }
 
@@ -138,12 +140,12 @@ SimHelper::Setup()
     NS_LOG_FUNCTION(this);
     SetupSimulator();
     CreateTopology();
+    PopulateRoutingTables();
     SetupHostQueueDisc();
     SetupRouterQueueDisc();
     SetupRouterPacketFilter();
     SetupSwitch();
     AttachMemorySystem();
-    PopulateRoutingTables();
     CreateTraffic();
     SetupTracing();
 }
@@ -152,12 +154,13 @@ void
 SimHelper::Run()
 {
     NS_LOG_FUNCTION(this);
+    std::cout << "Setup" << std::endl;
     Setup();
     Simulator::Stop(m_stopTime);
     std::cout << "Run Simulation." << std::endl;
-    time_t start = time(NULL);
+    time_t start = time(nullptr);
     Simulator::Run();
-    time_t end = time(NULL);
+    time_t end = time(nullptr);
     std::cout << "Simulation Done" << std::endl;
     std::cout << "Real time: " << end - start << "s, " << (end - start) / 60 << "min" << std::endl;
     Finish();

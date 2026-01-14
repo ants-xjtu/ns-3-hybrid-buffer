@@ -36,6 +36,7 @@
 #include "ns3/memory-system.h"
 
 #include <cstdint>
+#include <ostream>
 #include <sys/stat.h>
 #include <vector>
 
@@ -100,6 +101,9 @@ class SwitchMmu : public Object
       NONE
     };
 
+    static std::string ToString(AdmissionPolicy policy);
+    static std::string ToString(EvictionPolicy policy);
+
     struct RouterConfig
     {
         // used to configure attribute
@@ -125,6 +129,8 @@ class SwitchMmu : public Object
         EvictionPolicy evictionPolicy;
 
         RouterConfig();
+
+        void Print(std::ostream& os) const;
     };
 
     struct Stats
@@ -244,15 +250,16 @@ class SwitchMmu : public Object
     void DoInitialize() override;
   private:
     void PacketAdmissionChecked(Ptr<QueueDiscItem> item, AdmissionControl::AdmissionCheckResult res);
-    void PacketDropped(Ptr<Packet> packet);
-    void PacketEnqueued(uint32_t port, Ptr<Packet> packet);
+    void PacketDropped(Ptr<QueueDiscItem> item);
+    void PacketEnqueued(uint32_t port, Ptr<QueueDiscItem> item);
     void PacketDequeued(uint32_t port, std::vector<Ptr<QueueDiscItem>> &items);
     void PacketEvicted(std::vector<Ptr<QueueDiscItem>> &items);
     void CreditReceived(uint32_t portId, uint64_t credit);
     void EvictNextBatch();
-    void PacketEnqueuedDram(std::vector<Ptr<Packet>> &packetStored);
-    void ReadComplete(Ptr<Packet> packet);
-    void PortSend(Ptr<Packet> packet);
+    void PacketEnqueuedDram(std::vector<Ptr<QueueDiscItem>> &items);
+    void ReadComplete(Ptr<QueueDiscItem> item);
+    void PortSend(Ptr<const QueueDiscItem> item);
+    void CheckEviction();
 
     uint32_t m_nPort; // Number of router ports
     uint32_t m_nPriority; // Number of priorities per port
@@ -266,12 +273,13 @@ class SwitchMmu : public Object
 
     Stats m_stats;
 
-    // trace per voq status
-    TracedCallback<Ptr<Packet>, Ptr<Node>> m_tracePacketDropped;
-    TracedCallback<Ptr<Packet>, Ptr<Node>> m_tracePacketEnqueued;
-    TracedCallback<Ptr<Packet>, Ptr<Node>> m_tracePacketDequeued;
-    TracedCallback<Ptr<Packet>, Ptr<Node>> m_tracePacketEvicted;
-    TracedCallback<Ptr<Packet>, Ptr<Node>> m_tracePortSend;
+    // trace global status
+    TracedCallback<Ptr<const Node>> m_tracePacketDropped;
+    TracedCallback<Ptr<const Node>> m_tracePacketEnqueued;
+    TracedCallback<Ptr<const Node>> m_tracePacketDequeued;
+    TracedCallback<Ptr<const Node>> m_tracePacketEvicted;
+    // trace port status
+    TracedCallback<uint32_t, uint64_t, Ptr<const Node>> m_tracePortSend;
 };
 } // namespace ns3
 

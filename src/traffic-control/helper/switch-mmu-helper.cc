@@ -20,6 +20,9 @@
 #include "switch-mmu-helper.h"
 #include "ns3/DT-admission-control.h"
 #include "ns3/DT-eviction-control.h"
+#include "ns3/sram-buffer-pool.h"
+#include "ns3/dram-buffer-pool.h"
+#include "ns3/string.h"
 
 #include "ns3/log.h"
 
@@ -39,6 +42,7 @@ void
 SwitchMmuHelper::Setup()
 {
     NS_LOG_FUNCTION(this);
+    m_routerConfig.Print(std::cout);
     // mmu
     m_mmuFactory.SetTypeId("ns3::SwitchMmu");
     m_mmuFactory.Set("PortNum", UintegerValue(m_routerConfig.nPort));
@@ -56,6 +60,7 @@ SwitchMmuHelper::Setup()
 
     m_memorySystemFactory.SetTypeId("ns3::MemorySystem");
     m_memorySystemFactory.Set("DramAtomicOpsize", UintegerValue(m_routerConfig.dramAtomicOpsize));
+    m_memorySystemFactory.Set("DramConfigPath", StringValue(m_routerConfig.dramConfigPath));
     // on chip buffer
     m_onChipBufferFactory.SetTypeId("ns3::OnChipBuffer");
 
@@ -73,6 +78,7 @@ SwitchMmuHelper::Setup()
         case (SwitchMmu::AdmissionPolicy::DT): {
             m_admissionControlFactory.SetTypeId("ns3::DTAdmissionControl");
             m_admissionControlFactory.Set("PriorityNum", UintegerValue(m_routerConfig.nPriority));
+            break;
         }
         default: {
             // do nothing
@@ -85,6 +91,7 @@ SwitchMmuHelper::Setup()
             m_evictionControlFactory.SetTypeId("ns3::DTEvictionControl");
             m_evictionControlFactory.Set("PortNum", UintegerValue(m_routerConfig.nPort));
             m_evictionControlFactory.Set("PriorityNum", UintegerValue(m_routerConfig.nPriority));
+            break;
         }
         default: {
             // do nothing
@@ -106,20 +113,50 @@ SwitchMmuHelper::Install(Ptr<Node> node)
                        "an switch mmu to a node with an existing SwitchMmu object");
     }
     
+    std::cout << "router node id: " << node->GetId() << std::endl;
+
+    // create mmu
     Ptr<SwitchMmu> mmu = m_mmuFactory.Create<SwitchMmu>();
-    Ptr<OffChipBuffer> offChipBuffer = m_offChipBufferFactory.Create<OffChipBuffer>();
-    Ptr<OnChipBuffer> onChipBuffer = m_onChipBufferFactory.Create<OnChipBuffer>();
-    Ptr<AdmissionControl> admissionControl = m_admissionControlFactory.Create<DTAdmissionControl>();
-    Ptr<EvictionControl> evictionControl = m_evictionControlFactory.Create<DTEvictionControl>();
-    Ptr<VirtualOutputQueueManager> voqManager = m_voqManagerFactory.Create<VirtualOutputQueueManager>();
     
+    // create off chip buffer
+    Ptr<OffChipBuffer> offChipBuffer = m_offChipBufferFactory.Create<OffChipBuffer>();
+    Ptr<BufferPool> dramBufferPool = m_dramBufferPoolFactory.Create<BufferPool>();
+    Ptr<BufferPool> writeBufferPool = m_writeBufferPoolFactory.Create<BufferPool>();
+    Ptr<MemorySystem> memorySystem = m_memorySystemFactory.Create<MemorySystem>();
+
+    offChipBuffer->SetMemorySystem(memorySystem);
+    offChipBuffer->SetOffChipBufferPool(dramBufferPool);
+    offChipBuffer->SetWriteBufferPool(writeBufferPool);
+
+    mmu->SetOffChipBuffer(offChipBuffer);
+
+    // create on chip buffer
+    Ptr<OnChipBuffer> onChipBuffer = m_onChipBufferFactory.Create<OnChipBuffer>();
+    Ptr<BufferPool> sramBufferPool = m_sramBufferPoolFactory.Create<BufferPool>();
+
+    onChipBuffer->SetOnChipBufferPool(sramBufferPool);
+
+    mmu->SetOnChipBuffer(onChipBuffer);
+
+    // create admission control
+    Ptr<AdmissionControl> admissionControl = m_admissionControlFactory.Create<AdmissionControl>();
+    mmu->SetAdmissionControl(admissionControl);
+
+    // create eviction control
+    Ptr<EvictionControl> evictionControl = m_evictionControlFactory.Create<EvictionControl>();
+    mmu->SetEvictionControl(evictionControl);
+
+    // create voq manager
+    Ptr<VirtualOutputQueueManager> voqManager = m_voqManagerFactory.Create<VirtualOutputQueueManager>();
+    mmu->SetVOQManager(voqManager);
+
     mmu->AggregateObject(offChipBuffer);
     mmu->AggregateObject(onChipBuffer);
     mmu->AggregateObject(admissionControl);
     mmu->AggregateObject(evictionControl);
     mmu->AggregateObject(voqManager);
 
-    for (uint32_t port = 0; port < node->GetNDevices(); port++) {
+    for (uint32_t port = 0; port < mmu->GetNPort(); port++) {
         Ptr<NetDevice> dev = node->GetDevice(port);
         Ptr<TrafficControlLayer> tc = node->GetObject<TrafficControlLayer>();
         Ptr<QueueDisc> qd = tc->GetRootQueueDiscOnDevice(dev);

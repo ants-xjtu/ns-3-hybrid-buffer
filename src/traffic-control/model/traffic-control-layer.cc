@@ -335,7 +335,7 @@ TrafficControlLayer::Receive(Ptr<NetDevice> device,
                              NetDevice::PacketType packetType)
 {
     NS_LOG_FUNCTION(this << device << p << protocol << from << to << packetType);
-
+    // std::cout << "node " << m_node->GetId() << " receive" << std::endl;
     bool found = false;
 
     for (ProtocolHandlerList::iterator i = m_handlers.begin(); i != m_handlers.end(); i++)
@@ -385,7 +385,7 @@ TrafficControlLayer::Send(Ptr<NetDevice> device, Ptr<QueueDiscItem> item)
     }
 
     NS_ASSERT(!devQueueIface || txq < devQueueIface->GetNTxQueues());
-
+    // std::cout << "tc send size: " << item->GetSize() << std::endl;
     if (ndi == m_netDevices.end() || !ndi->second.m_rootQueueDisc)
     {
         // The device has no attached queue disc, thus add the header to the packet and
@@ -426,9 +426,7 @@ TrafficControlLayer::Send(Ptr<NetDevice> device, Ptr<QueueDiscItem> item)
         {
             // Buffer management from mmu before enqueue
             uint32_t port = 0;
-            uint32_t qIndex = 0;
             uint32_t prior = 0;
-            uint32_t sq = 0;
             std::vector<std::tuple<QueueDisc::LayerId, int32_t>> cls;
             cls = qDisc->GetEnqueueClasses(item);
 
@@ -444,28 +442,17 @@ TrafficControlLayer::Send(Ptr<NetDevice> device, Ptr<QueueDiscItem> item)
             {
                 switch (std::get<0>(cls[i]))
                 {
-                case QueueDisc::sq:
-                    sq = std::get<1>(cls[i]);
-                    break;
-                case QueueDisc::priority:
-                    prior = std::get<1>(cls[i]);
-                    break;
-                case QueueDisc::dstPort:
-                    port = std::get<1>(cls[i]);
-                    break;
-                case QueueDisc::queue:
-                    qIndex = std::get<1>(cls[i]);
-                    break;
-                default:
-                    break;
+                    case QueueDisc::priority:
+                        prior = std::get<1>(cls[i]);
+                        break;
+                    default:
+                        break;
                 }
             }
             port = device->GetIfIndex();
             Ptr<Packet> pkt = item->GetPacket();
             pkt->SetMmuUsedPort(port);
-            pkt->SetMmuUsedQueueId(qIndex);
             pkt->SetMmuUsedPriority(prior);
-            pkt->SetMmuUsedSqId(sq);
 
             // check admission and it will automaticlly enqueue
             mmu->CheckAdmission(item);

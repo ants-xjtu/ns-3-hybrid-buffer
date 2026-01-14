@@ -77,6 +77,7 @@ OutputQueueDisc::DoDequeue()
     // whether packet exist in prefetch buffer
     if (!item->GetPacket()->GetMmuFetchStatus())
     {
+        // std::cout << "oq packet does not read complete" << std::endl;
         NS_LOG_LOGIC("Packet has not fetched from MMU");
         return nullptr;
     }
@@ -106,13 +107,13 @@ OutputQueueDisc::CheckConfig()
     NS_LOG_FUNCTION(this);
     if (GetNQueueDiscClasses() > 0)
     {
-        NS_LOG_ERROR("FifoQueueDisc cannot have classes");
+        NS_LOG_ERROR("OutputQueueDisc cannot have classes");
         return false;
     }
 
     if (GetNPacketFilters() > 0)
     {
-        NS_LOG_ERROR("FifoQueueDisc needs no packet filter");
+        NS_LOG_ERROR("OutputQueueDisc needs no packet filter");
         return false;
     }
 
@@ -126,7 +127,7 @@ OutputQueueDisc::CheckConfig()
 
     if (GetNInternalQueues() != 1)
     {
-        NS_LOG_ERROR("FifoQueueDisc needs 1 internal queue");
+        NS_LOG_ERROR("OutputQueueDisc needs 1 internal queue");
         return false;
     }
 

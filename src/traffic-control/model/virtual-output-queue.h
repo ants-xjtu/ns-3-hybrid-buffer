@@ -78,6 +78,12 @@ class VirtualOutputQueue : public Object
     Stats m_stats;
     State m_state;
     QueueSize m_maxSize;
+
+    // trace voq status
+    TracedCallback<Ptr<const QueueDiscItem>> m_tracePacketDropped;
+    TracedCallback<Ptr<const QueueDiscItem>> m_tracePacketEnqueued;
+    TracedCallback<Ptr<const QueueDiscItem>> m_tracePacketDequeued;
+    TracedCallback<Ptr<const QueueDiscItem>> m_tracePacketEvicted;
 };
 
 } // namespace ns3

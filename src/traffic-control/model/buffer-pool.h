@@ -8,6 +8,7 @@
 #include "ns3/nstime.h"
 #include "ns3/memory-system.h"
 #include "ns3/traced-callback.h"
+#include "ns3/queue-item.h"
 
 #include <cstdint>
 #include <vector>
@@ -23,16 +24,14 @@ class BufferPool : public Object
         int m_bufferId;
         uint64_t m_bufferStoredSize;
         uint64_t m_bufferCachedSize;
-        std::vector<Ptr<Packet>> m_packetStored;
+        std::vector<Ptr<QueueDiscItem>> m_items;
     };
   public:
     struct Stats {
-      uint64_t nFreeBufferNum;
       uint64_t nAllocatedBufferNum;
 
       Stats();
 
-      uint64_t GetNFreeBuffer() const;
       uint64_t GetNAllocatedBuffer() const;
     };
 
@@ -50,11 +49,11 @@ class BufferPool : public Object
 
     uint64_t GetNAllocatedBuffer() const;
 
-    bool Alloc(std::vector<Ptr<Packet>> &packetStored, uint64_t bufferOccupy, uint64_t &bufferId, bool allocCache = false);
+    bool Alloc(std::vector<Ptr<QueueDiscItem>> &items, uint64_t bufferOccupy, uint64_t &bufferId, bool allocCache = false);
 
-    bool Alloc(Ptr<Packet> &packet, uint64_t bufferOccupy, uint64_t &bufferId, bool allocCache = false);
+    bool Alloc(Ptr<QueueDiscItem> &item, uint64_t bufferOccupy, uint64_t &bufferId, bool allocCache = false);
 
-    bool Free(uint64_t bufferId, uint64_t size, std::vector<Ptr<Packet>> &packetStored, bool isCached = false);
+    bool Free(uint64_t bufferId, uint64_t size, std::vector<Ptr<QueueDiscItem>> &items, bool isCached = false);
   
     void AddStoredSize(uint64_t bufferId, uint64_t size);
     uint64_t GetStoredSize(uint64_t bufferId);
@@ -72,8 +71,8 @@ class BufferPool : public Object
     static const inline uint64_t DEFAULT_BUFFER_SIZE = 1 << 10; // 1KB
     static const inline uint64_t DEFAULT_BUFFER_NUM = 1 << 10; // 1K buffers
 
-    virtual int DoAlloc(std::vector<Ptr<Packet>> &packetStored, bool allocCache) = 0;
-    virtual bool DoFree(uint64_t bufferId, uint64_t size, std::vector<Ptr<Packet>> &packetStored, bool isCached, uint64_t &bufferFreed) = 0;
+    virtual int DoAlloc(std::vector<Ptr<QueueDiscItem>> &items, bool allocCache) = 0;
+    virtual bool DoFree(uint64_t bufferId, uint64_t size, std::vector<Ptr<QueueDiscItem>> &items, bool isCached, uint64_t &bufferFreed) = 0;
     virtual void DoAddStoredSize(uint64_t bufferId, uint64_t size) = 0;
     virtual uint64_t DoGetStoredSize(uint64_t bufferId) = 0;
 };

@@ -19,8 +19,6 @@ StarSimBase::StarSimBase(std::string simName, Time start, Time stop)
     m_simulatorFactory.SetTypeId("ns3::SwitchSimulatorImpl");
 
     m_routerQdiscFactory.SetTypeId("ns3::OutputQueueDisc");
-    // Prefetch Buffer Size, default 64KB per port
-    m_routerQdiscFactory.Set("MaxSize", QueueSizeValue(m_routerConfig.prefetchBufferSize));
 
     m_enableHbmThroughputTracing = false;
     m_enableWBufferThroughputTracing = false;
@@ -50,7 +48,7 @@ Time
 StarSimBase::GetRtt()
 {
     NS_LOG_FUNCTION(this);
-    return 2 * (m_routerRecvLinkDelay + m_routerSendLinkDelay);
+    return 4 * (m_linkDelay);
 }
 
 uint64_t 
@@ -111,6 +109,13 @@ StarSimBase::EnableVOQUsageTracing()
 {
     NS_LOG_FUNCTION(this);
     m_enableVOQUsageTracing = true;
+}
+
+void
+StarSimBase::EnableGlobalStatsTracing()
+{
+    NS_LOG_FUNCTION(this);
+    m_enableGlobalStatsTracing = true;
 }
 
 void 
@@ -348,26 +353,23 @@ void
 StarSimBase::ConfigTopology(uint32_t numSpokes, DataRate linkCapacity, Time linkDelay)
 {
     NS_LOG_FUNCTION(this << numSpokes << linkCapacity << linkDelay);
-    ConfigTopology(numSpokes, linkCapacity, linkDelay, linkCapacity, linkDelay);
+    ConfigTopology(numSpokes, linkCapacity, linkCapacity, linkDelay);
 }
 
 void
 StarSimBase::ConfigTopology(uint32_t nHost,
                               DataRate recvLinkCapacity,
-                              Time recvLinkDelay,
                               DataRate sendLinkCapacity,
-                              Time sendLinkDelay)
+                              Time linkDelay)
 {
-    NS_LOG_FUNCTION(this << nHost << recvLinkCapacity << recvLinkDelay
-                         << sendLinkCapacity << sendLinkDelay);
+    NS_LOG_FUNCTION(this << nHost << recvLinkCapacity << sendLinkCapacity << linkDelay);
     NS_ASSERT(nHost > 0);
     
     m_nHost = nHost;
     SetNPort(m_nHost);
     m_routerRecvLinkCapacity = recvLinkCapacity;
-    m_routerRecvLinkDelay = recvLinkDelay;
     m_routerSendLinkCapacity = sendLinkCapacity;
-    m_routerSendLinkDelay = sendLinkDelay;
+    m_linkDelay = linkDelay;
 }
 
 void
@@ -380,16 +382,14 @@ StarSimBase::CreateTopology()
     NS_LOG_LOGIC("Install links");
     PointToPointHelper p2pHelper;
     p2pHelper.SetQueue("ns3::DropTailQueue", "MaxSize", QueueSizeValue(QueueSize("2p"))); // default 2 packets of tx queue
+    p2pHelper.SetChannelAttribute("Delay", TimeValue(m_linkDelay));
     for (uint32_t port = 0; port < m_nHost; port++) {
         NetDeviceContainer nd = p2pHelper.Install(m_router, GetHostNode(port));
         Ptr<NetDevice> routerDevice = nd.Get(0);
         Ptr<NetDevice> hostDevice = nd.Get(1);
 
         routerDevice->SetAttribute("DataRate", DataRateValue(m_routerSendLinkCapacity));
-        routerDevice->SetAttribute("Delay", TimeValue(m_routerSendLinkDelay));
-    
         hostDevice->SetAttribute("DataRate", DataRateValue(m_routerRecvLinkCapacity));
-        hostDevice->SetAttribute("Delay", TimeValue(m_routerRecvLinkDelay));
         
         m_routerDevices.Add(routerDevice);
         m_hostDevices.Add(hostDevice);
@@ -440,6 +440,8 @@ StarSimBase::AttachMemorySystem()
     
     Ptr<OffChipBuffer> off_chip_buffer = m_router->GetObject<OffChipBuffer>();
     Ptr<MemorySystem> memorySystem = off_chip_buffer->GetMemorySystem();
+
+    NS_ASSERT_MSG(memorySystem, "StarSimBase::AttatchMemorySystem: cannot get memory system");
 
     m_starSim->SetMemorySystem(memorySystem);
 }
@@ -500,16 +502,22 @@ StarSimBase::SetupRouterQueueDisc()
     tcHelper.SetRootQueueDisc("ns3::PrioQueueDisc");
     QueueDiscContainer rootQdiscs = tcHelper.Install(m_routerDevices);
 
+    m_routerQdiscFactory.Set("MaxSize", QueueSizeValue(m_routerConfig.prefetchBufferSize));
+
     // Install qdiscs for each output port
     for (uint32_t i = 0; i < m_nHost; i++)
     {
         // layer 1: sp scheduler
         Ptr<PrioQueueDisc> rootQdisc = rootQdiscs.Get(i)->GetObject<PrioQueueDisc>();
+        NS_ASSERT_MSG(rootQdisc, "StarSimBase: can not get root qdisc");
         rootQdisc->SetLayerId(QueueDisc::priority);
+        rootQdisc->SetMaxSize(m_routerConfig.prefetchBufferSize);
 
         // layer 2: 8 priority
         for (uint32_t prio = 0; prio < SwitchMmu::MAX_PRIORITY_NUM; prio++) {
-            Ptr<FifoQueueDisc> leafQdisc = m_routerQdiscFactory.Create<FifoQueueDisc>();
+            Ptr<OutputQueueDisc> leafQdisc = m_routerQdiscFactory.Create<OutputQueueDisc>();
+            leafQdisc->SetLayerId(QueueDisc::fifo);
+            NS_ASSERT_MSG(leafQdisc, "StarSimBase: cannot create leaf qdisc");
             Ptr<QueueDiscClass> leafCls = CreateObject<QueueDiscClass>();
             leafCls->SetQueueDisc(leafQdisc);
             rootQdisc->AddQueueDiscClass(leafCls);
@@ -613,6 +621,7 @@ StarSimBase::TraceMmu()
 {
     NS_LOG_FUNCTION(this);
     Ptr<SwitchMmu> mmu = m_router->GetObject<SwitchMmu>();
+    Ptr<VirtualOutputQueueManager> voqManager = m_router->GetObject<VirtualOutputQueueManager>();
     
     if (m_enableGlobalStatsTracing)
     {
@@ -645,19 +654,19 @@ StarSimBase::TraceMmu()
         traceFname << "voq-stats-" << m_simName  << ".csv";
         Ptr<OutputStreamWrapper> stream = ascii.CreateFileStream(traceFname.str());
         *stream->GetStream() 
-            << "time,port,priority,sram_buffered_bytes,sram_buffer_occupy,dram_buffered_bytes,dram_buffer_occupy,total_buffered_bytes,total_dropped_bytes,total_dropped_pkts" 
+            << "time,port,priority,sram_buffered_bytes,sram_buffer_occupy,dram_buffered_bytes,dram_buffer_occupy,total_buffered_bytes,total_dropped_bytes,total_dropped_pkts,state" 
             << std::endl;
 
-        mmu->TraceConnectWithoutContext(
+        voqManager->TraceConnectWithoutContext(
             "PacketDrop",
             MakeBoundCallback(&TraceVOQUsage, stream));
-        mmu->TraceConnectWithoutContext(
+        voqManager->TraceConnectWithoutContext(
             "PacketEnqueue",
             MakeBoundCallback(&TraceVOQUsage, stream));
-        mmu->TraceConnectWithoutContext(
+        voqManager->TraceConnectWithoutContext(
             "PacketDequeue",
             MakeBoundCallback(&TraceVOQUsage, stream));
-        mmu->TraceConnectWithoutContext(
+        voqManager->TraceConnectWithoutContext(
             "PacketEvict",
             MakeBoundCallback(&TraceVOQUsage, stream));
     }
@@ -694,17 +703,17 @@ StarSimBase::TraceOnChipBuffer()
         std::stringstream traceFname;
         traceFname << "sram-throughput-" << m_simName << ".csv";
         Ptr<OutputStreamWrapper> stream = ascii.CreateFileStream(traceFname.str());
-        *stream->GetStream() << "start,end,read_rate,write_rate" << std::endl;
+        *stream->GetStream() << "start,end,read_rate,write_rate,total_rate" << std::endl;
 
         onChipBuffer->TraceConnectWithoutContext(
-            "SramRead",
+            "SramReadDone",
             MakeBoundCallback(&TraceSramRwComplete, &m_sramReadBytes));
         onChipBuffer->TraceConnectWithoutContext(
-            "SramWrite",
+            "SramWriteDone",
             MakeBoundCallback(&TraceSramRwComplete, &m_sramWriteBytes));
 
         Simulator::Schedule(m_startTime + m_sramThroughputMeasureWindow,
-                            &TraceThroughput,
+                            &TraceMemoryThroughput,
                             stream,
                             &m_sramReadBytes,
                             &m_sramWriteBytes,
@@ -804,10 +813,10 @@ StarSimBase::TraceOffChipBuffer()
 
         offChipBuffer->TraceConnectWithoutContext(
             "DramWrite",
-            MakeBoundCallback(&TraceWriteBufferUsage, stream));
+            MakeBoundCallback(&TraceDramBufferUsage, stream));
         offChipBuffer->TraceConnectWithoutContext(
             "DramRead",
-            MakeBoundCallback(&TraceWriteBufferUsage, stream));
+            MakeBoundCallback(&TraceDramBufferUsage, stream));
     }
 
     // Note: for Wcache The Write throughput is the Bandwidth 
@@ -820,7 +829,7 @@ StarSimBase::TraceOffChipBuffer()
         std::stringstream traceFname;
         traceFname << "wbuffer-throughput-" << m_simName << ".csv";
         Ptr<OutputStreamWrapper> stream = ascii.CreateFileStream(traceFname.str());
-        *stream->GetStream() << "start,end,read_rate,write_rate" << std::endl;
+        *stream->GetStream() << "start,end,read_rate,write_rate,total_rate" << std::endl;
         
         offChipBuffer->TraceConnectWithoutContext(
             "WriteBufferReadDone",
@@ -830,7 +839,7 @@ StarSimBase::TraceOffChipBuffer()
             MakeBoundCallback(&TraceWBufferRwComplete, &m_wbufferWriteBytes));
 
         Simulator::Schedule(m_startTime + m_wbufferThroughputMeasureWindow,
-                            &TraceThroughput,
+                            &TraceMemoryThroughput,
                             stream,
                             &m_wbufferReadBytes,
                             &m_wbufferWriteBytes,
@@ -908,16 +917,16 @@ StarSimBase::TraceOffChipBuffer()
         std::stringstream traceFname;
         traceFname << "hbm-throughput-" << m_simName << ".csv";
         Ptr<OutputStreamWrapper> stream = ascii.CreateFileStream(traceFname.str());
-        *stream->GetStream() << "start,end,read_rate,write_rate" << std::endl;
+        *stream->GetStream() << "start,end,read_rate,write_rate,total_rate" << std::endl;
         
         offChipBuffer->TraceConnectWithoutContext(
-            "DramReadComplete",
+            "DramReadDone",
             MakeBoundCallback(&TraceDramRwComplete, &m_hbmReadBytes));
         offChipBuffer->TraceConnectWithoutContext(
-            "DramWriteComplete",
+            "DramWriteDone",
             MakeBoundCallback(&TraceDramRwComplete, &m_hbmWriteBytes));
         Simulator::Schedule(m_startTime + m_hbmThroughputMeasureWindow,
-                            &TraceThroughput,
+                            &TraceMemoryThroughput,
                             stream,
                             &m_hbmReadBytes,
                             &m_hbmWriteBytes,
@@ -1028,6 +1037,10 @@ StarSimBase::TracePort()
     Ptr<SwitchMmu> mmu = m_router->GetObject<SwitchMmu>();
 
     if (m_enablePortThroughputTracing) {
+        mmu->TraceConnectWithoutContext(
+                "PortSend",
+                MakeBoundCallback(&TracePortTxComplete, &m_portSendBytes));
+
         for (uint32_t pid = 0; pid < m_routerDevices.GetN(); pid++)
         {
             AsciiTraceHelper ascii;
@@ -1035,10 +1048,6 @@ StarSimBase::TracePort()
             traceFname << "port-throughput-" << m_simName << "-port" << pid << ".csv";
             Ptr<OutputStreamWrapper> stream = ascii.CreateFileStream(traceFname.str());
             *stream->GetStream() << "start,end,sendRate" << std::endl;
-
-            mmu->TraceConnectWithoutContext(
-                "PortSend",
-                MakeBoundCallback(&TracePortTxComplete, &m_portSendBytes));
 
             Simulator::Schedule(m_startTime + m_portThroughputMeasureWindow,
                                 &TracePortThroughput,

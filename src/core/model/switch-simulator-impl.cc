@@ -26,7 +26,6 @@
 
 #include <cmath>
 #include <iostream>
-#include <fstream>
 
 /**
  * \file
@@ -135,6 +134,7 @@ SwitchSimulatorImpl::ProcessOneEvent()
 
     PreEventHook(EventId(next.impl, next.key.m_ts, next.key.m_context, next.key.m_uid));
 
+    // std::cout << "process one event: " << next.key.m_ts << ", " << m_currentTs << std::endl;
     next = m_events->RemoveNext();
     
     NS_ASSERT(next.key.m_ts >= m_currentTs);
@@ -227,6 +227,14 @@ SwitchSimulatorImpl::Run()
         ProcessOneEvent();
     }
 
+    if (m_events->IsEmpty()) {
+        std::cout << "no events" << std::endl;
+    }
+
+    if (m_stop) {
+        std::cout << "simulator stop" << std::endl;
+    }
+
     // If the simulator stopped naturally by lack of events, make a
     // consistency test to check that we didn't lose any events along the way.
     NS_ASSERT(!m_events->IsEmpty() || m_unscheduledEvents == 0);
@@ -236,6 +244,7 @@ void
 SwitchSimulatorImpl::Stop()
 {
     NS_LOG_FUNCTION(this);
+    std::cout << "simulator stop time: " << m_currentTs << std::endl;
     m_stop = true;
 }
 

@@ -43,7 +43,7 @@ class SimHelper : public Object
     // Length of udp header
     static const uint32_t UDPHDR_BYTES = 8;
     // length of ip payload
-    static const uint32_t IPPAYLOAD_BYTES = MTU_BYTES - IPHDR_BYTES - PPPHDR_BYTES;
+    static const uint32_t IPPAYLOAD_BYTES = MTU_BYTES - IPHDR_BYTES;
     // Length of tcp payload
     static const uint32_t TCPPAYLOAD_BYTES = IPPAYLOAD_BYTES - TCPHDR_BYTES;
     // Length of udp payload
@@ -138,7 +138,7 @@ class SimHelper : public Object
                          uint32_t dstId,
                          Time start,
                          Time stop,
-                         DataRate rate = 0,
+                         DataRate rate,
                          uint64_t flowSize = 0,
                          std::string onTime = "ns3::ConstantRandomVariable[Constant=1000]",
                          std::string offTime = "ns3::ConstantRandomVariable[Constant=0]",

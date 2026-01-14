@@ -36,7 +36,12 @@
 #include "ns3/string.h"
 #include "ns3/uinteger.h"
 #include "ns3/callback.h"
+#include "ns3/ipv4-header.h"
+#include "ns3/ipv4-queue-disc-item.h"
+
 #include <cstdint>
+#include <ostream>
+#include <string>
 #include <vector>
 
 namespace ns3
@@ -62,6 +67,66 @@ SwitchMmu::RouterConfig::RouterConfig()
     evictionPolicy(SwitchMmu::DEFAULT_EVICTION_POLICY)
 {
     NS_LOG_FUNCTION(this);
+}
+
+void
+SwitchMmu::RouterConfig::Print(std::ostream& os) const
+{
+    NS_LOG_FUNCTION(this);
+    
+    os << std::endl
+        << "Router Config: " 
+        << std::endl
+        << "Port: " << nPort 
+        << std::endl
+        << "Priority: " << nPriority
+        << std::endl
+        << "Sram Buffer Size: " << sramBufferSize
+        << std::endl
+        << "Sram Buffer Num: " << sramBufferNum
+        << std::endl
+        << "Dram Buffer Size: " << dramBufferSize
+        << std::endl
+        << "Dram Buffer Num: " << dramBufferNum
+        << std::endl
+        << "Write Buffer Size: " << writeBufferSize
+        << std::endl
+        << "Write Buffer Num: " << writeBufferNum
+        << std::endl
+        << "Dram Atomic Op Size: " << dramAtomicOpsize
+        << std::endl
+        << "Dram Config Path " << dramConfigPath
+        << std::endl
+        << "Prefetch Buffer Size: " << prefetchBufferSize
+        << std::endl
+        << "Admission Policy: " << SwitchMmu::ToString(admissionPolicy)
+        << std::endl
+        << "Eviction Policy: " << SwitchMmu::ToString(evictionPolicy)
+        << std::endl;
+
+    os << std::endl;
+}
+
+std::string
+SwitchMmu::ToString(AdmissionPolicy policy)
+{
+    switch(policy) {
+        case(AdmissionPolicy::DT):
+            return "DT";
+        default:
+            return "Unknown";
+    }
+}
+
+std::string
+SwitchMmu::ToString(EvictionPolicy policy)
+{
+    switch(policy) {
+        case(EvictionPolicy::DT):
+            return "DT";
+        default:
+            return "Unknown";
+    }
 }
 
 SwitchMmu::Stats::Stats()
@@ -561,7 +626,7 @@ void
 SwitchMmu::CheckAdmission(Ptr<QueueDiscItem> item)
 {
     NS_LOG_FUNCTION(this << item);
-    
+
     // do admission control
     AdmissionControl::AdmissionCheckResult res; 
     res = m_admissionControl->CheckAdmission(item);
@@ -578,13 +643,14 @@ SwitchMmu::PacketAdmissionChecked(Ptr<QueueDiscItem> item, AdmissionControl::Adm
         // drop this packet
         m_voqManager->DropBeforeEnqueue(item);
         
-        PacketDropped(item->GetPacket());
+        PacketDropped(item);
     } else if (res == AdmissionControl::AdmissionCheckResult::ENQUEUE_SRAM) {
         // enqueue it to sram
+        item->GetPacket()->SetLocation(Packet::Location::ONCHIPBUFFER);
 
         // note: allocate buffer first
         // sram buffer id and occupy should be set first
-        m_onChipBuffer->Write(item->GetPacket());
+        m_onChipBuffer->Write(item);
 
         // then enqueue it to voq
         m_voqManager->Enqueue(item);
@@ -594,43 +660,47 @@ SwitchMmu::PacketAdmissionChecked(Ptr<QueueDiscItem> item, AdmissionControl::Adm
 }
 
 void
-SwitchMmu::PacketDropped(Ptr<Packet> packet)
+SwitchMmu::PacketDropped(Ptr<QueueDiscItem> item)
 {
     NS_LOG_FUNCTION(this);
 
     // update statistic
-    m_stats.nTotalDroppedBytes += packet->GetSize();
+    m_stats.nTotalDroppedBytes += item->GetSize();
     m_stats.nTotalDroppedPackets += 1;
     
-    m_tracePacketDropped(packet, GetObject<Node>());
+    m_tracePacketDropped(GetObject<Node>());
 }
 
 void
-SwitchMmu::PacketEnqueued(uint32_t port, Ptr<Packet> packet)
+SwitchMmu::PacketEnqueued(uint32_t port, Ptr<QueueDiscItem> item)
 {
     NS_LOG_FUNCTION(this);
+    // std::cout << "packet enqueued" << std::endl;
 
     // update statistic
-    m_stats.nTotalSramBufferedBytes += packet->GetSize();
+    m_stats.nTotalSramBufferedBytes += item->GetSize();
     m_stats.nTotalSramBufferedPackets += 1;
     m_stats.nTotalBufferedPackets += 1;
-    m_stats.nTotalBufferedBytes += packet->GetSize();
+    m_stats.nTotalBufferedBytes += item->GetSize();
 
-    m_tracePacketEnqueued(packet, GetObject<Node>());
+    m_tracePacketEnqueued(GetObject<Node>());
     
     // send credit on packet enqueue
     Ptr<OutputQueueManager> oq_manager = GetOQManager(port);
+    NS_ASSERT_MSG(oq_manager, "SwitchMmu::PacketEnqueued: cannot get oq manager");
+    // std::cout << "send credit request" << std::endl;
     oq_manager->CreditRequest();
 
+    // std::cout << "try evict voq" << std::endl;
     // check eviction
-    m_voqManager->Evict();
+    Simulator::ScheduleNow(&SwitchMmu::CheckEviction, this);
 }
 
 void
 SwitchMmu::CreditReceived(uint32_t portId, uint64_t credit)
 {
     NS_LOG_FUNCTION(this);
-
+    // std::cout << "credit received" << std::endl;
     // schedule one batch on receiving credits
     m_voqManager->Run(portId, credit);
 }
@@ -639,28 +709,44 @@ void
 SwitchMmu::PacketDequeued(uint32_t port, std::vector<Ptr<QueueDiscItem>> &items)
 {
     NS_LOG_FUNCTION(this);
+    // std::cout << "voq dequeued" << std::endl;
 
+    NS_ASSERT_MSG(!items.empty(), "SwitchMmu::PacketDequeued: dequeued packets is empty");
+
+    bool dequeue_dram = false;
     Ptr<OutputQueueManager> oq_manager = GetOQManager(port);
     for (auto &item : items) {
-        Ptr<Packet> packet = item->GetPacket();
-        if (packet->GetLocation() == Packet::Location::ONCHIPBUFFER) {
+        if (item->GetPacket()->GetLocation() == Packet::Location::ONCHIPBUFFER) {
             // dequeue from sram
-            m_stats.nTotalSramBufferedBytes -= packet->GetSize();
+            m_stats.nTotalSramBufferedBytes -= item->GetSize();
             m_stats.nTotalSramBufferedPackets -= 1;
-        } else if (packet->GetLocation() == Packet::Location::OFFCHIPBUFFER) {
+        } else if (item->GetPacket()->GetLocation() == Packet::Location::OFFCHIPBUFFER) {
             // dequeue from dram
-            m_stats.nTotalDramBufferedBytes -= packet->GetSize();
+            dequeue_dram = true;
+            m_stats.nTotalDramBufferedBytes -= item->GetSize();
             m_stats.nTotalDramBufferedPackets -= 1;
         }
         m_stats.nTotalBufferedPackets -= 1;
-        m_stats.nTotalBufferedBytes -= packet->GetSize();
+        m_stats.nTotalBufferedBytes -= item->GetSize();
 
-        m_tracePacketDequeued(item->GetPacket(), GetObject<Node>());
+        m_tracePacketDequeued(GetObject<Node>());
         // read from sram
-        m_onChipBuffer->Read(item->GetPacket());
+        if (!dequeue_dram) {
+            m_onChipBuffer->Read(item);
+        }
         // send it to egress
         oq_manager->Enqueue(item);
     }
+
+    if (dequeue_dram) {
+        // read from dram
+        OffChipBuffer::PacketBundle bundle;
+        // make bundle
+        bundle.m_items = items;
+        m_offChipBuffer->Read(bundle);
+    }
+
+    Simulator::ScheduleNow(&SwitchMmu::CheckEviction, this);
 }
 
 void
@@ -670,39 +756,52 @@ SwitchMmu::PacketEvicted(std::vector<Ptr<QueueDiscItem>> &items)
 
     OffChipBuffer::PacketBundle bundle;
 
+    // std::cout << "wbuffer size: " << m_offChipBuffer->GetWriteBufferSize() << std::endl;
+
     // make bundle
     bundle.m_dramBufferOccupy = 1;
     for (auto &item : items) {
-        bundle.m_packetStored.emplace_back(item->GetPacket());
-        bundle.m_sramBufferOccupy += item->GetPacket()->GetSramBufferOccupy();
+        bundle.m_items.emplace_back(item);
+        uint64_t write_buffer_size = m_offChipBuffer->GetWriteBufferSize();
+        uint64_t buffer_occupy = (item->GetSize() + write_buffer_size - 1) / write_buffer_size;
+        // std::cout << "buffer occupy per packet: " << buffer_occupy << std::endl;
+        bundle.m_sramBufferOccupy += buffer_occupy;
     }
 
     for (auto &item : items) {
-        Ptr<Packet> packet = item->GetPacket();
-        m_stats.nTotalSramBufferedBytes -= packet->GetSize();
+        m_stats.nTotalSramBufferedBytes -= item->GetSize();
         m_stats.nTotalSramBufferedPackets -= 1;
-        m_stats.nTotalDramBufferedBytes += packet->GetSize();
+        m_stats.nTotalDramBufferedBytes += item->GetSize();
         m_stats.nTotalDramBufferedPackets += 1;
 
-        m_tracePacketEvicted(item->GetPacket(), GetObject<Node>());
-        // read from sram
-        m_onChipBuffer->Read(item->GetPacket()); 
-        // send to off chip buffer
-        m_offChipBuffer->Write(bundle);
+        m_tracePacketEvicted(GetObject<Node>());
+        // read from sram and send to dram
+        m_onChipBuffer->Read(item, false); 
     }
+
+    // std::cout << "bundle dram buffers: " << bundle.m_dramBufferOccupy << std::endl;
+    // std::cout << "bundle sram buffers: " << bundle.m_sramBufferOccupy << std::endl;
+    // std::cout << "bundle packets: " << bundle.m_items.size() << std::endl;
+
+    // send to off chip buffer
+    m_offChipBuffer->Write(bundle);
 }
 
 void
-SwitchMmu::PacketEnqueuedDram(std::vector<Ptr<Packet>> &packetStored)
+SwitchMmu::PacketEnqueuedDram(std::vector<Ptr<QueueDiscItem>> &items)
 {
     NS_LOG_FUNCTION(this);
 
+    NS_ASSERT_MSG(items.size() > 0, "SwitchMmu::PacketEnqueuedDram: packets evict to dram is empty");
     // update location
-    for (auto &packet : packetStored) {
+    for (auto &item : items) {
+        Ptr<Packet> packet = item->GetPacket();
+        // std::cout << "packet loaction: " << packet << ", " << packet->GetLocation() << std::endl;
         packet->SetLocation(Packet::Location::OFFCHIPBUFFER);
+        // std::cout << "packet enqueued dram: " << packet << ", " << packet->GetLocation() << std::endl;
     }
     
-    uint32_t port = packetStored[0]->GetMmuUsedPort();
+    uint32_t port = items[0]->GetPacket()->GetMmuUsedPort();
 
     // try to dequeue packet, in case voq stuck on dram packets
     Ptr<OutputQueueManager> oqManager = GetOQManager(port);
@@ -718,13 +817,15 @@ SwitchMmu::EvictNextBatch()
 }
 
 void
-SwitchMmu::ReadComplete(Ptr<Packet> packet)
+SwitchMmu::ReadComplete(Ptr<QueueDiscItem> item)
 {
     NS_LOG_FUNCTION(this);
-    uint32_t port = packet->GetMmuUsedPort();
+    // std::cout << "read complete" << std::endl;
+    uint32_t port = item->GetPacket()->GetMmuUsedPort();
 
-    packet->SetLocation(Packet::Location::ONCHIPBUFFER);
-    packet->SetMmuFetchStatus(true);
+    // std::cout << "read complete" << std::endl;
+    item->GetPacket()->SetLocation(Packet::Location::ONCHIPBUFFER);
+    item->GetPacket()->SetMmuFetchStatus(true);
 
     // try to schedule from output queue
     Ptr<OutputQueueManager> oq_manager = GetOQManager(port);
@@ -732,11 +833,17 @@ SwitchMmu::ReadComplete(Ptr<Packet> packet)
 }
 
 void
-SwitchMmu::PortSend(Ptr<Packet> packet)
+SwitchMmu::PortSend(Ptr<const QueueDiscItem> item)
 {
     NS_LOG_FUNCTION(this);
+    m_tracePortSend(item->GetPacket()->GetMmuUsedPort(), item->GetSize(), GetObject<Node>());
+}
 
-    m_tracePortSend(packet, GetObject<Node>());
+void
+SwitchMmu::CheckEviction()
+{
+    NS_LOG_FUNCTION(this);
+    m_voqManager->Evict();
 }
 
 // void

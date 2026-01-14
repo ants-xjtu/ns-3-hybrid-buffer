@@ -89,6 +89,8 @@ void
 DramRequestScheduler::EnqueueBatch(int batchId, MemorySystem::ReqType type, uint64_t baseAddr, uint64_t batchSize)
 {
     NS_LOG_FUNCTION(this << batchId << type << baseAddr << batchSize);
+    
+    // make batch
     MemorySystem::BatchReq batch; 
     batch.m_batchId = batchId;
     batch.m_type = type;
@@ -101,6 +103,7 @@ DramRequestScheduler::EnqueueBatch(int batchId, MemorySystem::ReqType type, uint
         m_writeRequestQueue.push(batch);
     }
 
+    // std::cout << "schedule one batch" << std::endl;
     // try to schedule;
     schedule_next_batch();
 }
@@ -109,6 +112,9 @@ void
 DramRequestScheduler::schedule_next_batch()
 {
     NS_LOG_FUNCTION(this);
+
+    // std::cout << "write req depth: " << m_writeRequestQueue.size() << std::endl;
+    // std::cout << "read req depth: " << m_readRequestQueue.size() << std::endl;
 
     MemorySystem::BatchReq batch;
     bool ok = false;
@@ -122,15 +128,27 @@ DramRequestScheduler::schedule_next_batch()
         ok = true;
     }
 
+    // std::cout << "schedule req: " << ((m_currentType == MemorySystem::READ) ? "READ" : "WRITE") << std::endl;
+
     // send batch request
     if (ok) {
-        if (m_sendRequest(batch)) {
-            if (batch.m_type == MemorySystem::ReqType::READ) {
-                m_readRequestQueue.pop();
-            } else if (batch.m_type == MemorySystem::ReqType::WRITE) {
-                // update write buffer
-                m_freeWriteBuffer(batch);
+        if (!m_sendRequest.IsNull()) {
+            if (m_sendRequest(batch, m_controllerId)) {
+                // std::cout << "send batch success" << std::endl;
+                if (batch.m_type == MemorySystem::ReqType::READ) {
+                    // std::cout << "pop out read req" << std::endl;
+                    m_readRequestQueue.pop();
+                } else if (batch.m_type == MemorySystem::ReqType::WRITE) {
+                    // update write buffer
+                    // std::cout << "pop out write req" << std::endl;
+                    m_writeRequestQueue.pop();
+                    m_freeWriteBuffer(batch);
+                }
+            } else {
+                // std::cout << "send batch failed" << std::endl;
             }
+        } else {
+            NS_ASSERT_MSG(false, "DramRequestScheduler::schedule_next_batch: dram send callback not set");
         }
     }
 }
@@ -161,6 +179,13 @@ DramRequestScheduler::GetControllerId() const
 {
     NS_LOG_FUNCTION(this);
     return m_controllerId;
+}
+
+OffChipBuffer::PacketBundle::PacketBundle()
+    : m_sramBufferOccupy(0),
+    m_dramBufferOccupy(0)
+{
+    NS_LOG_FUNCTION(this);
 }
 
 TypeId
@@ -203,6 +228,14 @@ OffChipBuffer::GetTypeId()
                             "Read from Write Buffer",
                             MakeTraceSourceAccessor(&OffChipBuffer::m_traceWriteBufferRead),
                             "ns3::OffChipBuffer::TracedCallback")
+            .AddTraceSource("WriteBufferWriteDone",
+                            "Write Buffer Write Complete",
+                            MakeTraceSourceAccessor(&OffChipBuffer::m_traceWriteBufferWriteDone),
+                            "ns3::OffChipBuffer::TracedCallback")
+            .AddTraceSource("WriteBufferReadDone",
+                            "Write Buffer Read Complete",
+                            MakeTraceSourceAccessor(&OffChipBuffer::m_traceWriteBufferReadDone),
+                            "ns3::OffChipBuffer::TracedCallback")
             .AddTraceSource("DramWrite",
                             "Write a bundle to Dram",
                             MakeTraceSourceAccessor(&OffChipBuffer::m_traceDramBufferWrite),
@@ -212,11 +245,11 @@ OffChipBuffer::GetTypeId()
                             MakeTraceSourceAccessor(&OffChipBuffer::m_traceDramBufferRead),
                             "ns3::OffChipBuffer::TracedCallback")
             .AddTraceSource("DramWriteDone",
-                            "Write to Dram done",
+                            "Dram Write Complete",
                             MakeTraceSourceAccessor(&OffChipBuffer::m_traceDramBufferWriteDone),
                             "ns3::OffChipBuffer::TracedCallback")
             .AddTraceSource("DramReadDone",
-                            "Read from Dram done",
+                            "Dram Read Complete",
                             MakeTraceSourceAccessor(&OffChipBuffer::m_traceDramBufferReadDone),
                             "ns3::OffChipBuffer::TracedCallback")
     ;
@@ -274,8 +307,15 @@ OffChipBuffer::DoInitialize()
         if (m_schedulers[ch] == nullptr) {
             m_schedulers[ch] = CreateObjectWithAttributes<DramRequestScheduler>("ControllerId", UintegerValue(ch));
             NS_ASSERT_MSG(m_schedulers[ch], "OffChipBuffer::DoInitialize: dram scheduler not set");
-            m_schedulers[ch]->Initialize();
         }
+        m_schedulers[ch]->SetSendRequestCallback(MakeCallback(
+            &OffChipBuffer::Send, this
+        ));
+        m_schedulers[ch]->SetFreeWriteBufferCallback(MakeCallback(
+            &OffChipBuffer::FreeWriteBuffer, this
+        ));
+        m_schedulers[ch]->SetControllerId(ch);
+        m_schedulers[ch]->Initialize();
     }
 
     if (!m_memorySystem) {
@@ -347,23 +387,27 @@ void
 OffChipBuffer::Write(PacketBundle &packetBundle)
 {
     NS_LOG_FUNCTION(this << packetBundle.m_sramBufferOccupy << packetBundle.m_dramBufferOccupy);
-    std::vector<Ptr<Packet>> &packet_stored = packetBundle.m_packetStored;
+    std::vector<Ptr<QueueDiscItem>> &items = packetBundle.m_items;
     uint64_t sram_buffer_occupy = packetBundle.m_sramBufferOccupy;
     uint64_t dram_buffer_occupy = packetBundle.m_dramBufferOccupy;
 
+    // std::cout << "alloc write buffer" << std::endl;
     // allocate write buffer
     uint64_t write_buffer_id;
     NS_ASSERT_MSG(
-        m_writeBufferPool->Alloc(packet_stored, sram_buffer_occupy, write_buffer_id),
+        m_writeBufferPool->Alloc(items, sram_buffer_occupy, write_buffer_id),
         "OffChipBuffer: Write Buffer Allocate failed"
     );
 
     m_traceWriteBufferWrite(GetObject<Node>());
+    m_traceWriteBufferWriteDone(sram_buffer_occupy, GetObject<Node>());
+
+    // std::cout << "alloc dram buffer" << std::endl;
 
     // allocate dram buffer
     uint64_t dram_buffer_id;
     NS_ASSERT_MSG(
-        m_offChipBufferPool->Alloc(packet_stored, dram_buffer_occupy, dram_buffer_id),
+        m_offChipBufferPool->Alloc(items, dram_buffer_occupy, dram_buffer_id, true),
         "OffChipBuffer: Dram Buffer Allocate failed"
     );
 
@@ -380,25 +424,34 @@ OffChipBuffer::Write(PacketBundle &packetBundle)
     }
     m_traceDramBufferWrite(GetObject<Node>());
 
+    // std::cout << "send write req to dram scheduler" << std::endl;
     // send write batch to scheduler
     uint64_t buffer_size = m_offChipBufferPool->GetBufferSize();
     uint64_t base_addr = dram_buffer_id * buffer_size;
     std::size_t num_scheduler = GetNScheduler();
     uint64_t sub_buffer_size = buffer_size / num_scheduler;
+    // std::cout << "sub buffer size: " << sub_buffer_size << std::endl;
     for (auto &scheduler : m_schedulers) {
-      scheduler->EnqueueBatch(dram_buffer_id, MemorySystem::WRITE, base_addr, sub_buffer_size);
-      base_addr += sub_buffer_size;
+        // std::cout << "base addr: " << base_addr << std::endl;
+        scheduler->EnqueueBatch(dram_buffer_id, MemorySystem::WRITE, base_addr, sub_buffer_size);
+        base_addr += sub_buffer_size;
     }
+
+    // std::cout << "send write req to dram scheduler done" << std::endl;
 }
 
 void
 OffChipBuffer::Read(PacketBundle &packetBundle)
 {
     NS_LOG_FUNCTION(this << packetBundle.m_sramBufferOccupy << packetBundle.m_dramBufferOccupy);
-    std::vector<Ptr<Packet>> &packet_stored = packetBundle.m_packetStored;
+    std::vector<Ptr<QueueDiscItem>> &items = packetBundle.m_items;
+
+    NS_ASSERT_MSG(items.size() > 0, "OffChipBuffer::Read: packet bundle read is empty");
+
+    // std::cout << "read from dram" << std::endl;
 
     // get dram buffer attribute
-    int buffer_id = packet_stored[0]->GetDramBufferId();
+    int buffer_id = items[0]->GetPacket()->GetDramBufferId();
     uint64_t buffer_size = m_offChipBufferPool->GetBufferSize();
 
     // send read batch to scheduler
@@ -479,10 +532,10 @@ OffChipBuffer::GetNScheduler()
 }
 
 bool
-OffChipBuffer::Send(MemorySystem::BatchReq& batch)
+OffChipBuffer::Send(MemorySystem::BatchReq& batch, uint32_t channelId)
 {
     NS_LOG_FUNCTION(this);
-    return m_memorySystem->Send(batch);
+    return m_memorySystem->Send(batch, channelId);
 }
 
 void
@@ -517,7 +570,7 @@ OffChipBuffer::WriteCallback(int bufferId)
     
     if (m_offChipBufferPool->GetBufferSize() == m_offChipBufferPool->GetStoredSize(bufferId)) {
         // write complete
-        m_traceDramBufferWriteDone(GetObject<Node>());
+        m_traceDramBufferWriteDone(1, GetObject<Node>());
     }
 }
 
@@ -526,17 +579,17 @@ OffChipBuffer::ReadCallback(int bufferId)
 {
     NS_LOG_FUNCTION(this);
 
-    std::vector<Ptr<Packet>> packet_stored;
+    std::vector<Ptr<QueueDiscItem>> items;
     uint64_t read_size = m_memorySystem->GetDramAtomicOpsize();
 
-    if (m_offChipBufferPool->Free(bufferId, read_size, packet_stored)) {
+    if (m_offChipBufferPool->Free(bufferId, read_size, items)) {
         // read complete
         m_traceDramBufferRead(GetObject<Node>());
-        m_traceDramBufferReadDone(GetObject<Node>());
+        m_traceDramBufferReadDone(1, GetObject<Node>());
 
         // callback
-        for (auto &packet : packet_stored) {
-            m_readComplete(packet);
+        for (auto &item : items) {
+            m_readComplete(item);
         }
     }
 }
@@ -547,17 +600,22 @@ OffChipBuffer::FreeWriteBuffer(MemorySystem::BatchReq batch)
     NS_LOG_FUNCTION(this);
     int buffer_id = batch.m_batchId;
     uint64_t size = batch.m_batchSize;
-    std::vector<Ptr<Packet>> packet_stored_dram;
-    std::vector<Ptr<Packet>> packet_stored_write_buffer;
+    std::vector<Ptr<QueueDiscItem>> items_dram;
+    std::vector<Ptr<QueueDiscItem>> items_write_buffer;
 
-    if (m_offChipBufferPool->Free(buffer_id, size, packet_stored_dram, true)) {
+    if (m_offChipBufferPool->Free(buffer_id, size, items_dram, true)) {
         // one batch has been send to dram, evict next batch from voq
-        
+        uint64_t sram_buffer_occupy = 0;
+        for (Ptr<QueueDiscItem> item : items_dram) {
+            sram_buffer_occupy += item->GetPacket()->GetSramBufferOccupy();
+        }
+
         // free write buffer
-        int write_buffer_id = packet_stored_dram[0]->GetSramBufferId();
-        m_writeBufferPool->Free(write_buffer_id, GetWriteBufferSize(), packet_stored_write_buffer);
+        int write_buffer_id = items_dram[0]->GetPacket()->GetSramBufferId();
+        m_writeBufferPool->Free(write_buffer_id, GetWriteBufferSize(), items_write_buffer);
 
         m_traceWriteBufferRead(GetObject<Node>());
+        m_traceWriteBufferReadDone(sram_buffer_occupy, GetObject<Node>());
 
         // evict next batch
         if (m_needWake && !m_evictNextBatch.IsNull()) {
@@ -568,7 +626,7 @@ OffChipBuffer::FreeWriteBuffer(MemorySystem::BatchReq batch)
         }
 
         // dram enqueue
-        m_dramEnqueue(packet_stored_dram);
+        m_dramEnqueue(items_dram);
     }
 }
 

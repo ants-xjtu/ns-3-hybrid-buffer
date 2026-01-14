@@ -71,15 +71,31 @@ VirtualOutputQueue::Stats::GetNTotalDroppedPackets() const
 TypeId 
 VirtualOutputQueue::GetTypeId()
 {
-    TypeId tid = 
-        TypeId("ns3::VirtualOuputQueue")
+    static TypeId tid = 
+        TypeId("ns3::VirtualOutputQueue")
             .SetParent<Object>()
             .SetGroupName("TrafficControl")
             .AddAttribute("MaxSize",
                           "The max queue size",
                           QueueSizeValue(QueueSize("16MB")),
                           MakeQueueSizeAccessor(&VirtualOutputQueue::SetMaxSize, &VirtualOutputQueue::GetMaxSize),
-                          MakeQueueSizeChecker());
+                          MakeQueueSizeChecker())
+            .AddTraceSource("PacketEnqueue",
+                            "Enqueue a packet to a VOQ",
+                            MakeTraceSourceAccessor(&VirtualOutputQueue::m_tracePacketEnqueued),
+                            "ns3::VirtualOutputQueue::TracedCallback")
+            .AddTraceSource("PacketDequeue",
+                            "Dequeue a packet from a VOQ",
+                            MakeTraceSourceAccessor(&VirtualOutputQueue::m_tracePacketDequeued),
+                            "ns3::VirtualOutputQueue::TracedCallback")
+            .AddTraceSource("PacketDrop",
+                            "Drop one packet before enqueue",
+                            MakeTraceSourceAccessor(&VirtualOutputQueue::m_tracePacketDropped),
+                            "ns3::VirtualOutputQueue::TracedCallback")
+            .AddTraceSource("PacketEvict",
+                            "Evict a packet to dram",
+                            MakeTraceSourceAccessor(&VirtualOutputQueue::m_tracePacketEvicted),
+                            "ns3::VirtualOutputQueue::TracedCallback")
         ;
 
     return tid;
@@ -156,6 +172,7 @@ VirtualOutputQueue::DropBeforeEnqueue(Ptr<QueueDiscItem> item)
     NS_LOG_FUNCTION(this);
     m_stats.nTotalDroppedBytes += item->GetSize();
     m_stats.nTotalDroppedPackets += 1;
+    m_tracePacketDropped(item);
 }
 
 bool
@@ -167,6 +184,7 @@ VirtualOutputQueue::Enqueue(Ptr<QueueDiscItem> item)
         m_stats.nTotalBytes += item->GetSize();
         m_stats.nSramTotalBytes += item->GetSize();
         m_stats.nSramBufferOccupy += item->GetPacket()->GetSramBufferOccupy();
+        m_tracePacketEnqueued(item);
     }
     return success;
 }
@@ -177,13 +195,21 @@ VirtualOutputQueue::Dequeue(uint64_t &credit, std::vector<Ptr<QueueDiscItem>> &p
     NS_LOG_FUNCTION(this);
     bool success = DoDequeue(credit, packetDequeued);
     if (success) {
+        bool dequeue_dram = false;
         for (auto &item : packetDequeued) {
             m_stats.nTotalBytes -= item->GetSize();
             if (item->GetPacket()->GetLocation() == Packet::Location::ONCHIPBUFFER) {
                 // dequeue from sram
                 m_stats.nSramTotalBytes -= item->GetSize();
                 m_stats.nSramBufferOccupy -= item->GetPacket()->GetSramBufferOccupy();
+            } else if (item->GetPacket()->GetLocation() == Packet::Location::OFFCHIPBUFFER) {
+                dequeue_dram = true;
             }
+            m_tracePacketDequeued(item);
+        }
+        if (dequeue_dram) {
+            // dequeue packed packets
+            m_stats.nDramBufferOccupy -= 1;
         }
     }
 
@@ -196,11 +222,13 @@ VirtualOutputQueue::Evict(uint64_t maxPackets, uint64_t maxBytes, std::vector<Pt
     NS_LOG_FUNCTION(this);
     bool success =  DoEvict(maxPackets, maxBytes, packetEvicted);
     if (success) {
+        // packed packets into one dram buffer
+        m_stats.nDramBufferOccupy += 1;
         for (auto &item : packetEvicted) {
             // dequeue from sram voq and enqueue to dram
             m_stats.nSramTotalBytes -= item->GetSize();
             m_stats.nSramBufferOccupy -= item->GetPacket()->GetSramBufferOccupy();
-            m_stats.nDramBufferOccupy += 1;
+            m_tracePacketEvicted(item);
         }
     }
 

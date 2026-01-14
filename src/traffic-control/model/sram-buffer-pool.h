@@ -33,8 +33,8 @@ class SramBufferPool : public BufferPool
   protected:
     void DoInitialize() override;
   private:
-    int DoAlloc(std::vector<Ptr<Packet>> &packetStored, bool allocCache) override;
-    bool DoFree(uint64_t bufferId, uint64_t size, std::vector<Ptr<Packet>> &packetStored, bool isCached, uint64_t &bufferFreed) override;
+    int DoAlloc(std::vector<Ptr<QueueDiscItem>> &items, bool allocCache) override;
+    bool DoFree(uint64_t bufferId, uint64_t size, std::vector<Ptr<QueueDiscItem>> &items, bool isCached, uint64_t &bufferFreed) override;
     void DoAddStoredSize(uint64_t bufferId, uint64_t size) override;
     uint64_t DoGetStoredSize(uint64_t bufferId) override;
 

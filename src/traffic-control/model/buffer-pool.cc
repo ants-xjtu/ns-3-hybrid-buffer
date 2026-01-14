@@ -13,17 +13,9 @@ NS_LOG_COMPONENT_DEFINE("BufferPool");
 NS_OBJECT_ENSURE_REGISTERED(BufferPool);
 
 BufferPool::Stats::Stats()
-    : nFreeBufferNum(0),
-    nAllocatedBufferNum(0)
+    : nAllocatedBufferNum(0)
 {
     NS_LOG_FUNCTION(this);
-}
-
-uint64_t
-BufferPool::Stats::GetNFreeBuffer() const
-{
-    NS_LOG_FUNCTION(this);
-    return nFreeBufferNum;
 }
 
 uint64_t
@@ -82,7 +74,7 @@ void
 BufferPool::SetBufferNum(uint64_t bufferNum) 
 {
     NS_LOG_FUNCTION(this << bufferNum);
-    m_bufferSize = bufferNum;
+    m_nTotalBufferNum = bufferNum;
 }
 
 uint64_t
@@ -103,7 +95,7 @@ uint64_t
 BufferPool::GetNFreeBuffer() const
 {
     NS_LOG_FUNCTION(this);
-    return m_stats.GetNFreeBuffer();
+    return m_nTotalBufferNum - m_stats.GetNAllocatedBuffer();
 }
 
 uint64_t
@@ -114,7 +106,7 @@ BufferPool::GetNAllocatedBuffer() const
 }
 
 bool
-BufferPool::Alloc(std::vector<Ptr<Packet>> &packetStored, uint64_t bufferOccupy, uint64_t &bufferId, bool allocCache)
+BufferPool::Alloc(std::vector<Ptr<QueueDiscItem>> &items, uint64_t bufferOccupy, uint64_t &bufferId, bool allocCache)
 {
     NS_LOG_FUNCTION(this << bufferOccupy);
 
@@ -123,30 +115,29 @@ BufferPool::Alloc(std::vector<Ptr<Packet>> &packetStored, uint64_t bufferOccupy,
         return false;
     }
 
-    m_stats.nFreeBufferNum -= bufferOccupy;
+    bufferId = DoAlloc(items, allocCache);
     m_stats.nAllocatedBufferNum += bufferOccupy;
-    bufferId = DoAlloc(packetStored, allocCache);
 
     return true;
 }
 
 bool
-BufferPool::Alloc(Ptr<Packet> &packet, uint64_t bufferOccupy, uint64_t &bufferId, bool allocCache)
+BufferPool::Alloc(Ptr<QueueDiscItem> &item, uint64_t bufferOccupy, uint64_t &bufferId, bool allocCache)
 {
     NS_LOG_FUNCTION(this << bufferOccupy);
-    std::vector<Ptr<Packet>> packetStored;
-    packetStored.emplace_back(packet);
-    return Alloc(packetStored, bufferOccupy, bufferId, allocCache);
+    std::vector<Ptr<QueueDiscItem>> items;
+    items.emplace_back(item);
+    return Alloc(items, bufferOccupy, bufferId, allocCache);
 }
 
 bool
-BufferPool::Free(uint64_t bufferId, uint64_t size, std::vector<Ptr<Packet>> &packetStored, bool isCached)
+BufferPool::Free(uint64_t bufferId, uint64_t size, std::vector<Ptr<QueueDiscItem>> &items, bool isCached)
 {
     NS_LOG_FUNCTION(this);
 
     uint64_t buffer_freed;
-    if (DoFree(bufferId, size, packetStored, isCached, buffer_freed)) {
-        m_stats.nFreeBufferNum += buffer_freed;
+    if (DoFree(bufferId, size, items, isCached, buffer_freed)) {
+        NS_ASSERT_MSG(m_stats.nAllocatedBufferNum >= buffer_freed, "BufferPool::Free: buffer already freed");
         m_stats.nAllocatedBufferNum -= buffer_freed;
         return true;
     }

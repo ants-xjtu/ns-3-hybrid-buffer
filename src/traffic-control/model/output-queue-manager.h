@@ -55,7 +55,7 @@ class OutputQueueManager : public Object
     void DoDispose() override;
     void DoInitialize() override;
   private:
-    void PacketDequeued(Ptr<QueueDiscItem> item);
+    void PacketDequeued(Ptr<const QueueDiscItem> item);
 
     Ptr<QueueDisc> m_queueDisc;
     uint32_t m_portId;
@@ -63,7 +63,7 @@ class OutputQueueManager : public Object
 
     bool m_needWake;
     
-    TracedCallback<Ptr<Packet>> m_tracePortSend;
+    TracedCallback<Ptr<const QueueDiscItem>> m_tracePortSend;
 };
 
 }; // namespace ns3

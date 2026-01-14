@@ -754,34 +754,6 @@ class Packet : public SimpleRefCount<Packet>
     uint32_t GetMmuUsedPort() const;
 
     /**
-     * Set the mmu used sq id.
-     *
-     * \param [in] port The sq id.
-     */
-    void SetMmuUsedSqId(uint32_t sqId);
-    
-    /**
-     * Get the mmu used sq id.
-     *
-     * \returns The sq id.
-     */
-    uint32_t GetMmuUsedSqId() const;
-
-    /**
-     * Set the mmu used queue index.
-     *
-     * \param [in] qIndex The queue index.
-     */
-    void SetMmuUsedQueueId(uint32_t qIndex);
-
-    /**
-     * Get the mmu used queue index.
-     *
-     * \returns The queue index.
-     */
-    uint32_t GetMmuUsedQueueId() const;
-
-    /**
      * Set the mmu used priority.
      *
      * \param [in] prior The priority.
@@ -820,11 +792,11 @@ class Packet : public SimpleRefCount<Packet>
      */
     Location GetLocation() const;
 
-    void SetDramBufferId(int bufferId);
+    void SetDramBufferId(uint64_t bufferId);
 
     int GetDramBufferId() const;
 
-    void SetSramBufferId(int bufferId);
+    void SetSramBufferId(uint64_t bufferId);
 
     int GetSramBufferId() const;
 
@@ -834,7 +806,9 @@ class Packet : public SimpleRefCount<Packet>
 
     uint64_t GetSramBufferOccupy() const;
  
-    uint64_t GetDramStoredSize() const;
+    void SetPackedPacketSize(uint64_t size);
+
+    uint64_t GetPackedPacketSize() const;
 
     uint64_t GetReadDelay() const;
  
@@ -943,15 +917,13 @@ class Packet : public SimpleRefCount<Packet>
 
     /* State used in switch mmu */
     uint32_t m_mmuDstPort;  //!< the destination port in passing switch
-    uint32_t m_mmuQueueId;  //!< the queue index in passing switch
     uint32_t m_mmuPriority; //!< the priority in passing switch
-    uint32_t m_mmuSqId;     //!< the sq index in passing switch
     
-    int m_dramBufferId;
-    int m_sramBufferId;
+    uint64_t m_dramBufferId;
+    uint64_t m_sramBufferId;
 
     uint64_t m_sramBufferOccupy;
-    uint64_t m_dramStoredSize;
+    uint64_t m_packedPacketSize; //!< the actual size of packed packet bundle
 
     uint64_t m_readDelay;
     uint64_t m_readStart;

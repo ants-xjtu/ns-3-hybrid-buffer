@@ -15,8 +15,8 @@ NS_OBJECT_ENSURE_REGISTERED(HybridVirtualOutputQueue);
 TypeId 
 HybridVirtualOutputQueue::GetTypeId()
 {
-    TypeId tid = 
-        TypeId("ns3::HybridVirtualOuputQueue")
+    static TypeId tid = 
+        TypeId("ns3::HybridVirtualOutputQueue")
             .SetParent<VirtualOutputQueue>()
             .SetGroupName("TrafficControl")
             .AddConstructor<HybridVirtualOutputQueue>()
@@ -105,14 +105,16 @@ HybridVirtualOutputQueue::DoDequeue(uint64_t &credit, std::vector<Ptr<QueueDiscI
         Ptr<Packet> packet = item->GetPacket();
         // check whether packet has been written into dram
         if (packet->GetLocation() == Packet::Location::ONCHIPBUFFER) {
+            // std::cout << "packet has not been written into dram: " << packet << ", " << packet->GetLocation() << std::endl;
             return false;
         }
 
         int buffer_id = packet->GetDramBufferId();
-        if (packet->GetDramStoredSize() > credit) {
+        if (packet->GetPackedPacketSize() > credit) {
+            // std::cout << "credit: " << credit << " is not enough: " << packet->GetPackedPacketSize() << std::endl;
             return false;
         }
-        credit -= packet->GetDramStoredSize();
+        credit -= packet->GetPackedPacketSize();
         // dequeue batch packets
         while (item && (buffer_id == item->GetPacket()->GetDramBufferId())) {
             packetDequeued.emplace_back(dram_voq->Dequeue());
@@ -146,7 +148,7 @@ HybridVirtualOutputQueue::DoEvict(uint64_t maxPackets, uint64_t maxBytes, std::v
     if (current_bytes < maxBytes && current_pkts < maxPackets) {
         return false;
     }
-
+    
     uint64_t batch_packets = 0;
     uint64_t batch_bytes = 0;
     // evict from sram voq
@@ -161,6 +163,11 @@ HybridVirtualOutputQueue::DoEvict(uint64_t maxPackets, uint64_t maxBytes, std::v
         dram_voq->Enqueue(deque_item);
         packetEvicted.emplace_back(deque_item);
         item = sram_voq->Peek();
+    }
+
+    for (auto& item : packetEvicted) {
+        // set packed packet size for each evict packet
+        item->GetPacket()->SetPackedPacketSize(batch_bytes);
     }
 
     NS_ASSERT_MSG(!packetEvicted.empty(), "HybridVirtualOutputQueue::DoEvict: can not evict empty batch");

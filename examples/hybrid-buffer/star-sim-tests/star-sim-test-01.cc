@@ -25,6 +25,7 @@
 #include "ns3/network-module.h"
 #include "ns3/point-to-point-module.h"
 #include "ns3/traffic-control-module.h"
+#include "ns3/log.h"
 
 using namespace ns3;
 
@@ -61,21 +62,20 @@ main(int argc, char* argv[])
 {
     uint32_t nHost = 3;
     DataRate recvLinkCapacity = DataRate("100Gbps");
-    Time recvLinkDelay = MicroSeconds(10);
     DataRate sendLinkCapacity = DataRate("100Gbps");
-    Time sendLinkDelay = MicroSeconds(10);
+    Time linkDelay = MicroSeconds(10);
 
     hb::StarSimHelperTc101 simHelper("star-sim-test-01", MilliSeconds(0), MilliSeconds(3));
 
     simHelper.ConfigTopology(nHost,
                              recvLinkCapacity,
-                             recvLinkDelay,
                              sendLinkCapacity,
-                             sendLinkDelay);
+                             linkDelay);
 
-    simHelper.AddFlow(0, 1, MilliSeconds(0), MilliSeconds(3));
-    simHelper.AddFlow(1, 2, MilliSeconds(0), MilliSeconds(3));
-    simHelper.AddFlow(2, 0, MilliSeconds(0), MilliSeconds(3));
+    // stable flow
+    simHelper.AddFlow(0, 1, MilliSeconds(0), MilliSeconds(1), DataRate("100Gbps"));
+    simHelper.AddFlow(1, 2, MilliSeconds(0), MilliSeconds(1), DataRate("100Gbps"));
+    simHelper.AddFlow(2, 0, MilliSeconds(0), MilliSeconds(1), DataRate("100Gbps"));
 
     // buffer usage
     simHelper.EnableSramBufferUsageTracing();
@@ -84,6 +84,7 @@ main(int argc, char* argv[])
 
     // queue status
     simHelper.EnableVOQUsageTracing();
+    simHelper.EnableGlobalStatsTracing();
 
     // throughput
     simHelper.EnablePortThroughputTracing();
