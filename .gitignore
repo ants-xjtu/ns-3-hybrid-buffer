@@ -250,3 +250,5 @@ tags
 
 ### external libraries
 third-party
+
+*.csv
