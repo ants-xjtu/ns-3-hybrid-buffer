@@ -42,6 +42,7 @@ NS_LOG_COMPONENT_DEFINE("OffChipBuffer");
 NS_OBJECT_ENSURE_REGISTERED(OffChipBuffer);
 
 DramRequestScheduler::DramRequestScheduler()
+    : m_needWake(false)
 {
     NS_LOG_FUNCTION(this);
     m_currentType = MemorySystem::ReqType::READ;
@@ -103,9 +104,13 @@ DramRequestScheduler::EnqueueBatch(int batchId, MemorySystem::ReqType type, uint
         m_writeRequestQueue.push(batch);
     }
 
+    // set wake flag
+    m_needWake = true;
+
     // std::cout << "schedule one batch" << std::endl;
     // try to schedule;
-    schedule_next_batch();
+    Time delay = NanoSeconds(1);
+    Simulator::Schedule(delay, &DramRequestScheduler::schedule_next_batch, this);
 }
 
 void
@@ -151,6 +156,11 @@ DramRequestScheduler::schedule_next_batch()
             NS_ASSERT_MSG(false, "DramRequestScheduler::schedule_next_batch: dram send callback not set");
         }
     }
+
+    if (m_readRequestQueue.empty() && m_writeRequestQueue.empty()) {
+        // can not send next batch
+        m_needWake = false;
+    }
 }
 
 void
@@ -181,8 +191,15 @@ DramRequestScheduler::GetControllerId() const
     return m_controllerId;
 }
 
+bool
+DramRequestScheduler::NeedWake() const
+{
+    NS_LOG_FUNCTION(this);
+    return m_needWake;
+}
+
 OffChipBuffer::PacketBundle::PacketBundle()
-    : m_sramBufferOccupy(0),
+    : m_writeBufferOccupy(0),
     m_dramBufferOccupy(0)
 {
     NS_LOG_FUNCTION(this);
@@ -258,7 +275,6 @@ OffChipBuffer::GetTypeId()
 }
 
 OffChipBuffer::OffChipBuffer()
-    : m_needWake(false)
 {
     NS_LOG_FUNCTION(this);
 }
@@ -386,21 +402,23 @@ OffChipBuffer::GetNAllocatedWriteBuffer() const
 void
 OffChipBuffer::Write(PacketBundle &packetBundle)
 {
-    NS_LOG_FUNCTION(this << packetBundle.m_sramBufferOccupy << packetBundle.m_dramBufferOccupy);
+    NS_LOG_FUNCTION(this << packetBundle.m_writeBufferOccupy << packetBundle.m_dramBufferOccupy);
     std::vector<Ptr<QueueDiscItem>> &items = packetBundle.m_items;
-    uint64_t sram_buffer_occupy = packetBundle.m_sramBufferOccupy;
+    uint64_t write_buffer_occupy = packetBundle.m_writeBufferOccupy;
     uint64_t dram_buffer_occupy = packetBundle.m_dramBufferOccupy;
 
     // std::cout << "alloc write buffer" << std::endl;
     // allocate write buffer
     uint64_t write_buffer_id;
     NS_ASSERT_MSG(
-        m_writeBufferPool->Alloc(items, sram_buffer_occupy, write_buffer_id),
+        m_writeBufferPool->Alloc(items, write_buffer_occupy, write_buffer_id),
         "OffChipBuffer: Write Buffer Allocate failed"
     );
 
     m_traceWriteBufferWrite(GetObject<Node>());
-    m_traceWriteBufferWriteDone(sram_buffer_occupy, GetObject<Node>());
+
+    uint64_t write_buffer_size = GetWriteBufferSize();
+    m_traceWriteBufferWriteDone(write_buffer_occupy * write_buffer_size);
 
     // std::cout << "alloc dram buffer" << std::endl;
 
@@ -411,17 +429,6 @@ OffChipBuffer::Write(PacketBundle &packetBundle)
         "OffChipBuffer: Dram Buffer Allocate failed"
     );
 
-    // check if need wakeup
-    uint64_t write_buffer_size = m_writeBufferPool->GetBufferSize();
-    uint64_t dram_buffer_size = m_offChipBufferPool->GetBufferSize();
-    uint64_t write_buffer_min = dram_buffer_size / write_buffer_size;
-    uint64_t write_buffer_remain = m_writeBufferPool->GetNFreeBuffer();
-    uint64_t dram_buffer_remain = m_offChipBufferPool->GetNFreeBuffer();
-
-    if (write_buffer_remain < write_buffer_min || dram_buffer_remain < 1) {
-        // stop evict to off chip
-        m_needWake = true;
-    }
     m_traceDramBufferWrite(GetObject<Node>());
 
     // std::cout << "send write req to dram scheduler" << std::endl;
@@ -443,7 +450,7 @@ OffChipBuffer::Write(PacketBundle &packetBundle)
 void
 OffChipBuffer::Read(PacketBundle &packetBundle)
 {
-    NS_LOG_FUNCTION(this << packetBundle.m_sramBufferOccupy << packetBundle.m_dramBufferOccupy);
+    NS_LOG_FUNCTION(this << packetBundle.m_writeBufferOccupy << packetBundle.m_dramBufferOccupy);
     std::vector<Ptr<QueueDiscItem>> &items = packetBundle.m_items;
 
     NS_ASSERT_MSG(items.size() > 0, "OffChipBuffer::Read: packet bundle read is empty");
@@ -452,6 +459,10 @@ OffChipBuffer::Read(PacketBundle &packetBundle)
 
     // get dram buffer attribute
     int buffer_id = items[0]->GetPacket()->GetDramBufferId();
+    for (Ptr<QueueDiscItem> item : items) {
+        NS_ASSERT_MSG(item->GetPacket()->GetDramBufferId() == buffer_id, "OffChipBuffer::Read: buffer should be same in one packed packets");
+    }
+
     uint64_t buffer_size = m_offChipBufferPool->GetBufferSize();
 
     // send read batch to scheduler
@@ -535,7 +546,20 @@ bool
 OffChipBuffer::Send(MemorySystem::BatchReq& batch, uint32_t channelId)
 {
     NS_LOG_FUNCTION(this);
-    return m_memorySystem->Send(batch, channelId);
+
+    bool ok = m_memorySystem->Send(batch, channelId);
+
+    // trace queuing delay
+    if (ok) {
+        if (batch.m_type == MemorySystem::READ) {
+            BufferPool::BufferDescriptor &bd = m_offChipBufferPool->GetAllocatedBuffer(batch.m_batchId);
+            for (Ptr<QueueDiscItem> item : bd.m_items) {
+                item->GetPacket()->SetQueueEnd(Simulator::Now());
+            }
+        }
+    }
+
+    return ok;
 }
 
 void
@@ -544,18 +568,25 @@ OffChipBuffer::SendDone(int controllerId)
     NS_LOG_FUNCTION(this);
 
     Ptr<DramRequestScheduler> scheduler = m_schedulers[controllerId];
-    NS_ASSERT(scheduler);
+    NS_ASSERT_MSG(scheduler, "OffChipBuffer::SendDone: can not get scheduler");
 
-    scheduler->schedule_next_batch();
+    if (scheduler->NeedWake()) {
+        Simulator::Schedule(m_memorySystem->GetCurrentTime() - Simulator::Now(), 
+            [this, controllerId]() {
+                Ptr<DramRequestScheduler> scheduler = m_schedulers[controllerId];
+                NS_ASSERT_MSG(scheduler, "OffChipBuffer::SendDone: can not get scheduler");
+                scheduler->schedule_next_batch();
+        });
+    }
 }
 
 void
-OffChipBuffer::RequestDone(int bufferId, MemorySystem::ReqType reqType)
+OffChipBuffer::RequestDone(int bufferId, MemorySystem::ReqType reqType, bool forward, int64_t depart, int64_t arrive)
 {
     NS_LOG_FUNCTION(this);
 
     if (reqType == MemorySystem::ReqType::READ) {
-        ReadCallback(bufferId);
+        ReadCallback(bufferId, forward, depart, arrive);
     } else if (reqType == MemorySystem::ReqType::WRITE) {
         WriteCallback(bufferId);
     }
@@ -566,29 +597,34 @@ OffChipBuffer::WriteCallback(int bufferId)
 {
     NS_LOG_FUNCTION(this);
     uint64_t write_size = m_memorySystem->GetDramAtomicOpsize();
-    m_offChipBufferPool->AddStoredSize(bufferId, write_size);
     
-    if (m_offChipBufferPool->GetBufferSize() == m_offChipBufferPool->GetStoredSize(bufferId)) {
-        // write complete
-        m_traceDramBufferWriteDone(1, GetObject<Node>());
-    }
+    m_traceDramBufferWriteDone(write_size);
 }
 
 void
-OffChipBuffer::ReadCallback(int bufferId)
+OffChipBuffer::ReadCallback(int bufferId, bool forward, int64_t depart, int64_t arrive)
 {
     NS_LOG_FUNCTION(this);
 
     std::vector<Ptr<QueueDiscItem>> items;
     uint64_t read_size = m_memorySystem->GetDramAtomicOpsize();
 
-    if (m_offChipBufferPool->Free(bufferId, read_size, items)) {
+    if (!forward) {
+        m_traceDramBufferReadDone(read_size);
+    }
+
+    bool ok = m_offChipBufferPool->Free(bufferId, read_size, items);
+
+    if (ok) {
+        NS_ASSERT_MSG(items.size() > 0, "OffChipBuffer::ReadCallback: packets in dram buffer should more than one");
+        
         // read complete
         m_traceDramBufferRead(GetObject<Node>());
-        m_traceDramBufferReadDone(1, GetObject<Node>());
 
         // callback
         for (auto &item : items) {
+            item->GetPacket()->SetArrive(Time(arrive));
+            item->GetPacket()->SetDepart(Time(depart));
             m_readComplete(item);
         }
     }
@@ -605,9 +641,9 @@ OffChipBuffer::FreeWriteBuffer(MemorySystem::BatchReq batch)
 
     if (m_offChipBufferPool->Free(buffer_id, size, items_dram, true)) {
         // one batch has been send to dram, evict next batch from voq
-        uint64_t sram_buffer_occupy = 0;
+        uint64_t write_buffer_occupy = 0;
         for (Ptr<QueueDiscItem> item : items_dram) {
-            sram_buffer_occupy += item->GetPacket()->GetSramBufferOccupy();
+            write_buffer_occupy += item->GetPacket()->GetSramBufferOccupy();
         }
 
         // free write buffer
@@ -615,12 +651,16 @@ OffChipBuffer::FreeWriteBuffer(MemorySystem::BatchReq batch)
         m_writeBufferPool->Free(write_buffer_id, GetWriteBufferSize(), items_write_buffer);
 
         m_traceWriteBufferRead(GetObject<Node>());
-        m_traceWriteBufferReadDone(sram_buffer_occupy, GetObject<Node>());
+        
+        uint64_t write_buffer_size = GetWriteBufferSize();
+        m_traceWriteBufferReadDone(write_buffer_occupy * write_buffer_size);
 
+        uint64_t dram_buffer_size = m_offChipBufferPool->GetBufferSize();
+        uint64_t write_buffer_min = dram_buffer_size / write_buffer_size;
+        uint64_t write_buffer_remain = m_writeBufferPool->GetNFreeBuffer();
+        uint64_t dram_buffer_remain = m_offChipBufferPool->GetNFreeBuffer();
         // evict next batch
-        if (m_needWake && !m_evictNextBatch.IsNull()) {
-            // prevent wakeup storm
-            m_needWake = false;
+        if (!m_evictNextBatch.IsNull() && (write_buffer_remain >= write_buffer_min && dram_buffer_remain >= 1)) {
             // schedule it to the last of event list
             Simulator::ScheduleNow(&OffChipBuffer::m_evictNextBatch, this);
         }

@@ -1170,64 +1170,64 @@ Packet::GetPackedPacketSize() const
     return m_packedPacketSize;
 }
 
-uint64_t Packet::GetReadDelay() const {
+Time 
+Packet::GetReadStart() const {
     NS_LOG_FUNCTION(this);
-
-    return m_readDelay;
-}
-
-void Packet::SetReadDelay(uint64_t delay) {
-    NS_LOG_FUNCTION(this << delay);
-
-    m_readDelay = delay;
-}
-
-uint64_t Packet::GetReadStart() const {
-    NS_LOG_FUNCTION(this);
-
     return m_readStart;
 }
 
-void Packet::SetReadStart(uint64_t start) {
+void 
+Packet::SetReadStart(Time start) {
     NS_LOG_FUNCTION(this << start);
-
     m_readStart = start;
 }
 
-uint64_t Packet::GetReadEnd() const {
+Time
+Packet::GetReadEnd() const {
     NS_LOG_FUNCTION(this);
-
     return m_readEnd;
 }
 
-void Packet::SetReadEnd(uint64_t end) {
+void 
+Packet::SetReadEnd(Time end) {
     NS_LOG_FUNCTION(this << end);
-
     m_readEnd = end;
 }
 
-uint64_t Packet::GetActualReadEnd() const {
+Time
+Packet::GetQueueEnd() const {
     NS_LOG_FUNCTION(this);
-
-    return m_actualEnd;
+    return m_queueEnd;
 }
 
-void Packet::SetActualReadEnd(uint64_t actualEnd) {
-    NS_LOG_FUNCTION(this << actualEnd);
-
-    m_actualEnd = actualEnd;
+void 
+Packet::SetQueueEnd(Time end) {
+    NS_LOG_FUNCTION(this << end);
+    m_queueEnd = end;
 }
 
-void Packet::AddPerReqDelay(uint64_t delay) {
-    NS_LOG_FUNCTION(this << delay);
-
-    m_perReqDelay.push_back(delay);
-}
-
-std::vector<uint64_t> Packet::GetPerReqDelay() const {
+Time
+Packet::GetDepart() const {
     NS_LOG_FUNCTION(this);
+    return m_depart;
+}
 
-    return m_perReqDelay;
+void 
+Packet::SetDepart(Time time) {
+    NS_LOG_FUNCTION(this << time);
+    m_depart = time;
+}
+
+Time
+Packet::GetArrive() const {
+    NS_LOG_FUNCTION(this);
+    return m_arrive;
+}
+
+void 
+Packet::SetArrive(Time time) {
+    NS_LOG_FUNCTION(this << time);
+    m_arrive = time;
 }
 
 std::ostream&

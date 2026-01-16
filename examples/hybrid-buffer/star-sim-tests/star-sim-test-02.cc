@@ -64,7 +64,7 @@ main(int argc, char* argv[])
     DataRate sendLinkCapacity = DataRate("100Gbps");
     Time linkDelay = MicroSeconds(10);
 
-    hb::StarSimHelperTc102 simHelper("star-sim-test-02", MilliSeconds(0), MilliSeconds(10));
+    hb::StarSimHelperTc102 simHelper("star-sim-test-02", MicroSeconds(0), MicroSeconds(1000));
 
     simHelper.ConfigTopology(nHost,
                              recvLinkCapacity,
@@ -72,11 +72,11 @@ main(int argc, char* argv[])
                              linkDelay);
 
     // congest flow
-    simHelper.AddFlow(0, 1, MicroSeconds(0), MicroSeconds(2000), DataRate("200Gbps"));
-    simHelper.AddFlow(0, 1, MicroSeconds(4000), MicroSeconds(5000), DataRate("100Gbps"));
+    simHelper.AddFlow(0, 1, MicroSeconds(0), MicroSeconds(200), DataRate("200Gbps"));
+    simHelper.AddFlow(0, 1, MicroSeconds(400), MicroSeconds(500), DataRate("100Gbps"));
     // stable flow
-    simHelper.AddFlow(1, 2, MicroSeconds(0), MicroSeconds(4000), DataRate("100Gbps"));
-    simHelper.AddFlow(2, 0, MicroSeconds(0), MicroSeconds(4000), DataRate("100Gbps"));
+    simHelper.AddFlow(1, 2, MicroSeconds(0), MicroSeconds(500), DataRate("100Gbps"));
+    simHelper.AddFlow(2, 0, MicroSeconds(0), MicroSeconds(500), DataRate("100Gbps"));
 
     // simHelper.SetPrefetchBufferSize(QueueSize("128KB"));
 

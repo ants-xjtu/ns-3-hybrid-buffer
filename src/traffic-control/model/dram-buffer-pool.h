@@ -37,11 +37,10 @@ class DramBufferPool : public BufferPool
   private:
     int DoAlloc(std::vector<Ptr<QueueDiscItem>> &items, bool allocCache) override;
     bool DoFree(uint64_t bufferId, uint64_t size, std::vector<Ptr<QueueDiscItem>> &items, bool isCached, uint64_t &bufferFreed) override;
-    void DoAddStoredSize(uint64_t bufferId, uint64_t size) override;
-    uint64_t DoGetStoredSize(uint64_t bufferId) override;
+    BufferDescriptor& DoGetAllocatedBuffer(uint64_t bufferId) override;
 
-    using FreeBufferPool = std::deque<BufferDescripter>;
-    using AllocatedBufferPool = std::unordered_map<int, BufferDescripter>;
+    using FreeBufferPool = std::deque<BufferDescriptor>;
+    using AllocatedBufferPool = std::unordered_map<int, BufferDescriptor>;
 
     FreeBufferPool m_freeBufferPool; //<! Free buffer pool
     AllocatedBufferPool m_allocatedBufferPool; //<! Assigned buffers

@@ -1,6 +1,7 @@
 #include <vector>
 
 #include "dram-buffer-pool.h"
+#include "buffer-pool.h"
 
 #include "ns3/packet.h"
 #include "ns3/log.h"
@@ -49,10 +50,12 @@ DramBufferPool::DoInitialize()
 
     // initial free buffer pool
     for (size_t i = 0; i < m_nTotalBufferNum; i++) {
-        BufferDescripter bd;
+        BufferDescriptor bd;
         bd.m_bufferId = i;
         bd.m_bufferStoredSize = 0;
         bd.m_bufferCachedSize = 0;
+        bd.m_bufferAllocatedSize = 0;
+        bd.m_bufferFreedSize = 0;
         m_freeBufferPool.emplace_back(std::move(bd));
     }
 
@@ -68,11 +71,13 @@ DramBufferPool::DoAlloc(std::vector<Ptr<QueueDiscItem>> &items, bool allocCache)
     NS_ASSERT_MSG(!m_freeBufferPool.empty(), "DramBufferPool::DoAlloc: no free buffers");
     
     // alloc next buffer slot
-    BufferDescripter bd = m_freeBufferPool.front();
+    BufferDescriptor bd = m_freeBufferPool.front();
     m_freeBufferPool.pop_front();
 
     // update metadata
+    bd.m_bufferAllocatedSize = GetBufferSize();
     bd.m_bufferStoredSize = 0; // dram write can not be done immediately
+    bd.m_bufferFreedSize = 0;
     if (allocCache) {
         bd.m_bufferCachedSize = GetBufferSize();
     }
@@ -93,18 +98,16 @@ bool
 DramBufferPool::DoFree(uint64_t bufferId, uint64_t size, std::vector<Ptr<QueueDiscItem>> &items, bool isCached, uint64_t &bufferFreed)
 {
     NS_LOG_FUNCTION(this);
-    // std::cout << "free buffer " << (isCached ? "cache" : "") << ", id: " << bufferId << std::endl; 
+    // std::cout << "try dram free buffer " << (isCached ? "cache" : "") << ", id: " << bufferId << std::endl; 
 
     auto it = m_allocatedBufferPool.find(bufferId);
     NS_ASSERT_MSG(it != m_allocatedBufferPool.end(), "DramBufferPool::DoFree: buffer not found");
 
-    BufferDescripter &bd = it->second;
+    BufferDescriptor &bd = it->second;
     NS_ASSERT_MSG(bd.m_bufferId == bufferId, "DramBufferPool::DoFree: buffer id mismatch");
 
     bufferFreed = 0;
     if (isCached) {
-        // std::cout << bd.m_bufferId << ", " << bd.m_bufferCachedSize << ", " << size << std::endl;
-        // NS_ASSERT(false);
         NS_ASSERT_MSG(bd.m_bufferCachedSize > 0, "DramBufferPool::DoFree: buffer cache already freed");
         bd.m_bufferCachedSize -= size;
         if (bd.m_bufferCachedSize == 0) {
@@ -112,15 +115,21 @@ DramBufferPool::DoFree(uint64_t bufferId, uint64_t size, std::vector<Ptr<QueueDi
             return true;
         }
     } else {
-        NS_ASSERT_MSG(bd.m_bufferStoredSize > 0, "DramBufferPool::DoFree: buffer already freed");
-        bd.m_bufferStoredSize -= size;
-        if (bd.m_bufferStoredSize == 0) {
+        // std::cout << "free buffer: " << bd.m_bufferId << ", freedsize: " << bd.m_bufferFreedSize << ", stored size: " << bd.m_bufferStoredSize << std::endl;
+        NS_ASSERT_MSG(
+            bd.m_bufferFreedSize + size <= bd.m_bufferAllocatedSize,
+            "DramBufferPool::DoFree: buffer freed size can not large than allocated size"
+        );
+        bd.m_bufferFreedSize += size;
+        if (bd.m_bufferFreedSize == bd.m_bufferAllocatedSize) {
             bufferFreed = 1;
             items = std::move(bd.m_items);
             
             bd.m_items.clear();
             bd.m_bufferStoredSize = 0;
             bd.m_bufferCachedSize = 0;
+            bd.m_bufferAllocatedSize = 0;
+            bd.m_bufferFreedSize = 0;
             
             m_freeBufferPool.emplace_back(std::move(bd));
             m_allocatedBufferPool.erase(it);
@@ -132,31 +141,18 @@ DramBufferPool::DoFree(uint64_t bufferId, uint64_t size, std::vector<Ptr<QueueDi
     return false;
 }
 
-void
-DramBufferPool::DoAddStoredSize(uint64_t bufferId, uint64_t size)
+BufferPool::BufferDescriptor&
+DramBufferPool::DoGetAllocatedBuffer(uint64_t bufferId)
 {
     NS_LOG_FUNCTION(this);
     
     auto it = m_allocatedBufferPool.find(bufferId);
-    NS_ASSERT(it != m_allocatedBufferPool.end());
+    NS_ASSERT_MSG(it != m_allocatedBufferPool.end(), "DramBufferPool::DoAddStoredSize: buffer not found");
 
-    BufferDescripter &bd = it->second;
-    NS_ASSERT(bd.m_bufferId == bufferId);
+    BufferDescriptor &bd = it->second;
+    NS_ASSERT_MSG(bd.m_bufferId == bufferId, "DramBufferPool::DoAddStoredSize: buffer id mismatch");
 
-    bd.m_bufferStoredSize += size;
-}
-
-uint64_t
-DramBufferPool::DoGetStoredSize(uint64_t bufferId)
-{
-    NS_LOG_FUNCTION(this);
-    auto it = m_allocatedBufferPool.find(bufferId);
-    NS_ASSERT(it != m_allocatedBufferPool.end());
-
-    BufferDescripter &bd = it->second;
-    NS_ASSERT(bd.m_bufferId == bufferId);
-    
-    return bd.m_bufferStoredSize;
+    return bd;
 }
 
 } // namespace ns3

@@ -19,11 +19,13 @@ namespace ns3
 class BufferPool : public Object 
 {
   public:
-    struct BufferDescripter
+    struct BufferDescriptor
     {
         int m_bufferId;
-        uint64_t m_bufferStoredSize;
-        uint64_t m_bufferCachedSize;
+        uint64_t m_bufferAllocatedSize; // buffer allocated size
+        uint64_t m_bufferFreedSize; // how much buffer has been freed
+        uint64_t m_bufferStoredSize; // buffer used in ram, e.g. sram / dram
+        uint64_t m_bufferCachedSize; // buffer used in cache
         std::vector<Ptr<QueueDiscItem>> m_items;
     };
   public:
@@ -54,9 +56,15 @@ class BufferPool : public Object
     bool Alloc(Ptr<QueueDiscItem> &item, uint64_t bufferOccupy, uint64_t &bufferId, bool allocCache = false);
 
     bool Free(uint64_t bufferId, uint64_t size, std::vector<Ptr<QueueDiscItem>> &items, bool isCached = false);
-  
-    void AddStoredSize(uint64_t bufferId, uint64_t size);
-    uint64_t GetStoredSize(uint64_t bufferId);
+
+    void AddBufferStoredSize(uint64_t bufferId, uint64_t size);
+
+    BufferDescriptor& GetAllocatedBuffer(uint64_t bufferId); 
+    
+    uint64_t GetBufferStoredSize(uint64_t bufferId);
+    uint64_t GetBufferFreedSize(uint64_t bufferId);
+    uint64_t GetBufferAllocatedSize(uint64_t bufferId);
+    uint64_t GetBufferCachedSize(uint64_t bufferId);
 
     const Stats& GetStats() const;
   protected:
@@ -73,8 +81,7 @@ class BufferPool : public Object
 
     virtual int DoAlloc(std::vector<Ptr<QueueDiscItem>> &items, bool allocCache) = 0;
     virtual bool DoFree(uint64_t bufferId, uint64_t size, std::vector<Ptr<QueueDiscItem>> &items, bool isCached, uint64_t &bufferFreed) = 0;
-    virtual void DoAddStoredSize(uint64_t bufferId, uint64_t size) = 0;
-    virtual uint64_t DoGetStoredSize(uint64_t bufferId) = 0;
+    virtual BufferDescriptor& DoGetAllocatedBuffer(uint64_t bufferId) = 0;
 };
 } //namespace ns3
 

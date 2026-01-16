@@ -279,7 +279,7 @@ class SwitchMmu : public Object
     TracedCallback<Ptr<const Node>> m_tracePacketDequeued;
     TracedCallback<Ptr<const Node>> m_tracePacketEvicted;
     // trace port status
-    TracedCallback<uint32_t, uint64_t, Ptr<const Node>> m_tracePortSend;
+    TracedCallback<Ptr<const QueueDiscItem>> m_tracePortSend;
 };
 } // namespace ns3
 

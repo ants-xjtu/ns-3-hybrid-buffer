@@ -525,97 +525,6 @@ StarSimBase::SetupRouterQueueDisc()
     }
 }
 
-// void
-// StarSimBase::TraceSocket()
-// {
-//     NS_LOG_FUNCTION(this);
-//     if (m_enablePortThroughputTracing)
-//     {
-//         for (uint32_t pid = 0; pid < m_hubDevices.GetN(); pid++)
-//         {
-//             AsciiTraceHelper ascii;
-//             std::stringstream traceFname;
-//             traceFname << "port-throughput-" << m_simName << "-p" << pid << ".csv";
-//             Ptr<OutputStreamWrapper> stream = ascii.CreateFileStream(traceFname.str());
-//             *stream->GetStream() << "start,end,sendRate" << std::endl;
-
-//             Ptr<NetDevice> dev = m_hubDevices.Get(pid);
-//             Ptr<PointToPointReorderNetDevice> reorder =
-//                 StaticCast<PointToPointReorderNetDevice>(dev);
-//             reorder->TraceConnectWithoutContext(
-//                 "ReorderPhyTxEnd",
-//                 MakeBoundCallback(&TracePortTxComplete, &m_portSendBytes));
-
-//             Simulator::Schedule(m_startTime + m_portThroughputMeasureWindow,
-//                                 &TracePortThroughput,
-//                                 stream,
-//                                 &m_portSendBytes[pid],
-//                                 m_portThroughputMeasureWindow);
-//         }
-//     }
-
-//     if (m_enableQueueThroughputTracing)
-//     {
-//         for (uint32_t port = 0; port < m_hubDevices.GetN(); port++)
-//         {
-//             Ptr<NetDevice> dev = m_hubDevices.Get(port);
-//             Ptr<PointToPointReorderNetDevice> reorder =
-//                 StaticCast<PointToPointReorderNetDevice>(dev);
-//             reorder->TraceConnectWithoutContext(
-//                 "ReorderPhyTxEnd",
-//                 MakeBoundCallback(&TraceQueueTxComplete, &m_queueSendBytes));
-
-//             Ptr<SwitchMmu> mmu = m_hub->GetObject<SwitchMmu>();
-//             for (uint32_t pri = 0; pri < mmu->GetNPriorities(); pri++)
-//             {
-//                 for (uint32_t qId = 0; qId < mmu->GetNQueues(); qId++)
-//                 {
-//                     AsciiTraceHelper ascii;
-//                     std::stringstream traceFname;
-//                     traceFname << "queue-throughput-" << m_simName << "-p" << port << "-pri" << pri
-//                                << "-q" << qId << ".csv";
-//                     Ptr<OutputStreamWrapper> stream = ascii.CreateFileStream(traceFname.str());
-//                     *stream->GetStream() << "start,end,sendRate" << std::endl;
-
-//                     Simulator::Schedule(m_startTime + m_queueThroughputMeasureWindow,
-//                                         &TraceQueueThroughput,
-//                                         stream,
-//                                         &m_queueSendBytes[port][pri][qId],
-//                                         m_queueThroughputMeasureWindow);
-//                 }
-//             }
-//         }
-//     }
-
-//     if (m_enableSqThroughputTracing)
-//     {
-//         for (uint32_t port = 0; port < m_hubDevices.GetN(); port++)
-//         {
-//             Ptr<NetDevice> dev = m_hubDevices.Get(port);
-//             Ptr<PointToPointReorderNetDevice> reorder =
-//                 StaticCast<PointToPointReorderNetDevice>(dev);
-//             reorder->TraceConnectWithoutContext(
-//                 "ReorderPhyTxEnd",
-//                 MakeBoundCallback(&TraceSqTxComplete, &m_sqSendBytes));
-
-//             for (uint32_t sq = 0; sq < 20; sq++)
-//             {
-//                 AsciiTraceHelper ascii;
-//                 std::stringstream traceFname;
-//                 traceFname << "sq-throughput-" << m_simName << "-p" << port << "-sq" << sq << ".csv";    
-//                 Ptr<OutputStreamWrapper> stream = ascii.CreateFileStream(traceFname.str());
-//                 *stream->GetStream() << "start,end,sendRate" << std::endl;
-
-//                 Simulator::Schedule(m_startTime + m_sqThroughputMeasureWindow,
-//                                     &TraceSqThroughput,
-//                                     stream,
-//                                     &m_sqSendBytes[port][sq],
-//                                     m_sqThroughputMeasureWindow);
-//             }
-//         }
-//     }
-// }
-
 void
 StarSimBase::TraceMmu()
 {
@@ -686,7 +595,7 @@ StarSimBase::TraceOnChipBuffer()
         std::stringstream traceFname;
         traceFname << "sram-buffer-usage-" << m_simName << ".csv";
         Ptr<OutputStreamWrapper> stream = ascii.CreateFileStream(traceFname.str());
-        *stream->GetStream() << "time,free_sram_buffer,allocated_sram_buffer,sram_buffer_size" << std::endl;
+        *stream->GetStream() << "time,free_sram_buffers,free_sram_bytes,allocated_sram_buffers,allocated_sram_bytes" << std::endl;
 
         onChipBuffer->TraceConnectWithoutContext(
             "SramWrite",
@@ -707,10 +616,10 @@ StarSimBase::TraceOnChipBuffer()
 
         onChipBuffer->TraceConnectWithoutContext(
             "SramReadDone",
-            MakeBoundCallback(&TraceSramRwComplete, &m_sramReadBytes));
+            MakeBoundCallback(&TraceMemoryRwComplete, &m_sramReadBytes));
         onChipBuffer->TraceConnectWithoutContext(
             "SramWriteDone",
-            MakeBoundCallback(&TraceSramRwComplete, &m_sramWriteBytes));
+            MakeBoundCallback(&TraceMemoryRwComplete, &m_sramWriteBytes));
 
         Simulator::Schedule(m_startTime + m_sramThroughputMeasureWindow,
                             &TraceMemoryThroughput,
@@ -720,63 +629,6 @@ StarSimBase::TraceOnChipBuffer()
                             0,
                             0,
                             m_sramThroughputMeasureWindow);
-
-        // if (m_enableQueueSramTracing)
-        // {
-        //     // Usage
-        //     AsciiTraceHelper ascii_usage;
-        //     std::stringstream traceFname_usage;
-        //     traceFname_usage << "queue-sram-usage-" << m_simName << ".csv";
-        //     Ptr<OutputStreamWrapper> stream_usage = ascii_usage.CreateFileStream(traceFname_usage.str());
-        //     *stream_usage->GetStream() << "time,port,pri,queue,sram" << std::endl;
-        //     for (uint32_t port = 0; port < m_hubDevices.GetN(); port++)
-        //     {
-        //         // Queue Sram Throughput and Usage Log.
-        //         // Throughput
-        //         AsciiTraceHelper ascii_th_read;
-        //         std::stringstream traceFnameth_read;
-        //         traceFnameth_read << "queue-sram-read-throughput-" << m_simName << "-p" << port << ".csv";
-        //         Ptr<OutputStreamWrapper> streamth_read = ascii_th_read.CreateFileStream(traceFnameth_read.str());
-        //         *streamth_read->GetStream() << "start,end,pri,queue,read_rate" << std::endl;
-
-        //         // Queue Sram Throughput and Usage Log.
-        //         // Throughput
-        //         AsciiTraceHelper ascii_th_write;
-        //         std::stringstream traceFnameth_write;
-        //         traceFnameth_write << "queue-sram-write-throughput-" << m_simName << "-p" << port << ".csv";
-        //         Ptr<OutputStreamWrapper> streamth_write = ascii_th_write.CreateFileStream(traceFnameth_write.str());
-        //         *streamth_write->GetStream() << "start,end,pri,queue,send_rate" << std::endl;
-        //         for (uint32_t pri = 0; pri < mmu->GetNPriorities(); pri++)
-        //         {
-        //             for (uint32_t qId = 0; qId < mmu->GetNQueues(); qId++)
-        //             {
-        //                 Simulator::Schedule(m_startTime + m_queueSramMeasureWindow,
-        //                                     &TraceQueueBufferThroughput,
-        //                                     streamth_read,
-        //                                     &m_qSramReadBytes[port][pri][qId],
-        //                                     0,
-        //                                     pri,
-        //                                     qId,
-        //                                     m_queueSramMeasureWindow);
-
-        //                 Simulator::Schedule(m_startTime + m_queueSramMeasureWindow,
-        //                                     &TraceQueueBufferThroughput,
-        //                                     streamth_write,
-        //                                     &m_qSramWriteBytes[port][pri][qId],
-        //                                     0,
-        //                                     pri,
-        //                                     qId,
-        //                                     m_queueSramMeasureWindow);
-        //             }
-        //         }
-        //     }
-        //     mmu->TraceConnectWithoutContext(
-        //         "SramReadComplete",
-        //         MakeBoundCallback(&TraceSramBufferUsage, stream_usage, &m_qSramLength, PacketRead));
-        //     mmu->TraceConnectWithoutContext(
-        //         "SramWriteComplete",
-        //         MakeBoundCallback(&TraceSramBufferUsage, stream_usage, &m_qSramLength, PacketWrite));
-        // }
     }
 }
 
@@ -791,9 +643,9 @@ StarSimBase::TraceOffChipBuffer()
     {
         AsciiTraceHelper ascii;
         std::stringstream traceFname;
-        traceFname << "write-buffer-usage-" << m_simName << ".csv";
+        traceFname << "wbuffer-usage-" << m_simName << ".csv";
         Ptr<OutputStreamWrapper> stream = ascii.CreateFileStream(traceFname.str());
-        *stream->GetStream() << "time,free_write_buffer,allocated_write_buffer,write_buffer_size" << std::endl;
+        *stream->GetStream() << "time,free_wbuffer_buffers,free_wbuffer_bytes,allocated_wbuffer_buffers,allocated_wbuffer_bytes" << std::endl;
 
         offChipBuffer->TraceConnectWithoutContext(
             "WriteBufferWrite",
@@ -809,7 +661,7 @@ StarSimBase::TraceOffChipBuffer()
         std::stringstream traceFname;
         traceFname << "dram-buffer-usage-" << m_simName << ".csv";
         Ptr<OutputStreamWrapper> stream = ascii.CreateFileStream(traceFname.str());
-        *stream->GetStream() << "time,free_dram_buffer,allocated_dram_buffer,dram_buffer_size" << std::endl;
+        *stream->GetStream() << "time,free_dram_buffers,free_dram_bytes,allocated_dram_buffers,allocated_dram_bytes" << std::endl;
 
         offChipBuffer->TraceConnectWithoutContext(
             "DramWrite",
@@ -833,10 +685,10 @@ StarSimBase::TraceOffChipBuffer()
         
         offChipBuffer->TraceConnectWithoutContext(
             "WriteBufferReadDone",
-            MakeBoundCallback(&TraceWBufferRwComplete, &m_wbufferReadBytes));
+            MakeBoundCallback(&TraceMemoryRwComplete, &m_wbufferReadBytes));
         offChipBuffer->TraceConnectWithoutContext(
             "WriteBufferWriteDone",
-            MakeBoundCallback(&TraceWBufferRwComplete, &m_wbufferWriteBytes));
+            MakeBoundCallback(&TraceMemoryRwComplete, &m_wbufferWriteBytes));
 
         Simulator::Schedule(m_startTime + m_wbufferThroughputMeasureWindow,
                             &TraceMemoryThroughput,
@@ -846,67 +698,6 @@ StarSimBase::TraceOffChipBuffer()
                             0,
                             0,
                             m_wbufferThroughputMeasureWindow);
-
-        // // Queue WCache Throughput and Usage Log.
-        // if (m_enableQueueWCacheTracing)
-        // {
-        //     // Usage
-        //     AsciiTraceHelper ascii_usage;
-        //     std::stringstream traceFname_usage;
-        //     traceFname_usage << "queue-wcache-usage-" << m_simName << ".csv";
-        //     Ptr<OutputStreamWrapper> stream_usage = ascii_usage.CreateFileStream(traceFname_usage.str());
-        //     *stream_usage->GetStream() << "time,port,pri,queue,wcache" << std::endl;
-        //     for (uint32_t port = 0; port < m_hubDevices.GetN(); port++)
-        //     {
-        //         // Queue Sram Throughput and Usage Log.
-        //         // Throughput
-        //         AsciiTraceHelper ascii_th_read;
-        //         std::stringstream traceFnameth_read;
-        //         traceFnameth_read << "queue-wcache-read-throughput-" << m_simName << "-p" << port << ".csv";
-        //         Ptr<OutputStreamWrapper> streamth_read = ascii_th_read.CreateFileStream(traceFnameth_read.str());
-        //         *streamth_read->GetStream() << "start,end,pri,queue,read_rate" << std::endl;
-
-        //         // Queue Sram Throughput and Usage Log.
-        //         // Throughput
-        //         AsciiTraceHelper ascii_th_write;
-        //         std::stringstream traceFnameth_write;
-        //         traceFnameth_write << "queue-wcache-write-throughput-" << m_simName << "-p" << port << ".csv";
-        //         Ptr<OutputStreamWrapper> streamth_write = ascii_th_write.CreateFileStream(traceFnameth_write.str());
-        //         *streamth_write->GetStream() << "start,end,pri,queue,send_rate" << std::endl;
-        //         for (uint32_t pri = 0; pri < mmu->GetNPriorities(); pri++)
-        //         {
-        //             for (uint32_t qId = 0; qId < mmu->GetNQueues(); qId++)
-        //             {
-        //                 Simulator::Schedule(m_startTime + m_queueWCacheMeasureWindow,
-        //                                     &TraceQueueBufferThroughput,
-        //                                     streamth_read,
-        //                                     &m_qWCacheReadBytes[port][pri][qId],
-        //                                     0,
-        //                                     pri,
-        //                                     qId,
-        //                                     m_queueWCacheMeasureWindow);
-
-        //                 Simulator::Schedule(m_startTime + m_queueWCacheMeasureWindow,
-        //                                     &TraceQueueBufferThroughput,
-        //                                     streamth_write,
-        //                                     &m_qWCacheWriteBytes[port][pri][qId],
-        //                                     0,
-        //                                     pri,
-        //                                     qId,
-        //                                     m_queueWCacheMeasureWindow);
-        //             }
-        //         }
-        //     }
-        //     contiguous->TraceConnectWithoutContext(
-        //         "WCacheReadComplete",
-        //         MakeBoundCallback(&TraceWCacheBufferUsage, stream_usage, &m_qWCacheLength, PacketRead));
-        //     offChipBuffer->TraceConnectWithoutContext(
-        //         "WCacheWriteComplete",
-        //         MakeBoundCallback(&TraceWCacheBufferUsage, stream_usage, &m_qWCacheLength, PacketWrite));
-        //     contiguous->TraceConnectWithoutContext(
-        //         "DramWriteComplete",
-        //         MakeBoundCallback(&TraceWCacheBufferUsage, stream_usage, &m_qWCacheLength, PacketReadWCache));
-        // }
     }
 
     if (m_enableHbmThroughputTracing)
@@ -915,16 +706,16 @@ StarSimBase::TraceOffChipBuffer()
         m_hbmReadBytes = 0;
         m_hbmWriteBytes = 0;
         std::stringstream traceFname;
-        traceFname << "hbm-throughput-" << m_simName << ".csv";
+        traceFname << "dram-throughput-" << m_simName << ".csv";
         Ptr<OutputStreamWrapper> stream = ascii.CreateFileStream(traceFname.str());
         *stream->GetStream() << "start,end,read_rate,write_rate,total_rate" << std::endl;
         
         offChipBuffer->TraceConnectWithoutContext(
             "DramReadDone",
-            MakeBoundCallback(&TraceDramRwComplete, &m_hbmReadBytes));
+            MakeBoundCallback(&TraceMemoryRwComplete, &m_hbmReadBytes));
         offChipBuffer->TraceConnectWithoutContext(
             "DramWriteDone",
-            MakeBoundCallback(&TraceDramRwComplete, &m_hbmWriteBytes));
+            MakeBoundCallback(&TraceMemoryRwComplete, &m_hbmWriteBytes));
         Simulator::Schedule(m_startTime + m_hbmThroughputMeasureWindow,
                             &TraceMemoryThroughput,
                             stream,
@@ -933,100 +724,6 @@ StarSimBase::TraceOffChipBuffer()
                             0,
                             0,
                             m_hbmThroughputMeasureWindow);
-
-    //     // Queue Sram Throughput and Usage Log.
-    //     if (m_enableQueueHbmTracing)
-    //     {
-    //         // Usage
-    //         AsciiTraceHelper ascii_usage;
-    //         std::stringstream traceFname_usage;
-    //         traceFname_usage << "queue-hbm-usage-" << m_simName << ".csv";
-    //         Ptr<OutputStreamWrapper> stream_usage = ascii_usage.CreateFileStream(traceFname_usage.str());
-    //         *stream_usage->GetStream() << "time,port,pri,queue,hbm actual used,hbm allocated,utilization" << std::endl;
-    //         for (uint32_t port = 0; port < m_hubDevices.GetN(); port++)
-    //         {
-    //             // Throughput
-    //             AsciiTraceHelper ascii_th_read;
-    //             std::stringstream traceFnameth_read;
-    //             traceFnameth_read << "queue-hbm-read-throughput-" << m_simName << "-p" << port << ".csv";
-    //             Ptr<OutputStreamWrapper> streamth_read = ascii_th_read.CreateFileStream(traceFnameth_read.str());
-    //             *streamth_read->GetStream() << "start,end,pri,queue,read_rate" << std::endl;
-
-    //             // Throughput
-    //             AsciiTraceHelper ascii_th_write;
-    //             std::stringstream traceFnameth_write;
-    //             traceFnameth_write << "queue-hbm-write-throughput-" << m_simName << "-p" << port << ".csv";
-    //             Ptr<OutputStreamWrapper> streamth_write = ascii_th_write.CreateFileStream(traceFnameth_write.str());
-    //             *streamth_write->GetStream() << "start,end,pri,queue,send_rate" << std::endl;
-    //             for (uint32_t pri = 0; pri < mmu->GetNPriorities(); pri++)
-    //             {
-    //                 for (uint32_t qId = 0; qId < mmu->GetNQueues(); qId++)
-    //                 {
-    //                     Simulator::Schedule(m_startTime + m_queueHbmMeasureWindow,
-    //                                         &TraceQueueBufferThroughput,
-    //                                         streamth_read,
-    //                                         &m_qHbmReadBytes[port][pri][qId],
-    //                                         0,
-    //                                         pri,
-    //                                         qId,
-    //                                         m_queueHbmMeasureWindow);
-
-    //                     Simulator::Schedule(m_startTime + m_queueHbmMeasureWindow,
-    //                                         &TraceQueueBufferThroughput,
-    //                                         streamth_write,
-    //                                         &m_qHbmWriteBytes[port][pri][qId],
-    //                                         0,
-    //                                         pri,
-    //                                         qId,
-    //                                         m_queueHbmMeasureWindow);
-    //                 }
-    //             }
-    //         }
-    //         contiguous->TraceConnectWithoutContext(
-    //             "DramReadComplete",
-    //             MakeBoundCallback(&TraceHbmBufferUsage, stream_usage, &m_qHbmLength, PacketRead));
-    //         contiguous->TraceConnectWithoutContext(
-    //             "DramWriteComplete",
-    //             MakeBoundCallback(&TraceHbmBufferUsage, stream_usage, &m_qHbmLength, PacketWrite));
-    //     }
-    // }
-
-//     if (m_enablePacketTracing) {
-//         AsciiTraceHelper ascii;
-//         std::stringstream traceFname;
-//         traceFname << "packet-delay-" << m_simName << ".csv";
-//         Ptr<OutputStreamWrapper> stream = ascii.CreateFileStream(traceFname.str());
-//         *stream->GetStream() << "time,packet id,read_start,read_end,read_latency,actualEnd,diff,actualDelay" << std::endl;
-//         mmu->TraceConnectWithoutContext(
-//             "PacketReadComplete",
-//             MakeBoundCallback(&TracePacketReadComplete, stream));
-//     }
-
-//     if (m_enableSingleReqTracing) {
-//         AsciiTraceHelper ascii;
-//         std::stringstream traceFname;
-//         traceFname << "packet-per-request-delay" << m_simName << ".csv";
-//         Ptr<OutputStreamWrapper> stream = ascii.CreateFileStream(traceFname.str());
-//         *stream->GetStream() << "time,packet id,read start,per request delay" << std::endl;
-//         mmu->TraceConnectWithoutContext(
-//             "SingleReadRequestComplete",
-//             MakeBoundCallback(&TraceSingleReadRequestComplete, stream));
-//     }
-
-//     if (m_enableDramRowBufferTracing) {
-//         AsciiTraceHelper ascii;
-//         std::stringstream traceFname;
-//         traceFname << "dram-row-buffer-" << m_simName << ".csv";
-//         Ptr<OutputStreamWrapper> stream = ascii.CreateFileStream(traceFname.str());
-//         *stream->GetStream() <<
-// "time,controller_id,row_buffer_read_miss,row_buffer_read_access,row_buffer_write_miss,row_buffer_write access,";
-//         *stream->GetStream() << "read missrate,write missrate, total missrate" << std::endl;
-
-//         Simulator::Schedule(m_startTime + m_dramMeasureWindow,
-//                             &TraceDramRowBuffer,
-//                             stream,
-//                             mmu,
-//                             m_dramMeasureWindow);
     }
 }
 
@@ -1037,17 +734,25 @@ StarSimBase::TracePort()
     Ptr<SwitchMmu> mmu = m_router->GetObject<SwitchMmu>();
 
     if (m_enablePortThroughputTracing) {
-        mmu->TraceConnectWithoutContext(
-                "PortSend",
-                MakeBoundCallback(&TracePortTxComplete, &m_portSendBytes));
+        for (uint32_t i = 0; i < m_nHost; i++) {
+            Ptr<NetDevice> nd = m_routerDevices.Get(i);
+            nd->TraceConnectWithoutContext(
+                "PhyTxEnd", 
+                MakeBoundCallback(&TracePortTxComplete, &m_portSendBytes)
+            );
+        }
+
+        // mmu->TraceConnectWithoutContext(
+        //         "PortSend",
+        //         MakeBoundCallback(&TracePortTxComplete, &m_portSendBytes));
 
         for (uint32_t pid = 0; pid < m_routerDevices.GetN(); pid++)
         {
             AsciiTraceHelper ascii;
             std::stringstream traceFname;
-            traceFname << "port-throughput-" << m_simName << "-port" << pid << ".csv";
+            traceFname << "port-throughput-" << m_simName << "-port-" << pid << ".csv";
             Ptr<OutputStreamWrapper> stream = ascii.CreateFileStream(traceFname.str());
-            *stream->GetStream() << "start,end,sendRate" << std::endl;
+            *stream->GetStream() << "start,end,send_rate" << std::endl;
 
             Simulator::Schedule(m_startTime + m_portThroughputMeasureWindow,
                                 &TracePortThroughput,
@@ -1055,6 +760,18 @@ StarSimBase::TracePort()
                                 &m_portSendBytes[pid],
                                 m_portThroughputMeasureWindow);
         }
+
+        AsciiTraceHelper ascii;
+        std::stringstream traceFname;
+        traceFname << "packet-read-latency-" << m_simName << ".csv";
+        Ptr<OutputStreamWrapper> stream = ascii.CreateFileStream(traceFname.str());
+        *stream->GetStream() << "time,port,priority,start,queue_end,arrive,depart,end,delay,queuing_delay,memory_delay,actual_delay" << std::endl;
+
+        mmu->TraceConnectWithoutContext(
+                "PortSend",
+                MakeBoundCallback(&TracePacketReadDelay, stream));   
+
+        
     }
 }
 

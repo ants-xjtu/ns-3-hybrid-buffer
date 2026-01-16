@@ -61,6 +61,7 @@ class DramRequestScheduler : public Object
     void SetControllerId(uint32_t controllerId);
     uint32_t GetControllerId() const;
 
+    bool NeedWake() const;
   protected:
     void DoInitialize() override;
     void DoDispose() override;
@@ -71,7 +72,9 @@ class DramRequestScheduler : public Object
     // request queue
     std::queue<MemorySystem::BatchReq> m_writeRequestQueue;
     std::queue<MemorySystem::BatchReq> m_readRequestQueue;
-    
+
+    bool m_needWake;
+
     // callback
     SendCallback m_sendRequest;
     FreeWriteBufferCallback m_freeWriteBuffer;
@@ -154,7 +157,7 @@ class OffChipBuffer : public Object
     struct PacketBundle 
     {
       std::vector<Ptr<QueueDiscItem>> m_items;
-      uint64_t m_sramBufferOccupy;
+      uint64_t m_writeBufferOccupy;
       uint64_t m_dramBufferOccupy;
 
       PacketBundle();
@@ -193,14 +196,6 @@ class OffChipBuffer : public Object
 
     bool Send(MemorySystem::BatchReq& batch, uint32_t channelId);
 
-    void SendDone(int controllerId);
-    void RequestDone(int bufferId, MemorySystem::ReqType);
-
-    void ReadCallback(int bufferId);
-    void WriteCallback(int bufferId);
-
-    void FreeWriteBuffer(MemorySystem::BatchReq batch);
-
     using EvictCallback = Callback<void>;
     using DramEnqueueCallback = Callback<void, std::vector<Ptr<QueueDiscItem>>&>;
     using ReadCompleteCallback = Callback<void, Ptr<QueueDiscItem>>;
@@ -218,6 +213,14 @@ class OffChipBuffer : public Object
     void DoInitialize() override;
     void DoDispose() override;
   private:
+    void SendDone(int controllerId);
+    void RequestDone(int bufferId, MemorySystem::ReqType, bool forward, int64_t depart, int64_t arrive);
+
+    void ReadCallback(int bufferId, bool forward, int64_t depart, int64_t arrive);
+    void WriteCallback(int bufferId);
+
+    void FreeWriteBuffer(MemorySystem::BatchReq batch);
+
     Ptr<BufferPool> m_offChipBufferPool; //<! Ptr to buffer pool which the OffChipBuffer attach to.
     Ptr<BufferPool> m_writeBufferPool;
     std::vector<Ptr<DramRequestScheduler>> m_schedulers;
@@ -228,18 +231,16 @@ class OffChipBuffer : public Object
     DramEnqueueCallback m_dramEnqueue;
     EvictCallback m_evictNextBatch;
     ReadCompleteCallback m_readComplete;
-
-    bool m_needWake;
     
     // trace buffer usage
     TracedCallback<Ptr<const Node>> m_traceWriteBufferWrite;
     TracedCallback<Ptr<const Node>> m_traceWriteBufferRead;
-    TracedCallback<uint64_t, Ptr<const Node>> m_traceWriteBufferWriteDone;
-    TracedCallback<uint64_t, Ptr<const Node>> m_traceWriteBufferReadDone;
+    TracedCallback<uint64_t> m_traceWriteBufferWriteDone;
+    TracedCallback<uint64_t> m_traceWriteBufferReadDone;
     TracedCallback<Ptr<const Node>> m_traceDramBufferWrite;
     TracedCallback<Ptr<const Node>> m_traceDramBufferRead;
-    TracedCallback<uint64_t, Ptr<const Node>> m_traceDramBufferWriteDone;
-    TracedCallback<uint64_t, Ptr<const Node>> m_traceDramBufferReadDone;
+    TracedCallback<uint64_t> m_traceDramBufferWriteDone;
+    TracedCallback<uint64_t> m_traceDramBufferReadDone;
 };
 } // namespace ns3
 

@@ -26,17 +26,20 @@ OutputQueueManager::GetTypeId()
                 UintegerValue(0),
                 MakeUintegerAccessor(&OutputQueueManager::SetPortId, &OutputQueueManager::GetPortId),
                 MakeUintegerChecker<uint32_t>())
-            .AddTraceSource("PacketDequeue",
+            .AddTraceSource("PortSend",
                 "Send a packet to netdevice",
                 MakeTraceSourceAccessor(&OutputQueueManager::m_tracePortSend),
                 "ns3::OutputQueueManager::TracedCallback")
-    ;
+            .AddTraceSource("PacketDequeue",
+                "Send a packet to netdevice",
+                MakeTraceSourceAccessor(&OutputQueueManager::m_tracePacketDequeued),
+                "ns3::OutputQueueManager::TracedCallback")
+        ;
 
     return tid;
 }
 
 OutputQueueManager::OutputQueueManager()
-    : m_needWake(false)
 {
     NS_LOG_FUNCTION(this);
 }
@@ -86,20 +89,6 @@ OutputQueueManager::Enqueue(Ptr<QueueDiscItem> item)
 
     // dequeue batch to net device
     m_queueDisc->Run();
-
-    // update flag
-    QueueSize size = m_queueDisc->GetMaxSize();
-    if (size.GetUnit() == QueueSizeUnit::PACKETS) {
-        if (m_queueDisc->GetNPackets() + 16 > size.GetValue()) {
-            // minimal 16 packets
-            m_needWake = true;
-        }
-    } else {
-        if (m_queueDisc->GetNBytes() + 8192 > size.GetValue()) {
-            // minimal 8KB room left
-            m_needWake = true;
-        }
-    }
 
     return true; 
 }
@@ -167,25 +156,9 @@ OutputQueueManager::PacketDequeued(Ptr<const QueueDiscItem> item)
 
     m_tracePortSend(item);
 
-    if (m_portId == 1) {
-        static Time time(0);
-        auto now = Simulator::Now();
-        Time delay = now - time;
-        if (delay > Time("120ns")) {
-            std::cout << "large delay: " << delay << " at time: " << now << std::endl;
-        }
-        time = now;
-    }
+    m_tracePacketDequeued(item);
 
     Simulator::ScheduleNow(&OutputQueueManager::CreditGrant, this);
-
-    // if (m_needWake) {
-    //     // wake up: fetch next batch packets from voq
-    //     // add this to the end of event list
-    //     Simulator::ScheduleNow(&OutputQueueManager::CreditGrant, this);
-    //     // switch to false, prevent wake up storm
-    //     m_needWake = false;
-    // }
 }
 
 }

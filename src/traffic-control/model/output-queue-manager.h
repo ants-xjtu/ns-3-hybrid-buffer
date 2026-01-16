@@ -60,10 +60,9 @@ class OutputQueueManager : public Object
     Ptr<QueueDisc> m_queueDisc;
     uint32_t m_portId;
     SendCreditCallback m_sendCredit;
-
-    bool m_needWake;
     
     TracedCallback<Ptr<const QueueDiscItem>> m_tracePortSend;
+    TracedCallback<Ptr<const QueueDiscItem>> m_tracePacketDequeued; 
 };
 
 }; // namespace ns3

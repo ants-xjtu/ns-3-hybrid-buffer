@@ -44,8 +44,8 @@ class OnChipBuffer : public Object
     // trace buffer usage
     TracedCallback<Ptr<const Node>> m_traceBufferWrite;
     TracedCallback<Ptr<const Node>> m_traceBufferRead;
-    TracedCallback<uint64_t, Ptr<const Node>> m_traceBufferWriteDone;
-    TracedCallback<uint64_t, Ptr<const Node>> m_traceBufferReadDone;
+    TracedCallback<uint64_t> m_traceBufferWriteDone;
+    TracedCallback<uint64_t> m_traceBufferReadDone;
 };
 
 } // namespace ns3

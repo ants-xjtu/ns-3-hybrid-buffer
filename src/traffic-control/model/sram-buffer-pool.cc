@@ -49,10 +49,12 @@ SramBufferPool::DoInitialize()
 
     // initial free buffer pool
     for (size_t i = 0; i < m_nTotalBufferNum; i++) {
-        BufferDescripter bd;
+        BufferDescriptor bd;
         bd.m_bufferId = i;
         bd.m_bufferStoredSize = 0;
         bd.m_bufferCachedSize = 0;
+        bd.m_bufferFreedSize = 0;
+        bd.m_bufferAllocatedSize = 0;
         m_freeBufferPool.emplace_back(std::move(bd));
     }
 
@@ -67,12 +69,12 @@ SramBufferPool::DoAlloc(std::vector<Ptr<QueueDiscItem>> &items, bool allocCache)
 {
     NS_LOG_FUNCTION(this);
     
-    std::vector<BufferDescripter> allocate_buffer_link;
+    std::vector<BufferDescriptor> allocate_buffer_link;
     for (auto &item: items) {
         uint64_t psize = item->GetPacket()->GetSize();
         item->GetPacket()->ResetSramBufferOccupy();
         while (psize > 0) {
-            BufferDescripter bd = m_freeBufferPool.front();
+            BufferDescriptor bd = m_freeBufferPool.front();
             m_freeBufferPool.pop_front();
 
             if (item->GetPacket()->GetSramBufferOccupy() == 0) {
@@ -80,8 +82,10 @@ SramBufferPool::DoAlloc(std::vector<Ptr<QueueDiscItem>> &items, bool allocCache)
             }
             item->GetPacket()->IncreaseSramBufferOccupy();
 
-            bd.m_bufferStoredSize = GetBufferSize();
+            bd.m_bufferAllocatedSize = GetBufferSize();
+            bd.m_bufferStoredSize = 0;
             bd.m_bufferCachedSize = 0;
+            bd.m_bufferFreedSize = 0;
             bd.m_items.emplace_back(item);
 
             allocate_buffer_link.emplace_back(std::move(bd));
@@ -104,15 +108,17 @@ SramBufferPool::DoFree(uint64_t bufferId, uint64_t size, std::vector<Ptr<QueueDi
     NS_LOG_FUNCTION(this);
 
     auto it = m_allocatedBufferPool.find(bufferId);
-    NS_ASSERT(it != m_allocatedBufferPool.end());
+    NS_ASSERT_MSG(it != m_allocatedBufferPool.end(), "SramBufferPool::DoFree: buffer not found");
 
-    std::vector<BufferDescripter> &allocate_buffer_link = it->second;
+    std::vector<BufferDescriptor> &allocate_buffer_link = it->second;
 
     bufferFreed = allocate_buffer_link.size();
 
-    for (BufferDescripter &bd : allocate_buffer_link) {
+    for (BufferDescriptor &bd : allocate_buffer_link) {
         bd.m_bufferCachedSize = 0;
         bd.m_bufferStoredSize = 0;
+        bd.m_bufferFreedSize = 0;
+        bd.m_bufferAllocatedSize = 0;
 
         for (Ptr<QueueDiscItem> item : bd.m_items) {
             item->GetPacket()->ResetSramBufferOccupy();
@@ -125,19 +131,18 @@ SramBufferPool::DoFree(uint64_t bufferId, uint64_t size, std::vector<Ptr<QueueDi
     return true;
 }
 
-void
-SramBufferPool::DoAddStoredSize(uint64_t bufferId, uint64_t size)
+BufferPool::BufferDescriptor&
+SramBufferPool::DoGetAllocatedBuffer(uint64_t bufferId)
 {
     NS_LOG_FUNCTION(this);
-    // do nothing
-}
+    
+    auto it = m_allocatedBufferPool.find(bufferId);
+    NS_ASSERT_MSG(it != m_allocatedBufferPool.end(), "SramBufferPool::DoAddStoredSize: buffer not found");
 
-uint64_t
-SramBufferPool::DoGetStoredSize(uint64_t bufferId)
-{
-    NS_LOG_FUNCTION(this);
-    // do nothing
-    return 0;
+    BufferDescriptor &bd = it->second.at(0);
+    NS_ASSERT_MSG(bd.m_bufferId == bufferId, "SramBufferPool::DoAddStoredSize: buffer id mismatch");
+
+    return bd;
 }
 
 } // namespace ns3

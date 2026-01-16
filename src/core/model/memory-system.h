@@ -1,6 +1,7 @@
 #ifndef MEMORY_SYSTEM_H
 #define MEMORY_SYSTEM_H
 
+#include "base/request.h"
 #include "callback.h"
 #include "ramulator/src/base/base.h"
 #include "ramulator/src/frontend/frontend.h"
@@ -57,9 +58,11 @@ class MemorySystem : public Object
 
     uint64_t GetDramAtomicOpsize() const;
 
-    void SetReqSendCallback(Callback<void, int> reqSendCallback);
+    using ReqSendCallback = Callback<void, int>;
+    void SetReqSendCallback(ReqSendCallback reqSendCallback);
 
-    void SetReqDoneCallback(Callback<void, int, ReqType> reqDoneCallback);
+    using ReqDoneCallback = Callback<void, int, ReqType, bool, int64_t, int64_t>;
+    void SetReqDoneCallback(ReqDoneCallback reqDoneCallback);
 
     static const inline uint32_t DEFAULT_DRAM_ATOMIC_OPSIZE = 32; // 32B
     static const inline std::string DEFAULT_DRAM_CONFIG_PATH = "switch_HBM_config.yaml";
@@ -68,14 +71,14 @@ class MemorySystem : public Object
     void DoInitialize() override;
   private:
     void sendRequestDone(int controlId);
-    void RequestFinished(int sourceId, int typeId);
+    void RequestFinished(Ramulator::Request req);
 
     Ramulator::IMemorySystem* m_memorySystem; //<! Ptr to memory system of HBM 
     Ramulator::IFrontEnd* m_frontEnd;
 
     // callback
-    Callback<void, int> m_reqSendCallback;
-    Callback<void, int, ReqType> m_reqDoneCallback;
+    ReqSendCallback m_reqSendCallback;
+    ReqDoneCallback m_reqDoneCallback;
  
     uint32_t m_dramAtomicOpSize = 32; //<! one atomic operation data size is 32B 
 

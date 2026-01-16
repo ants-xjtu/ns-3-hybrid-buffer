@@ -135,7 +135,8 @@ OnChipBuffer::Write(Ptr<QueueDiscItem> item)
     // trace write start
     m_traceBufferWrite(GetObject<Node>());
     // trace write done, sram write finished immediately
-    m_traceBufferWriteDone(buffer_occupy, GetObject<Node>());
+    uint64_t buffer_size = GetOnChipBufferSize();
+    m_traceBufferWriteDone(buffer_occupy * buffer_size);
 
     // std::cout << "trace sram write done" << std::endl;
 }
@@ -159,7 +160,8 @@ OnChipBuffer::Read(Ptr<QueueDiscItem> item, bool toPort)
     // trace read start
     m_traceBufferRead(GetObject<Node>());
     // trace read done, sram write finished immediately
-    m_traceBufferReadDone(buffer_occupy, GetObject<Node>());
+    uint64_t buffer_size = GetOnChipBufferSize();
+    m_traceBufferReadDone(buffer_occupy * buffer_size);
 
     if (!m_readComplete.IsNull() && toPort) {
         Simulator::ScheduleNow(&OnChipBuffer::m_readComplete, this, item);

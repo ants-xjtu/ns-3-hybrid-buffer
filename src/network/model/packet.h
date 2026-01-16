@@ -35,6 +35,7 @@
 #include "ns3/deprecated.h"
 #include "ns3/mac48-address.h"
 #include "ns3/ptr.h"
+#include "ns3/nstime.h"
 
 #include <cstdint>
 #include <stdint.h>
@@ -810,25 +811,25 @@ class Packet : public SimpleRefCount<Packet>
 
     uint64_t GetPackedPacketSize() const;
 
-    uint64_t GetReadDelay() const;
- 
-    void SetReadDelay(uint64_t delay);
+    Time GetReadStart() const;
 
-    uint64_t GetReadStart() const;
+    void SetReadStart(Time start);
 
-    void SetReadStart(uint64_t start);
+    Time GetReadEnd() const;
 
-    uint64_t GetReadEnd() const;
+    void SetReadEnd(Time end);
 
-    void SetReadEnd(uint64_t end);
+    Time GetQueueEnd() const;
 
-    uint64_t GetActualReadEnd() const;
+    void SetQueueEnd(Time end);
 
-    void SetActualReadEnd(uint64_t actualEnd);
+    Time GetDepart() const;
+    
+    void SetDepart(Time time);
 
-    void AddPerReqDelay(uint64_t delay);
-
-    std::vector<uint64_t> GetPerReqDelay() const;
+    Time GetArrive() const;
+    
+    void SetArrive(Time time);
 
     /**
      * TracedCallback signature for Ptr<Packet>
@@ -925,11 +926,12 @@ class Packet : public SimpleRefCount<Packet>
     uint64_t m_sramBufferOccupy;
     uint64_t m_packedPacketSize; //!< the actual size of packed packet bundle
 
-    uint64_t m_readDelay;
-    uint64_t m_readStart;
-    uint64_t m_readEnd;
-    uint64_t m_actualEnd;
-    std::vector<uint64_t> m_perReqDelay;
+    Time m_readStart;
+    Time m_readEnd;
+    Time m_queueEnd;
+
+    Time m_arrive;
+    Time m_depart;
 };
 
 /**

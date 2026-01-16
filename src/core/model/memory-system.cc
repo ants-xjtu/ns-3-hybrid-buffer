@@ -112,11 +112,11 @@ MemorySystem::Send(BatchReq& batch, uint32_t channelId)
     for (uint64_t i = 0; i < opsize; i++) {
         uint64_t addr = batch.m_baseAddr + i * m_dramAtomicOpSize;
         batch_req.emplace_back(addr, batch.m_type, batch.m_batchId, [&](Ramulator::Request& req){
+            // std::cout << "req callback at " << GetCurrentTime() << ", " << Simulator::Now() << std::endl;
             Simulator::Schedule(GetCurrentTime() - Simulator::Now(),
                 &MemorySystem::RequestFinished,
                 this,
-                req.source_id,
-                req.type_id
+                req
             );
         });
     }
@@ -125,14 +125,14 @@ MemorySystem::Send(BatchReq& batch, uint32_t channelId)
 }
 
 void
-MemorySystem::SetReqSendCallback(Callback<void, int> reqSendCallback)
+MemorySystem::SetReqSendCallback(ReqSendCallback reqSendCallback)
 {
     NS_LOG_FUNCTION(this);
     m_reqSendCallback = reqSendCallback;
 }
 
 void
-MemorySystem::SetReqDoneCallback(Callback<void, int, ReqType> reqDoneCallback)
+MemorySystem::SetReqDoneCallback(ReqDoneCallback reqDoneCallback)
 {
     NS_LOG_FUNCTION(this);
     m_reqDoneCallback = reqDoneCallback;
@@ -204,22 +204,23 @@ void
 MemorySystem::sendRequestDone(int controllerId)
 {
     NS_LOG_FUNCTION(this);
-    
+
     if (!m_reqSendCallback.IsNull()) {
-        Simulator::ScheduleNow(&MemorySystem::m_reqSendCallback, this, controllerId);
+        // wake upper layer to send next batch
+        m_reqSendCallback(controllerId);
     }
 }
 
 void
-MemorySystem::RequestFinished(int sourceId, int typeId)
+MemorySystem::RequestFinished(Ramulator::Request req)
 {
     NS_LOG_FUNCTION(this);
-    if (typeId == 0) {
+    if (req.type_id == 0) {
         // read
-        m_reqDoneCallback(sourceId, ReqType::READ);
-    } else if (typeId == 1) {
+        m_reqDoneCallback(req.source_id, ReqType::READ, req.forward, req.depart, req.arrive);
+    } else if (req.type_id == 1) {
         // write
-        m_reqDoneCallback(sourceId, ReqType::WRITE);
+        m_reqDoneCallback(req.source_id, ReqType::WRITE, req.forward, req.depart, req.arrive);
     } else {
         NS_ASSERT_MSG(false, "MemorySystem: Unknown request type");
     }

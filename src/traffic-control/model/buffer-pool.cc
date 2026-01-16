@@ -145,18 +145,55 @@ BufferPool::Free(uint64_t bufferId, uint64_t size, std::vector<Ptr<QueueDiscItem
     return false;
 }
 
-void
-BufferPool::AddStoredSize(uint64_t bufferId, uint64_t size)
+BufferPool::BufferDescriptor&
+BufferPool::GetAllocatedBuffer(uint64_t bufferId)
 {
     NS_LOG_FUNCTION(this);
-    DoAddStoredSize(bufferId, size);
+    return DoGetAllocatedBuffer(bufferId);
+}
+
+void
+BufferPool::AddBufferStoredSize(uint64_t bufferId, uint64_t size)
+{
+    NS_LOG_FUNCTION(this);
+    BufferDescriptor &bd = GetAllocatedBuffer(bufferId);
+    NS_ASSERT_MSG(
+        bd.m_bufferStoredSize + size <= bd.m_bufferAllocatedSize,
+        "BufferPool::AddBufferStoredSize: buffer stored size can not large than allocated size"
+    );
+    bd.m_bufferStoredSize += size;
 }
 
 uint64_t
-BufferPool::GetStoredSize(uint64_t bufferId)
+BufferPool::GetBufferStoredSize(uint64_t bufferId)
 {
     NS_LOG_FUNCTION(this);
-    return DoGetStoredSize(bufferId);
+    const BufferDescriptor &bd = GetAllocatedBuffer(bufferId);
+    return bd.m_bufferStoredSize;
+}
+
+uint64_t
+BufferPool::GetBufferAllocatedSize(uint64_t bufferId)
+{
+    NS_LOG_FUNCTION(this);
+    BufferDescriptor &bd = GetAllocatedBuffer(bufferId);
+    return bd.m_bufferAllocatedSize; 
+}
+
+uint64_t
+BufferPool::GetBufferFreedSize(uint64_t bufferId)
+{
+    NS_LOG_FUNCTION(this);
+    BufferDescriptor &bd = GetAllocatedBuffer(bufferId);
+    return bd.m_bufferFreedSize; 
+}
+
+uint64_t
+BufferPool::GetBufferCachedSize(uint64_t bufferId)
+{
+    NS_LOG_FUNCTION(this);
+    BufferDescriptor &bd = GetAllocatedBuffer(bufferId);
+    return bd.m_bufferCachedSize; 
 }
 
 const BufferPool::Stats&

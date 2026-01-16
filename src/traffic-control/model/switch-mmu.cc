@@ -648,6 +648,8 @@ SwitchMmu::PacketAdmissionChecked(Ptr<QueueDiscItem> item, AdmissionControl::Adm
         // enqueue it to sram
         item->GetPacket()->SetLocation(Packet::Location::ONCHIPBUFFER);
 
+        item->GetPacket()->SetMmuFetchStatus(false);
+
         // note: allocate buffer first
         // sram buffer id and occupy should be set first
         m_onChipBuffer->Write(item);
@@ -729,6 +731,8 @@ SwitchMmu::PacketDequeued(uint32_t port, std::vector<Ptr<QueueDiscItem>> &items)
         m_stats.nTotalBufferedPackets -= 1;
         m_stats.nTotalBufferedBytes -= item->GetSize();
 
+        item->GetPacket()->SetReadStart(Simulator::Now());
+
         m_tracePacketDequeued(GetObject<Node>());
         // read from sram
         if (!dequeue_dram) {
@@ -765,7 +769,7 @@ SwitchMmu::PacketEvicted(std::vector<Ptr<QueueDiscItem>> &items)
         uint64_t write_buffer_size = m_offChipBuffer->GetWriteBufferSize();
         uint64_t buffer_occupy = (item->GetSize() + write_buffer_size - 1) / write_buffer_size;
         // std::cout << "buffer occupy per packet: " << buffer_occupy << std::endl;
-        bundle.m_sramBufferOccupy += buffer_occupy;
+        bundle.m_writeBufferOccupy += buffer_occupy;
     }
 
     for (auto &item : items) {
@@ -823,8 +827,14 @@ SwitchMmu::ReadComplete(Ptr<QueueDiscItem> item)
     // std::cout << "read complete" << std::endl;
     uint32_t port = item->GetPacket()->GetMmuUsedPort();
 
+    item->GetPacket()->SetReadEnd(Simulator::Now());
+
     // std::cout << "read complete" << std::endl;
-    item->GetPacket()->SetLocation(Packet::Location::ONCHIPBUFFER);
+    // item->GetPacket()->SetLocation(Packet::Location::ONCHIPBUFFER);
+    NS_ASSERT_MSG(
+        !item->GetPacket()->GetMmuFetchStatus(), 
+        "SwitchMmu::ReadComplete: packet has already been fetched"
+    );
     item->GetPacket()->SetMmuFetchStatus(true);
 
     // try to schedule from output queue
@@ -836,7 +846,7 @@ void
 SwitchMmu::PortSend(Ptr<const QueueDiscItem> item)
 {
     NS_LOG_FUNCTION(this);
-    m_tracePortSend(item->GetPacket()->GetMmuUsedPort(), item->GetSize(), GetObject<Node>());
+    m_tracePortSend(item);
 }
 
 void
