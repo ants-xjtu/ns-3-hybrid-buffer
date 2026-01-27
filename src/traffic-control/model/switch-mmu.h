@@ -128,6 +128,9 @@ class SwitchMmu : public Object
         AdmissionPolicy admissionPolicy;
         EvictionPolicy evictionPolicy;
 
+        using QID = std::pair<uint32_t, uint32_t>;
+        std::map<QID, bool> m_protectedMap;
+
         RouterConfig();
 
         void Print(std::ostream& os) const;
@@ -274,12 +277,13 @@ class SwitchMmu : public Object
     Stats m_stats;
 
     // trace global status
+    TracedCallback<Ptr<const QueueDiscItem>, Ptr<const Node>> m_tracePacketArrival;
     TracedCallback<Ptr<const Node>> m_tracePacketDropped;
     TracedCallback<Ptr<const Node>> m_tracePacketEnqueued;
     TracedCallback<Ptr<const Node>> m_tracePacketDequeued;
     TracedCallback<Ptr<const Node>> m_tracePacketEvicted;
     // trace port status
-    TracedCallback<Ptr<const QueueDiscItem>> m_tracePortSend;
+    TracedCallback<Ptr<const QueueDiscItem>, Ptr<const Node>> m_tracePortSend;
 };
 } // namespace ns3
 

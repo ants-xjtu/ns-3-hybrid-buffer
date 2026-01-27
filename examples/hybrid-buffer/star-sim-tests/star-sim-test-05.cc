@@ -40,6 +40,8 @@ class StarSimHelperTc105 : public StarSimHelper
   public:
     StarSimHelperTc105(std::string simName, Time start = Seconds(0), Time stop = Seconds(1));
     ~StarSimHelperTc105() override;
+
+    void SetupRouterPacketFilter() override;
 };
 
 StarSimHelperTc105::StarSimHelperTc105(std::string simName, Time start, Time stop)
@@ -53,6 +55,34 @@ StarSimHelperTc105::~StarSimHelperTc105()
     NS_LOG_FUNCTION(this);
 }
 
+void
+StarSimHelperTc105::SetupRouterPacketFilter()
+{
+    NS_LOG_FUNCTION(this);
+
+    Ptr<TrafficControlLayer> tc = m_router->GetObject<TrafficControlLayer>();
+    // Install packet filters for each output port
+    for (uint32_t i = 0; i < m_nHost; i++)
+    {
+        Ptr<QueueDisc> rootQdisc = tc->GetRootQueueDiscOnDevice(m_routerDevices.Get(i));
+        // root classify rule: one flow goto hp, another goto lp
+        Ptr<FiveTuplePacketFilter> rootFilter = CreateObject<FiveTuplePacketFilter>();
+        for (uint32_t dport = 0; dport <= 65535; dport++) {
+            rootFilter->AddClassifyRule(UdpL4Protocol::PROT_NUMBER,
+                                        Ipv4Address::GetZero(),
+                                        Ipv4Address::GetZero(),
+                                        Ipv4Mask::GetZero(),
+                                        Ipv4Mask::GetZero(),
+                                        0,
+                                        0xffff,
+                                        dport,
+                                        dport,
+                                        2);
+        }
+        rootQdisc->AddPacketFilter(rootFilter);
+    }
+}
+
 } // namespace hb
 } // namespace ns3
 
@@ -62,8 +92,11 @@ main(int argc, char* argv[])
     uint32_t nHost = 8;
     DataRate recvLinkCapacity = DataRate("200Gbps");
     DataRate sendLinkCapacity = DataRate("100Gbps");
-    Time linkDelay = MicroSeconds(10);
-    Time measureWindow = MicroSeconds(10);
+    Time linkDelay = MicroSeconds(1);
+    Time measureWindow = MicroSeconds(1);
+
+    std::string burstOnTime200G = "ns3::ConstantRandomVariable[Constant=0.000100]";
+    std::string burstOffTime200G = "ns3::ConstantRandomVariable[Constant=0.000100]";
 
     hb::StarSimHelperTc105 simHelper("star-sim-test-05", MilliSeconds(0), MilliSeconds(1));
 
@@ -84,8 +117,8 @@ main(int argc, char* argv[])
         MicroSeconds(900), 
         DataRate("200Gbps"),
         0,
-        "ns3::ConstantRandomVariable[Constant=0.000050]",
-        "ns3::ConstantRandomVariable[Constant=0.000050]"
+        burstOnTime200G,
+        burstOffTime200G
     );
 
     // burst 2
@@ -96,8 +129,8 @@ main(int argc, char* argv[])
         MicroSeconds(900), 
         DataRate("200Gbps"),
         0,
-        "ns3::ConstantRandomVariable[Constant=0.000050]",
-        "ns3::ConstantRandomVariable[Constant=0.000050]"
+        burstOnTime200G,
+        burstOffTime200G
     );
 
     // burst 3
@@ -108,8 +141,8 @@ main(int argc, char* argv[])
         MicroSeconds(900), 
         DataRate("200Gbps"),
         0,
-        "ns3::ConstantRandomVariable[Constant=0.000050]",
-        "ns3::ConstantRandomVariable[Constant=0.000050]"
+        burstOnTime200G,
+        burstOffTime200G
     );
 
     // burst 4
@@ -120,8 +153,8 @@ main(int argc, char* argv[])
         MicroSeconds(900), 
         DataRate("200Gbps"),
         0,
-        "ns3::ConstantRandomVariable[Constant=0.000050]",
-        "ns3::ConstantRandomVariable[Constant=0.000050]"
+        burstOnTime200G,
+        burstOffTime200G
     );
 
     // stable 1

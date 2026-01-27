@@ -126,6 +126,27 @@ StarSimBase::EnablePortThroughputTracing(Time measureWindow)
     m_portThroughputMeasureWindow = measureWindow;
 }
 
+void
+StarSimBase::EnablePacketReadLatencyTracing()
+{
+    NS_LOG_FUNCTION(this);
+    m_enablePacketReadLatencyTracing = true;
+}
+
+void
+StarSimBase::EnableAverageVOQUsageTracing()
+{
+    NS_LOG_FUNCTION(this);
+    m_enableAverageVOQUsageTracing = true;
+}
+
+void
+StarSimBase::EnablePacketArrivalTracing()
+{
+    NS_LOG_FUNCTION(this);
+    m_enablePacketArrivalTracing = true;
+}
+
 Ptr<Node> 
 StarSimBase::GetHostNode(uint32_t i) const
 {
@@ -350,6 +371,13 @@ StarSimBase::GetEvictionPolicy() const
 }
 
 void
+StarSimBase::AddProtectedQueue(uint32_t port, uint32_t prio)
+{
+    NS_LOG_FUNCTION(this);
+    m_routerConfig.m_protectedMap[{port, prio}] = true;
+}
+
+void
 StarSimBase::ConfigTopology(uint32_t numSpokes, DataRate linkCapacity, Time linkDelay)
 {
     NS_LOG_FUNCTION(this << numSpokes << linkCapacity << linkDelay);
@@ -421,6 +449,7 @@ StarSimBase::SetupSwitch()
     NS_ASSERT_MSG(nPort == m_nHost, "StarSimBase: router port num misbatch");
     
     m_portSendBytes.resize(nPort, 0);
+    m_listenPorts.resize(nPort, 10001);
 }
 
 void
@@ -579,6 +608,20 @@ StarSimBase::TraceMmu()
             "PacketEvict",
             MakeBoundCallback(&TraceVOQUsage, stream));
     }
+
+    if (m_enablePacketArrivalTracing) {
+        AsciiTraceHelper ascii;
+        std::stringstream traceFname;
+        traceFname << "packet-admin-" << m_simName  << ".csv";
+        Ptr<OutputStreamWrapper> stream = ascii.CreateFileStream(traceFname.str());
+        *stream->GetStream() 
+            << "time,port,priority,bm_result,avg_voq_bytes,voq_bytes,diff,voq_dequeue_bytes,rank" 
+            << std::endl;
+
+        mmu->TraceConnectWithoutContext(
+            "PacketArrive",
+            MakeBoundCallback(&TracePacketArrival, stream));
+    }
 }
 
 void
@@ -734,6 +777,7 @@ StarSimBase::TracePort()
     Ptr<SwitchMmu> mmu = m_router->GetObject<SwitchMmu>();
 
     if (m_enablePortThroughputTracing) {
+        // trace all router ports
         for (uint32_t i = 0; i < m_nHost; i++) {
             Ptr<NetDevice> nd = m_routerDevices.Get(i);
             nd->TraceConnectWithoutContext(
@@ -742,12 +786,7 @@ StarSimBase::TracePort()
             );
         }
 
-        // mmu->TraceConnectWithoutContext(
-        //         "PortSend",
-        //         MakeBoundCallback(&TracePortTxComplete, &m_portSendBytes));
-
-        for (uint32_t pid = 0; pid < m_routerDevices.GetN(); pid++)
-        {
+        for (uint32_t pid = 0; pid < m_routerDevices.GetN(); pid++) {
             AsciiTraceHelper ascii;
             std::stringstream traceFname;
             traceFname << "port-throughput-" << m_simName << "-port-" << pid << ".csv";
@@ -760,7 +799,9 @@ StarSimBase::TracePort()
                                 &m_portSendBytes[pid],
                                 m_portThroughputMeasureWindow);
         }
+    }
 
+    if (m_enablePacketReadLatencyTracing) {
         AsciiTraceHelper ascii;
         std::stringstream traceFname;
         traceFname << "packet-read-latency-" << m_simName << ".csv";
@@ -770,8 +811,6 @@ StarSimBase::TracePort()
         mmu->TraceConnectWithoutContext(
                 "PortSend",
                 MakeBoundCallback(&TracePacketReadDelay, stream));   
-
-        
     }
 }
 

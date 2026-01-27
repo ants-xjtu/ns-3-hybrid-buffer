@@ -4,6 +4,7 @@
 #include "sim-helper.h"
 
 #include <cstdint>
+#include <vector>
 
 namespace ns3
 {
@@ -67,6 +68,12 @@ class StarSimBase : public SimHelper
     void EnableGlobalStatsTracing();
 
     void EnablePortThroughputTracing(Time measureWindow = MicroSeconds(10));
+
+    void EnablePacketReadLatencyTracing();
+
+    void EnableAverageVOQUsageTracing();
+
+    void EnablePacketArrivalTracing();
 
     Ptr<Node> GetHostNode(uint32_t i) const;
 
@@ -132,6 +139,8 @@ class StarSimBase : public SimHelper
 
     SwitchMmu::EvictionPolicy GetEvictionPolicy() const;
 
+    void AddProtectedQueue(uint32_t port, uint32_t prio);
+
   protected:
     // topology parameters
     uint32_t m_nHost;                           //!< Number of host nodes (router ports)
@@ -154,6 +163,8 @@ class StarSimBase : public SimHelper
 
     SwitchMmu::RouterConfig m_routerConfig;
 
+    std::vector<uint16_t> m_listenPorts;
+
     // Tracing
     // Throughput
     bool m_enableHbmThroughputTracing;
@@ -173,13 +184,15 @@ class StarSimBase : public SimHelper
     Time m_wbufferThroughputMeasureWindow;
     Time m_sramThroughputMeasureWindow;
     Time m_portThroughputMeasureWindow;
-
     // statistics
     bool m_enableSramBufferUsageTracing;
     bool m_enableWriteBufferUsageTracing;
     bool m_enableDramBufferUsageTracing;
     bool m_enableGlobalStatsTracing; // global statistics
     bool m_enableVOQUsageTracing;
+    bool m_enablePacketReadLatencyTracing;
+    bool m_enablePacketArrivalTracing;
+    bool m_enableAverageVOQUsageTracing;
 };
 
 } // namespace hb
@@ -341,12 +354,6 @@ TraceMemoryThroughput(Ptr<OutputStreamWrapper> stream,
                         measureWindow);
 }
 
-// inline void
-// TracePortTxComplete(std::vector<uint64_t>* pTotalBytes, uint32_t port, uint64_t psize)
-// {
-//     (*pTotalBytes)[port] += psize;
-// }
-
 inline void
 TracePortTxComplete(std::vector<uint64_t>* pTotalBytes, Ptr<const Packet> packet)
 {
@@ -371,7 +378,7 @@ TracePortThroughput(Ptr<OutputStreamWrapper> stream, uint64_t* pTotalBytes, Time
 }
 
 inline void
-TracePacketReadDelay(Ptr<OutputStreamWrapper> stream, Ptr<const QueueDiscItem> item)
+TracePacketReadDelay(Ptr<OutputStreamWrapper> stream, Ptr<const QueueDiscItem> item, Ptr<const Node> node)
 {
     Time now = Simulator::Now();
  
@@ -407,6 +414,33 @@ TracePacketReadDelay(Ptr<OutputStreamWrapper> stream, Ptr<const QueueDiscItem> i
         << memory_delay << ","
         << actual_delay
         << std::endl;
+}
+
+void
+TracePacketArrival(Ptr<OutputStreamWrapper> stream, Ptr<const QueueDiscItem> item, Ptr<const Node> node)
+{
+    Time now = Simulator::Now();
+    Ptr<VirtualOutputQueueManager> voqManager = node->GetObject<VirtualOutputQueueManager>();
+
+    uint32_t port = item->GetPacket()->GetMmuUsedPort();
+    uint32_t prio = item->GetPacket()->GetMmuUsedPriority();
+    uint32_t bm_result = item->GetPacket()->GetLocation();
+    uint64_t avgQlen = voqManager->GetAverageTotalBytes(port, prio);
+    uint64_t Qlen = voqManager->GetNTotalBytes(port, prio);
+    int64_t Qdiff = Qlen - avgQlen;
+    uint32_t rank = item->GetPacket()->GetRank();
+    
+    *stream->GetStream() 
+        << now.GetSeconds() << "," 
+        << port << "," 
+        << prio << ","
+        << bm_result << ","
+        << avgQlen << ","
+        << Qlen << ","
+        << Qdiff << ","
+        << rank
+        << std::endl;
+    
 }
 
 } // namespace ns3

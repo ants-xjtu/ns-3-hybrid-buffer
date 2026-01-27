@@ -49,7 +49,7 @@ StarSimHelper::SetupRouterPacketFilterDefault()
                                     0xffff,
                                     0,
                                     0xffff,
-                                    4);
+                                    2);
         rootQdisc->AddPacketFilter(rootFilter);
     }
 }
@@ -104,7 +104,6 @@ void
 StarSimHelper::CreateTraffic()
 {
     NS_LOG_FUNCTION(this);
-    uint16_t baseListenPort = 1000;
     // if (m_flows.size() == 0) // Set up default flow when no flow is added
     // {
     //     SetupDefaultTraffic();
@@ -118,7 +117,8 @@ StarSimHelper::CreateTraffic()
 
         std::cout << "flow rate: " << flow.rate << std::endl;
 
-        uint16_t listenPort = baseListenPort + m_host.Get(flow.dstId)->GetNApplications();
+        uint16_t listenPort = m_listenPorts[flow.dstId];
+        m_listenPorts[flow.dstId]++;
         Address sinkLocalAddress(InetSocketAddress(Ipv4Address::GetAny(), listenPort));
         ApplicationContainer sinkApp;
 

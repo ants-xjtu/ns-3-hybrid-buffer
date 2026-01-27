@@ -773,10 +773,9 @@ class Packet : public SimpleRefCount<Packet>
      */
     typedef enum
     {
-        NOTINBUFFER,           //!< The Packet not in Buffer, are in some places
-                               //!< like channel or ingress netdeive...
-        OFFCHIPBUFFER,         //!< The Packet are in OFFCHIP DRAM.
-        ONCHIPBUFFER,          //!< The Packet are in ONCHIP Buffer.
+        NOTINBUFFER,            //!< The Packet not in Buffer, maybe in egress channel, ingress netdeive or dropped by router.
+        ONCHIPBUFFER,           //!< The Packet are in ONCHIP DRAM.
+        OFFCHIPBUFFER,          //!< The Packet are in OFFCHIP Buffer.
     } Location;
 
     /**
@@ -830,6 +829,10 @@ class Packet : public SimpleRefCount<Packet>
     Time GetArrive() const;
     
     void SetArrive(Time time);
+
+    void SetRank(uint32_t rank);
+
+    uint32_t GetRank() const;
 
     /**
      * TracedCallback signature for Ptr<Packet>
@@ -932,6 +935,8 @@ class Packet : public SimpleRefCount<Packet>
 
     Time m_arrive;
     Time m_depart;
+
+    uint32_t m_rank;
 };
 
 /**

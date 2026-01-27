@@ -20,12 +20,13 @@ class StarSimHelper : public StarSimBase
         ConfigTraffic(10 << 20);
     }
 
+    // normal flow
     void ConfigTraffic(uint64_t flowSize);
     void CreateTraffic() override;
 
     void SetupRouterPacketFilter() override;
     void SetupRouterPacketFilter8COS(); // classify flow into 8 clos
-    void SetupRouterPacketFilterDefault(); // all flow to clos 4
+    void SetupRouterPacketFilterDefault(); // all flow to clos 2
   private:
     void SetupDefaultTraffic();
 };
@@ -33,4 +34,4 @@ class StarSimHelper : public StarSimBase
 
 } // namespace ns3
 
-#endif
+#endif // HYBRID_BUFFER_STAR_SIMULATION_HELPER_H

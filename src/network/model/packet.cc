@@ -1171,63 +1171,87 @@ Packet::GetPackedPacketSize() const
 }
 
 Time 
-Packet::GetReadStart() const {
+Packet::GetReadStart() const 
+{
     NS_LOG_FUNCTION(this);
     return m_readStart;
 }
 
 void 
-Packet::SetReadStart(Time start) {
+Packet::SetReadStart(Time start) 
+{
     NS_LOG_FUNCTION(this << start);
     m_readStart = start;
 }
 
 Time
-Packet::GetReadEnd() const {
+Packet::GetReadEnd() const 
+{
     NS_LOG_FUNCTION(this);
     return m_readEnd;
 }
 
 void 
-Packet::SetReadEnd(Time end) {
+Packet::SetReadEnd(Time end) 
+{
     NS_LOG_FUNCTION(this << end);
     m_readEnd = end;
 }
 
 Time
-Packet::GetQueueEnd() const {
+Packet::GetQueueEnd() const 
+{
     NS_LOG_FUNCTION(this);
     return m_queueEnd;
 }
 
 void 
-Packet::SetQueueEnd(Time end) {
+Packet::SetQueueEnd(Time end) 
+{
     NS_LOG_FUNCTION(this << end);
     m_queueEnd = end;
 }
 
 Time
-Packet::GetDepart() const {
+Packet::GetDepart() const 
+{
     NS_LOG_FUNCTION(this);
     return m_depart;
 }
 
 void 
-Packet::SetDepart(Time time) {
+Packet::SetDepart(Time time) 
+{
     NS_LOG_FUNCTION(this << time);
     m_depart = time;
 }
 
 Time
-Packet::GetArrive() const {
+Packet::GetArrive() const 
+{
     NS_LOG_FUNCTION(this);
     return m_arrive;
 }
 
 void 
-Packet::SetArrive(Time time) {
+Packet::SetArrive(Time time) 
+{
     NS_LOG_FUNCTION(this << time);
     m_arrive = time;
+}
+
+void
+Packet::SetRank(uint32_t rank) 
+{
+    NS_LOG_FUNCTION(this);
+    m_rank = rank;
+}
+
+uint32_t
+Packet::GetRank() const
+{
+    NS_LOG_FUNCTION(this);
+    return m_rank;
 }
 
 std::ostream&

@@ -23,23 +23,50 @@ class VirtualOutputQueue : public Object
         uint64_t nSramTotalBytes; // voq len in sram
         uint64_t nTotalBytes; // voq len
         
+        uint64_t nSramTotalPackets; // voq len in sram
+        uint64_t nTotalPackets; // voq len
+
         uint64_t nSramBufferOccupy; // sram buffer used
         uint64_t nDramBufferOccupy; // dram buffer used
 
         uint64_t nTotalDroppedPackets;
         uint64_t nTotalDroppedBytes;
-        
+
+        uint64_t nAverageTotalBytes; // average total voq len
+
+        uint64_t nTotalEnqueuedBytes;
+        uint64_t nTotalEnqueuedPackets;
+
+        uint64_t nTotalDequeuedBytes;
+        uint64_t nTotalDequeuedPackets;
+
+        uint64_t nDequeuedBytes; // dequeued bytes in one period
+
         Stats();
 
         uint64_t GetNSramTotalBytes() const;
         uint64_t GetNTotalBytes() const;
         uint64_t GetNDramTotalBytes() const;
 
+        uint64_t GetNSramTotalPackets() const;
+        uint64_t GetNTotalPackets() const;
+        uint64_t GetNDramTotalPackets() const;
+
         uint64_t GetNSramBufferOccupy() const;
         uint64_t GetNDramBufferOccupy() const;
 
         uint64_t GetNTotalDroppedPackets() const;
         uint64_t GetNTotalDroppedBytes() const;
+
+        uint64_t GetAverageTotalBytes() const;
+
+        uint64_t GetNTotalEnqueuedBytes() const;
+        uint64_t GetNTotalEnqueuedPackets() const;
+
+        uint64_t GetNTotalDequeuedBytes() const;
+        uint64_t GetNTotalDequeuedPackets() const;
+
+        uint64_t GetNDequeudBytes() const;
     };
 
     static TypeId GetTypeId();
@@ -63,6 +90,9 @@ class VirtualOutputQueue : public Object
 
     void SetMaxSize(QueueSize size);
     QueueSize GetMaxSize() const;
+
+    void UpdateAgerageQueueLength(double alpha);
+    void ClearDequeuedBytes();
   protected:
     void DoInitialize() override;
     void DoDispose() override;

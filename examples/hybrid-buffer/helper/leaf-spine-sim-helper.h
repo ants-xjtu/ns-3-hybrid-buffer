@@ -46,9 +46,11 @@ class LeafSpineSimHelper : public MultiNodeBase
     void SetupHostQueueDisc() override;
     void SetupRouterQueueDisc() override;
     
-    void TraceSocket() override;
+    // void TraceSocket() override;
     void TraceMmu() override;
     void TraceOffChipBuffer() override;
+    void TraceOnChipBuffer() override;
+    void TracePort() override;
    
     void Finish() override;
 
@@ -108,7 +110,7 @@ class LeafSpineSimHelper : public MultiNodeBase
     
     void SetupRouterPacketFilterCS7();
   protected:
-    //Topology
+    // Topology
     uint32_t m_nSpines;
     uint32_t m_nLeaves;
     uint32_t m_nServersPerLeaf;
@@ -129,7 +131,10 @@ class LeafSpineSimHelper : public MultiNodeBase
     std::vector<Ipv4InterfaceContainer> m_leafInterfaces;  //!< IPv4 interfaces of each leaf switch
     std::vector<Ipv4InterfaceContainer> m_serverInterfaces; //!< IPv4 interfaces of each server
 
-    //Trafic   
+    SwitchMmu::RouterConfig m_leafConfig; // leaf config
+    SwitchMmu::RouterConfig m_routerConfig; // spine config
+
+    // Trafic   
     double m_normalLoad;
     double m_burstLoad;
     

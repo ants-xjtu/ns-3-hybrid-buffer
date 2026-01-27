@@ -370,6 +370,42 @@ VirtualOutputQueueManager::Evict()
 }
 
 void
+VirtualOutputQueueManager::UpdateAgerageQueueLength(double alpha)
+{
+    NS_LOG_FUNCTION(this);
+    for (uint32_t port = 0; port < m_nPort; port++) {
+        for (uint32_t prio = 0; prio < m_nPriority; prio++) {
+            Ptr<InternalQueue> voq = GetInternalQueue(port, prio);
+            NS_ASSERT_MSG(voq, "VirtualOutputQueueManager::UpdateAgerageQueueLength: can not get voq");
+            voq->UpdateAgerageQueueLength(alpha);
+        }
+    }
+}
+
+uint64_t
+VirtualOutputQueueManager::GetAverageTotalBytes(uint32_t port, uint32_t prio) const
+{
+    NS_LOG_FUNCTION(this);
+
+    Ptr<InternalQueue> voq = GetInternalQueue(port, prio);
+    NS_ASSERT_MSG(voq, "VirtualOutputQueueManager::UpdateAgerageQueueLength: can not get voq");
+    return voq->GetStats().GetAverageTotalBytes();
+}
+
+void
+VirtualOutputQueueManager::ClearDequeuedBytes()
+{
+    NS_LOG_FUNCTION(this);
+    for (uint32_t port = 0; port < m_nPort; port++) {
+        for (uint32_t prio = 0; prio < m_nPriority; prio++) {
+            Ptr<InternalQueue> voq = GetInternalQueue(port, prio);
+            NS_ASSERT_MSG(voq, "VirtualOutputQueueManager::UpdateAgerageQueueLength: can not get voq");
+            voq->ClearDequeuedBytes();
+        }
+    }
+}
+
+void
 VirtualOutputQueueManager::SetSendCallback(VirtualOutputQueueManager::SendCallback func)
 {
     NS_LOG_FUNCTION(this);

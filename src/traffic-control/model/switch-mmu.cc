@@ -218,6 +218,10 @@ SwitchMmu::GetTypeId()
                 UintegerValue(SwitchMmu::MAX_PRIORITY_NUM),
                 MakeUintegerAccessor(&SwitchMmu::SetNPriority, &SwitchMmu::GetNPriority),
                 MakeUintegerChecker<uint32_t>(1, SwitchMmu::MAX_PRIORITY_NUM))
+            .AddTraceSource("PacketArrive",
+                            "Router Reveice a packet",
+                            MakeTraceSourceAccessor(&SwitchMmu::m_tracePacketArrival),
+                            "ns3::SwitchMmu::TracedCallback")
             .AddTraceSource("PacketEnqueue",
                             "Enqueue a packet to VOQ",
                             MakeTraceSourceAccessor(&SwitchMmu::m_tracePacketEnqueued),
@@ -639,6 +643,9 @@ SwitchMmu::PacketAdmissionChecked(Ptr<QueueDiscItem> item, AdmissionControl::Adm
 {
     NS_LOG_FUNCTION(this);
 
+    // trace arrival
+    m_tracePacketArrival(item, GetObject<Node>());
+
     if (res == AdmissionControl::AdmissionCheckResult::DROP) {
         // drop this packet
         m_voqManager->DropBeforeEnqueue(item);
@@ -646,8 +653,6 @@ SwitchMmu::PacketAdmissionChecked(Ptr<QueueDiscItem> item, AdmissionControl::Adm
         PacketDropped(item);
     } else if (res == AdmissionControl::AdmissionCheckResult::ENQUEUE_SRAM) {
         // enqueue it to sram
-        item->GetPacket()->SetLocation(Packet::Location::ONCHIPBUFFER);
-
         item->GetPacket()->SetMmuFetchStatus(false);
 
         // note: allocate buffer first
@@ -846,7 +851,7 @@ void
 SwitchMmu::PortSend(Ptr<const QueueDiscItem> item)
 {
     NS_LOG_FUNCTION(this);
-    m_tracePortSend(item);
+    m_tracePortSend(item, GetObject<Node>());
 }
 
 void

@@ -3,6 +3,7 @@
 
 #include "ns3/object.h"
 #include "ns3/queue-item.h"
+#include <cstdint>
 
 namespace ns3 
 {
@@ -14,8 +15,13 @@ class EvictionControl : public Object
 
     bool CheckEviction(std::vector<Ptr<QueueDiscItem>> &packetEvicted);
 
+    using QID = std::pair<uint32_t, uint32_t>;
+    void SetProtectedMap(std::map<QID, bool>& map);
   private:
     virtual bool DoCheckEviction(std::vector<Ptr<QueueDiscItem>> &packetEvicted) = 0;
+
+  protected:
+    std::map<QID, bool> m_protectedMap;
 };
 
 } // namespace ns3

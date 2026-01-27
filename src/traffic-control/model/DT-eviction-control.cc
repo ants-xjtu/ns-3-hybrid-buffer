@@ -64,7 +64,7 @@ DTEvictionControl::GetTypeId()
             .AddAttribute(
                 "AlphaPriomap",
                 "The DT eviction alpha for each priority",
-                DTEvictionPriomapValue(DTEvictionPriomap{{6, 3,  3.0 / 2, 3.0 / 4, 9.0 / 16, 15.0 / 32, 27.0 / 64, 51.0 / 128}}),
+                DTEvictionPriomapValue(DTEvictionPriomap{{4, 2,  1, 3.0 / 4, 3.0 / 8, 5.0 / 16, 9.0 / 32, 17.0 / 64}}),
                 MakeDTEvictionPriomapAccessor(&DTEvictionControl::m_alphaPerPriority),
                 MakeDTEvictionPriomapChecker())
             .AddAttribute(
@@ -180,14 +180,16 @@ DTEvictionControl::DoCheckEviction(std::vector<Ptr<QueueDiscItem>> &packetEvicte
             VirtualOutputQueue::State state = voqManager->GetState(port, prio);
             // std::cout << "check voq: " << port << " , " << prio << std::endl; 
 
-            if (state == VirtualOutputQueue::State::STABLE) {
-                if (sram_buffer_occupy > alpha * sram_buffer_remain) {
-                    // evict this voq
-                    voqManager->SetState(port, prio, VirtualOutputQueue::State::CONGEST);
-                }
-            } else if (state == VirtualOutputQueue::State::CONGEST) {
-                if (totalByte <= stopEvictTh) {
-                    voqManager->SetState(port, prio, VirtualOutputQueue::State::STABLE);
+            if (!m_protectedMap[{port, prio}]) {
+                if (state == VirtualOutputQueue::State::STABLE) {
+                    if (sram_buffer_occupy > alpha * sram_buffer_remain) {
+                        // evict this voq
+                        voqManager->SetState(port, prio, VirtualOutputQueue::State::CONGEST);
+                    }
+                } else if (state == VirtualOutputQueue::State::CONGEST) {
+                    if (totalByte <= stopEvictTh) {
+                        voqManager->SetState(port, prio, VirtualOutputQueue::State::STABLE);
+                    }
                 }
             }
         }

@@ -1,4 +1,6 @@
 #include "eviction-control.h"
+#include "switch-mmu.h"
+#include <cstdint>
 
 namespace ns3 
 {
@@ -23,6 +25,13 @@ EvictionControl::CheckEviction(std::vector<Ptr<QueueDiscItem>> &packetEvicted)
 {
     NS_LOG_FUNCTION(this);
     return DoCheckEviction(packetEvicted);
+}
+
+void
+EvictionControl::SetProtectedMap(std::map<QID, bool>& map)
+{
+    NS_LOG_FUNCTION(this);
+    m_protectedMap = map;
 }
 
 } // namespace ns3

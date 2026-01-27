@@ -109,8 +109,9 @@ DramRequestScheduler::EnqueueBatch(int batchId, MemorySystem::ReqType type, uint
 
     // std::cout << "schedule one batch" << std::endl;
     // try to schedule;
-    Time delay = NanoSeconds(1);
-    Simulator::Schedule(delay, &DramRequestScheduler::schedule_next_batch, this);
+    schedule_next_batch();
+    // Time delay = NanoSeconds(1);
+    // Simulator::Schedule(delay, &DramRequestScheduler::schedule_next_batch, this);
 }
 
 void

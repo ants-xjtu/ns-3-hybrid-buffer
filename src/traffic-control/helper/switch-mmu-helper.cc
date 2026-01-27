@@ -145,6 +145,7 @@ SwitchMmuHelper::Install(Ptr<Node> node)
     // create eviction control
     Ptr<EvictionControl> evictionControl = m_evictionControlFactory.Create<EvictionControl>();
     mmu->SetEvictionControl(evictionControl);
+    evictionControl->SetProtectedMap(m_routerConfig.m_protectedMap);
 
     // create voq manager
     Ptr<VirtualOutputQueueManager> voqManager = m_voqManagerFactory.Create<VirtualOutputQueueManager>();

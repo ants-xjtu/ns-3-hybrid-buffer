@@ -57,6 +57,11 @@ class VirtualOutputQueueManager : public Object
 
     void Evict();
 
+    void UpdateAgerageQueueLength(double alpha);
+    uint64_t GetAverageTotalBytes(uint32_t port, uint32_t prio) const;
+
+    void ClearDequeuedBytes();
+
     using SendCallback = Callback<void, uint32_t, std::vector<Ptr<QueueDiscItem>>&>;
     void SetSendCallback(SendCallback func);
 

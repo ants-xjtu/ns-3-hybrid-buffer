@@ -18,18 +18,15 @@ MultiNodeBase::MultiNodeBase(std::string simName, Time start, Time stop)
     m_simulatorFactory.SetTypeId("ns3::MultiNodeSimulatorImpl");
 
     m_enableHbmThroughputTracing = false;
-    m_enableWCacheThroughputTracing = false;
+    m_enableWBufferThroughputTracing = false;
     m_enableSramThroughputTracing = false;
-    m_enableBufferUsageTracing = false;
-    m_enableQueueUsageTracing = false;
-    m_enableBmResultTracing = false;
     m_enablePortThroughputTracing = false;
-    m_enableQueueThroughputTracing = false;
-    m_enableSqThroughputTracing = false;
-    m_enableQueueWCacheTracing = false;
-    m_enableQueueSramTracing = false;
-    m_enableQueueHbmTracing = false;
-    m_hbmThroughputMeasureWindow = MilliSeconds(1);
+
+    m_enableSramBufferUsageTracing = false;
+    m_enableWriteBufferUsageTracing = false;
+    m_enableDramBufferUsageTracing = false;
+    m_enableGlobalStatsTracing = false;
+    m_enableVOQUsageTracing = false;
 }
 
 MultiNodeBase::~MultiNodeBase()
@@ -38,21 +35,80 @@ MultiNodeBase::~MultiNodeBase()
 }
 
 void
-MultiNodeBase::SetupConfig(const std::string& configPath) 
-{
-    NS_LOG_FUNCTION(this);
-
-    m_configPath = configPath;
-}
-
-void
 MultiNodeBase::SetupSimulator() 
 {
     NS_LOG_FUNCTION(this);
 
-    m_multi_node_sim = m_simulatorFactory.Create<MultiNodeSimulatorImpl>();
+    m_multiNodeSim = m_simulatorFactory.Create<MultiNodeSimulatorImpl>();
 
-    Simulator::SetImplementation(m_multi_node_sim);
+    Simulator::SetImplementation(m_multiNodeSim);
+}
+
+void 
+MultiNodeBase::EnableHbmThroughputTracing(Time measureWindow)
+{
+    NS_LOG_FUNCTION(this);
+    m_enableHbmThroughputTracing = true;
+    m_hbmThroughputMeasureWindow = measureWindow;
+}
+
+void 
+MultiNodeBase::EnableWBufferThroughputTracing(Time measureWindow)
+{
+    NS_LOG_FUNCTION(this);
+    m_enableWBufferThroughputTracing = true;
+    m_wbufferThroughputMeasureWindow = measureWindow;
+}
+
+void 
+MultiNodeBase::EnableSramThroughputTracing(Time measureWindow)
+{
+    NS_LOG_FUNCTION(this);
+    m_enableSramThroughputTracing = true;
+    m_sramThroughputMeasureWindow = measureWindow;
+}
+
+void 
+MultiNodeBase::EnableSramBufferUsageTracing()
+{
+    NS_LOG_FUNCTION(this);
+    m_enableSramBufferUsageTracing = true;
+}
+
+void 
+MultiNodeBase::EnableDramBufferUsageTracing()
+{
+    NS_LOG_FUNCTION(this);
+    m_enableDramBufferUsageTracing = true;
+}
+
+void 
+MultiNodeBase::EnableWriteBufferUsageTracing()
+{
+    NS_LOG_FUNCTION(this);
+    m_enableWriteBufferUsageTracing = true;
+}
+
+void 
+MultiNodeBase::EnableVOQUsageTracing()
+{
+    NS_LOG_FUNCTION(this);
+    m_enableVOQUsageTracing = true;
+}
+
+void
+MultiNodeBase::EnableGlobalStatsTracing()
+{
+    NS_LOG_FUNCTION(this);
+    m_enableGlobalStatsTracing = true;
+}
+
+void 
+MultiNodeBase::EnablePortThroughputTracing(Time measureWindow)
+{
+    NS_LOG_FUNCTION(this);
+    m_enablePortThroughputTracing = true;
+    m_portThroughputMeasureWindow = measureWindow;
 }
 
 } // namespace hb
