@@ -30,6 +30,7 @@
 #include "ns3/trace-source-accessor.h"
 #include "ns3/uinteger.h"
 #include "ns3/pointer.h"
+#include "ns3/string.h"
 
 #include <cstddef>
 #include <cstdint>
@@ -62,11 +63,11 @@ DramRequestScheduler::GetTypeId()
             .SetGroupName("TrafficControl")
             .AddConstructor<DramRequestScheduler>()
             .AddAttribute(
-                "ControllerId",
-                "Dram Controller(Channel) ID ",
-                UintegerValue(0),
-                MakeUintegerAccessor(&DramRequestScheduler::SetControllerId, &DramRequestScheduler::GetControllerId),
-                MakeUintegerChecker<uint32_t>(0, 8))
+                "WriteRankNum",
+                "Number of rank of write requests",
+                UintegerValue(OffChipBuffer::DEFAULT_WRITE_RANKS),
+                MakeUintegerAccessor(&DramRequestScheduler::SetNWriteRank, &DramRequestScheduler::GetNWriteRank),
+                MakeUintegerChecker<uint32_t>(1, OffChipBuffer::DEFAULT_WRITE_RANKS))
     ;
 
     return tid;
@@ -83,25 +84,103 @@ void
 DramRequestScheduler::DoInitialize()
 {
     NS_LOG_FUNCTION(this);
+
+    if (m_requestQueues.empty() || m_requestQueues.size() != m_nWriteRank + 1) {
+        m_requestQueues.resize(m_nWriteRank + 1);
+    }
+
+    if (GetReadRequestQueue() == nullptr) {
+        Ptr<InternalQueue> queue = CreateObjectWithAttributes<DropTailQueue<QueueDiscItem>>(
+            "MaxSize", QueueSizeValue(QueueSize("100MB"))
+        ); // set enough size
+        NS_ASSERT_MSG(queue, "DramRequestScheduler::DoInitialize: create queue failed");
+        SetReadRequestQueue(queue);
+    }
+
+    for (size_t i = 0; i < m_nWriteRank; i++) {
+        if (GetWriteRequestQueue(i) == nullptr) {
+            Ptr<InternalQueue> queue = CreateObjectWithAttributes<DropTailQueue<QueueDiscItem>>(
+                "MaxSize", QueueSizeValue(QueueSize("100MB"))
+            ); // set enough size
+            NS_ASSERT_MSG(queue, "DramRequestScheduler::DoInitialize: create queue failed");
+            SetWriteRequestQueue(queue, i);   
+        }
+    }
+
     Object::DoInitialize();
 }
 
 void
-DramRequestScheduler::EnqueueBatch(int batchId, MemorySystem::ReqType type, uint64_t baseAddr, uint64_t batchSize)
+DramRequestScheduler::SetNWriteRank(uint32_t nWritePriority)
 {
-    NS_LOG_FUNCTION(this << batchId << type << baseAddr << batchSize);
+    NS_LOG_FUNCTION(this);
+    m_nWriteRank = nWritePriority;
+}
+
+uint32_t
+DramRequestScheduler::GetNWriteRank() const
+{
+    NS_LOG_FUNCTION(this);
+    return m_nWriteRank;
+}
+
+void
+DramRequestScheduler::SetReadRequestQueue(Ptr<InternalQueue> queue)
+{
+    NS_LOG_FUNCTION(this);
+    NS_ASSERT_MSG(m_requestQueues.size() > 0, "DramRequestScheduler::SetReadRequestQueue: request queue is now empty");
+    m_requestQueues[0] = queue;
+}
+
+Ptr<DramRequestScheduler::InternalQueue>
+DramRequestScheduler::GetReadRequestQueue() const
+{
+    NS_LOG_FUNCTION(this);
+    NS_ASSERT_MSG(m_requestQueues.size() > 0, "DramRequestScheduler::GetReadRequestQueue: request queue is now empty");
     
-    // make batch
-    MemorySystem::BatchReq batch; 
-    batch.m_batchId = batchId;
-    batch.m_type = type;
-    batch.m_baseAddr = baseAddr;
-    batch.m_batchSize = batchSize;
-   
-    if (type == MemorySystem::ReqType::READ) {
-        m_readRequestQueue.push(batch);
-    } else if (type == MemorySystem::ReqType::WRITE) {
-        m_writeRequestQueue.push(batch);
+    Ptr<InternalQueue> queue = m_requestQueues[0];
+    return queue;
+}
+
+void
+DramRequestScheduler::SetWriteRequestQueue(Ptr<InternalQueue> queue, std::size_t i)
+{
+    NS_LOG_FUNCTION(this);
+    NS_ASSERT_MSG(i < m_requestQueues.size() - 1, "DramRequestScheduler::SetWriteRequestQueue: request queue index overflow");
+    m_requestQueues[i + 1] = queue;
+}
+
+Ptr<DramRequestScheduler::InternalQueue>
+DramRequestScheduler::GetWriteRequestQueue(std::size_t i) const
+{
+    NS_LOG_FUNCTION(this);
+    NS_ASSERT_MSG(i < m_requestQueues.size() - 1, "DramRequestScheduler::GetWriteRequestQueue: request queue index overflow");
+    Ptr<InternalQueue> queue = m_requestQueues[i + 1];
+    return queue;
+}
+
+void
+DramRequestScheduler::EnqueueBatch(std::vector<Ptr<QueueDiscItem>>& items, MemorySystem::ReqType type)
+{
+    NS_LOG_FUNCTION(this);
+    
+    uint32_t rank = items[0]->GetPacket()->GetRank();
+    // check all packets in the batch has same rank
+    // then enqueue this batch into the request queue
+    for (auto item: items) {
+        NS_ASSERT_MSG(rank == item->GetPacket()->GetRank(), "DramRequestScheduler::EnqueueBatch: rank mismatch");
+        if (type == MemorySystem::ReqType::READ) {
+            Ptr<InternalQueue> queue = GetReadRequestQueue();
+            NS_ASSERT_MSG(queue, "DramRequestScheduler::EnqueueBatch: get read queue failed");
+            queue->Enqueue(item);
+            item->GetPacket()->SetLocation(Packet::Location::WBUFFER); // packet buffered in write buffer
+        } else if (type == MemorySystem::ReqType::WRITE) {
+            Ptr<InternalQueue> queue = GetWriteRequestQueue(rank);
+            NS_ASSERT_MSG(queue, "DramRequestScheduler::EnqueueBatch: get write queue failed");
+            queue->Enqueue(item);
+        } else {
+            NS_ASSERT_MSG(false, "DramRequestScheduler::EnqueueBatch: unknown type");
+        }
     }
 
     // set wake flag
@@ -124,14 +203,46 @@ DramRequestScheduler::schedule_next_batch()
 
     MemorySystem::BatchReq batch;
     bool ok = false;
-    if (!m_readRequestQueue.empty()) {
-        m_currentType = MemorySystem::ReqType::READ;
-        batch = m_readRequestQueue.front();
+    bool forward = false;
+
+    // schedule read first
+    Ptr<InternalQueue> readQueue = GetReadRequestQueue();
+    NS_ASSERT_MSG(readQueue, "DramRequestScheduler::EnqueueBatch: get read queue failed");
+
+    Ptr<InternalQueue> writeQueue = nullptr;
+
+    if (!readQueue->IsEmpty()) {
+        m_currentType = MemorySystem::READ;
         ok = true;
-    } else if (!m_writeRequestQueue.empty()) {
-        m_currentType = MemorySystem::ReqType::WRITE;
-        batch = m_writeRequestQueue.front();
-        ok = true;
+        
+        // make batch
+        Ptr<QueueDiscItem> item = readQueue->Peek();
+        batch.m_batchId = item->GetPacket()->GetDramBufferId();
+        batch.m_type = MemorySystem::READ;
+
+        // check whether read from wbuffer
+        if (item->GetPacket()->GetLocation() == Packet::Location::WBUFFER) {
+            forward = true;
+        } else {
+            forward = false;
+        }
+    } else {
+        // schedule write according to the priority
+        for (uint32_t rank = 0; rank < GetNWriteRank(); rank++) {
+            Ptr<InternalQueue> queue = GetWriteRequestQueue(rank);
+            NS_ASSERT_MSG(queue, "DramRequestScheduler::EnqueueBatch: get write queue failed");
+            if (!queue->IsEmpty()) {
+                // schedule write batch
+                Ptr<QueueDiscItem> item = queue->Peek();
+                batch.m_batchId = item->GetPacket()->GetDramBufferId();
+                batch.m_type = MemorySystem::WRITE;
+                writeQueue = queue;
+                ok = true;
+            }
+            if (ok) {
+                break;
+            }
+        }
     }
 
     // std::cout << "schedule req: " << ((m_currentType == MemorySystem::READ) ? "READ" : "WRITE") << std::endl;
@@ -139,15 +250,55 @@ DramRequestScheduler::schedule_next_batch()
     // send batch request
     if (ok) {
         if (!m_sendRequest.IsNull()) {
-            if (m_sendRequest(batch, m_controllerId)) {
+            if (m_sendRequest(batch, forward)) {
                 // std::cout << "send batch success" << std::endl;
                 if (batch.m_type == MemorySystem::ReqType::READ) {
                     // std::cout << "pop out read req" << std::endl;
-                    m_readRequestQueue.pop();
+                    // pop batch packets from read request queue
+                    Ptr<QueueDiscItem> item = readQueue->Peek();
+                    while (item->GetPacket()->GetDramBufferId() == batch.m_batchId) {
+                        readQueue->Dequeue();
+                        if (forward) {
+                            // cancel write
+                            uint32_t rank = item->GetPacket()->GetRank();
+                            Ptr<InternalQueue> writeQueue = GetWriteRequestQueue(rank);
+                            uint32_t i = 0;
+                            uint32_t depth = writeQueue->GetNPackets();
+                            while (i < depth) {
+                                Ptr<QueueDiscItem> writeItem = writeQueue->Peek();
+                                writeQueue->Dequeue();
+                                if (writeItem->GetPacket()->GetUid() != item->GetPacket()->GetUid()) {
+                                    // re-enqueue to the tail
+                                    writeQueue->Enqueue(writeItem);
+                                }
+                            }
+                        } 
+                        item = readQueue->Peek();
+                    }
+
+                    if (forward) {
+                        // mark read done
+                        Simulator::ScheduleNow(&m_reqDoneCallback, 
+                            batch.m_batchId,
+                            MemorySystem::ReqType::READ,
+                            true,
+                            Simulator::Now().GetNanoSeconds(),
+                            Simulator::Now().GetNanoSeconds()
+                        );
+                        // free write buffer
+                        m_freeWriteBuffer(batch);
+                    }
                 } else if (batch.m_type == MemorySystem::ReqType::WRITE) {
                     // update write buffer
                     // std::cout << "pop out write req" << std::endl;
-                    m_writeRequestQueue.pop();
+                    NS_ASSERT_MSG(writeQueue, "DramRequestScheduler::EnqueueBatch: get write queue failed");
+
+                    Ptr<QueueDiscItem> item = writeQueue->Peek();
+                    while (item->GetPacket()->GetDramBufferId() == batch.m_batchId) {
+                        writeQueue->Dequeue();
+                        item = writeQueue->Peek();
+                    }
+
                     m_freeWriteBuffer(batch);
                 }
             } else {
@@ -158,7 +309,21 @@ DramRequestScheduler::schedule_next_batch()
         }
     }
 
-    if (m_readRequestQueue.empty() && m_writeRequestQueue.empty()) {
+    bool empty = true;
+    if (!readQueue->IsEmpty()) {
+        empty = false;
+    } else {
+        for (uint32_t rank = 0; rank < GetNWriteRank(); rank++) {
+            Ptr<InternalQueue> queue = GetWriteRequestQueue(rank);
+            NS_ASSERT_MSG(queue, "DramRequestScheduler::EnqueueBatch: get write queue failed");
+            if (!queue->IsEmpty()) {
+                empty = false;
+                break;
+            }
+        }
+    }
+
+    if (empty) {
         // can not send next batch
         m_needWake = false;
     }
@@ -178,18 +343,11 @@ DramRequestScheduler::SetFreeWriteBufferCallback(FreeWriteBufferCallback freeWri
     m_freeWriteBuffer = freeWriteBuffer;
 }
 
-void 
-DramRequestScheduler::SetControllerId(uint32_t controllerId)
+void
+DramRequestScheduler::SetReqDoneCallback(ReqDoneCallback cb)
 {
     NS_LOG_FUNCTION(this);
-    m_controllerId = controllerId;
-}
-
-uint32_t 
-DramRequestScheduler::GetControllerId() const
-{
-    NS_LOG_FUNCTION(this);
-    return m_controllerId;
+    m_reqDoneCallback = cb;
 }
 
 bool
@@ -232,12 +390,6 @@ OffChipBuffer::GetTypeId()
                 PointerValue(),
                 MakePointerAccessor(&OffChipBuffer::SetMemorySystem, &OffChipBuffer::GetMemorySystem),
                 MakePointerChecker<MemorySystem>())
-            .AddAttribute(
-                "ChannelNum",
-                "Number of Dram Channels",
-                UintegerValue(DEFAULT_CHANNEL_NUM),
-                MakeUintegerAccessor(&OffChipBuffer::SetNDramChannel, &OffChipBuffer::GetNDramChannel),
-                MakeUintegerChecker<uint32_t>())
             .AddTraceSource("WriteBufferWrite",
                             "Write to Write Buffer",
                             MakeTraceSourceAccessor(&OffChipBuffer::m_traceWriteBufferWrite),
@@ -292,22 +444,24 @@ OffChipBuffer::DoInitialize()
 
     NS_ASSERT_MSG(m_nDramChannel > 0, "OffChipBuffer::DoInitialize: dram channel can not be 0");
 
-    if (!m_offChipBufferPool) {
+    if (GetOffChipBufferPool() == nullptr) {
         // default 2GB dram with 8KB buffer
         // default 2MB on chip buffer
-        m_offChipBufferPool = CreateObjectWithAttributes<DramBufferPool>(
+        Ptr<BufferPool> offChipBufferPool = CreateObjectWithAttributes<DramBufferPool>(
             "BufferSize", UintegerValue(DEFAULT_DRAM_BUFFER_SIZE),
             "TotalBufferNum", UintegerValue(DEFAULT_DRAM_BUFFER_NUM)    
         );
+        SetOffChipBufferPool(offChipBufferPool);
     }
 
-    if (!m_writeBufferPool) {
+    if (GetWriteBufferPool() == nullptr) {
         // default 64KB write buffer
         // default 2MB on chip buffer
-        m_writeBufferPool = CreateObjectWithAttributes<SramBufferPool>(
+        Ptr<BufferPool> writeBufferPool = CreateObjectWithAttributes<SramBufferPool>(
             "BufferSize", UintegerValue(DEFAULT_WRITE_BUFFER_SIZE),
             "TotalBufferNum", UintegerValue(DEFAULT_WRITE_BUFFER_NUM)
         );
+        SetOffChipBufferPool(writeBufferPool);
     }
 
     NS_ASSERT_MSG(m_offChipBufferPool, "OffChipBuffer::DoInitialize: dram buffer pool not set");
@@ -316,31 +470,23 @@ OffChipBuffer::DoInitialize()
     m_offChipBufferPool->Initialize();
     m_writeBufferPool->Initialize();
 
-    if (m_schedulers.empty() || m_schedulers.size() != m_nDramChannel) {
-        m_schedulers.resize(m_nDramChannel);
-    }
-
-    for (uint32_t ch = 0; ch < m_nDramChannel; ch++) {
-        if (m_schedulers[ch] == nullptr) {
-            m_schedulers[ch] = CreateObjectWithAttributes<DramRequestScheduler>("ControllerId", UintegerValue(ch));
-            NS_ASSERT_MSG(m_schedulers[ch], "OffChipBuffer::DoInitialize: dram scheduler not set");
-        }
-        m_schedulers[ch]->SetSendRequestCallback(MakeCallback(
-            &OffChipBuffer::Send, this
-        ));
-        m_schedulers[ch]->SetFreeWriteBufferCallback(MakeCallback(
-            &OffChipBuffer::FreeWriteBuffer, this
-        ));
-        m_schedulers[ch]->SetControllerId(ch);
-        m_schedulers[ch]->Initialize();
-    }
-
-    if (!m_memorySystem) {
-        // default 2G/1Tbps hbm instance
-        m_memorySystem = CreateObjectWithAttributes<MemorySystem>(
-            "DramSize", UintegerValue(2L << 30),
-            "DramAtomicOpsize", UintegerValue(32)
+    if (GetDramScheduler() == nullptr) {
+        Ptr<DramRequestScheduler> scheduler = CreateObjectWithAttributes<DramRequestScheduler>(
+            "WriteRankNum", UintegerValue(OffChipBuffer::DEFAULT_WRITE_RANKS)
         );
+        SetDramScheduler(scheduler);
+    }
+
+    NS_ASSERT_MSG(m_scheduler, "OffChipBuffer::DoInitialize: dram scheduler not set");
+    m_scheduler->Initialize();
+
+    if (GetMemorySystem() == nullptr) {
+        // default 2G/1Tbps hbm instance
+        Ptr<MemorySystem> memorySystem = CreateObjectWithAttributes<MemorySystem>(
+            "DramConfigPath", StringValue(MemorySystem::DEFAULT_DRAM_CONFIG_PATH),
+            "DramAtomicOpsize", UintegerValue(MemorySystem::DEFAULT_DRAM_ATOMIC_OPSIZE)
+        );
+        SetMemorySystem(memorySystem);
     }
 
     NS_ASSERT_MSG(m_memorySystem, "OffChipBuffer::DoInitialize: memory system not set");
@@ -434,16 +580,7 @@ OffChipBuffer::Write(PacketBundle &packetBundle)
 
     // std::cout << "send write req to dram scheduler" << std::endl;
     // send write batch to scheduler
-    uint64_t buffer_size = m_offChipBufferPool->GetBufferSize();
-    uint64_t base_addr = dram_buffer_id * buffer_size;
-    std::size_t num_scheduler = GetNScheduler();
-    uint64_t sub_buffer_size = buffer_size / num_scheduler;
-    // std::cout << "sub buffer size: " << sub_buffer_size << std::endl;
-    for (auto &scheduler : m_schedulers) {
-        // std::cout << "base addr: " << base_addr << std::endl;
-        scheduler->EnqueueBatch(dram_buffer_id, MemorySystem::WRITE, base_addr, sub_buffer_size);
-        base_addr += sub_buffer_size;
-    }
+    m_scheduler->EnqueueBatch(items, MemorySystem::WRITE);
 
     // std::cout << "send write req to dram scheduler done" << std::endl;
 }
@@ -464,16 +601,8 @@ OffChipBuffer::Read(PacketBundle &packetBundle)
         NS_ASSERT_MSG(item->GetPacket()->GetDramBufferId() == buffer_id, "OffChipBuffer::Read: buffer should be same in one packed packets");
     }
 
-    uint64_t buffer_size = m_offChipBufferPool->GetBufferSize();
-
     // send read batch to scheduler
-    uint64_t base_addr = buffer_id * buffer_size;
-    std::size_t num_scheduler = GetNScheduler();
-    uint64_t sub_buffer_size = buffer_size / num_scheduler;
-    for (auto &scheduler : m_schedulers) {
-      scheduler->EnqueueBatch(buffer_id, MemorySystem::READ, base_addr, sub_buffer_size);
-      base_addr += sub_buffer_size;
-    }
+    m_scheduler->EnqueueBatch(items, MemorySystem::READ);
 }
 
 void
@@ -536,19 +665,39 @@ OffChipBuffer::GetMemorySystem() const
     return m_memorySystem;
 }
 
-std::size_t
-OffChipBuffer::GetNScheduler()
+void
+OffChipBuffer::SetDramScheduler(Ptr<DramRequestScheduler> scheduler)
 {
     NS_LOG_FUNCTION(this);
-    return m_schedulers.size();
+    m_scheduler = scheduler;
+
+    m_scheduler->SetReqDoneCallback(MakeCallback(&OffChipBuffer::RequestDone, this));
+    m_scheduler->SetSendRequestCallback(MakeCallback(&OffChipBuffer::Send, this));
+    m_scheduler->SetFreeWriteBufferCallback(MakeCallback(&OffChipBuffer::FreeWriteBuffer, this));
+}
+
+Ptr<DramRequestScheduler>
+OffChipBuffer::GetDramScheduler() const
+{
+    NS_LOG_FUNCTION(this);
+    return m_scheduler;
 }
 
 bool
-OffChipBuffer::Send(MemorySystem::BatchReq& batch, uint32_t channelId)
+OffChipBuffer::Send(MemorySystem::BatchReq& batch, bool forward)
 {
     NS_LOG_FUNCTION(this);
 
-    bool ok = m_memorySystem->Send(batch, channelId);
+    // set address and size
+    batch.m_batchSize = m_offChipBufferPool->GetBufferSize();
+    batch.m_baseAddr = batch.m_batchId * batch.m_batchSize;
+
+    // check whether read from wbuffer
+    if (forward) {
+        return true;
+    }
+
+    bool ok = m_memorySystem->Send(batch);
 
     // trace queuing delay
     if (ok) {
@@ -564,17 +713,17 @@ OffChipBuffer::Send(MemorySystem::BatchReq& batch, uint32_t channelId)
 }
 
 void
-OffChipBuffer::SendDone(int controllerId)
+OffChipBuffer::SendDone()
 {
     NS_LOG_FUNCTION(this);
 
-    Ptr<DramRequestScheduler> scheduler = m_schedulers[controllerId];
+    Ptr<DramRequestScheduler> scheduler = GetDramScheduler();
     NS_ASSERT_MSG(scheduler, "OffChipBuffer::SendDone: can not get scheduler");
 
     if (scheduler->NeedWake()) {
         Simulator::Schedule(m_memorySystem->GetCurrentTime() - Simulator::Now(), 
-            [this, controllerId]() {
-                Ptr<DramRequestScheduler> scheduler = m_schedulers[controllerId];
+            [&]() {
+                Ptr<DramRequestScheduler> scheduler = GetDramScheduler();
                 NS_ASSERT_MSG(scheduler, "OffChipBuffer::SendDone: can not get scheduler");
                 scheduler->schedule_next_batch();
         });

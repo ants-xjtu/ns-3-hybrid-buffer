@@ -12,8 +12,6 @@
 namespace ns3 
 {
 
-using DTEvictionPriomap = std::array<double, SwitchMmu::MAX_PRIORITY_NUM>;
-
 class DTEvictionControl : public EvictionControl
 {
   public:
@@ -41,16 +39,10 @@ class DTEvictionControl : public EvictionControl
     uint32_t m_nPort;
     uint32_t m_nPriority;
 
-    DTEvictionPriomap m_alphaPerPriority;
-    DTEvictionPriomap m_stopEvictThPerPriority;
+    MmuFloatPriomap m_alphaPerPriority;
+    MmuIntegerPriomap m_stopEvictThPerPriority;
     std::vector<uint32_t> m_lastPort; // last send port, used in RR
 };
-
-std::ostream& operator<<(std::ostream& os, const DTEvictionPriomap& priomap);
-
-std::istream& operator>>(std::istream& is, DTEvictionPriomap& priomap);
-
-ATTRIBUTE_HELPER_HEADER(DTEvictionPriomap);
 
 } // namespace ns3
 

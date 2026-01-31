@@ -62,6 +62,10 @@ bool
 HybridVirtualOutputQueue::DoEnqueue(Ptr<QueueDiscItem> item)
 {
     NS_LOG_FUNCTION(this);
+    if (item->GetPacket()->GetLocation() != Packet::Location::SRAM) {
+        NS_LOG_ERROR("HybridVirtualOutputQueue::DoEnqueue: location error");
+        return false;
+    }
     return GetPrimaryQueue()->Enqueue(item);
 }
 
@@ -103,11 +107,6 @@ HybridVirtualOutputQueue::DoDequeue(uint64_t &credit, std::vector<Ptr<QueueDiscI
         }
 
         Ptr<Packet> packet = item->GetPacket();
-        // check whether packet has been written into dram
-        if (packet->GetLocation() == Packet::Location::ONCHIPBUFFER) {
-            // std::cout << "packet has not been written into dram: " << packet << ", " << packet->GetLocation() << std::endl;
-            return false;
-        }
 
         int buffer_id = packet->GetDramBufferId();
         if (packet->GetPackedPacketSize() > credit) {

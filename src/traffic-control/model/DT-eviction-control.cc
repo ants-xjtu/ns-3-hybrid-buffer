@@ -17,30 +17,6 @@ NS_LOG_COMPONENT_DEFINE("DTEvictionControl");
 
 NS_OBJECT_ENSURE_REGISTERED(DTEvictionControl);
 
-ATTRIBUTE_HELPER_CPP(DTEvictionPriomap);
-
-// std::ostream&
-// operator<<(std::ostream& os, const DTEvictionPriomap& priomap)
-// {
-//     std::copy(priomap.begin(), priomap.end() - 1, std::ostream_iterator<uint16_t>(os, " "));
-//     os << priomap.back();
-//     return os;
-// }
-
-// std::istream&
-// operator>>(std::istream& is, DTEvictionPriomap& priomap)
-// {
-//     for (int i = 0; i < SwitchMmu::MAX_PRIORITY_NUM; i++)
-//     {
-//         if (!(is >> priomap[i]))
-//         {
-//             NS_FATAL_ERROR("Incomplete priomap specification ("
-//                            << i << " values provided, 8 required)");
-//         }
-//     }
-//     return is;
-// }
-
 TypeId
 DTEvictionControl::GetTypeId()
 {
@@ -64,15 +40,15 @@ DTEvictionControl::GetTypeId()
             .AddAttribute(
                 "AlphaPriomap",
                 "The DT eviction alpha for each priority",
-                DTEvictionPriomapValue(DTEvictionPriomap{{4, 2,  1, 3.0 / 4, 3.0 / 8, 5.0 / 16, 9.0 / 32, 17.0 / 64}}),
-                MakeDTEvictionPriomapAccessor(&DTEvictionControl::m_alphaPerPriority),
-                MakeDTEvictionPriomapChecker())
+                MmuFloatPriomapValue(MmuFloatPriomap{{4, 2,  1, 3.0 / 4, 3.0 / 8, 5.0 / 16, 9.0 / 32, 17.0 / 64}}),
+                MakeMmuFloatPriomapAccessor(&DTEvictionControl::m_alphaPerPriority),
+                MakeMmuFloatPriomapChecker())
             .AddAttribute(
                 "WredPriomap",
                 "The WRED threshold for each priority",
-                DTEvictionPriomapValue(DTEvictionPriomap{{88L << 10, 80L << 10, 72L << 10, 64L << 10, 56L << 10, 48L << 10, 40L << 10, 32L << 10}}),
-                MakeDTEvictionPriomapAccessor(&DTEvictionControl::m_stopEvictThPerPriority),
-                MakeDTEvictionPriomapChecker());
+                MmuIntegerPriomapValue(MmuIntegerPriomap{{88L << 10, 80L << 10, 72L << 10, 64L << 10, 56L << 10, 48L << 10, 40L << 10, 32L << 10}}),
+                MakeMmuFloatPriomapAccessor(&DTEvictionControl::m_stopEvictThPerPriority),
+                MakeMmuIntegerPriomapChecker());
     ;
     return tid;
 }

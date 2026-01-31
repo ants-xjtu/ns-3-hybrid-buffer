@@ -3,9 +3,11 @@
 
 #include "base/request.h"
 #include "callback.h"
+#include "object.h"
 #include "ramulator/src/base/base.h"
 #include "ramulator/src/frontend/frontend.h"
 #include "ramulator/src/memory_system/memory_system.h"
+#include "type-id.h"
 
 #include "ns3/object.h"
 #include "ns3/nstime.h"
@@ -16,7 +18,47 @@
 namespace ns3
 {
 
-/* ... */
+class TxnQueue : public Object
+{
+  public:
+    static TypeId GetTypeId();
+
+    TxnQueue();
+    ~TxnQueue();
+
+    void SetMaxQueueSize(uint32_t size);
+    uint32_t GetMaxQueueSize() const;
+
+    uint32_t GetCurrentQueueSize() const;
+
+    void NotifyReqEnqueue();
+    void NotifyReqDequeue();
+  private:
+    void ReqEnqueued();
+    void ReqDequeued();
+
+    uint32_t m_maxQueueSize;
+    uint32_t m_currentQueueSize;
+};
+
+class TxnQueueInterface : public Object
+{
+  public:
+    static TypeId GetTypeId();
+
+    void SetNTxnQueues(uint32_t nTxnQueues);
+    uint32_t GetNTxnQueues() const;
+
+    void SetTxnQueue(Ptr<TxnQueue> queue, std::size_t i);
+    Ptr<TxnQueue> GetTxnQueue(std::size_t i) const;
+  protected:
+    void DoInitialize() override;
+  private:
+    uint32_t m_nTxnQueues;
+
+    std::vector<Ptr<TxnQueue>> m_txnQueues;
+};
+
 class MemorySystem : public Object 
 {
   public:
@@ -30,6 +72,8 @@ class MemorySystem : public Object
       ReqType m_type;
       uint64_t m_baseAddr;
       uint64_t m_batchSize;
+
+      BatchReq();
     };
   public:
     static TypeId GetTypeId();
@@ -40,7 +84,7 @@ class MemorySystem : public Object
     void SetConfig(const std::string& config_path);
     const std::string& GetConfig() const;
 
-    bool Send(BatchReq &batch, uint32_t channelId);
+    bool Send(BatchReq &batch);
 
     void Tick();
 
@@ -58,7 +102,7 @@ class MemorySystem : public Object
 
     uint64_t GetDramAtomicOpsize() const;
 
-    using ReqSendCallback = Callback<void, int>;
+    using ReqSendCallback = Callback<void>;
     void SetReqSendCallback(ReqSendCallback reqSendCallback);
 
     using ReqDoneCallback = Callback<void, int, ReqType, bool, int64_t, int64_t>;
@@ -66,11 +110,14 @@ class MemorySystem : public Object
 
     static const inline uint32_t DEFAULT_DRAM_ATOMIC_OPSIZE = 32; // 32B
     static const inline std::string DEFAULT_DRAM_CONFIG_PATH = "switch_HBM_config.yaml";
+    static const inline uint32_t DEFAULT_MAX_TXN_QUEUE_SIZE = 64;
+    static const inline uint32_t DEFAULT_BATCH_SIZE = 32;
+    static const inline uint32_t DEFAULT_CHANNEL_NUM = 8; // 8 dram channels
   protected:
     void DoDispose() override;
     void DoInitialize() override;
   private:
-    void sendRequestDone(int controlId);
+    void TryWakeup();
     void RequestFinished(Ramulator::Request req);
 
     Ramulator::IMemorySystem* m_memorySystem; //<! Ptr to memory system of HBM 
@@ -81,8 +128,12 @@ class MemorySystem : public Object
     ReqDoneCallback m_reqDoneCallback;
  
     uint32_t m_dramAtomicOpSize = 32; //<! one atomic operation data size is 32B 
+    uint32_t m_batchSize; // batch size (reqs) per channel
+    uint32_t m_nDramChannel;
 
     std::string m_config;
+
+    Ptr<TxnQueueInterface> m_txnQueueInterface;
 };
 
 }

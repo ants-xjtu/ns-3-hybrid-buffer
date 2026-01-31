@@ -50,36 +50,47 @@ class DramRequestScheduler : public Object
 
     static TypeId GetTypeId();
 
-    void EnqueueBatch(int batchId, MemorySystem::ReqType type, uint64_t baseAddr, uint64_t batchSize);
+    void EnqueueBatch(std::vector<Ptr<QueueDiscItem>>& items, MemorySystem::ReqType type);
     void schedule_next_batch();
 
-    using SendCallback = Callback<bool, MemorySystem::BatchReq, uint32_t>;
+    using SendCallback = Callback<bool, MemorySystem::BatchReq, bool>;
     using FreeWriteBufferCallback = Callback<bool, MemorySystem::BatchReq>;
+    using ReqDoneCallback = Callback<void, int, MemorySystem::ReqType, bool, int64_t, int64_t>;
     void SetSendRequestCallback(SendCallback sendRequest);
     void SetFreeWriteBufferCallback(FreeWriteBufferCallback freeWriteBuffer);
-    
-    void SetControllerId(uint32_t controllerId);
-    uint32_t GetControllerId() const;
+    void SetReqDoneCallback(ReqDoneCallback reqDoneCallback);
 
     bool NeedWake() const;
+
+    void SetNWriteRank(uint32_t nWriteRank);
+    uint32_t GetNWriteRank() const;
+
+    using InternalQueue = Queue<QueueDiscItem>;
+    void SetReadRequestQueue(Ptr<InternalQueue> queue);
+    Ptr<InternalQueue> GetReadRequestQueue() const;
+
+    void SetWriteRequestQueue(Ptr<InternalQueue> queue, std::size_t i);
+    Ptr<InternalQueue> GetWriteRequestQueue(std::size_t i) const;
   protected:
     void DoInitialize() override;
     void DoDispose() override;
   private:
-    uint32_t m_controllerId;
     MemorySystem::ReqType m_currentType;
 
+    uint32_t m_nWriteRank; // # of write priorities
+
     // request queue
-    std::queue<MemorySystem::BatchReq> m_writeRequestQueue;
-    std::queue<MemorySystem::BatchReq> m_readRequestQueue;
+    // index 0 is the highest priority, that is, the read request queue
+    // write request queue start at index 1
+    std::vector<Ptr<InternalQueue>> m_requestQueues; 
 
     bool m_needWake;
 
     // callback
     SendCallback m_sendRequest;
     FreeWriteBufferCallback m_freeWriteBuffer;
+    ReqDoneCallback m_reqDoneCallback;
 };
-
 
 /**
 *
@@ -189,12 +200,12 @@ class OffChipBuffer : public Object
     Ptr<BufferPool> GetWriteBufferPool() const;
 
     void SetMemorySystem(Ptr<MemorySystem> memorySystem);
-
     Ptr<MemorySystem> GetMemorySystem() const;
 
-    std::size_t GetNScheduler();
+    void SetDramScheduler(Ptr<DramRequestScheduler> scheduler);
+    Ptr<DramRequestScheduler> GetDramScheduler() const;
 
-    bool Send(MemorySystem::BatchReq& batch, uint32_t channelId);
+    bool Send(MemorySystem::BatchReq& batch, bool forward);
 
     using EvictCallback = Callback<void>;
     using DramEnqueueCallback = Callback<void, std::vector<Ptr<QueueDiscItem>>&>;
@@ -208,12 +219,12 @@ class OffChipBuffer : public Object
     static const inline uint64_t DEFAULT_WRITE_BUFFER_SIZE = 1L << 9; // 512B
     static const inline uint64_t DEFAULT_DRAM_BUFFER_NUM = 1L << 18; // 256K dram buffers
     static const inline uint64_t DEFAULT_DRAM_BUFFER_SIZE = 1L << 13; // 8KB
-    static const inline uint32_t DEFAULT_CHANNEL_NUM = 8; // 8 dram channels
+    static const inline uint64_t DEFAULT_WRITE_RANKS = 1;
   protected:
     void DoInitialize() override;
     void DoDispose() override;
   private:
-    void SendDone(int controllerId);
+    void SendDone();
     void RequestDone(int bufferId, MemorySystem::ReqType, bool forward, int64_t depart, int64_t arrive);
 
     void ReadCallback(int bufferId, bool forward, int64_t depart, int64_t arrive);
@@ -223,7 +234,7 @@ class OffChipBuffer : public Object
 
     Ptr<BufferPool> m_offChipBufferPool; //<! Ptr to buffer pool which the OffChipBuffer attach to.
     Ptr<BufferPool> m_writeBufferPool;
-    std::vector<Ptr<DramRequestScheduler>> m_schedulers;
+    Ptr<DramRequestScheduler> m_scheduler;
     Ptr<MemorySystem> m_memorySystem;
 
     uint32_t m_nDramChannel;

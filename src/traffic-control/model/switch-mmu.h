@@ -285,6 +285,19 @@ class SwitchMmu : public Object
     // trace port status
     TracedCallback<Ptr<const QueueDiscItem>, Ptr<const Node>> m_tracePortSend;
 };
+
+using MmuFloatPriomap = std::array<double, SwitchMmu::MAX_PRIORITY_NUM>;
+using MmuIntegerPriomap = std::array<uint64_t, SwitchMmu::MAX_PRIORITY_NUM>;
+
+std::ostream& operator<<(std::ostream& os, const MmuFloatPriomap& priomap);
+std::istream& operator>>(std::istream& is, MmuFloatPriomap& priomap);
+
+std::ostream& operator<<(std::ostream& os, const MmuIntegerPriomap& priomap);
+std::istream& operator>>(std::istream& is, MmuIntegerPriomap& priomap);
+
+ATTRIBUTE_HELPER_HEADER(MmuFloatPriomap);
+ATTRIBUTE_HELPER_HEADER(MmuIntegerPriomap);
+
 } // namespace ns3
 
 #endif /* SWITCH_MMU_H */

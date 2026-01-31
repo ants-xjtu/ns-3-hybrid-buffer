@@ -51,6 +51,53 @@ NS_LOG_COMPONENT_DEFINE("SwitchMmu");
 
 NS_OBJECT_ENSURE_REGISTERED(SwitchMmu);
 
+ATTRIBUTE_HELPER_CPP(MmuFloatPriomap);
+ATTRIBUTE_HELPER_CPP(MmuIntegerPriomap);
+
+std::ostream&
+operator<<(std::ostream& os, const MmuFloatPriomap& priomap)
+{
+    std::copy(priomap.begin(), priomap.end() - 1, std::ostream_iterator<uint16_t>(os, " "));
+    os << priomap.back();
+    return os;
+}
+
+std::istream&
+operator>>(std::istream& is, MmuFloatPriomap& priomap)
+{
+    for (int i = 0; i < SwitchMmu::MAX_PRIORITY_NUM; i++)
+    {
+        if (!(is >> priomap[i]))
+        {
+            NS_FATAL_ERROR("Incomplete priomap specification ("
+                           << i << " values provided, 8 required)");
+        }
+    }
+    return is;
+}
+
+std::ostream&
+operator<<(std::ostream& os, const MmuIntegerPriomap& priomap)
+{
+    std::copy(priomap.begin(), priomap.end() - 1, std::ostream_iterator<uint16_t>(os, " "));
+    os << priomap.back();
+    return os;
+}
+
+std::istream&
+operator>>(std::istream& is, MmuIntegerPriomap& priomap)
+{
+    for (int i = 0; i < SwitchMmu::MAX_PRIORITY_NUM; i++)
+    {
+        if (!(is >> priomap[i]))
+        {
+            NS_FATAL_ERROR("Incomplete priomap specification ("
+                           << i << " values provided, 8 required)");
+        }
+    }
+    return is;
+}
+
 SwitchMmu::RouterConfig::RouterConfig()
     : nPort(SwitchMmu::MAX_PORT_NUM),
     nPriority(SwitchMmu::MAX_PRIORITY_NUM),
@@ -331,43 +378,48 @@ SwitchMmu::DoInitialize()
 {
     NS_LOG_FUNCTION(this);
 
-    if (!m_offChipBuffer) {
-        m_offChipBuffer = CreateObjectWithAttributes<OffChipBuffer>();
+    if (GetOffChipBuffer() == nullptr) {
+        Ptr<OffChipBuffer> offChipBuffer = CreateObjectWithAttributes<OffChipBuffer>();
+        SetOffChipBuffer(offChipBuffer);
         NS_ASSERT_MSG(m_offChipBuffer, "SwitchMmu::DoInitialize: off chip buffer not set");
         AggregateObject(m_offChipBuffer);
     }
 
-    if (!m_onChipBuffer) {
-        m_onChipBuffer = CreateObjectWithAttributes<OnChipBuffer>();
+    if (GetOnChipBuffer() == nullptr) {
+        Ptr<OnChipBuffer> onChipBuffer = CreateObjectWithAttributes<OnChipBuffer>();
+        SetOnChipBuffer(onChipBuffer);
         NS_ASSERT_MSG(m_onChipBuffer, "SwitchMmu::DoInitialize: on chip buffer not set");
         AggregateObject(m_onChipBuffer);
     }
 
-    if (!m_evictionControl) {
+    if (GetEvictionControl() == nullptr) {
         // default DT eviction
-        m_evictionControl = CreateObjectWithAttributes<DTEvictionControl>(
+        Ptr<EvictionControl> evictionControl = CreateObjectWithAttributes<DTEvictionControl>(
             "PortNum", UintegerValue(32),
             "PriorityNum", UintegerValue(8)
         );
+        SetEvictionControl(evictionControl);
         NS_ASSERT_MSG(m_evictionControl, "SwitchMmu::DoInitialize: eviction control not set");
         AggregateObject(m_evictionControl);
     }
 
-    if (!m_admissionControl) {
+    if (GetAdmissionControl() == nullptr) {
         // default DT admission
-        m_admissionControl = CreateObjectWithAttributes<DTAdmissionControl>(
+        Ptr<AdmissionControl> admissionControl = CreateObjectWithAttributes<DTAdmissionControl>(
             "PriorityNum", UintegerValue(8)
         );
+        SetAdmissionControl(admissionControl);
         NS_ASSERT_MSG(m_admissionControl, "SwitchMmu::DoInitialize: admission control not set");
         AggregateObject(m_admissionControl);
     }
 
-    if (!m_voqManager) {
-        m_voqManager = CreateObjectWithAttributes<VirtualOutputQueueManager>(
+    if (GetVOQManager() == nullptr) {
+        Ptr<VirtualOutputQueueManager> voqManager = CreateObjectWithAttributes<VirtualOutputQueueManager>(
             "PortNum", UintegerValue(32),
             "PriorityNum", UintegerValue(8),
             "MaxSize", QueueSizeValue(QueueSize("100MB"))
         );
+        SetVOQManager(voqManager);
         NS_ASSERT_MSG(m_voqManager, "SwitchMmu::DoInitialize: VOQ manager not set");
         AggregateObject(m_voqManager);
     }
@@ -651,8 +703,8 @@ SwitchMmu::PacketAdmissionChecked(Ptr<QueueDiscItem> item, AdmissionControl::Adm
         m_voqManager->DropBeforeEnqueue(item);
         
         PacketDropped(item);
-    } else if (res == AdmissionControl::AdmissionCheckResult::ENQUEUE_SRAM) {
-        // enqueue it to sram
+    } else {
+        // enqueue it to sram / dram
         item->GetPacket()->SetMmuFetchStatus(false);
 
         // note: allocate buffer first
@@ -661,8 +713,6 @@ SwitchMmu::PacketAdmissionChecked(Ptr<QueueDiscItem> item, AdmissionControl::Adm
 
         // then enqueue it to voq
         m_voqManager->Enqueue(item);
-    } else if (res == AdmissionControl::AdmissionCheckResult::ENQUEUE_DRAM) {
-        // TODO: directly enqueue it to dram, need batch
     }
 }
 
@@ -723,12 +773,25 @@ SwitchMmu::PacketDequeued(uint32_t port, std::vector<Ptr<QueueDiscItem>> &items)
     bool dequeue_dram = false;
     Ptr<OutputQueueManager> oq_manager = GetOQManager(port);
     for (auto &item : items) {
-        if (item->GetPacket()->GetLocation() == Packet::Location::ONCHIPBUFFER) {
+        if (item->GetPacket()->GetLocation() == Packet::Location::SRAM) {
             // dequeue from sram
+            Packet::Location location = item->GetPacket()->GetLocation();
+            NS_ASSERT_MSG(
+                location == Packet::Location::SRAM, 
+                "SwitchMmu::PacketDequeued: sram dequeue location error"
+            );
+            
             m_stats.nTotalSramBufferedBytes -= item->GetSize();
             m_stats.nTotalSramBufferedPackets -= 1;
-        } else if (item->GetPacket()->GetLocation() == Packet::Location::OFFCHIPBUFFER) {
+        } else {
             // dequeue from dram
+            // packet may be in evict queue, wbuffer or dram
+            Packet::Location location = item->GetPacket()->GetLocation();
+            NS_ASSERT_MSG(
+                (location == Packet::Location::DRAM) || (location == Packet::Location::WBUFFER) || (location == Packet::Location::EVICT), 
+                "SwitchMmu::PacketDequeued: dram dequeue location error"
+            );
+
             dequeue_dram = true;
             m_stats.nTotalDramBufferedBytes -= item->GetSize();
             m_stats.nTotalDramBufferedPackets -= 1;
@@ -770,6 +833,13 @@ SwitchMmu::PacketEvicted(std::vector<Ptr<QueueDiscItem>> &items)
     // make bundle
     bundle.m_dramBufferOccupy = 1;
     for (auto &item : items) {
+        // packet should be buffered in sram or evict queue
+        Packet::Location location = item->GetPacket()->GetLocation();
+        NS_ASSERT_MSG(
+            (location == Packet::Location::SRAM) || (location == Packet::Location::EVICT), 
+            "SwitchMmu::PacketDequeued: dram dequeue location error"
+        );
+
         bundle.m_items.emplace_back(item);
         uint64_t write_buffer_size = m_offChipBuffer->GetWriteBufferSize();
         uint64_t buffer_occupy = (item->GetSize() + write_buffer_size - 1) / write_buffer_size;
@@ -806,7 +876,7 @@ SwitchMmu::PacketEnqueuedDram(std::vector<Ptr<QueueDiscItem>> &items)
     for (auto &item : items) {
         Ptr<Packet> packet = item->GetPacket();
         // std::cout << "packet loaction: " << packet << ", " << packet->GetLocation() << std::endl;
-        packet->SetLocation(Packet::Location::OFFCHIPBUFFER);
+        packet->SetLocation(Packet::Location::DRAM);
         // std::cout << "packet enqueued dram: " << packet << ", " << packet->GetLocation() << std::endl;
     }
     

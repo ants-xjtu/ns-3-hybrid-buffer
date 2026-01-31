@@ -9,15 +9,8 @@
 #include "ns3/queue-item.h"
 #include "ns3/traced-callback.h"
 
-#include <array>
-#include <cstdint>
-#include <istream>
-#include <ostream>
-
 namespace ns3
 {
-
-using DTAdmissionPriomap = std::array<double, SwitchMmu::MAX_PRIORITY_NUM>;
 
 class DTAdmissionControl : public AdmissionControl
 {
@@ -40,17 +33,11 @@ class DTAdmissionControl : public AdmissionControl
   private:
     AdmissionCheckResult DoCheckAdmission(Ptr<QueueDiscItem> item) override;
 
-    DTAdmissionPriomap m_alphaPerPriority;
-    DTAdmissionPriomap m_wredThPerPriority;
+    MmuFloatPriomap m_alphaPerPriority;
+    MmuIntegerPriomap m_wredThPerPriority;
 
     uint32_t m_nPriority;
 };
-
-std::ostream& operator<<(std::ostream& os, const DTAdmissionPriomap& priomap);
-
-std::istream& operator>>(std::istream& is, DTAdmissionPriomap& priomap);
-
-ATTRIBUTE_HELPER_HEADER(DTAdmissionPriomap);
 
 } // namespace ns3
 

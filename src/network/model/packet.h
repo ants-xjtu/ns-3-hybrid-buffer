@@ -773,9 +773,12 @@ class Packet : public SimpleRefCount<Packet>
      */
     typedef enum
     {
-        NOTINBUFFER,            //!< The Packet not in Buffer, maybe in egress channel, ingress netdeive or dropped by router.
-        ONCHIPBUFFER,           //!< The Packet are in ONCHIP DRAM.
-        OFFCHIPBUFFER,          //!< The Packet are in OFFCHIP Buffer.
+        NOTINBUFFER,        //!< The Packet not in Buffer, maybe in egress channel or ingress netdeive
+        SRAM,               //!< The Packet is buffered in sram
+        EVICT,              //!< The Packet is pending to be evicted
+        WBUFFER,            //!< The Packet is buffered in wbuffer.
+        DRAM,               //!< The Packet is buffered in dram
+        DROP                //!< The Packet is dropped
     } Location;
 
     /**

@@ -7,37 +7,12 @@
 #include "ns3/uinteger.h"
 
 #include <cstdint>
-#include <ostream>
 
 namespace ns3
 {
 NS_LOG_COMPONENT_DEFINE("DTAdmissionControl");
 
 NS_OBJECT_ENSURE_REGISTERED(DTAdmissionControl);
-
-ATTRIBUTE_HELPER_CPP(DTAdmissionPriomap);
-
-std::ostream&
-operator<<(std::ostream& os, const DTAdmissionPriomap& priomap)
-{
-    std::copy(priomap.begin(), priomap.end() - 1, std::ostream_iterator<uint16_t>(os, " "));
-    os << priomap.back();
-    return os;
-}
-
-std::istream&
-operator>>(std::istream& is, DTAdmissionPriomap& priomap)
-{
-    for (uint32_t i = 0; i < SwitchMmu::MAX_PRIORITY_NUM; i++)
-    {
-        if (!(is >> priomap[i]))
-        {
-            NS_FATAL_ERROR("Incomplete priomap specification ("
-                           << i << " values provided, 8 required)");
-        }
-    }
-    return is;
-}
 
 TypeId
 DTAdmissionControl::GetTypeId()
@@ -56,15 +31,15 @@ DTAdmissionControl::GetTypeId()
             .AddAttribute(
                 "AlphaPriomap",
                 "The DT admission alpha for each priority",
-                DTAdmissionPriomapValue(DTAdmissionPriomap{{8, 4,  2, 1, 3.0 / 4, 5.0 / 8, 9.0 / 16, 17.0 / 32}}),
-                MakeDTAdmissionPriomapAccessor(&DTAdmissionControl::m_alphaPerPriority),
-                MakeDTAdmissionPriomapChecker())
+                MmuFloatPriomapValue(MmuFloatPriomap{{8, 4,  2, 1, 3.0 / 4, 5.0 / 8, 9.0 / 16, 17.0 / 32}}),
+                MakeMmuFloatPriomapAccessor(&DTAdmissionControl::m_alphaPerPriority),
+                MakeMmuFloatPriomapChecker())
             .AddAttribute(
                 "WredPriomap",
                 "The WRED threshold for each priority",
-                DTAdmissionPriomapValue(DTAdmissionPriomap{{75L << 20, 75L << 20, 75L << 20, 75L << 20, 75L << 20, 75L << 20, 75L << 20, 75L << 20}}),
-                MakeDTAdmissionPriomapAccessor(&DTAdmissionControl::m_wredThPerPriority),
-                MakeDTAdmissionPriomapChecker());
+                MmuIntegerPriomapValue(MmuIntegerPriomap{{75L << 20, 75L << 20, 75L << 20, 75L << 20, 75L << 20, 75L << 20, 75L << 20, 75L << 20}}),
+                MakeMmuIntegerPriomapAccessor(&DTAdmissionControl::m_wredThPerPriority),
+                MakeMmuIntegerPriomapChecker());
     ;
     return tid;
 }
@@ -148,18 +123,22 @@ DTAdmissionControl::DoCheckAdmission(Ptr<QueueDiscItem> item)
     if (voqManager->GetNTotalBytes(port, priority) + item->GetSize() > GetPriorityWredTh(priority)) {
         // AQM drop
         // std::cout << "aqm drop" << std::endl;
+        item->GetPacket()->SetLocation(Packet::Location::DROP);
         return AdmissionCheckResult::DROP;
     } else if (onChipBuffer->GetNFreeOnChipBuffer() < buffer_occupy) {
         // no enough buffers
         // std::cout << "buffer overflow drop" << std::endl;
+        item->GetPacket()->SetLocation(Packet::Location::DROP);
         return AdmissionCheckResult::DROP;
     } else if (voqManager->GetNSramBufferOccupy(port, priority) + buffer_occupy 
         > alpha * onChipBuffer->GetNFreeOnChipBuffer()) {
         // DT drop
         // std::cout << "DT drop" << std::endl;
+        item->GetPacket()->SetLocation(Packet::Location::DROP);
         return AdmissionCheckResult::DROP;
     } 
 
+    item->GetPacket()->SetLocation(Packet::Location::SRAM);
     // enqueue sram now
     return AdmissionCheckResult::ENQUEUE_SRAM;
 }

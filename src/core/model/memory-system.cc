@@ -4,7 +4,9 @@
 #include "log-macros-enabled.h"
 #include "log.h"
 #include "nstime.h"
+#include "object-factory.h"
 #include "object.h"
+#include "ptr.h"
 #include "simulator.h"
 
 #include "base/request.h"
@@ -13,6 +15,7 @@
 #include "uinteger.h"
 
 #include "ns3/log.h"
+#include <cstddef>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -24,6 +27,160 @@ namespace ns3
 NS_LOG_COMPONENT_DEFINE("MemorySystem");
 
 NS_OBJECT_ENSURE_REGISTERED(MemorySystem);
+
+TypeId
+TxnQueue::GetTypeId()
+{  
+    static TypeId tid = 
+        TypeId("ns3::TxnQueue")
+            .SetParent<Object>()
+            .AddConstructor<TxnQueue>()
+            .SetGroupName("TxnQueue")
+            .AddAttribute(
+                "MaxSize",
+                "Max Queue Size",
+                UintegerValue(MemorySystem::DEFAULT_MAX_TXN_QUEUE_SIZE), // 32B
+                MakeUintegerAccessor(&TxnQueue::SetMaxQueueSize, &TxnQueue::GetMaxQueueSize),
+                MakeUintegerChecker<uint64_t>())
+    ;
+    return tid;
+}
+
+TxnQueue::TxnQueue()
+    : m_currentQueueSize(0)
+{
+    NS_LOG_FUNCTION(this);
+}
+
+TxnQueue::~TxnQueue()
+{
+    NS_LOG_FUNCTION(this);
+}
+
+void
+TxnQueue::SetMaxQueueSize(uint32_t size)
+{
+    NS_LOG_FUNCTION(this);
+    m_maxQueueSize = size;
+}
+
+uint32_t
+TxnQueue::GetMaxQueueSize() const
+{
+    NS_LOG_FUNCTION(this);
+    return m_maxQueueSize;
+}
+
+uint32_t
+TxnQueue::GetCurrentQueueSize() const
+{
+    NS_LOG_FUNCTION(this);
+    return m_currentQueueSize;
+}
+
+void
+TxnQueue::NotifyReqEnqueue()
+{
+    NS_LOG_FUNCTION(this);
+    ReqEnqueued();
+}
+
+void
+TxnQueue::NotifyReqDequeue()
+{
+    NS_LOG_FUNCTION(this);
+    ReqDequeued();
+}
+
+void
+TxnQueue::ReqEnqueued()
+{
+    NS_LOG_FUNCTION(this);
+    m_currentQueueSize += 1;
+}
+
+void
+TxnQueue::ReqDequeued()
+{
+    NS_LOG_FUNCTION(this);
+    m_currentQueueSize -= 1;
+}
+
+TypeId
+TxnQueueInterface::GetTypeId()
+{  
+    static TypeId tid = 
+        TypeId("ns3::TxnQueueInterface")
+            .SetParent<Object>()
+            .SetGroupName("TxnQueueInterface")
+            .AddAttribute(
+                "TxnQueueNum",
+                "Number of txn queues",
+                UintegerValue(MemorySystem::DEFAULT_CHANNEL_NUM), // 32B
+                MakeUintegerAccessor(&TxnQueueInterface::SetNTxnQueues, &TxnQueueInterface::GetNTxnQueues),
+                MakeUintegerChecker<uint64_t>(1, MemorySystem::DEFAULT_CHANNEL_NUM))
+    ;
+    return tid;
+}
+
+void
+TxnQueueInterface::DoInitialize()
+{
+    NS_LOG_FUNCTION(this);
+    
+    if (m_txnQueues.empty() || m_txnQueues.size() != m_nTxnQueues) {
+        m_txnQueues.resize(m_nTxnQueues);
+    }
+
+    for (uint32_t i = 0; i < m_nTxnQueues; i++) {
+        if (GetTxnQueue(i) == nullptr) {
+            Ptr<TxnQueue> queue = CreateObjectWithAttributes<TxnQueue>(
+                "MaxSize", UintegerValue(MemorySystem::DEFAULT_MAX_TXN_QUEUE_SIZE)
+            );
+            NS_ASSERT_MSG(queue, "TxnQueueInterface::DoInitialize: failed to create txn queue");
+            SetTxnQueue(queue, i);
+        }
+    }
+}
+
+void
+TxnQueueInterface::SetNTxnQueues(uint32_t nTxnQueues)
+{
+    NS_LOG_FUNCTION(this);
+    m_nTxnQueues = nTxnQueues;
+}
+
+uint32_t
+TxnQueueInterface::GetNTxnQueues() const
+{
+    NS_LOG_FUNCTION(this);
+    return m_nTxnQueues;
+}
+
+void
+TxnQueueInterface::SetTxnQueue(Ptr<TxnQueue> queue, std::size_t i)
+{
+    NS_LOG_FUNCTION(this);
+    m_txnQueues[i] = queue;
+}
+
+Ptr<TxnQueue>
+TxnQueueInterface::GetTxnQueue(std::size_t i) const
+{
+    NS_ASSERT_MSG(i < m_nTxnQueues, "TxnQueueInterface::GetTxnQueue: index overflow");
+    Ptr<TxnQueue> queue = m_txnQueues[i];
+    NS_ASSERT_MSG(queue, "TxnQueueInterface::GetTxnQueue: cannot get txn queue");
+    return queue;
+}
+
+MemorySystem::BatchReq::BatchReq()
+    : m_batchId(0),
+    m_type(READ),
+    m_baseAddr(0),
+    m_batchSize(0)
+{
+    NS_LOG_FUNCTION(this);
+}
 
 TypeId
 MemorySystem::GetTypeId()
@@ -71,8 +228,18 @@ MemorySystem::DoInitialize()
     m_memorySystem->connect_frontend(m_frontEnd);
     m_frontEnd->connect_memory_system(m_memorySystem);
 
-    m_memorySystem->set_wakeup_callback([&](int controllerId) {
-        sendRequestDone(controllerId);
+    m_memorySystem->set_req_enqueue_callback([&](int channelId){
+        Ptr<TxnQueue> txnQueue = m_txnQueueInterface->GetTxnQueue(channelId);
+        txnQueue->NotifyReqEnqueue();
+    });
+
+    m_memorySystem->set_req_enqueue_callback([&](int channelId){
+        Ptr<TxnQueue> txnQueue = m_txnQueueInterface->GetTxnQueue(channelId);
+        txnQueue->NotifyReqDequeue();
+
+        if ((txnQueue->GetMaxQueueSize() - txnQueue->GetCurrentQueueSize()) >= m_batchSize) {
+            TryWakeup();
+        }
     });
 
     Object::DoInitialize();
@@ -102,26 +269,43 @@ MemorySystem::GetConfig() const
 }
 
 bool
-MemorySystem::Send(BatchReq& batch, uint32_t channelId)
+MemorySystem::Send(BatchReq& batch)
 {
     NS_LOG_FUNCTION(this);
     std::vector<Ramulator::Request> batch_req;
     
-    // make ramulator batch
-    uint64_t opsize = batch.m_batchSize / m_dramAtomicOpSize;
-    for (uint64_t i = 0; i < opsize; i++) {
-        uint64_t addr = batch.m_baseAddr + i * m_dramAtomicOpSize;
-        batch_req.emplace_back(addr, batch.m_type, batch.m_batchId, [&](Ramulator::Request& req){
-            // std::cout << "req callback at " << GetCurrentTime() << ", " << Simulator::Now() << std::endl;
-            Simulator::Schedule(GetCurrentTime() - Simulator::Now(),
-                &MemorySystem::RequestFinished,
-                this,
-                req
-            );
-        });
+    // check txn queue capacity
+    uint32_t nTxnQueues = m_txnQueueInterface->GetNTxnQueues();
+    for (uint32_t i = 0; i < nTxnQueues; i++) {
+        Ptr<TxnQueue> queue = m_txnQueueInterface->GetTxnQueue(i);
+        if ((queue->GetMaxQueueSize() - queue->GetCurrentQueueSize()) < m_batchSize) {
+            // can not send
+            return false;    
+        }
     }
 
-    return m_memorySystem->send_batch(batch_req, static_cast<int>(channelId));
+    uint64_t subBatchSize = batch.m_batchSize / m_nDramChannel;
+    uint64_t opsize = subBatchSize / m_dramAtomicOpSize;
+    uint64_t baseAddr = batch.m_baseAddr / m_nDramChannel; // partitioned into all channels
+    // make ramulator batch
+    for (uint32_t i = 0; i < m_nDramChannel; i++) {
+        for (uint64_t i = 0; i < opsize; i++) {
+            uint64_t addr = baseAddr + i * m_dramAtomicOpSize;
+            batch_req.emplace_back(addr, batch.m_type, batch.m_batchId, [&](Ramulator::Request& req){
+                // std::cout << "req callback at " << GetCurrentTime() << ", " << Simulator::Now() << std::endl;
+                Simulator::Schedule(GetCurrentTime() - Simulator::Now(),
+                    &MemorySystem::RequestFinished,
+                    this,
+                    req
+                );
+            });
+        }
+
+        bool ok = m_memorySystem->send_batch(batch_req, i);
+        NS_ASSERT_MSG(ok, "MemorySystem::Send: send batch failed");
+    }
+
+    return true;
 }
 
 void
@@ -201,13 +385,20 @@ MemorySystem::GetDramAtomicOpsize() const
 }
 
 void
-MemorySystem::sendRequestDone(int controllerId)
+MemorySystem::TryWakeup()
 {
     NS_LOG_FUNCTION(this);
 
+    for (std::size_t i = 0; i < m_txnQueueInterface->GetNTxnQueues(); i++) {
+        Ptr<TxnQueue> txnQueue = m_txnQueueInterface->GetTxnQueue(i);
+        if ((txnQueue->GetMaxQueueSize() - txnQueue->GetCurrentQueueSize()) < m_batchSize) {
+            return;
+        }
+    }
+
+    // try to send next batch
     if (!m_reqSendCallback.IsNull()) {
-        // wake upper layer to send next batch
-        m_reqSendCallback(controllerId);
+        m_reqSendCallback();
     }
 }
 

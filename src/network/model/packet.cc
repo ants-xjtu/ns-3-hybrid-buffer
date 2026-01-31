@@ -24,6 +24,7 @@
 
 #include <cstdarg>
 #include <cstdint>
+#include <ctime>
 #include <string>
 
 namespace ns3
@@ -149,7 +150,20 @@ Packet::Packet()
        * global UID
        */
       m_metadata(static_cast<uint64_t>(Simulator::GetSystemId()) << 32 | m_globalUid, 0),
-      m_nixVector(nullptr)
+      m_nixVector(nullptr),
+      m_mmuFetchStatus(false),
+      m_mmuDstPort(0),
+      m_mmuPriority(0),
+      m_dramBufferId(0),
+      m_sramBufferId(0),
+      m_sramBufferOccupy(0),
+      m_packedPacketSize(0),
+      m_readStart(Time(0)),
+      m_readEnd(Time(0)),
+      m_queueEnd(Time(0)),
+      m_arrive(Time(0)),
+      m_depart(Time(0)),
+      m_rank(0)
 {
     m_globalUid++;
 }
