@@ -23,8 +23,11 @@ class TrafficAwareAdmissionControl : public AdmissionControl
     void SetNPriority(uint32_t nPriority);
     uint32_t GetNPriority() const;
 
-    void SetPriorityAlpha(uint32_t prio, double alpha);
-    double GetPriorityAlpha(uint32_t prio) const;
+    void SetDTPriorityAlpha(uint32_t prio, double alpha);
+    double GetDTPriorityAlpha(uint32_t prio) const;
+
+    void SetEvictPriorityAlpha(uint32_t prio, double alpha);
+    double GetEvictPriorityAlpha(uint32_t prio) const;
 
     void SetPriorityWredTh(uint32_t prio, uint64_t th);
     uint64_t GetPriorityWredTh(uint32_t prio) const;
@@ -33,7 +36,8 @@ class TrafficAwareAdmissionControl : public AdmissionControl
   private:
     AdmissionCheckResult DoCheckAdmission(Ptr<QueueDiscItem> item) override;
 
-    MmuFloatPriomap m_alphaPerPriority;
+    MmuFloatPriomap m_dtAlphaPerPriority;
+    MmuFloatPriomap m_evictAlphaPerPriority;
     MmuIntegerPriomap m_wredThPerPriority;
 
     uint32_t m_nPriority;

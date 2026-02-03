@@ -773,7 +773,8 @@ SwitchMmu::PacketDequeued(uint32_t port, std::vector<Ptr<QueueDiscItem>> &items)
     bool dequeue_dram = false;
     Ptr<OutputQueueManager> oq_manager = GetOQManager(port);
     for (auto &item : items) {
-        if (item->GetPacket()->GetLocation() == Packet::Location::SRAM) {
+        if (item->GetPacket()->GetLocation() == Packet::Location::SRAM 
+            || item->GetPacket()->GetLocation() == Packet::Location::EVICT) {
             // dequeue from sram
             Packet::Location location = item->GetPacket()->GetLocation();
             NS_ASSERT_MSG(

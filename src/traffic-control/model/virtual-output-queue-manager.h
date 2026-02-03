@@ -42,6 +42,18 @@ class VirtualOutputQueueManager : public Object
     uint64_t GetNTotalDroppedPackets(uint32_t port, uint32_t prio) const;
     uint64_t GetNTotalDroppedBytes(uint32_t port, uint32_t prio) const;
 
+    uint64_t GetNTotalEnqueuedBytes(uint32_t port, uint32_t prio) const;
+    uint64_t GetNTotalEnqueuedPackets(uint32_t port, uint32_t prio) const;
+
+    uint64_t GetNTotalDequeuedBytes(uint32_t port, uint32_t prio) const;
+    uint64_t GetNTotalDequeuedPackets(uint32_t port, uint32_t prio) const;
+
+    uint64_t GetNTotalArrivalBytes(uint32_t port, uint32_t prio) const;
+    uint64_t GetNTotalArrivalPackets(uint32_t port, uint32_t prio) const;
+
+    uint64_t GetNDequeudBytes(uint32_t port, uint32_t prio) const;
+    uint64_t GetNArrivalBytes(uint32_t port, uint32_t prio) const;
+
     void SetState(uint32_t port, uint32_t prio, VirtualOutputQueue::State state);
     VirtualOutputQueue::State GetState(uint32_t port, uint32_t prio) const;
 
@@ -60,7 +72,8 @@ class VirtualOutputQueueManager : public Object
     void UpdateAgerageQueueLength(double alpha);
     uint64_t GetAverageTotalBytes(uint32_t port, uint32_t prio) const;
 
-    void ClearDequeuedBytes();
+    void ClearDequeuedBytes(uint32_t port, uint32_t prio);
+    void ClearArrivalBytes(uint32_t port, uint32_t prio);
 
     using SendCallback = Callback<void, uint32_t, std::vector<Ptr<QueueDiscItem>>&>;
     void SetSendCallback(SendCallback func);

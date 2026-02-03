@@ -40,7 +40,11 @@ class VirtualOutputQueue : public Object
         uint64_t nTotalDequeuedBytes;
         uint64_t nTotalDequeuedPackets;
 
+        uint64_t nTotalArrivalBytes;
+        uint64_t nTotalArrivalPackets;
+
         uint64_t nDequeuedBytes; // dequeued bytes in one period
+        uint64_t nArrivalBytes; // arrival bytes in one period
 
         Stats();
 
@@ -66,7 +70,11 @@ class VirtualOutputQueue : public Object
         uint64_t GetNTotalDequeuedBytes() const;
         uint64_t GetNTotalDequeuedPackets() const;
 
+        uint64_t GetNTotalArrivalBytes() const;
+        uint64_t GetNTotalArrivalPackets() const;
+
         uint64_t GetNDequeudBytes() const;
+        uint64_t GetNArrivalBytes() const;
     };
 
     static TypeId GetTypeId();
@@ -93,6 +101,7 @@ class VirtualOutputQueue : public Object
 
     void UpdateAgerageQueueLength(double alpha);
     void ClearDequeuedBytes();
+    void ClearArrivalBytes();
   protected:
     void DoInitialize() override;
     void DoDispose() override;

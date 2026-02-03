@@ -148,7 +148,7 @@ VirtualOutputQueueManager::GetNSramTotalBytes(uint32_t port, uint32_t prio) cons
     NS_LOG_FUNCTION(this);
 
     Ptr<VirtualOutputQueue> voq = GetInternalQueue(port, prio);
-    NS_ASSERT_MSG(voq, "VirtualOutputQueueManager::Enqueue: can not get voq");
+    NS_ASSERT_MSG(voq, "VirtualOutputQueueManager::GetNSramTotalBytes: can not get voq");
 
     return voq->GetStats().GetNSramTotalBytes();
 }
@@ -159,7 +159,7 @@ VirtualOutputQueueManager::GetNTotalBytes(uint32_t port, uint32_t prio) const
     NS_LOG_FUNCTION(this);
 
     Ptr<VirtualOutputQueue> voq = GetInternalQueue(port, prio);
-    NS_ASSERT_MSG(voq, "VirtualOutputQueueManager::Enqueue: can not get voq");
+    NS_ASSERT_MSG(voq, "VirtualOutputQueueManager::GetNTotalBytes: can not get voq");
 
     return voq->GetStats().GetNTotalBytes();
 }
@@ -170,7 +170,7 @@ VirtualOutputQueueManager::GetNDramTotalBytes(uint32_t port, uint32_t prio) cons
     NS_LOG_FUNCTION(this);
 
     Ptr<VirtualOutputQueue> voq = GetInternalQueue(port, prio);
-    NS_ASSERT_MSG(voq, "VirtualOutputQueueManager::Enqueue: can not get voq");
+    NS_ASSERT_MSG(voq, "VirtualOutputQueueManager::GetNDramTotalBytes: can not get voq");
 
     return voq->GetStats().GetNDramTotalBytes();
 }
@@ -181,7 +181,7 @@ VirtualOutputQueueManager::GetNSramBufferOccupy(uint32_t port, uint32_t prio) co
     NS_LOG_FUNCTION(this);
 
     Ptr<VirtualOutputQueue> voq = GetInternalQueue(port, prio);
-    NS_ASSERT_MSG(voq, "VirtualOutputQueueManager::Enqueue: can not get voq");
+    NS_ASSERT_MSG(voq, "VirtualOutputQueueManager::GetNSramBufferOccupy: can not get voq");
 
     return voq->GetStats().GetNSramBufferOccupy();
 }
@@ -192,7 +192,7 @@ VirtualOutputQueueManager::GetNDramBufferOccupy(uint32_t port, uint32_t prio) co
     NS_LOG_FUNCTION(this);
     
     Ptr<VirtualOutputQueue> voq = GetInternalQueue(port, prio);
-    NS_ASSERT_MSG(voq, "VirtualOutputQueueManager::Enqueue: can not get voq");
+    NS_ASSERT_MSG(voq, "VirtualOutputQueueManager::GetNDramBufferOccupy: can not get voq");
 
     return voq->GetStats().GetNDramBufferOccupy();
 }
@@ -203,7 +203,7 @@ VirtualOutputQueueManager::GetNTotalDroppedBytes(uint32_t port, uint32_t prio) c
     NS_LOG_FUNCTION(this);
     
     Ptr<VirtualOutputQueue> voq = GetInternalQueue(port, prio);
-    NS_ASSERT_MSG(voq, "VirtualOutputQueueManager::Enqueue: can not get voq");
+    NS_ASSERT_MSG(voq, "VirtualOutputQueueManager::GetNTotalDroppedBytes: can not get voq");
 
     return voq->GetStats().GetNTotalDroppedBytes();
 }
@@ -214,9 +214,97 @@ VirtualOutputQueueManager::GetNTotalDroppedPackets(uint32_t port, uint32_t prio)
     NS_LOG_FUNCTION(this);
     
     Ptr<VirtualOutputQueue> voq = GetInternalQueue(port, prio);
-    NS_ASSERT_MSG(voq, "VirtualOutputQueueManager::Enqueue: can not get voq");
+    NS_ASSERT_MSG(voq, "VirtualOutputQueueManager::GetNTotalDroppedPackets: can not get voq");
 
     return voq->GetStats().GetNTotalDroppedPackets();
+}
+
+uint64_t
+VirtualOutputQueueManager::GetNTotalEnqueuedBytes(uint32_t port, uint32_t prio) const
+{
+    NS_LOG_FUNCTION(this);
+    
+    Ptr<VirtualOutputQueue> voq = GetInternalQueue(port, prio);
+    NS_ASSERT_MSG(voq, "VirtualOutputQueueManager::GetNTotalEnqueuedBytes: can not get voq");
+
+    return voq->GetStats().GetNTotalEnqueuedBytes();
+}
+
+uint64_t
+VirtualOutputQueueManager::GetNTotalEnqueuedPackets(uint32_t port, uint32_t prio) const
+{
+    NS_LOG_FUNCTION(this);
+    
+    Ptr<VirtualOutputQueue> voq = GetInternalQueue(port, prio);
+    NS_ASSERT_MSG(voq, "VirtualOutputQueueManager::GetNTotalEnqueuedPackets: can not get voq");
+
+    return voq->GetStats().GetNTotalEnqueuedPackets();
+}
+
+uint64_t
+VirtualOutputQueueManager::GetNTotalDequeuedBytes(uint32_t port, uint32_t prio) const
+{
+    NS_LOG_FUNCTION(this);
+    
+    Ptr<VirtualOutputQueue> voq = GetInternalQueue(port, prio);
+    NS_ASSERT_MSG(voq, "VirtualOutputQueueManager::GetNTotalDequeuedBytes: can not get voq");
+
+    return voq->GetStats().GetNTotalDequeuedBytes();
+}
+
+uint64_t
+VirtualOutputQueueManager::GetNTotalDequeuedPackets(uint32_t port, uint32_t prio) const
+{
+    NS_LOG_FUNCTION(this);
+    
+    Ptr<VirtualOutputQueue> voq = GetInternalQueue(port, prio);
+    NS_ASSERT_MSG(voq, "VirtualOutputQueueManager::GetNTotalDequeuedPackets: can not get voq");
+
+    return voq->GetStats().GetNTotalDequeuedPackets();
+}
+
+uint64_t
+VirtualOutputQueueManager::GetNTotalArrivalBytes(uint32_t port, uint32_t prio) const
+{
+    NS_LOG_FUNCTION(this);
+    
+    Ptr<VirtualOutputQueue> voq = GetInternalQueue(port, prio);
+    NS_ASSERT_MSG(voq, "VirtualOutputQueueManager::GetNTotalArrivalBytes: can not get voq");
+
+    return voq->GetStats().GetNTotalArrivalBytes();
+}
+
+uint64_t
+VirtualOutputQueueManager::GetNTotalArrivalPackets(uint32_t port, uint32_t prio) const
+{
+    NS_LOG_FUNCTION(this);
+    
+    Ptr<VirtualOutputQueue> voq = GetInternalQueue(port, prio);
+    NS_ASSERT_MSG(voq, "VirtualOutputQueueManager::GetNTotalArrivalPackets: can not get voq");
+
+    return voq->GetStats().GetNTotalArrivalPackets();
+}
+
+uint64_t
+VirtualOutputQueueManager::GetNArrivalBytes(uint32_t port, uint32_t prio) const
+{
+    NS_LOG_FUNCTION(this);
+    
+    Ptr<VirtualOutputQueue> voq = GetInternalQueue(port, prio);
+    NS_ASSERT_MSG(voq, "VirtualOutputQueueManager::GetNArrivalBytes: can not get voq");
+
+    return voq->GetStats().GetNArrivalBytes();
+}
+
+uint64_t
+VirtualOutputQueueManager::GetNDequeudBytes(uint32_t port, uint32_t prio) const
+{
+    NS_LOG_FUNCTION(this);
+    
+    Ptr<VirtualOutputQueue> voq = GetInternalQueue(port, prio);
+    NS_ASSERT_MSG(voq, "VirtualOutputQueueManager::GetNDequeudBytes: can not get voq");
+
+    return voq->GetStats().GetNDequeudBytes();
 }
 
 void
@@ -393,16 +481,23 @@ VirtualOutputQueueManager::GetAverageTotalBytes(uint32_t port, uint32_t prio) co
 }
 
 void
-VirtualOutputQueueManager::ClearDequeuedBytes()
+VirtualOutputQueueManager::ClearDequeuedBytes(uint32_t port, uint32_t prio)
 {
     NS_LOG_FUNCTION(this);
-    for (uint32_t port = 0; port < m_nPort; port++) {
-        for (uint32_t prio = 0; prio < m_nPriority; prio++) {
-            Ptr<InternalQueue> voq = GetInternalQueue(port, prio);
-            NS_ASSERT_MSG(voq, "VirtualOutputQueueManager::UpdateAgerageQueueLength: can not get voq");
-            voq->ClearDequeuedBytes();
-        }
-    }
+    
+    Ptr<InternalQueue> voq = GetInternalQueue(port, prio);
+    NS_ASSERT_MSG(voq, "VirtualOutputQueueManager::UpdateAgerageQueueLength: can not get voq");
+    voq->ClearDequeuedBytes();
+}
+
+void
+VirtualOutputQueueManager::ClearArrivalBytes(uint32_t port, uint32_t prio)
+{
+    NS_LOG_FUNCTION(this);
+
+    Ptr<InternalQueue> voq = GetInternalQueue(port, prio);
+    NS_ASSERT_MSG(voq, "VirtualOutputQueueManager::UpdateAgerageQueueLength: can not get voq");
+    voq->ClearArrivalBytes();
 }
 
 void

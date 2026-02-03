@@ -1,38 +1,213 @@
-#ifndef UNIFIED_VIRTUAL_OUTPUT_QUEUE_H
-#define UNIFIED_VIRTUAL_OUTPUT_QUEUE_H
-
+#include "unified-virtual-output-queue.h"
+#include "ns3/packet.h"
 #include "virtual-output-queue.h"
-#include "ns3/object.h"
-#include "ns3/queue.h"
-#include "ns3/queue-item.h"
+#include "ns3/drop-tail-queue.h"
+#include "ns3/object-factory.h"
+
 #include <cstdint>
 
 namespace ns3 
 {
+NS_LOG_COMPONENT_DEFINE("UnifiedVirtualOutputQueue");
 
-class UnifiedVirtualOutputQueue : public VirtualOutputQueue
+NS_OBJECT_ENSURE_REGISTERED(UnifiedVirtualOutputQueue);
+
+TypeId 
+UnifiedVirtualOutputQueue::GetTypeId()
 {
-  public:
-    static TypeId GetTypeId();
+    static TypeId tid = 
+        TypeId("ns3::UnifiedVirtualOutputQueue")
+            .SetParent<VirtualOutputQueue>()
+            .SetGroupName("TrafficControl")
+            .AddConstructor<UnifiedVirtualOutputQueue>()
+        ;
 
-    UnifiedVirtualOutputQueue();
-    ~UnifiedVirtualOutputQueue();
+    return tid;
+}
 
-    using InternalQueue = Queue<QueueDiscItem>;
-    void SetEvictQueue(Ptr<InternalQueue> queue);
-    Ptr<InternalQueue> GetEvictQueue() const;
-  protected:
-    void DoDispose() override;
-  private:
-    bool CheckConfig() override;
+void
+UnifiedVirtualOutputQueue::DoDispose()
+{
+    NS_LOG_FUNCTION(this);
+    m_evictQueue = nullptr;
+    VirtualOutputQueue::DoDispose();
+}
 
-    bool DoEnqueue(Ptr<QueueDiscItem> item) override;
-    bool DoDequeue(uint64_t &credit, std::vector<Ptr<QueueDiscItem>> &packetDequeued) override;
-    bool DoEvict(uint64_t maxPackets, uint64_t maxBytes, std::vector<Ptr<QueueDiscItem>> &packetEvicted) override;
+UnifiedVirtualOutputQueue::UnifiedVirtualOutputQueue()
+    : VirtualOutputQueue()
+{
+    NS_LOG_FUNCTION(this);
+}
 
-    Ptr<InternalQueue> m_evictQueue;
-};
+UnifiedVirtualOutputQueue::~UnifiedVirtualOutputQueue()
+{
+    NS_LOG_FUNCTION(this);
+}
+
+void
+UnifiedVirtualOutputQueue::SetEvictQueue(Ptr<InternalQueue> queue)
+{
+    NS_LOG_FUNCTION(this);
+    m_evictQueue = queue;
+}
+
+Ptr<UnifiedVirtualOutputQueue::InternalQueue>
+UnifiedVirtualOutputQueue::GetEvictQueue() const
+{
+    NS_LOG_FUNCTION(this);
+    return m_evictQueue;
+}
+
+bool
+UnifiedVirtualOutputQueue::DoEnqueue(Ptr<QueueDiscItem> item)
+{
+    NS_LOG_FUNCTION(this);
+    
+    if (item->GetPacket()->GetLocation() == Packet::Location::SRAM) {
+        return GetPrimaryQueue()->Enqueue(item);
+    } 
+    
+    if (item->GetPacket()->GetLocation() == Packet::Location::EVICT) {
+        return GetEvictQueue()->Enqueue(item);
+    }
+
+    return false;
+}
+
+bool
+UnifiedVirtualOutputQueue::DoDequeue(uint64_t &credit, std::vector<Ptr<QueueDiscItem>> &packetDequeued)
+{
+    NS_LOG_FUNCTION(this);
+
+    Ptr<Queue<QueueDiscItem>> voq = GetPrimaryQueue();
+    NS_ASSERT_MSG(voq, "HybridVirtualOutputQueue::DoDequeue: can not get voq");
+
+    Ptr<Queue<QueueDiscItem>> evict_queue = GetEvictQueue();
+    NS_ASSERT_MSG(evict_queue, "HybridVirtualOutputQueue::DoDequeue: can not get evict queue");
+
+    Ptr<QueueDiscItem> item = voq->Peek();
+
+    if (item == nullptr) {
+        // note: we need return true here
+        // so that upper level scheduler will skip empty queue
+        return true;
+    }
+
+    if (item->GetPacket()->GetLocation() == Packet::SRAM) {
+        // dequeue from sram
+        // check if voq is empty
+        if (item->GetSize() > credit) {
+            // can not dequeue
+            return false;
+        }
+
+        // dequeue one packet
+        credit -= item->GetSize();
+        packetDequeued.emplace_back(voq->Dequeue());
+    } else {
+        // dequeue from dram
+        int buffer_id = item->GetPacket()->GetDramBufferId();
+        uint64_t dramPacketSize = item->GetPacket()->GetPackedPacketSize();
+        if (dramPacketSize > credit) {
+            // std::cout << "credit: " << credit << " is not enough: " << packet->GetPackedPacketSize() << std::endl;
+            return false;
+        }
+
+        credit -= dramPacketSize;
+        // dequeue batch packets
+        while (item && (buffer_id == item->GetPacket()->GetDramBufferId())) {
+            // check read from evict queue
+            Packet::Location location = item->GetPacket()->GetLocation();
+            NS_ASSERT_MSG(
+                (location == Packet::Location::DRAM) || (location == Packet::Location::WBUFFER) || (location == Packet::Location::EVICT), 
+                "SwitchMmu::PacketDequeued: dram dequeue location error"
+            );
+            
+            if (item->GetPacket()->GetLocation() == Packet::Location::EVICT) {
+                Ptr<QueueDiscItem> evictItem = evict_queue->Peek();
+                NS_ASSERT_MSG(evictItem, "UnifiedVirtualOutputQueue::DoDequeue: evict packet should be in evict queue");
+                NS_ASSERT_MSG(
+                    evictItem->GetPacket()->GetUid() == item->GetPacket()->GetUid(), 
+                    "UnifiedVirtualOutputQueue::DoDequeue: evict packet should have same uid"
+                );
+                evict_queue->Dequeue();
+            }
+
+            packetDequeued.emplace_back(voq->Dequeue());
+            item = voq->Peek();
+        }
+    }
+
+    return true;
+}
+
+bool
+UnifiedVirtualOutputQueue::DoEvict(uint64_t maxPackets, uint64_t maxBytes, std::vector<Ptr<QueueDiscItem>> &packetEvicted)
+{
+    NS_LOG_FUNCTION(this);
+
+    if (GetState() != CONGEST) {
+        // only do evict in congest state
+        return false;
+    }
+
+    Ptr<Queue<QueueDiscItem>> voq = GetPrimaryQueue();
+    NS_ASSERT_MSG(voq, "HybridVirtualOutputQueue::DoEvict: can not get voq");
+
+    Ptr<Queue<QueueDiscItem>> evict_queue = GetEvictQueue();
+    NS_ASSERT_MSG(evict_queue, "HybridVirtualOutputQueue::DoEvict: can not get evict queue");
+
+    uint32_t current_pkts = evict_queue->GetNPackets();   
+    uint32_t current_bytes = evict_queue->GetNBytes();
+
+    // can not fill up one batch
+    if (current_bytes < maxBytes && current_pkts < maxPackets) {
+        return false;
+    }
+    
+    uint64_t batch_packets = 0;
+    uint64_t batch_bytes = 0;
+    // evict from evict queue
+    Ptr<const QueueDiscItem> item = evict_queue->Peek();
+    while (item && batch_packets < maxPackets && batch_bytes + item->GetSize() <= maxBytes) {
+        // enqueue it to dram voq
+        Ptr<QueueDiscItem> deque_item = evict_queue->Dequeue();
+        
+        batch_bytes += deque_item->GetSize();
+        batch_packets += 1;
+
+        packetEvicted.emplace_back(deque_item);
+        item = evict_queue->Peek();
+    }
+
+    for (auto& item : packetEvicted) {
+        // set packed packet size for each evict packet
+        item->GetPacket()->SetPackedPacketSize(batch_bytes);
+    }
+
+    NS_ASSERT_MSG(!packetEvicted.empty(), "HybridVirtualOutputQueue::DoEvict: can not evict empty batch");
+
+    return true;
+}
+
+bool
+UnifiedVirtualOutputQueue::CheckConfig()
+{
+    NS_LOG_FUNCTION(this);
+
+    if (GetPrimaryQueue() == nullptr) {
+        SetPrimaryQueue(
+            CreateObjectWithAttributes<DropTailQueue<QueueDiscItem>>("MaxSize",
+                                                                     QueueSizeValue(GetMaxSize())));
+    }
+
+    if (GetEvictQueue() == nullptr) {
+        SetEvictQueue(
+            CreateObjectWithAttributes<DropTailQueue<QueueDiscItem>>("MaxSize",
+                                                                     QueueSizeValue(GetMaxSize())));
+    }
+
+    return true;
+}
 
 } // namespace ns3
-
-#endif /* UNIFIED_VIRTUAL_OUTPUT_QUEUE_H */

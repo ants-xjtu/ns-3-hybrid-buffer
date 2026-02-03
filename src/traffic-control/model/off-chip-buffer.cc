@@ -18,10 +18,10 @@
  */
 
 #include "off-chip-buffer.h"
-
 #include "buffer-pool.h"
 #include "dram-buffer-pool.h"
 #include "sram-buffer-pool.h"
+#include "pifo-queue.h"
 
 #include "ns3/double.h"
 #include "ns3/enum.h"
@@ -32,7 +32,6 @@
 #include "ns3/pointer.h"
 #include "ns3/string.h"
 
-#include <cstddef>
 #include <cstdint>
 #include <vector>
 
@@ -43,7 +42,8 @@ NS_LOG_COMPONENT_DEFINE("OffChipBuffer");
 NS_OBJECT_ENSURE_REGISTERED(OffChipBuffer);
 
 DramRequestScheduler::DramRequestScheduler()
-    : m_needWake(false)
+    : m_needWake(false),
+    m_minRank(0)
 {
     NS_LOG_FUNCTION(this);
     m_currentType = MemorySystem::ReqType::READ;
@@ -62,13 +62,7 @@ DramRequestScheduler::GetTypeId()
             .SetParent<Object>()
             .SetGroupName("TrafficControl")
             .AddConstructor<DramRequestScheduler>()
-            .AddAttribute(
-                "WriteRankNum",
-                "Number of rank of write requests",
-                UintegerValue(OffChipBuffer::DEFAULT_WRITE_RANKS),
-                MakeUintegerAccessor(&DramRequestScheduler::SetNWriteRank, &DramRequestScheduler::GetNWriteRank),
-                MakeUintegerChecker<uint32_t>(1, OffChipBuffer::DEFAULT_WRITE_RANKS))
-    ;
+        ;
 
     return tid;
 }
@@ -85,10 +79,6 @@ DramRequestScheduler::DoInitialize()
 {
     NS_LOG_FUNCTION(this);
 
-    if (m_requestQueues.empty() || m_requestQueues.size() != m_nWriteRank + 1) {
-        m_requestQueues.resize(m_nWriteRank + 1);
-    }
-
     if (GetReadRequestQueue() == nullptr) {
         Ptr<InternalQueue> queue = CreateObjectWithAttributes<DropTailQueue<QueueDiscItem>>(
             "MaxSize", QueueSizeValue(QueueSize("100MB"))
@@ -97,66 +87,43 @@ DramRequestScheduler::DoInitialize()
         SetReadRequestQueue(queue);
     }
 
-    for (size_t i = 0; i < m_nWriteRank; i++) {
-        if (GetWriteRequestQueue(i) == nullptr) {
-            Ptr<InternalQueue> queue = CreateObjectWithAttributes<DropTailQueue<QueueDiscItem>>(
-                "MaxSize", QueueSizeValue(QueueSize("100MB"))
-            ); // set enough size
-            NS_ASSERT_MSG(queue, "DramRequestScheduler::DoInitialize: create queue failed");
-            SetWriteRequestQueue(queue, i);   
-        }
+    if (GetWriteRequestQueue() == nullptr) {
+        Ptr<InternalQueue> queue = CreateObjectWithAttributes<PIFOQueue<QueueDiscItem>>(
+            "MaxSize", QueueSizeValue(QueueSize("100MB"))
+        ); // set enough size
+        NS_ASSERT_MSG(queue, "DramRequestScheduler::DoInitialize: create queue failed");
+        SetWriteRequestQueue(queue);   
     }
 
     Object::DoInitialize();
 }
 
 void
-DramRequestScheduler::SetNWriteRank(uint32_t nWritePriority)
-{
-    NS_LOG_FUNCTION(this);
-    m_nWriteRank = nWritePriority;
-}
-
-uint32_t
-DramRequestScheduler::GetNWriteRank() const
-{
-    NS_LOG_FUNCTION(this);
-    return m_nWriteRank;
-}
-
-void
 DramRequestScheduler::SetReadRequestQueue(Ptr<InternalQueue> queue)
 {
     NS_LOG_FUNCTION(this);
-    NS_ASSERT_MSG(m_requestQueues.size() > 0, "DramRequestScheduler::SetReadRequestQueue: request queue is now empty");
-    m_requestQueues[0] = queue;
+    m_readQueue = queue;
 }
 
 Ptr<DramRequestScheduler::InternalQueue>
 DramRequestScheduler::GetReadRequestQueue() const
 {
     NS_LOG_FUNCTION(this);
-    NS_ASSERT_MSG(m_requestQueues.size() > 0, "DramRequestScheduler::GetReadRequestQueue: request queue is now empty");
-    
-    Ptr<InternalQueue> queue = m_requestQueues[0];
-    return queue;
+    return m_readQueue;
 }
 
 void
-DramRequestScheduler::SetWriteRequestQueue(Ptr<InternalQueue> queue, std::size_t i)
+DramRequestScheduler::SetWriteRequestQueue(Ptr<InternalQueue> queue)
 {
     NS_LOG_FUNCTION(this);
-    NS_ASSERT_MSG(i < m_requestQueues.size() - 1, "DramRequestScheduler::SetWriteRequestQueue: request queue index overflow");
-    m_requestQueues[i + 1] = queue;
+    m_writeQueue = queue;
 }
 
 Ptr<DramRequestScheduler::InternalQueue>
-DramRequestScheduler::GetWriteRequestQueue(std::size_t i) const
+DramRequestScheduler::GetWriteRequestQueue() const
 {
     NS_LOG_FUNCTION(this);
-    NS_ASSERT_MSG(i < m_requestQueues.size() - 1, "DramRequestScheduler::GetWriteRequestQueue: request queue index overflow");
-    Ptr<InternalQueue> queue = m_requestQueues[i + 1];
-    return queue;
+    return m_writeQueue;
 }
 
 void
@@ -175,7 +142,7 @@ DramRequestScheduler::EnqueueBatch(std::vector<Ptr<QueueDiscItem>>& items, Memor
             queue->Enqueue(item);
             item->GetPacket()->SetLocation(Packet::Location::WBUFFER); // packet buffered in write buffer
         } else if (type == MemorySystem::ReqType::WRITE) {
-            Ptr<InternalQueue> queue = GetWriteRequestQueue(rank);
+            Ptr<InternalQueue> queue = GetWriteRequestQueue();
             NS_ASSERT_MSG(queue, "DramRequestScheduler::EnqueueBatch: get write queue failed");
             queue->Enqueue(item);
         } else {
@@ -209,7 +176,9 @@ DramRequestScheduler::schedule_next_batch()
     Ptr<InternalQueue> readQueue = GetReadRequestQueue();
     NS_ASSERT_MSG(readQueue, "DramRequestScheduler::EnqueueBatch: get read queue failed");
 
-    Ptr<InternalQueue> writeQueue = nullptr;
+    Ptr<InternalQueue> writeQueue = GetWriteRequestQueue();
+    NS_ASSERT_MSG(readQueue, "DramRequestScheduler::EnqueueBatch: get write queue failed");
+
 
     if (!readQueue->IsEmpty()) {
         m_currentType = MemorySystem::READ;
@@ -226,23 +195,11 @@ DramRequestScheduler::schedule_next_batch()
         } else {
             forward = false;
         }
-    } else {
-        // schedule write according to the priority
-        for (uint32_t rank = 0; rank < GetNWriteRank(); rank++) {
-            Ptr<InternalQueue> queue = GetWriteRequestQueue(rank);
-            NS_ASSERT_MSG(queue, "DramRequestScheduler::EnqueueBatch: get write queue failed");
-            if (!queue->IsEmpty()) {
-                // schedule write batch
-                Ptr<QueueDiscItem> item = queue->Peek();
-                batch.m_batchId = item->GetPacket()->GetDramBufferId();
-                batch.m_type = MemorySystem::WRITE;
-                writeQueue = queue;
-                ok = true;
-            }
-            if (ok) {
-                break;
-            }
-        }
+    } else if (!writeQueue->IsEmpty()) {
+        Ptr<QueueDiscItem> item = writeQueue->Peek();
+        batch.m_batchId = item->GetPacket()->GetDramBufferId();
+        batch.m_type = MemorySystem::WRITE;
+        ok = true;
     }
 
     // std::cout << "schedule req: " << ((m_currentType == MemorySystem::READ) ? "READ" : "WRITE") << std::endl;
@@ -260,8 +217,6 @@ DramRequestScheduler::schedule_next_batch()
                         readQueue->Dequeue();
                         if (forward) {
                             // cancel write
-                            uint32_t rank = item->GetPacket()->GetRank();
-                            Ptr<InternalQueue> writeQueue = GetWriteRequestQueue(rank);
                             uint32_t i = 0;
                             uint32_t depth = writeQueue->GetNPackets();
                             while (i < depth) {
@@ -291,11 +246,13 @@ DramRequestScheduler::schedule_next_batch()
                 } else if (batch.m_type == MemorySystem::ReqType::WRITE) {
                     // update write buffer
                     // std::cout << "pop out write req" << std::endl;
-                    NS_ASSERT_MSG(writeQueue, "DramRequestScheduler::EnqueueBatch: get write queue failed");
 
+                    // dequeue from write queue
                     Ptr<QueueDiscItem> item = writeQueue->Peek();
                     while (item->GetPacket()->GetDramBufferId() == batch.m_batchId) {
                         writeQueue->Dequeue();
+                        // update min rank
+                        m_minRank = item->GetPacket()->GetRank();
                         item = writeQueue->Peek();
                     }
 
@@ -309,22 +266,9 @@ DramRequestScheduler::schedule_next_batch()
         }
     }
 
-    bool empty = true;
-    if (!readQueue->IsEmpty()) {
-        empty = false;
+    if (!readQueue->IsEmpty() || !writeQueue->IsEmpty()) {
+        m_needWake = true;
     } else {
-        for (uint32_t rank = 0; rank < GetNWriteRank(); rank++) {
-            Ptr<InternalQueue> queue = GetWriteRequestQueue(rank);
-            NS_ASSERT_MSG(queue, "DramRequestScheduler::EnqueueBatch: get write queue failed");
-            if (!queue->IsEmpty()) {
-                empty = false;
-                break;
-            }
-        }
-    }
-
-    if (empty) {
-        // can not send next batch
         m_needWake = false;
     }
 }
@@ -355,6 +299,13 @@ DramRequestScheduler::NeedWake() const
 {
     NS_LOG_FUNCTION(this);
     return m_needWake;
+}
+
+uint64_t
+DramRequestScheduler::GetMinRank() const
+{
+    NS_LOG_FUNCTION(this);
+    return m_minRank;
 }
 
 OffChipBuffer::PacketBundle::PacketBundle()

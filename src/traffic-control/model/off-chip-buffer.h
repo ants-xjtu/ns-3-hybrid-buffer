@@ -32,7 +32,6 @@
 #include "ns3/drop-tail-queue.h"
 #include "ns3/memory-system.h"
 
-#include <cstddef>
 #include <cstdint>
 #include <sys/stat.h>
 #include <vector>
@@ -62,29 +61,27 @@ class DramRequestScheduler : public Object
 
     bool NeedWake() const;
 
-    void SetNWriteRank(uint32_t nWriteRank);
-    uint32_t GetNWriteRank() const;
-
     using InternalQueue = Queue<QueueDiscItem>;
     void SetReadRequestQueue(Ptr<InternalQueue> queue);
     Ptr<InternalQueue> GetReadRequestQueue() const;
 
-    void SetWriteRequestQueue(Ptr<InternalQueue> queue, std::size_t i);
-    Ptr<InternalQueue> GetWriteRequestQueue(std::size_t i) const;
+    void SetWriteRequestQueue(Ptr<InternalQueue> queue);
+    Ptr<InternalQueue> GetWriteRequestQueue() const;
+
+    uint64_t GetMinRank() const;
   protected:
     void DoInitialize() override;
     void DoDispose() override;
   private:
     MemorySystem::ReqType m_currentType;
 
-    uint32_t m_nWriteRank; // # of write priorities
+    bool m_needWake;
 
     // request queue
-    // index 0 is the highest priority, that is, the read request queue
-    // write request queue start at index 1
-    std::vector<Ptr<InternalQueue>> m_requestQueues; 
+    Ptr<InternalQueue> m_readQueue;
+    Ptr<InternalQueue> m_writeQueue;
 
-    bool m_needWake;
+    uint64_t m_minRank;
 
     // callback
     SendCallback m_sendRequest;

@@ -35,7 +35,7 @@ TxnQueue::GetTypeId()
         TypeId("ns3::TxnQueue")
             .SetParent<Object>()
             .AddConstructor<TxnQueue>()
-            .SetGroupName("TxnQueue")
+            .SetGroupName("Core")
             .AddAttribute(
                 "MaxSize",
                 "Max Queue Size",
@@ -112,7 +112,7 @@ TxnQueueInterface::GetTypeId()
     static TypeId tid = 
         TypeId("ns3::TxnQueueInterface")
             .SetParent<Object>()
-            .SetGroupName("TxnQueueInterface")
+            .SetGroupName("Core")
             .AddAttribute(
                 "TxnQueueNum",
                 "Number of txn queues",
@@ -188,7 +188,7 @@ MemorySystem::GetTypeId()
     static TypeId tid = 
         TypeId("ns3::MemorySystem")
             .SetParent<Object>()
-            .SetGroupName("MemorySystem")
+            .SetGroupName("Core")
             .AddConstructor<MemorySystem>()
             .AddAttribute(
                 "DramAtomicOpsize",

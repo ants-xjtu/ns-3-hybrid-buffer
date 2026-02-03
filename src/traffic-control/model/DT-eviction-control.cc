@@ -194,6 +194,7 @@ DTEvictionControl::DoCheckEviction(std::vector<Ptr<QueueDiscItem>> &packetEvicte
         }
     }
 
+    // dram have no space
     return false;
 }
 

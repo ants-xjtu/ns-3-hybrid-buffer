@@ -833,9 +833,9 @@ class Packet : public SimpleRefCount<Packet>
     
     void SetArrive(Time time);
 
-    void SetRank(uint32_t rank);
+    void SetRank(uint64_t rank);
 
-    uint32_t GetRank() const;
+    uint64_t GetRank() const;
 
     /**
      * TracedCallback signature for Ptr<Packet>
@@ -939,7 +939,7 @@ class Packet : public SimpleRefCount<Packet>
     Time m_arrive;
     Time m_depart;
 
-    uint32_t m_rank;
+    uint64_t m_rank;
 };
 
 /**

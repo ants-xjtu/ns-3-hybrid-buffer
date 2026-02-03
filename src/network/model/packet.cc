@@ -1255,13 +1255,13 @@ Packet::SetArrive(Time time)
 }
 
 void
-Packet::SetRank(uint32_t rank) 
+Packet::SetRank(uint64_t rank) 
 {
     NS_LOG_FUNCTION(this);
     m_rank = rank;
 }
 
-uint32_t
+uint64_t
 Packet::GetRank() const
 {
     NS_LOG_FUNCTION(this);
