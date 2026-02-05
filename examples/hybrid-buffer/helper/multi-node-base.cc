@@ -27,6 +27,8 @@ MultiNodeBase::MultiNodeBase(std::string simName, Time start, Time stop)
     m_enableDramBufferUsageTracing = false;
     m_enableGlobalStatsTracing = false;
     m_enableVOQUsageTracing = false;
+    m_enablePacketArrivalTracing = false;
+    m_enablePacketReadLatencyTracing = false;
 }
 
 MultiNodeBase::~MultiNodeBase()
@@ -109,6 +111,20 @@ MultiNodeBase::EnablePortThroughputTracing(Time measureWindow)
     NS_LOG_FUNCTION(this);
     m_enablePortThroughputTracing = true;
     m_portThroughputMeasureWindow = measureWindow;
+}
+
+void
+MultiNodeBase::EnablePacketArrivalTracing()
+{
+    NS_LOG_FUNCTION(this);
+    m_enablePacketArrivalTracing = true;
+}
+
+void
+MultiNodeBase::EnablePacketReadLatencyTracing()
+{
+    NS_LOG_FUNCTION(this);
+    m_enablePacketReadLatencyTracing = true;
 }
 
 } // namespace hb

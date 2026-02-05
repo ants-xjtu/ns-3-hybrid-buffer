@@ -467,8 +467,8 @@ StarSimBase::AttachMemorySystem()
 {
     NS_LOG_FUNCTION(this);
     
-    Ptr<OffChipBuffer> off_chip_buffer = m_router->GetObject<OffChipBuffer>();
-    Ptr<MemorySystem> memorySystem = off_chip_buffer->GetMemorySystem();
+    Ptr<OffChipBuffer> offChipBuffer = m_router->GetObject<OffChipBuffer>();
+    Ptr<MemorySystem> memorySystem = offChipBuffer->GetMemorySystem();
 
     NS_ASSERT_MSG(memorySystem, "StarSimBase::AttatchMemorySystem: cannot get memory system");
 

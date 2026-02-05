@@ -25,6 +25,8 @@ class MultiNodeBase : public SimHelper
 
     void EnableSramThroughputTracing(Time measureWindow = MicroSeconds(10));
 
+    void EnablePortThroughputTracing(Time measureWindow = MicroSeconds(10));
+
     void EnableSramBufferUsageTracing();
 
     void EnableDramBufferUsageTracing();
@@ -35,7 +37,9 @@ class MultiNodeBase : public SimHelper
 
     void EnableGlobalStatsTracing();
 
-    void EnablePortThroughputTracing(Time measureWindow = MicroSeconds(10));
+    void EnablePacketArrivalTracing();
+
+    void EnablePacketReadLatencyTracing();
     
   protected:
     ObjectFactory m_simulatorFactory;
@@ -66,6 +70,8 @@ class MultiNodeBase : public SimHelper
     bool m_enableDramBufferUsageTracing;
     bool m_enableGlobalStatsTracing; // global statistics
     bool m_enableVOQUsageTracing;
+    bool m_enablePacketArrivalTracing;
+    bool m_enablePacketReadLatencyTracing;
 };
 
 } // namespace hb
@@ -301,6 +307,26 @@ TracePacketReadDelay(std::vector<Ptr<OutputStreamWrapper>> streams, Ptr<const Qu
         << memory_delay << ","
         << actual_delay
         << std::endl;
+}
+
+inline void
+TracePacketArrival(std::vector<Ptr<OutputStreamWrapper>> streams, Ptr<const QueueDiscItem> item, Ptr<const Node> node)
+{
+    Time now = Simulator::Now();
+    Ptr<VirtualOutputQueueManager> voqManager = node->GetObject<VirtualOutputQueueManager>();
+
+    uint32_t id = node->GetId();
+    uint32_t port = item->GetPacket()->GetMmuUsedPort();
+    uint32_t prio = item->GetPacket()->GetMmuUsedPriority();
+    uint32_t bm_result = item->GetPacket()->GetLocation();
+    
+    *(streams[id])->GetStream() 
+        << now.GetSeconds() << "," 
+        << port << "," 
+        << prio << ","
+        << bm_result
+        << std::endl;
+    
 }
 
 // inline void

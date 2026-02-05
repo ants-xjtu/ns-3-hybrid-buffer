@@ -108,7 +108,129 @@ class LeafSpineSimHelper : public MultiNodeBase
 
     void SetupRouterPacketFilter() override;
     
-    void SetupRouterPacketFilterCS7();
+    void SetupRouterPacketFilter8COS();
+    void SetupRouterPacketFilterDefault();
+
+    void SetSpineConfig(SwitchMmu::RouterConfig& routerConfig);
+
+    const SwitchMmu::RouterConfig& GetSpineConfig() const;
+
+    void SetNPortSpine(uint32_t nPort);
+
+    uint32_t GetNPortSpine() const;
+
+    void SetNPrioritySpine(uint32_t nPriority);
+
+    uint32_t GetNPrioritySpine() const;
+
+    void SetSramBufferSizeSpine(uint64_t sramBufferSize);
+
+    uint64_t GetSramBufferSizeSpine() const;
+
+    void SetSramBufferNumSpine(uint64_t sramBufferNum);
+
+    uint64_t GetSramBufferNumSpine() const;
+
+    void SetDramBufferSizeSpine(uint64_t dramBufferSize);
+
+    uint64_t GetDramBufferSizeSpine() const;
+
+    void SetDramBufferNumSpine(uint64_t dramBufferNum);
+
+    uint64_t GetDramBufferNumSpine() const;
+
+    void SetWriteBufferSizeSpine(uint64_t writeBufferSize);
+
+    uint64_t GetWriteBufferSizeSpine() const;
+
+    void SetWriteBufferNumSpine(uint64_t writeBufferNum);
+
+    uint64_t GetWriteBufferNumSpine() const;
+
+    void SetDramAtomicOpsizeSpine(uint32_t dramAtomicOpsize);
+
+    uint32_t GetDramAtomicOpsizeSpine() const;
+
+    void SetNDramChannelSpine(uint32_t nDramChannel);
+
+    uint32_t GetNDramChannelSpine() const;
+
+    void SetDramConfigPathSpine(std::string& configPath);
+
+    const std::string& GetDramConfigPathSpine() const;
+
+    void SetPrefetchBufferSizeSpine(QueueSize size);
+
+    QueueSize GetPrefetchBufferSizeSpine() const;
+
+    void SetAdmissionPolicySpine(SwitchMmu::AdmissionPolicy policy);
+
+    SwitchMmu::AdmissionPolicy GetAdmissionPolicySpine() const;
+
+    void SetEvictionPolicySpine(SwitchMmu::EvictionPolicy policy);
+
+    SwitchMmu::EvictionPolicy GetEvictionPolicySpine() const;
+
+    void SetLeafConfig(SwitchMmu::RouterConfig& routerConfig);
+
+    const SwitchMmu::RouterConfig& GetLeafConfig() const;
+
+    void SetNPortLeaf(uint32_t nPort);
+
+    uint32_t GetNPortLeaf() const;
+
+    void SetNPriorityLeaf(uint32_t nPriority);
+
+    uint32_t GetNPriorityLeaf() const;
+
+    void SetSramBufferSizeLeaf(uint64_t sramBufferSize);
+
+    uint64_t GetSramBufferSizeLeaf() const;
+
+    void SetSramBufferNumLeaf(uint64_t sramBufferNum);
+
+    uint64_t GetSramBufferNumLeaf() const;
+
+    void SetDramBufferSizeLeaf(uint64_t dramBufferSize);
+
+    uint64_t GetDramBufferSizeLeaf() const;
+
+    void SetDramBufferNumLeaf(uint64_t dramBufferNum);
+
+    uint64_t GetDramBufferNumLeaf() const;
+
+    void SetWriteBufferSizeLeaf(uint64_t writeBufferSize);
+
+    uint64_t GetWriteBufferSizeLeaf() const;
+
+    void SetWriteBufferNumLeaf(uint64_t writeBufferNum);
+
+    uint64_t GetWriteBufferNumLeaf() const;
+
+    void SetDramAtomicOpsizeLeaf(uint32_t dramAtomicOpsize);
+
+    uint32_t GetDramAtomicOpsizeLeaf() const;
+
+    void SetNDramChannelLeaf(uint32_t nDramChannel);
+
+    uint32_t GetNDramChannelLeaf() const;
+
+    void SetDramConfigPathLeaf(std::string& configPath);
+
+    const std::string& GetDramConfigPathLeaf() const;
+
+    void SetPrefetchBufferSizeLeaf(QueueSize size);
+
+    QueueSize GetPrefetchBufferSizeLeaf() const;
+
+    void SetAdmissionPolicyLeaf(SwitchMmu::AdmissionPolicy policy);
+
+    SwitchMmu::AdmissionPolicy GetAdmissionPolicyLeaf() const;
+
+    void SetEvictionPolicyLeaf(SwitchMmu::EvictionPolicy policy);
+
+    SwitchMmu::EvictionPolicy GetEvictionPolicyLeaf() const;
+
   protected:
     // Topology
     uint32_t m_nSpines;
@@ -132,9 +254,9 @@ class LeafSpineSimHelper : public MultiNodeBase
     std::vector<Ipv4InterfaceContainer> m_serverInterfaces; //!< IPv4 interfaces of each server
 
     SwitchMmu::RouterConfig m_leafConfig; // leaf config
-    SwitchMmu::RouterConfig m_routerConfig; // spine config
+    SwitchMmu::RouterConfig m_spineConfig; // spine config
 
-    // Trafic   
+    // Traffic
     double m_normalLoad;
     double m_burstLoad;
     
@@ -154,7 +276,8 @@ class LeafSpineSimHelper : public MultiNodeBase
     Ptr<EmpiricalRandomVariable> m_rvBurstFlowSizeCdf;
     Ptr<ExponentialRandomVariable> m_rvBurstFlowInterval;
 
-    ObjectFactory m_routerFifoQdiscFactory;
+    ObjectFactory m_spineQdiscFactory;
+    ObjectFactory m_leafQdiscFactory;
 };
 
 } // namespace hb
