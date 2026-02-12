@@ -62,7 +62,7 @@ main(int argc, char* argv[])
     uint32_t nHost = 3;
     DataRate recvLinkCapacity = DataRate("200Gbps");
     DataRate sendLinkCapacity = DataRate("100Gbps");
-    Time linkDelay = MicroSeconds(10);
+    Time linkDelay = MicroSeconds(1);
 
     hb::StarSimHelperTc102 simHelper("star-sim-test-02", MicroSeconds(0), MicroSeconds(1000));
 
@@ -70,6 +70,11 @@ main(int argc, char* argv[])
                              recvLinkCapacity,
                              sendLinkCapacity,
                              linkDelay);
+
+    simHelper.SetQueueType(VirtualOutputQueueManager::QueueType::UNIFIED);
+    simHelper.SetAdmissionPolicy(SwitchMmu::AdmissionPolicy::TRAFFIC_AWARE);
+    simHelper.SetEvictionPolicy(SwitchMmu::EvictionPolicy::TRAFFIC_AWARE);
+    simHelper.SetWriteBufferNum(1L << 8); // 256 cells, 128KB
 
     // congest flow
     simHelper.AddFlow(0, 1, MicroSeconds(0), MicroSeconds(200), DataRate("200Gbps"));
@@ -94,6 +99,9 @@ main(int argc, char* argv[])
     simHelper.EnableSramThroughputTracing();
     simHelper.EnableWBufferThroughputTracing();
     simHelper.EnableHbmThroughputTracing();
+
+    simHelper.EnablePacketArrivalTracing();
+    simHelper.EnablePacketReadLatencyTracing();
 
     simHelper.Run();
 

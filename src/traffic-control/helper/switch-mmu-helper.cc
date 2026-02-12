@@ -61,6 +61,8 @@ SwitchMmuHelper::Setup()
     m_memorySystemFactory.SetTypeId("ns3::MemorySystem");
     m_memorySystemFactory.Set("DramAtomicOpsize", UintegerValue(m_routerConfig.dramAtomicOpsize));
     m_memorySystemFactory.Set("DramConfigPath", StringValue(m_routerConfig.dramConfigPath));
+    m_memorySystemFactory.Set("DramBatchSize", UintegerValue(MemorySystem::DEFAULT_BATCH_SIZE));
+    m_memorySystemFactory.Set("DramChannelNum", UintegerValue(MemorySystem::DEFAULT_CHANNEL_NUM));
     // on chip buffer
     m_onChipBufferFactory.SetTypeId("ns3::OnChipBuffer");
 
@@ -71,12 +73,18 @@ SwitchMmuHelper::Setup()
     m_voqManagerFactory.SetTypeId("ns3::VirtualOutputQueueManager");
     m_voqManagerFactory.Set("PortNum", UintegerValue(m_routerConfig.nPort));
     m_voqManagerFactory.Set("PriorityNum", UintegerValue(m_routerConfig.nPriority));
+    m_voqManagerFactory.Set("QueueType", EnumValue(m_routerConfig.queueType));
     // prefetch
     m_oqManagerFactory.SetTypeId("ns3::OutputQueueManager");
     // bm
     switch (m_routerConfig.admissionPolicy) {
         case (SwitchMmu::AdmissionPolicy::DT): {
             m_admissionControlFactory.SetTypeId("ns3::DTAdmissionControl");
+            m_admissionControlFactory.Set("PriorityNum", UintegerValue(m_routerConfig.nPriority));
+            break;
+        }
+        case (SwitchMmu::AdmissionPolicy::TRAFFIC_AWARE): {
+            m_admissionControlFactory.SetTypeId("ns3::TrafficAwareAdmissionControl");
             m_admissionControlFactory.Set("PriorityNum", UintegerValue(m_routerConfig.nPriority));
             break;
         }
@@ -91,6 +99,13 @@ SwitchMmuHelper::Setup()
             m_evictionControlFactory.SetTypeId("ns3::DTEvictionControl");
             m_evictionControlFactory.Set("PortNum", UintegerValue(m_routerConfig.nPort));
             m_evictionControlFactory.Set("PriorityNum", UintegerValue(m_routerConfig.nPriority));
+            break;
+        }
+        case (SwitchMmu::EvictionPolicy::TRAFFIC_AWARE): {
+            m_evictionControlFactory.SetTypeId("ns3::TrafficAwareEvictionControl");
+            m_evictionControlFactory.Set("PortNum", UintegerValue(m_routerConfig.nPort));
+            m_evictionControlFactory.Set("PriorityNum", UintegerValue(m_routerConfig.nPriority));
+            m_evictionControlFactory.Set("WeightNum", UintegerValue(8));
             break;
         }
         default: {

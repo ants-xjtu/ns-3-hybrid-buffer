@@ -44,17 +44,58 @@ class BufferPool;
 class DramRequestScheduler : public Object
 {
   public:
+    struct Stats 
+    {
+        uint64_t nTotalReceivedWriteBytes;
+        uint64_t nTotalReceivedWritePackets;
+        
+        uint64_t nTotalReceivedReadBytes;
+        uint64_t nTotalReceivedReadPackets;
+
+        uint64_t nTotalIssuedWriteBytes;
+        uint64_t nTotalIssuedWritePackets;
+
+        uint64_t nTotalCanceledWriteBytes;
+        uint64_t nTotalCanceledWritePackets;
+
+        uint64_t nTotalIssuedReadBytes;
+        uint64_t nTotalIssuedReadPackets;
+
+        uint64_t nTotalForwardReadBytes;
+        uint64_t nTotalForwardReadPackets;
+
+        Stats();
+
+        uint64_t GetNTotalReceivedWriteBytes() const;
+        uint64_t GetNTotalReceivedWritePackets() const;
+
+        uint64_t GetNTotalReceivedReadBytes() const;
+        uint64_t GetNTotalReceivedReadPackets() const;
+
+        uint64_t GetNTotalIssuedWriteBytes() const;
+        uint64_t GetNTotalIssuedWritePackets() const;
+
+        uint64_t GetNTotalCanceledWriteBytes() const;
+        uint64_t GetNTotalCanceledWritePackets() const;
+
+        uint64_t GetNTotalIssuedReadBytes() const;
+        uint64_t GetNTotalIssuedReadPackets() const;
+
+        uint64_t GetNTotalForwardReadBytes() const;
+        uint64_t GetNTotalForwardReadPackets() const;
+    };
+
     DramRequestScheduler();
     ~DramRequestScheduler();
 
     static TypeId GetTypeId();
 
     void EnqueueBatch(std::vector<Ptr<QueueDiscItem>>& items, MemorySystem::ReqType type);
-    void schedule_next_batch();
+    void ScheduleNextBatch();
 
-    using SendCallback = Callback<bool, MemorySystem::BatchReq, bool>;
+    using SendCallback = Callback<bool, MemorySystem::BatchReq&, bool>;
     using FreeWriteBufferCallback = Callback<bool, MemorySystem::BatchReq>;
-    using ReqDoneCallback = Callback<void, int, MemorySystem::ReqType, bool, int64_t, int64_t>;
+    using ReqDoneCallback = Callback<void, int, uint64_t, MemorySystem::ReqType, bool, int64_t, int64_t>;
     void SetSendRequestCallback(SendCallback sendRequest);
     void SetFreeWriteBufferCallback(FreeWriteBufferCallback freeWriteBuffer);
     void SetReqDoneCallback(ReqDoneCallback reqDoneCallback);
@@ -69,6 +110,8 @@ class DramRequestScheduler : public Object
     Ptr<InternalQueue> GetWriteRequestQueue() const;
 
     uint64_t GetMinRank() const;
+
+    const Stats& GetStats() const;
   protected:
     void DoInitialize() override;
     void DoDispose() override;
@@ -83,10 +126,15 @@ class DramRequestScheduler : public Object
 
     uint64_t m_minRank;
 
+    Stats m_stats;
+
     // callback
     SendCallback m_sendRequest;
     FreeWriteBufferCallback m_freeWriteBuffer;
     ReqDoneCallback m_reqDoneCallback;
+
+    TracedCallback<> m_tracedEnqueue;
+    TracedCallback<> m_tracedDequeue;
 };
 
 /**
@@ -179,9 +227,6 @@ class OffChipBuffer : public Object
     void Write(PacketBundle &packetBundle);
     void Read(PacketBundle &packetBundle);
 
-    void SetNDramChannel(uint32_t nDramChannel);
-    uint32_t GetNDramChannel() const;
-
     uint64_t GetWriteBufferSize() const;
     uint64_t GetNFreeWriteBuffer() const;
     uint64_t GetNAllocatedWriteBuffer() const;
@@ -222,19 +267,20 @@ class OffChipBuffer : public Object
     void DoDispose() override;
   private:
     void SendDone();
-    void RequestDone(int bufferId, MemorySystem::ReqType, bool forward, int64_t depart, int64_t arrive);
+    void RequestDone(int bufferId, uint64_t size, MemorySystem::ReqType, bool forward, int64_t depart, int64_t arrive);
 
-    void ReadCallback(int bufferId, bool forward, int64_t depart, int64_t arrive);
-    void WriteCallback(int bufferId);
+    void ReadCallback(int bufferId, uint64_t size, bool forward, int64_t depart, int64_t arrive);
+    void WriteCallback(int bufferId, uint64_t size);
 
     void FreeWriteBuffer(MemorySystem::BatchReq batch);
+
+    void DramSchedulerEnqueued();
+    void DramSchedulerDequeued();
 
     Ptr<BufferPool> m_offChipBufferPool; //<! Ptr to buffer pool which the OffChipBuffer attach to.
     Ptr<BufferPool> m_writeBufferPool;
     Ptr<DramRequestScheduler> m_scheduler;
     Ptr<MemorySystem> m_memorySystem;
-
-    uint32_t m_nDramChannel;
 
     DramEnqueueCallback m_dramEnqueue;
     EvictCallback m_evictNextBatch;
@@ -249,6 +295,9 @@ class OffChipBuffer : public Object
     TracedCallback<Ptr<const Node>> m_traceDramBufferRead;
     TracedCallback<uint64_t> m_traceDramBufferWriteDone;
     TracedCallback<uint64_t> m_traceDramBufferReadDone;
+
+    TracedCallback<Ptr<const Node>> m_traceDramSchedulerEnqueue;
+    TracedCallback<Ptr<const Node>> m_traceDramSchedulerDequeue;
 };
 } // namespace ns3
 

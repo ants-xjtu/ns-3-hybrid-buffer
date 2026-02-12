@@ -154,6 +154,8 @@ OutputQueueManager::PacketDequeued(Ptr<const QueueDiscItem> item)
 {
     NS_LOG_FUNCTION(this);
 
+    item->GetPacket()->SetLocation(Packet::Location::NOTINBUFFER);
+
     m_tracePortSend(item);
 
     m_tracePacketDequeued(item);

@@ -111,7 +111,8 @@ SwitchMmu::RouterConfig::RouterConfig()
     writeBufferNum(OffChipBuffer::DEFAULT_WRITE_BUFFER_NUM),
     prefetchBufferSize(SwitchMmu::DEFAULT_PREFETCH_BUFFER_SIZE),
     admissionPolicy(SwitchMmu::DEFAULT_ADMISSION_POLICY),
-    evictionPolicy(SwitchMmu::DEFAULT_EVICTION_POLICY)
+    evictionPolicy(SwitchMmu::DEFAULT_EVICTION_POLICY),
+    queueType(VirtualOutputQueueManager::QueueType::HYBRID)
 {
     NS_LOG_FUNCTION(this);
 }
@@ -149,6 +150,8 @@ SwitchMmu::RouterConfig::Print(std::ostream& os) const
         << "Admission Policy: " << SwitchMmu::ToString(admissionPolicy)
         << std::endl
         << "Eviction Policy: " << SwitchMmu::ToString(evictionPolicy)
+        << std::endl
+        << "VOQ Type: " << VirtualOutputQueueManager::ToString(queueType)
         << std::endl;
 
     os << std::endl;
@@ -157,9 +160,11 @@ SwitchMmu::RouterConfig::Print(std::ostream& os) const
 std::string
 SwitchMmu::ToString(AdmissionPolicy policy)
 {
-    switch(policy) {
-        case(AdmissionPolicy::DT):
+    switch (policy) {
+        case (AdmissionPolicy::DT):
             return "DT";
+        case (AdmissionPolicy::TRAFFIC_AWARE):
+            return "Traffic Aware";
         default:
             return "Unknown";
     }
@@ -168,9 +173,11 @@ SwitchMmu::ToString(AdmissionPolicy policy)
 std::string
 SwitchMmu::ToString(EvictionPolicy policy)
 {
-    switch(policy) {
-        case(EvictionPolicy::DT):
+    switch (policy) {
+        case (EvictionPolicy::DT):
             return "DT";
+        case (EvictionPolicy::TRAFFIC_AWARE):
+            return "Traffic Aware";
         default:
             return "Unknown";
     }
@@ -417,7 +424,8 @@ SwitchMmu::DoInitialize()
         Ptr<VirtualOutputQueueManager> voqManager = CreateObjectWithAttributes<VirtualOutputQueueManager>(
             "PortNum", UintegerValue(32),
             "PriorityNum", UintegerValue(8),
-            "MaxSize", QueueSizeValue(QueueSize("100MB"))
+            "MaxSize", QueueSizeValue(QueueSize("100MB")),
+            "QueueType", EnumValue(VirtualOutputQueueManager::QueueType::HYBRID)
         );
         SetVOQManager(voqManager);
         NS_ASSERT_MSG(m_voqManager, "SwitchMmu::DoInitialize: VOQ manager not set");
@@ -706,6 +714,7 @@ SwitchMmu::PacketAdmissionChecked(Ptr<QueueDiscItem> item, AdmissionControl::Adm
     } else {
         // enqueue it to sram / dram
         item->GetPacket()->SetMmuFetchStatus(false);
+        item->GetPacket()->SetRank(0); // default is 0
 
         // note: allocate buffer first
         // sram buffer id and occupy should be set first
@@ -782,11 +791,13 @@ SwitchMmu::PacketDequeued(uint32_t port, std::vector<Ptr<QueueDiscItem>> &items)
                 "SwitchMmu::PacketDequeued: sram dequeue location error"
             );
             
+            //  std::cout << "dequeue from sram: " << item->GetPacket()->GetUid() << std::endl;
             m_stats.nTotalSramBufferedBytes -= item->GetSize();
             m_stats.nTotalSramBufferedPackets -= 1;
         } else {
             // dequeue from dram
             // packet may be in evict queue, wbuffer or dram
+            // std::cout << "dequeue from dram: " << item->GetPacket()->GetUid() << std::endl;
             Packet::Location location = item->GetPacket()->GetLocation();
             NS_ASSERT_MSG(
                 (location == Packet::Location::DRAM) || (location == Packet::Location::WBUFFER) || (location == Packet::Location::EVICT), 
@@ -880,7 +891,8 @@ SwitchMmu::PacketEnqueuedDram(std::vector<Ptr<QueueDiscItem>> &items)
         packet->SetLocation(Packet::Location::DRAM);
         // std::cout << "packet enqueued dram: " << packet << ", " << packet->GetLocation() << std::endl;
     }
-    
+    // std::cout << "update location to dram" << std::endl;
+
     uint32_t port = items[0]->GetPacket()->GetMmuUsedPort();
 
     // try to dequeue packet, in case voq stuck on dram packets

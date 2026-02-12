@@ -47,7 +47,7 @@ DTEvictionControl::GetTypeId()
                 "WredPriomap",
                 "The WRED threshold for each priority",
                 MmuIntegerPriomapValue(MmuIntegerPriomap{{88L << 10, 80L << 10, 72L << 10, 64L << 10, 56L << 10, 48L << 10, 40L << 10, 32L << 10}}),
-                MakeMmuFloatPriomapAccessor(&DTEvictionControl::m_stopEvictThPerPriority),
+                MakeMmuIntegerPriomapAccessor(&DTEvictionControl::m_stopEvictThPerPriority),
                 MakeMmuIntegerPriomapChecker());
     ;
     return tid;

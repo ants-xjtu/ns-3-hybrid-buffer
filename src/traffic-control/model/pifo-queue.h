@@ -99,7 +99,7 @@ PIFOQueue<Item, Comparator>::Enqueue(Ptr<Item> item)
     NS_LOG_FUNCTION(this << item);
 
     typename Queue<Item>::ConstIterator it;
-    for (it = GetContainer.begin(); it != GetContainer.end(); ++it) {
+    for (it = GetContainer().begin(); it != GetContainer().end(); ++it) {
         if (!m_compare(*it, item)) {
           break;
         }

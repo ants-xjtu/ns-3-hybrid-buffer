@@ -22,7 +22,8 @@ VirtualOutputQueue::Stats::Stats()
     nTotalDequeuedPackets(0),
     nTotalArrivalBytes(0),
     nTotalArrivalPackets(0),
-    nDequeuedBytes(0)
+    nDequeuedBytes(0),
+    nArrivalBytes(0)
 {
     NS_LOG_FUNCTION(this);
 }
@@ -151,6 +152,13 @@ VirtualOutputQueue::Stats::GetNDequeudBytes() const
 {
     NS_LOG_FUNCTION(this);
     return nDequeuedBytes;
+}
+
+uint64_t
+VirtualOutputQueue::Stats::GetNArrivalBytes() const
+{
+    NS_LOG_FUNCTION(this);
+    return nArrivalBytes;
 }
 
 TypeId 

@@ -46,6 +46,9 @@ class TxnQueueInterface : public Object
   public:
     static TypeId GetTypeId();
 
+    TxnQueueInterface();
+    ~TxnQueueInterface();
+
     void SetNTxnQueues(uint32_t nTxnQueues);
     uint32_t GetNTxnQueues() const;
 
@@ -105,8 +108,17 @@ class MemorySystem : public Object
     using ReqSendCallback = Callback<void>;
     void SetReqSendCallback(ReqSendCallback reqSendCallback);
 
-    using ReqDoneCallback = Callback<void, int, ReqType, bool, int64_t, int64_t>;
+    using ReqDoneCallback = Callback<void, int, uint64_t, ReqType, bool, int64_t, int64_t>;
     void SetReqDoneCallback(ReqDoneCallback reqDoneCallback);
+
+    void SetTxnQueueInterface(Ptr<TxnQueueInterface> txnQueueInterface);
+    Ptr<TxnQueueInterface> GetTxnQueueInterface() const;
+
+    void SetDramBatchSize(uint64_t size);
+    uint64_t GetDramBatchSize() const;
+
+    void SetNDramChannel(uint32_t size);
+    uint32_t GetNDramChannel() const;
 
     static const inline uint32_t DEFAULT_DRAM_ATOMIC_OPSIZE = 32; // 32B
     static const inline std::string DEFAULT_DRAM_CONFIG_PATH = "switch_HBM_config.yaml";

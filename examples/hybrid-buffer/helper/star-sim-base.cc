@@ -30,6 +30,9 @@ StarSimBase::StarSimBase(std::string simName, Time start, Time stop)
     m_enableDramBufferUsageTracing = false;
     m_enableGlobalStatsTracing = false;
     m_enableVOQUsageTracing = false;
+    m_enablePacketArrivalTracing = false;
+    m_enablePacketReadLatencyTracing = false;
+    m_enableDramSchedulerTracing = false;
 
     m_hbmReadBytes = 0;
     m_hbmWriteBytes = 0;
@@ -145,6 +148,13 @@ StarSimBase::EnablePacketArrivalTracing()
 {
     NS_LOG_FUNCTION(this);
     m_enablePacketArrivalTracing = true;
+}
+
+void
+StarSimBase::EnableDramSchedulerTracing()
+{
+    NS_LOG_FUNCTION(this);
+    m_enableDramSchedulerTracing = true;
 }
 
 Ptr<Node> 
@@ -368,6 +378,20 @@ StarSimBase::GetEvictionPolicy() const
 {
     NS_LOG_FUNCTION(this);
     return m_routerConfig.evictionPolicy;
+}
+
+void
+StarSimBase::SetQueueType(VirtualOutputQueueManager::QueueType type)
+{
+    NS_LOG_FUNCTION(this);
+    m_routerConfig.queueType = type;
+}
+
+VirtualOutputQueueManager::QueueType
+StarSimBase::GetQueueType() const
+{
+    NS_LOG_FUNCTION(this);
+    return m_routerConfig.queueType;
 }
 
 void
@@ -615,7 +639,7 @@ StarSimBase::TraceMmu()
         traceFname << "packet-admin-" << m_simName  << ".csv";
         Ptr<OutputStreamWrapper> stream = ascii.CreateFileStream(traceFname.str());
         *stream->GetStream() 
-            << "time,port,priority,bm_result,avg_voq_bytes,voq_bytes,diff,voq_dequeue_bytes,rank" 
+            << "time,port,priority,bm_result,uid" 
             << std::endl;
 
         mmu->TraceConnectWithoutContext(
@@ -767,6 +791,24 @@ StarSimBase::TraceOffChipBuffer()
                             0,
                             0,
                             m_hbmThroughputMeasureWindow);
+    }
+
+    if (m_enableDramSchedulerTracing) {
+        AsciiTraceHelper ascii;
+        std::stringstream traceFname;
+        traceFname << "dram-scheduler-stats-" << m_simName << ".csv";
+        Ptr<OutputStreamWrapper> stream = ascii.CreateFileStream(traceFname.str());
+        *stream->GetStream() << "time,recv_write_bytes,recv_write_pkts,issue_write_bytes,issue_write_pkts,cancel_write_bytes,cancel_write_pkts,recv_read_bytes,recv_read_pkts,issue_read_bytes,issue_read_pkts,forward_read_bytes,forward_read_pkts" << std::endl;
+
+        offChipBuffer->TraceConnectWithoutContext(
+            "DramSchedulerEnqueue", 
+            MakeBoundCallback(&TraceDramScheduler, stream
+        ));
+
+        offChipBuffer->TraceConnectWithoutContext(
+            "DramSchedulerDequeue", 
+            MakeBoundCallback(&TraceDramScheduler, stream
+        ));
     }
 }
 

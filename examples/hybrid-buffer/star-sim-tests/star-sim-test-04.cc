@@ -109,6 +109,11 @@ main(int argc, char* argv[])
     // simHelper.AddProtectedQueue(2, 2);
     // simHelper.AddProtectedQueue(3, 2);
 
+    simHelper.SetQueueType(VirtualOutputQueueManager::QueueType::UNIFIED);
+    simHelper.SetAdmissionPolicy(SwitchMmu::AdmissionPolicy::TRAFFIC_AWARE);
+    simHelper.SetEvictionPolicy(SwitchMmu::EvictionPolicy::TRAFFIC_AWARE);
+    simHelper.SetWriteBufferNum(1L << 8); // 256 cells, 128KB
+
     // Add flow (5 burst, 3 stable)
     // brust flow, 200G->100G, ontime 36us, offtime 144us, flowsize 900KB (450KB accumulated), 
     // set flowsize to 0 to infinitely send packets
@@ -214,6 +219,10 @@ main(int argc, char* argv[])
     simHelper.EnableSramThroughputTracing(measureWindow);
     simHelper.EnableWBufferThroughputTracing(measureWindow);
     simHelper.EnableHbmThroughputTracing(measureWindow);
+
+    simHelper.EnablePacketArrivalTracing();
+    simHelper.EnablePacketReadLatencyTracing();
+    simHelper.EnableDramSchedulerTracing();
 
     simHelper.Run();
 

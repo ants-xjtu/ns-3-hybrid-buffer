@@ -1700,7 +1700,7 @@ LeafSpineSimHelper::TracePort()
     }
 
     if (m_enablePacketReadLatencyTracing) {
-        std::vector<OutputStreamWrapper> streams;
+        std::vector<Ptr<OutputStreamWrapper>> streams;
         for (uint32_t i = 0; i < GetSpineCount(); i++) {
             AsciiTraceHelper ascii;
             std::stringstream traceFname;

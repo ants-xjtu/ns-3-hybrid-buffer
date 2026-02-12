@@ -63,7 +63,7 @@ main(int argc, char* argv[])
     uint32_t nHost = 3;
     DataRate recvLinkCapacity = DataRate("100Gbps");
     DataRate sendLinkCapacity = DataRate("100Gbps");
-    Time linkDelay = MicroSeconds(10);
+    Time linkDelay = MicroSeconds(1);
 
     hb::StarSimHelperTc101 simHelper("star-sim-test-01", MilliSeconds(0), MilliSeconds(3));
 

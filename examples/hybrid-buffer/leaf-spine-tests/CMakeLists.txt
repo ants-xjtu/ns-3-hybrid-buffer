@@ -29,15 +29,15 @@ foreach(source_file ${test_sources})
         ../helper/cdf.cc
         ../helper/multi-node-base.cc
         ../helper/leaf-spine-sim-helper.cc
-        ../applications/fullmesh-application.cc
-        ../applications/fullmesh-helper.cc
+        # ../applications/fullmesh-application.cc
+        # ../applications/fullmesh-helper.cc
     HEADER_FILES
         ../helper/sim-helper.h
         ../helper/cdf.h
         ../helper/multi-node-base.h
         ../helper/leaf-spine-sim-helper.h
-        ../applications/fullmesh-application.h
-        ../applications/fullmesh-helper.h
+        # ../applications/fullmesh-application.h
+        # ../applications/fullmesh-helper.h
     LIBRARIES_TO_LINK
         ${libcore}
         ${libinternet}

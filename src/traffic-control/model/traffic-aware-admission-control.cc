@@ -155,16 +155,16 @@ TrafficAwareAdmissionControl::DoCheckAdmission(Ptr<QueueDiscItem> item)
         return AdmissionCheckResult::DROP;
     } 
     
-    if (voqManager->GetNSramBufferOccupy(port, priority) + buffer_occupy 
-        > dtAlpha * onChipBuffer->GetNFreeOnChipBuffer()) {
+    if ((voqManager->GetNSramBufferOccupy(port, priority) + buffer_occupy)
+        > (dtAlpha * onChipBuffer->GetNFreeOnChipBuffer())) {
         // DT drop
         // std::cout << "DT drop" << std::endl;
         item->GetPacket()->SetLocation(Packet::Location::DROP);
         return AdmissionCheckResult::DROP;
     } 
 
-    if (voqManager->GetNSramBufferOccupy(port, priority) + buffer_occupy 
-        > evictAlpha * onChipBuffer->GetNFreeOnChipBuffer()) {
+    if ((voqManager->GetNSramBufferOccupy(port, priority) + buffer_occupy) 
+        > (evictAlpha * onChipBuffer->GetNFreeOnChipBuffer())) {
         // enqueue dram
         item->GetPacket()->SetLocation(Packet::Location::EVICT);
         return AdmissionControl::ENQUEUE_DRAM;

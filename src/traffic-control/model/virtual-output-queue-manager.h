@@ -7,6 +7,7 @@
 #include "ns3/node.h"
 
 #include <cstdint>
+#include <string>
 #include <vector>
 
 namespace ns3 
@@ -15,6 +16,13 @@ namespace ns3
 class VirtualOutputQueueManager : public Object
 {
   public:
+    enum QueueType {
+      HYBRID,
+      UNIFIED
+    };
+
+    static std::string ToString(QueueType type);
+
     static TypeId GetTypeId();
 
     void SetNPort(uint32_t nPort);
@@ -83,6 +91,9 @@ class VirtualOutputQueueManager : public Object
 
     using EnqueueCallback = Callback<void, uint32_t, Ptr<QueueDiscItem>>;
     void SetEnqueueCallback(EnqueueCallback func);
+
+    void SetQueueType(QueueType type);
+    QueueType GetQueueType() const;
   protected:
     void DoInitialize() override;
     void DoDispose() override;
@@ -103,6 +114,8 @@ class VirtualOutputQueueManager : public Object
     EvictCallback m_evict;
     EnqueueCallback m_enqueueCallback;
 
+    QueueType m_queueType;
+    
     // trace per voq status
     TracedCallback<uint32_t, uint32_t, Ptr<const Node>> m_tracePacketDropped;
     TracedCallback<uint32_t, uint32_t, Ptr<const Node>> m_tracePacketEnqueued;

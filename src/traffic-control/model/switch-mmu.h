@@ -92,12 +92,14 @@ class SwitchMmu : public Object
     enum class AdmissionPolicy
     {
       DT,
+      TRAFFIC_AWARE,
       NONE
     };
 
     enum class EvictionPolicy
     {
       DT,
+      TRAFFIC_AWARE,
       NONE
     };
 
@@ -127,6 +129,8 @@ class SwitchMmu : public Object
         // bm
         AdmissionPolicy admissionPolicy;
         EvictionPolicy evictionPolicy;
+        // voq
+        VirtualOutputQueueManager::QueueType queueType;
 
         using QID = std::pair<uint32_t, uint32_t>;
         std::map<QID, bool> m_protectedMap;

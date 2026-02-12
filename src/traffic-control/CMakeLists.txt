@@ -37,6 +37,10 @@ build_lib(
     model/DT-admission-control.cc
     model/output-queue-disc.cc
     model/output-queue-manager.cc
+    model/pifo-queue.cc
+    model/traffic-aware-admission-control.cc
+    model/traffic-aware-eviction-control.cc
+    model/unified-virtual-output-queue.cc
   HEADER_FILES
     helper/queue-disc-container.h
     helper/traffic-control-helper.h
@@ -74,6 +78,10 @@ build_lib(
     model/DT-admission-control.h
     model/output-queue-disc.h
     model/output-queue-manager.h
+    model/pifo-queue.h
+    model/traffic-aware-admission-control.h
+    model/traffic-aware-eviction-control.h
+    model/unified-virtual-output-queue.h
   LIBRARIES_TO_LINK ${libnetwork}
                     ${libcore}
   TEST_SOURCES

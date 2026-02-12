@@ -19,7 +19,7 @@ TypeId
 TrafficAwareEvictionControl::GetTypeId()
 {
     static TypeId tid = 
-        TypeId("ns3::DTEvictionControl")
+        TypeId("ns3::TrafficAwareEvictionControl")
             .SetParent<EvictionControl>()
             .SetGroupName("TrafficControl")
             .AddConstructor<TrafficAwareEvictionControl>()
@@ -65,11 +65,11 @@ TrafficAwareEvictionControl::DoInitialize()
     for (uint32_t weight = 0; weight < m_nWeight; weight++) {
         m_quota[weight] = m_nWeight - weight;
     }
-    m_lastWeight = m_nWeight - 1; // last priority
+    m_lastWeight = 0; // start from highest priority
 
     m_step.resize(m_nPort);
     for (uint32_t port = 0; port < m_nPort; port++) {
-        m_step[port].resize(m_nPriority);
+        m_step[port].resize(m_nPriority, 0);
     }
 }
 
@@ -167,6 +167,7 @@ TrafficAwareEvictionControl::DoCheckEviction(std::vector<Ptr<QueueDiscItem>> &pa
             uint32_t &quota = m_quota[step];
 
             if (quota == 0) {
+                // move to next weight
                 continue;
             }
 
@@ -177,6 +178,7 @@ TrafficAwareEvictionControl::DoCheckEviction(std::vector<Ptr<QueueDiscItem>> &pa
                         if (voqManager->TryEvictOneBatch(
                             port, prio, write_buffer_required, dram_buffer_size, packetEvicted)) {
                             // find one batch
+                            NS_ASSERT_MSG(quota >= 1, "TrafficAwareEvictionControl::DoCheckEviction: current step has no quota");
                             quota -= 1;
                             found = true;
                             break;
@@ -206,9 +208,17 @@ TrafficAwareEvictionControl::DoCheckEviction(std::vector<Ptr<QueueDiscItem>> &pa
             }
         }
 
+        // reset all quotas
+        ResetQuota();
+
+        // no queues to evict
         if (packetEvicted.empty()) {
             return false;
         }
+
+        NS_ASSERT_MSG(
+                !packetEvicted.empty(), 
+                "TrafficAwareEvictionControl::DoCheckEviction: evict packets should not be empty");
 
         if (write_buffer_remain > write_buffer_allocated) {
             // wbuffer usage < 50%, forcely enqueue
@@ -219,10 +229,9 @@ TrafficAwareEvictionControl::DoCheckEviction(std::vector<Ptr<QueueDiscItem>> &pa
         }
 
         // wbuffer usage >= 50%, enqueue when rank >= (max_rank + min_rank) / 2
-        uint64_t rank = packetEvicted[0]->GetPacket()->GetRank();
+        uint64_t newRank = packetEvicted[0]->GetPacket()->GetRank();
         uint64_t minRank = scheduler->GetMinRank();
-        if (rank <= (minRank >> 1) + (m_maxRank >> 1)) {
-            uint64_t newRank = packetEvicted[0]->GetPacket()->GetRank();
+        if (newRank <= (minRank >> 1) + (m_maxRank >> 1)) {
             m_maxRank = std::max(m_maxRank, newRank);
             m_LastRank[step] = newRank;
             return true;
@@ -249,7 +258,9 @@ TrafficAwareEvictionControl::UpdateWeight(uint32_t port, uint32_t prio, uint64_t
     if (arrivalBytes >= dequeueBytes) {
         diff = arrivalBytes - dequeueBytes;
     }
-    NS_ASSERT_MSG(diff < (arrivalBytes + dequeueBytes), "TrafficAwareEvictionControl::UpdateWeight: diff error");
+    
+    // std::cout << "diff: " << diff << ", " << arrivalBytes << ", " << dequeueBytes << std::endl;
+    NS_ASSERT_MSG(diff <= (arrivalBytes + dequeueBytes), "TrafficAwareEvictionControl::UpdateWeight: diff error");
 
     uint64_t th = GetUpdateThreshold();
     // weight map

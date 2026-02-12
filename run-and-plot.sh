@@ -191,6 +191,16 @@ do
   fi
 done
 
+echo "ploting dram scheduler..."
+if [ -f "dram-scheduler-stats-$TEST_NAME.csv" ]; then
+  python3 scripts/plot-stats.py \
+    -f "dram-scheduler-stats-$TEST_NAME.csv" \
+    -x time \
+    -y recv_write_bytes recv_write_pkts issue_write_bytes issue_write_pkts cancel_write_bytes cancel_write_pkts recv_read_bytes recv_read_pkts issue_read_bytes issue_read_pkts forward_read_bytes forward_read_pkts \
+    -o "dram_scheduler-stats.png" \
+    --title "dram_scheduler-stats"
+fi
+
 echo "creating output directory: $TARGET_DIR..."
 rm $TARGET_DIR -rf
 mkdir -p "$TARGET_DIR"

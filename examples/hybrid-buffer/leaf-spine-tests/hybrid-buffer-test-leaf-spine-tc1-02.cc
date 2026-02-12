@@ -181,16 +181,20 @@ main(int argc, char* argv[])
     // use the fundamental traffic set.
     // simHelper.ConfigBurstTraffic(load, csvFile, MilliSeconds(trafficDuration), senders);
 
-    simHelper.EnableHbmThroughputTracing();
-    simHelper.EnableBufferUsageTracing();
-    simHelper.EnableBmResultTracing();
+    // buffer usage
+    simHelper.EnableSramBufferUsageTracing();
+    simHelper.EnableDramBufferUsageTracing();
+    simHelper.EnableWriteBufferUsageTracing();
+
+    // queue status
+    simHelper.EnableVOQUsageTracing();
+    simHelper.EnableGlobalStatsTracing();
+
+    // throughput
     simHelper.EnablePortThroughputTracing();
-    //simHelper.EnableQueueThroughputTracing();
-    simHelper.EnableWCacheThroughputTracing();
     simHelper.EnableSramThroughputTracing();
-    //simHelper.EnableQueueWCacheTracing();
-    //simHelper.EnableQueueSramTracing();
-    //simHelper.EnableQueueHbmTracing();
+    simHelper.EnableWBufferThroughputTracing();
+    simHelper.EnableHbmThroughputTracing();
 
     simHelper.Run();
 

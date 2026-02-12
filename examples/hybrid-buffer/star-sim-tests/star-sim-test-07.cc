@@ -79,16 +79,16 @@ StarSimHelperTc107::SetupRouterPacketFilter() // priority 0
         //                             0xffff,
         //                             0);
 
-        rootFilter->AddClassifyRule(UdpL4Protocol::PROT_NUMBER,
-                                    Ipv4Address::GetZero(),
-                                    Ipv4Address("10.1.3.2"),
-                                    Ipv4Mask::GetZero(),
-                                    Ipv4Mask::GetOnes(),
-                                    0,
-                                    0xffff,
-                                    0,
-                                    0xffff,
-                                    7);
+        // rootFilter->AddClassifyRule(UdpL4Protocol::PROT_NUMBER,
+        //                             Ipv4Address::GetZero(),
+        //                             Ipv4Address("10.1.3.2"),
+        //                             Ipv4Mask::GetZero(),
+        //                             Ipv4Mask::GetOnes(),
+        //                             0,
+        //                             0xffff,
+        //                             0,
+        //                             0xffff,
+        //                             7);
         
         for (uint32_t dport = 0; dport <= 65535; dport++) {
             rootFilter->AddClassifyRule(UdpL4Protocol::PROT_NUMBER,

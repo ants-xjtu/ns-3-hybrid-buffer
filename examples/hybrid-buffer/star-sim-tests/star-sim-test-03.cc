@@ -62,7 +62,7 @@ main(int argc, char* argv[])
     uint32_t nHost = 3;
     DataRate recvLinkCapacity = DataRate("200Gbps");
     DataRate sendLinkCapacity = DataRate("100Gbps");
-    Time linkDelay = MicroSeconds(10);
+    Time linkDelay = MicroSeconds(1);
 
     hb::StarSimHelperTc103 simHelper("star-sim-test-03", MicroSeconds(0), MicroSeconds(1000));
 
@@ -94,6 +94,9 @@ main(int argc, char* argv[])
     simHelper.EnableSramThroughputTracing();
     simHelper.EnableWBufferThroughputTracing();
     simHelper.EnableHbmThroughputTracing();
+
+    simHelper.EnablePacketArrivalTracing();
+    simHelper.EnablePacketReadLatencyTracing();
 
     simHelper.Run();
 

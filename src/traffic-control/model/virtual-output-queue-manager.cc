@@ -1,10 +1,12 @@
 #include "virtual-output-queue-manager.h"
 #include "eviction-control.h"
 #include "hybrid-virtual-output-queue.h"
+#include "unified-virtual-output-queue.h"
 #include "switch-mmu.h"
 #include "virtual-output-queue.h"
 #include "ns3/object-factory.h"
 #include <cstdint>
+#include <string>
 
 namespace ns3 
 {
@@ -12,6 +14,19 @@ namespace ns3
 NS_LOG_COMPONENT_DEFINE("VirtualOutputQueueManager");
 
 NS_OBJECT_ENSURE_REGISTERED(VirtualOutputQueueManager);
+
+std::string
+VirtualOutputQueueManager::ToString(QueueType type)
+{
+    switch (type) {
+        case (VirtualOutputQueueManager::QueueType::HYBRID):
+            return "Hybrid";
+        case (VirtualOutputQueueManager::QueueType::UNIFIED):
+            return "Unified";
+        default:
+            return "Unknown";
+    }
+}
 
 TypeId
 VirtualOutputQueueManager::GetTypeId()
@@ -33,6 +48,13 @@ VirtualOutputQueueManager::GetTypeId()
                 UintegerValue(SwitchMmu::MAX_PRIORITY_NUM),
                 MakeUintegerAccessor(&VirtualOutputQueueManager::SetNPriority, &VirtualOutputQueueManager::GetNPriority),
                 MakeUintegerChecker<uint64_t>(1, SwitchMmu::MAX_PRIORITY_NUM))
+            .AddAttribute(
+                "QueueType",
+                "Queue Type of underlying queue",
+                EnumValue(VirtualOutputQueueManager::QueueType::HYBRID),
+                MakeEnumAccessor(&VirtualOutputQueueManager::SetQueueType, &VirtualOutputQueueManager::GetQueueType),
+                MakeEnumChecker(VirtualOutputQueueManager::QueueType::HYBRID, "Hybrid", 
+                    VirtualOutputQueueManager::QueueType::UNIFIED, "Unified"))
             .AddAttribute("MaxSize",
                           "The max queue size",
                           QueueSizeValue(QueueSize("100MB")),
@@ -90,11 +112,19 @@ VirtualOutputQueueManager::DoInitialize()
         for (uint32_t priority = 0; priority < m_nPriority; priority++) {
             // only support one queue per priority now
             if (GetInternalQueue(port, priority) == nullptr) {
-                AddInternalQueue(
-                port,
-                priority,
-                CreateObjectWithAttributes<HybridVirtualOutputQueue>("MaxSize",
-                                                 QueueSizeValue(GetMaxSize())));
+                if (m_queueType == QueueType::HYBRID) {
+                    AddInternalQueue(port,
+                    priority,
+                    CreateObjectWithAttributes<HybridVirtualOutputQueue>("MaxSize",
+                                                    QueueSizeValue(GetMaxSize())));
+                } else if (m_queueType == QueueType::UNIFIED) {
+                    AddInternalQueue(port,
+                    priority,
+                    CreateObjectWithAttributes<UnifiedVirtualOutputQueue>("MaxSize",
+                                                    QueueSizeValue(GetMaxSize())));
+                } else {
+                    NS_ASSERT_MSG(false, "VirtualOutputQueueManager::DoInitialize: unknown type");
+                }
             }
             NS_ASSERT_MSG(m_voq[port][priority][0], "VirtualOutputQueueManager::DoInitialize: internal voq not set");
             // call voq initialize
@@ -575,6 +605,20 @@ VirtualOutputQueueManager::PacketEvicted(Ptr<const QueueDiscItem> item)
 {
     NS_LOG_FUNCTION(this);
     m_tracePacketEvicted(item->GetPacket()->GetMmuUsedPort(), item->GetPacket()->GetMmuUsedPriority(), GetObject<Node>());
+}
+
+void
+VirtualOutputQueueManager::SetQueueType(QueueType type)
+{
+    NS_LOG_FUNCTION(this);
+    m_queueType = type;
+}
+
+VirtualOutputQueueManager::QueueType
+VirtualOutputQueueManager::GetQueueType() const
+{
+    NS_LOG_FUNCTION(this);
+    return m_queueType;
 }
 
 } // namespace ns3

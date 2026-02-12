@@ -63,14 +63,29 @@ UnifiedVirtualOutputQueue::DoEnqueue(Ptr<QueueDiscItem> item)
 {
     NS_LOG_FUNCTION(this);
     
+    Ptr<InternalQueue> voq = GetPrimaryQueue();
+    NS_ASSERT_MSG(voq, "UnifiedVirtualOutputQueue::DoEnqueue: primary queue not set");
+
+    Ptr<InternalQueue> evict_queue = GetEvictQueue();
+    NS_ASSERT_MSG(evict_queue, "UnifiedVirtualOutputQueue::DoEnqueue: evict queue not set");
+
     if (item->GetPacket()->GetLocation() == Packet::Location::SRAM) {
-        return GetPrimaryQueue()->Enqueue(item);
+        return voq->Enqueue(item);
     } 
     
     if (item->GetPacket()->GetLocation() == Packet::Location::EVICT) {
-        return GetEvictQueue()->Enqueue(item);
+        // both enqueue voq and evict queue
+        bool ok = voq->Enqueue(item);
+        if (!ok) {
+            return false;
+        }
+
+        ok = evict_queue->Enqueue(item);
+        NS_ASSERT_MSG(ok, "UnifiedVirtualOutputQueue::DoEnqueue: evict enqueue failed");
+        return true;
     }
 
+    // default drop
     return false;
 }
 
@@ -85,7 +100,7 @@ UnifiedVirtualOutputQueue::DoDequeue(uint64_t &credit, std::vector<Ptr<QueueDisc
     Ptr<Queue<QueueDiscItem>> evict_queue = GetEvictQueue();
     NS_ASSERT_MSG(evict_queue, "HybridVirtualOutputQueue::DoDequeue: can not get evict queue");
 
-    Ptr<QueueDiscItem> item = voq->Peek();
+    Ptr<const QueueDiscItem> item = voq->Peek();
 
     if (item == nullptr) {
         // note: we need return true here
@@ -101,6 +116,7 @@ UnifiedVirtualOutputQueue::DoDequeue(uint64_t &credit, std::vector<Ptr<QueueDisc
             return false;
         }
 
+        // std::cout << "packet dequeued from sram" << std::endl;
         // dequeue one packet
         credit -= item->GetSize();
         packetDequeued.emplace_back(voq->Dequeue());
@@ -113,6 +129,8 @@ UnifiedVirtualOutputQueue::DoDequeue(uint64_t &credit, std::vector<Ptr<QueueDisc
             return false;
         }
 
+        std::cout << "dram location: " << item->GetPacket()->GetLocation() << std::endl;
+        std::cout << "packed size: " << dramPacketSize << std::endl;
         credit -= dramPacketSize;
         // dequeue batch packets
         while (item && (buffer_id == item->GetPacket()->GetDramBufferId())) {
@@ -123,8 +141,10 @@ UnifiedVirtualOutputQueue::DoDequeue(uint64_t &credit, std::vector<Ptr<QueueDisc
                 "SwitchMmu::PacketDequeued: dram dequeue location error"
             );
             
+            // pop items from evict queue
             if (item->GetPacket()->GetLocation() == Packet::Location::EVICT) {
-                Ptr<QueueDiscItem> evictItem = evict_queue->Peek();
+                std::cout << "packet dequeued from evict queue" << std::endl;
+                Ptr<const QueueDiscItem> evictItem = evict_queue->Peek();
                 NS_ASSERT_MSG(evictItem, "UnifiedVirtualOutputQueue::DoDequeue: evict packet should be in evict queue");
                 NS_ASSERT_MSG(
                     evictItem->GetPacket()->GetUid() == item->GetPacket()->GetUid(), 
@@ -133,8 +153,14 @@ UnifiedVirtualOutputQueue::DoDequeue(uint64_t &credit, std::vector<Ptr<QueueDisc
                 evict_queue->Dequeue();
             }
 
+            
             packetDequeued.emplace_back(voq->Dequeue());
             item = voq->Peek();
+
+            if (item == nullptr) {
+                std::cout << "no more packets" << std::endl;
+            }
+            std::cout << "packet dequeued from dram: " << item->GetPacket()->GetDramBufferId() << ", " << buffer_id << ", " << item->GetPacket()->GetUid() << ", " << item->GetPacket()->GetLocation() << std::endl;
         }
     }
 
@@ -145,11 +171,6 @@ bool
 UnifiedVirtualOutputQueue::DoEvict(uint64_t maxPackets, uint64_t maxBytes, std::vector<Ptr<QueueDiscItem>> &packetEvicted)
 {
     NS_LOG_FUNCTION(this);
-
-    if (GetState() != CONGEST) {
-        // only do evict in congest state
-        return false;
-    }
 
     Ptr<Queue<QueueDiscItem>> voq = GetPrimaryQueue();
     NS_ASSERT_MSG(voq, "HybridVirtualOutputQueue::DoEvict: can not get voq");
@@ -182,6 +203,7 @@ UnifiedVirtualOutputQueue::DoEvict(uint64_t maxPackets, uint64_t maxBytes, std::
 
     for (auto& item : packetEvicted) {
         // set packed packet size for each evict packet
+        std::cout << "evict packet: " << item->GetPacket()->GetUid() << std::endl;
         item->GetPacket()->SetPackedPacketSize(batch_bytes);
     }
 

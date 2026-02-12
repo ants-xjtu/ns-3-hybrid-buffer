@@ -75,6 +75,8 @@ class StarSimBase : public SimHelper
 
     void EnablePacketArrivalTracing();
 
+    void EnableDramSchedulerTracing();
+
     Ptr<Node> GetHostNode(uint32_t i) const;
 
     Ptr<NetDevice> GetHostDevice(uint32_t i) const;
@@ -139,6 +141,10 @@ class StarSimBase : public SimHelper
 
     SwitchMmu::EvictionPolicy GetEvictionPolicy() const;
 
+    void SetQueueType(VirtualOutputQueueManager::QueueType type);
+
+    VirtualOutputQueueManager::QueueType GetQueueType() const;
+
     void AddProtectedQueue(uint32_t port, uint32_t prio);
 
   protected:
@@ -193,6 +199,7 @@ class StarSimBase : public SimHelper
     bool m_enablePacketReadLatencyTracing;
     bool m_enablePacketArrivalTracing;
     bool m_enableAverageVOQUsageTracing;
+    bool m_enableDramSchedulerTracing;
 };
 
 } // namespace hb
@@ -416,7 +423,7 @@ TracePacketReadDelay(Ptr<OutputStreamWrapper> stream, Ptr<const QueueDiscItem> i
         << std::endl;
 }
 
-void
+inline void
 TracePacketArrival(Ptr<OutputStreamWrapper> stream, Ptr<const QueueDiscItem> item, Ptr<const Node> node)
 {
     Time now = Simulator::Now();
@@ -425,22 +432,53 @@ TracePacketArrival(Ptr<OutputStreamWrapper> stream, Ptr<const QueueDiscItem> ite
     uint32_t port = item->GetPacket()->GetMmuUsedPort();
     uint32_t prio = item->GetPacket()->GetMmuUsedPriority();
     uint32_t bm_result = item->GetPacket()->GetLocation();
-    uint64_t avgQlen = voqManager->GetAverageTotalBytes(port, prio);
-    uint64_t Qlen = voqManager->GetNTotalBytes(port, prio);
-    int64_t Qdiff = Qlen - avgQlen;
-    uint32_t rank = item->GetPacket()->GetRank();
+    uint64_t uid = item->GetPacket()->GetUid();
     
     *stream->GetStream() 
         << now.GetSeconds() << "," 
         << port << "," 
         << prio << ","
         << bm_result << ","
-        << avgQlen << ","
-        << Qlen << ","
-        << Qdiff << ","
-        << rank
+        << uid
         << std::endl;
+}
+
+inline void
+TraceDramScheduler(Ptr<OutputStreamWrapper> stream, Ptr<const Node> node)
+{
+    Time now = Simulator::Now();
+    Ptr<OffChipBuffer> offChipBuffer = node->GetObject<OffChipBuffer>();
+    Ptr<DramRequestScheduler> scheduler = offChipBuffer->GetDramScheduler();
     
+    uint64_t recvWriteBytes = scheduler->GetStats().GetNTotalReceivedWriteBytes();
+    uint64_t recvWritePackets = scheduler->GetStats().GetNTotalReceivedWritePackets();
+    uint64_t issuedWriteBytes = scheduler->GetStats().GetNTotalIssuedWriteBytes();
+    uint64_t issuedWritePackets = scheduler->GetStats().GetNTotalIssuedWritePackets();
+    uint64_t canceledWriteBytes = scheduler->GetStats().GetNTotalCanceledWriteBytes();
+    uint64_t canceledWritePackets = scheduler->GetStats().GetNTotalCanceledWritePackets();
+    
+    uint64_t recvReadBytes = scheduler->GetStats().GetNTotalReceivedReadBytes();
+    uint64_t recvReadPackets = scheduler->GetStats().GetNTotalReceivedReadPackets();
+    uint64_t issuedReadBytes = scheduler->GetStats().GetNTotalIssuedReadBytes();
+    uint64_t issuedReadPackets = scheduler->GetStats().GetNTotalIssuedReadPackets();
+    uint64_t forwardReadBytes = scheduler->GetStats().GetNTotalForwardReadBytes();
+    uint64_t forwardReadPackets = scheduler->GetStats().GetNTotalForwardReadPackets();
+
+    *stream->GetStream()
+        << now.GetSeconds() << ","
+        << recvWriteBytes << ","
+        << recvWritePackets << ","
+        << issuedWriteBytes << ","
+        << issuedWritePackets << ","
+        << canceledWriteBytes << ","
+        << canceledWritePackets << ","
+        << recvReadBytes << ","
+        << recvReadPackets << ","
+        << issuedReadBytes << ","
+        << issuedReadPackets << ","
+        << forwardReadBytes << ","
+        << forwardReadPackets
+        << std::endl;
 }
 
 } // namespace ns3

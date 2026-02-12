@@ -6,6 +6,7 @@
 
 #include <cstdint>
 
+
 namespace ns3 
 {
 NS_LOG_COMPONENT_DEFINE("HybridVirtualOutputQueue");
@@ -76,6 +77,7 @@ HybridVirtualOutputQueue::DoDequeue(uint64_t &credit, std::vector<Ptr<QueueDiscI
 
     Stats stats = GetStats();
     if (GetState() == State::STABLE && stats.GetNDramTotalBytes() == 0) {
+        // std::cout << stats.GetNDramTotalBytes() << std::endl;
         // dequeue from sram voq
         Ptr<Queue<QueueDiscItem>> sram_voq = GetPrimaryQueue();
         NS_ASSERT_MSG(sram_voq, "HybridVirtualOutputQueue::DoDequeue: can not get sram voq");
@@ -92,6 +94,7 @@ HybridVirtualOutputQueue::DoDequeue(uint64_t &credit, std::vector<Ptr<QueueDiscI
             // can not dequeue
             return false;
         }
+        // std::cout << "packet dequeued from sram: " << item->GetPacket()->GetUid() << ", " << item->GetPacket()->GetRank() << std::endl;
         // dequeue one packet
         credit -= item->GetSize();
         packetDequeued.emplace_back(sram_voq->Dequeue());
@@ -107,6 +110,13 @@ HybridVirtualOutputQueue::DoDequeue(uint64_t &credit, std::vector<Ptr<QueueDiscI
         }
 
         Ptr<Packet> packet = item->GetPacket();
+        NS_ASSERT_MSG(
+            (packet->GetLocation() == Packet::Location::WBUFFER) || (packet->GetLocation() == Packet::Location::DRAM), 
+            "HybridVirtualOutputQueue::DoDequeue: packet should be in wcache or dram"
+        );
+        // if (packet->GetLocation() != Packet::DRAM) {
+        //     return false;
+        // }
 
         int buffer_id = packet->GetDramBufferId();
         if (packet->GetPackedPacketSize() > credit) {
@@ -116,6 +126,7 @@ HybridVirtualOutputQueue::DoDequeue(uint64_t &credit, std::vector<Ptr<QueueDiscI
         credit -= packet->GetPackedPacketSize();
         // dequeue batch packets
         while (item && (buffer_id == item->GetPacket()->GetDramBufferId())) {
+            // std::cout << "packet dequeued from dram: " << item->GetPacket()->GetUid() << std::endl;
             packetDequeued.emplace_back(dram_voq->Dequeue());
             item = dram_voq->Peek();
         }
@@ -152,10 +163,10 @@ HybridVirtualOutputQueue::DoEvict(uint64_t maxPackets, uint64_t maxBytes, std::v
     uint64_t batch_bytes = 0;
     // evict from sram voq
     Ptr<const QueueDiscItem> item = sram_voq->Peek();
-    while (item && batch_packets < maxPackets && batch_bytes + item->GetSize() <= maxBytes) {
+    while (item && ((batch_packets < maxPackets) && (batch_bytes + item->GetSize() <= maxBytes))) {
         // enqueue it to dram voq
         Ptr<QueueDiscItem> deque_item = sram_voq->Dequeue();
-        
+        // std::cout << "packet evict: " << deque_item->GetPacket()->GetUid() << ", " << deque_item->GetPacket()->GetRank() << std::endl;
         batch_bytes += deque_item->GetSize();
         batch_packets += 1;
 

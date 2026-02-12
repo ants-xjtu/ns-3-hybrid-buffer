@@ -155,6 +155,7 @@ OnChipBuffer::Read(Ptr<QueueDiscItem> item, bool toPort)
         "OnChipBuffer: Buffer free failed"
     );
 
+    // std::cout << "sram buffer occupy: " << item->GetPacket()->GetSramBufferOccupy() << ", id: " << item->GetPacket()->GetUid() << std::endl;
     NS_ASSERT_MSG(0 == item->GetPacket()->GetSramBufferOccupy(), "OnChipBuffer::Read: sram buffer occupy mismatch");
 
     // trace read start

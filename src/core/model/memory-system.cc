@@ -112,15 +112,26 @@ TxnQueueInterface::GetTypeId()
     static TypeId tid = 
         TypeId("ns3::TxnQueueInterface")
             .SetParent<Object>()
+            .AddConstructor<TxnQueueInterface>()
             .SetGroupName("Core")
             .AddAttribute(
                 "TxnQueueNum",
                 "Number of txn queues",
-                UintegerValue(MemorySystem::DEFAULT_CHANNEL_NUM), // 32B
+                UintegerValue(MemorySystem::DEFAULT_CHANNEL_NUM), // 8 channels
                 MakeUintegerAccessor(&TxnQueueInterface::SetNTxnQueues, &TxnQueueInterface::GetNTxnQueues),
                 MakeUintegerChecker<uint64_t>(1, MemorySystem::DEFAULT_CHANNEL_NUM))
     ;
     return tid;
+}
+
+TxnQueueInterface::TxnQueueInterface()
+{
+    NS_LOG_FUNCTION(this);
+}
+
+TxnQueueInterface::~TxnQueueInterface()
+{
+    NS_LOG_FUNCTION(this);
 }
 
 void
@@ -169,7 +180,6 @@ TxnQueueInterface::GetTxnQueue(std::size_t i) const
 {
     NS_ASSERT_MSG(i < m_nTxnQueues, "TxnQueueInterface::GetTxnQueue: index overflow");
     Ptr<TxnQueue> queue = m_txnQueues[i];
-    NS_ASSERT_MSG(queue, "TxnQueueInterface::GetTxnQueue: cannot get txn queue");
     return queue;
 }
 
@@ -193,15 +203,27 @@ MemorySystem::GetTypeId()
             .AddAttribute(
                 "DramAtomicOpsize",
                 "Atomic Operating Size of dram",
-                UintegerValue(DEFAULT_DRAM_ATOMIC_OPSIZE), // 32B
+                UintegerValue(MemorySystem::DEFAULT_DRAM_ATOMIC_OPSIZE), // 32B
                 MakeUintegerAccessor(&MemorySystem::SetDramAtomicOpsize, &MemorySystem::GetDramAtomicOpsize),
                 MakeUintegerChecker<uint64_t>())
             .AddAttribute(
                 "DramConfigPath",
                 "Dram Config File Path",
-                StringValue(DEFAULT_DRAM_CONFIG_PATH), // 32B
+                StringValue(MemorySystem::DEFAULT_DRAM_CONFIG_PATH), // 32B
                 MakeStringAccessor(&MemorySystem::SetConfig, &MemorySystem::GetConfig),
                 MakeStringChecker())
+            .AddAttribute(
+                "DramBatchSize",
+                "Batch size of dram ops",
+                UintegerValue(MemorySystem::DEFAULT_BATCH_SIZE), // 32
+                MakeUintegerAccessor(&MemorySystem::SetDramBatchSize, &MemorySystem::GetDramBatchSize),
+                MakeUintegerChecker<uint64_t>())
+            .AddAttribute(
+                "DramChannelNum",
+                "Number of dram channels",
+                UintegerValue(MemorySystem::DEFAULT_CHANNEL_NUM), // 8
+                MakeUintegerAccessor(&MemorySystem::SetNDramChannel, &MemorySystem::GetNDramChannel),
+                MakeUintegerChecker<uint64_t>())
     ;
     return tid;
 }
@@ -222,6 +244,16 @@ MemorySystem::DoInitialize()
     NS_LOG_FUNCTION(this);
     YAML::Node config = Ramulator::Config::parse_config_file(m_config, {});
     
+    if (GetTxnQueueInterface() == nullptr) {
+        Ptr<TxnQueueInterface> txnQueueInterface = CreateObjectWithAttributes<TxnQueueInterface>(
+            "TxnQueueNum", UintegerValue(MemorySystem::DEFAULT_CHANNEL_NUM)
+        );
+        SetTxnQueueInterface(txnQueueInterface);
+    }
+
+    NS_ASSERT_MSG(m_txnQueueInterface, "MemorySystem::DoInitialize: txnQueueInterface not set");
+    m_txnQueueInterface->Initialize();
+
     m_memorySystem = Ramulator::Factory::create_memory_system(config);
     m_frontEnd = Ramulator::Factory::create_frontend(config);
 
@@ -233,7 +265,7 @@ MemorySystem::DoInitialize()
         txnQueue->NotifyReqEnqueue();
     });
 
-    m_memorySystem->set_req_enqueue_callback([&](int channelId){
+    m_memorySystem->set_req_dequeue_callback([&](int channelId){
         Ptr<TxnQueue> txnQueue = m_txnQueueInterface->GetTxnQueue(channelId);
         txnQueue->NotifyReqDequeue();
 
@@ -275,11 +307,16 @@ MemorySystem::Send(BatchReq& batch)
     std::vector<Ramulator::Request> batch_req;
     
     // check txn queue capacity
-    uint32_t nTxnQueues = m_txnQueueInterface->GetNTxnQueues();
+    Ptr<TxnQueueInterface> txnQueueInterface = GetTxnQueueInterface();
+    NS_ASSERT_MSG(txnQueueInterface, "MemorySystem::Send: txnQueueInterface not set");
+    
+    uint32_t nTxnQueues = txnQueueInterface->GetNTxnQueues();
     for (uint32_t i = 0; i < nTxnQueues; i++) {
         Ptr<TxnQueue> queue = m_txnQueueInterface->GetTxnQueue(i);
+        NS_ASSERT_MSG(queue, "MemorySystem::Send: txnQueue not set");
         if ((queue->GetMaxQueueSize() - queue->GetCurrentQueueSize()) < m_batchSize) {
             // can not send
+            // std::cout << "txn queue is full" << std::endl;
             return false;    
         }
     }
@@ -289,6 +326,7 @@ MemorySystem::Send(BatchReq& batch)
     uint64_t baseAddr = batch.m_baseAddr / m_nDramChannel; // partitioned into all channels
     // make ramulator batch
     for (uint32_t i = 0; i < m_nDramChannel; i++) {
+        batch_req.clear();
         for (uint64_t i = 0; i < opsize; i++) {
             uint64_t addr = baseAddr + i * m_dramAtomicOpSize;
             batch_req.emplace_back(addr, batch.m_type, batch.m_batchId, [&](Ramulator::Request& req){
@@ -301,6 +339,7 @@ MemorySystem::Send(BatchReq& batch)
             });
         }
 
+        // std::cout << "batch size: " << batch_req.size() << ", channel: " << i << std::endl;
         bool ok = m_memorySystem->send_batch(batch_req, i);
         NS_ASSERT_MSG(ok, "MemorySystem::Send: send batch failed");
     }
@@ -408,13 +447,55 @@ MemorySystem::RequestFinished(Ramulator::Request req)
     NS_LOG_FUNCTION(this);
     if (req.type_id == 0) {
         // read
-        m_reqDoneCallback(req.source_id, ReqType::READ, req.forward, req.depart, req.arrive);
+        m_reqDoneCallback(req.source_id, GetDramAtomicOpsize(), ReqType::READ, req.forward, req.depart, req.arrive);
     } else if (req.type_id == 1) {
         // write
-        m_reqDoneCallback(req.source_id, ReqType::WRITE, req.forward, req.depart, req.arrive);
+        m_reqDoneCallback(req.source_id, GetDramAtomicOpsize(), ReqType::WRITE, req.forward, req.depart, req.arrive);
     } else {
         NS_ASSERT_MSG(false, "MemorySystem: Unknown request type");
     }
+}
+
+void 
+MemorySystem::SetTxnQueueInterface(Ptr<TxnQueueInterface> txnQueueInterface)
+{
+    NS_LOG_FUNCTION(this);
+    m_txnQueueInterface = txnQueueInterface;
+}
+
+Ptr<TxnQueueInterface> 
+MemorySystem::GetTxnQueueInterface() const
+{
+    NS_LOG_FUNCTION(this);
+    return m_txnQueueInterface;
+}
+
+void 
+MemorySystem::SetDramBatchSize(uint64_t size)
+{
+    NS_LOG_FUNCTION(this);
+    m_batchSize = size;
+}
+
+uint64_t 
+MemorySystem::GetDramBatchSize() const
+{
+    NS_LOG_FUNCTION(this);
+    return m_batchSize;
+}
+
+void 
+MemorySystem::SetNDramChannel(uint32_t nDramChannel)
+{
+    NS_LOG_FUNCTION(this);
+    m_nDramChannel = nDramChannel;
+}
+
+uint32_t
+MemorySystem::GetNDramChannel() const
+{
+    NS_LOG_FUNCTION(this);
+    return m_nDramChannel;
 }
 
 }

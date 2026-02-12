@@ -25,10 +25,12 @@ foreach(source_file ${test_sources})
     NAME ${src_name_we}
     SOURCE_FILES
         ${src_name}
+        ../helper/cdf.cc
         ../helper/sim-helper.cc
         ../helper/star-sim-cdf-helper.cc
         ../helper/star-sim-base.cc
     HEADER_FILES
+        ../helper/cdf.h
         ../helper/sim-helper.h
         ../helper/star-sim-cdf-helper.h
         ../helper/star-sim-base.h
