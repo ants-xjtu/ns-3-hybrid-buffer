@@ -26,8 +26,8 @@ class DTEvictionControl : public EvictionControl
     void SetNPriority(uint32_t nPriority);
     uint32_t GetNPriority() const;
 
-    void SetPriorityAlpha(uint32_t prio, double alpha);
-    double GetPriorityAlpha(uint32_t prio) const;
+    void SetPriorityDTEvictAlpha(uint32_t prio, double alpha);
+    double GetPriorityDTEvictAlpha(uint32_t prio) const;
 
     void SetPriorityStopEvictTh(uint32_t prio, uint64_t th);
     uint64_t GetPriorityStopEvictTh(uint32_t prio) const;
@@ -39,7 +39,7 @@ class DTEvictionControl : public EvictionControl
     uint32_t m_nPort;
     uint32_t m_nPriority;
 
-    FloatPriomap m_alphaPerPriority;
+    FloatPriomap m_evictAlphaPerPriority;
     IntegerPriomap m_stopEvictThPerPriority;
     std::vector<uint32_t> m_lastPort; // last send port, used in RR
 };

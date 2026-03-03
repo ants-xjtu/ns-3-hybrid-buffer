@@ -23,11 +23,8 @@ class BandwidthAwareAdmissionControl : public AdmissionControl
     void SetNPriority(uint32_t nPriority);
     uint32_t GetNPriority() const;
 
-    void SetDTPriorityAlpha(uint32_t prio, double alpha);
-    double GetDTPriorityAlpha(uint32_t prio) const;
-
-    void SetEvictPriorityAlpha(uint32_t prio, double alpha);
-    double GetEvictPriorityAlpha(uint32_t prio) const;
+    void SetPriorityDTDropAlpha(uint32_t prio, double alpha);
+    double GetPriorityDTDropAlpha(uint32_t prio) const;
 
     void SetPriorityWredTh(uint32_t prio, uint64_t th);
     uint64_t GetPriorityWredTh(uint32_t prio) const;
@@ -37,7 +34,6 @@ class BandwidthAwareAdmissionControl : public AdmissionControl
     AdmissionCheckResult DoCheckAdmission(Ptr<QueueDiscItem> item) override;
 
     FloatPriomap m_dtAlphaPerPriority;
-    FloatPriomap m_evictAlphaPerPriority;
     IntegerPriomap m_wredThPerPriority;
 
     uint32_t m_nPriority;

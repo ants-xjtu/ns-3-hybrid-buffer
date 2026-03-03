@@ -2,6 +2,8 @@
 #define BANDWIDTH_AWARE_EVICTION_CONTROL_H
 
 #include "eviction-control.h"
+#include "traffic-manager.h"
+
 #include "ns3/object.h"
 #include "ns3/queue-item.h"
 
@@ -30,6 +32,12 @@ class BandwidthAwareEvictionControl : public EvictionControl
 
     void SetUpdateThreshold(uint64_t th);
     uint64_t GetUpdateThreshold() const;
+
+    void SetPriorityDTEvictAlpha(uint32_t prio, double alpha);
+    double GetPriorityDTEvictAlpha(uint32_t prio) const;
+
+    void SetPriorityStopEvictTh(uint32_t prio, uint64_t th);
+    uint64_t GetPriorityStopEvictTh(uint32_t prio) const;
   protected:
     void DoInitialize() override;
   private:
@@ -54,6 +62,9 @@ class BandwidthAwareEvictionControl : public EvictionControl
     uint64_t m_minRank;
 
     uint64_t m_weightUpdateThreshold;
+
+    FloatPriomap m_evictAlphaPerPriority;
+    IntegerPriomap m_stopEvictThPerPriority;
 };
 
 } // namespace ns3

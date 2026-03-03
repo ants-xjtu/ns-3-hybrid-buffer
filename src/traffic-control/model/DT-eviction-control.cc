@@ -38,14 +38,14 @@ DTEvictionControl::GetTypeId()
                 MakeUintegerAccessor(&DTEvictionControl::SetNPriority, &DTEvictionControl::GetNPriority),
                 MakeUintegerChecker<uint64_t>(1, TrafficManager::MAX_PRIORITY_NUM))
             .AddAttribute(
-                "AlphaPriomap",
+                "EvictAlphaPriomap",
                 "The DT eviction alpha for each priority",
                 FloatPriomapValue(FloatPriomap{{4, 2,  1, 3.0 / 4, 3.0 / 8, 5.0 / 16, 9.0 / 32, 17.0 / 64}}),
-                MakeFloatPriomapAccessor(&DTEvictionControl::m_alphaPerPriority),
+                MakeFloatPriomapAccessor(&DTEvictionControl::m_evictAlphaPerPriority),
                 MakeFloatPriomapChecker())
             .AddAttribute(
-                "WredPriomap",
-                "The WRED threshold for each priority",
+                "StopEvictThPriomap",
+                "The stop evict threshold for each priority",
                 IntegerPriomapValue(IntegerPriomap{{88L << 10, 80L << 10, 72L << 10, 64L << 10, 56L << 10, 48L << 10, 40L << 10, 32L << 10}}),
                 MakeIntegerPriomapAccessor(&DTEvictionControl::m_stopEvictThPerPriority),
                 MakeIntegerPriomapChecker());
@@ -103,30 +103,30 @@ DTEvictionControl::GetNPriority() const
 }
 
 void 
-DTEvictionControl::SetPriorityAlpha(uint32_t prio, double alpha)
+DTEvictionControl::SetPriorityDTEvictAlpha(uint32_t prio, double alpha)
 {
     NS_LOG_FUNCTION(this << prio << alpha);
-    m_alphaPerPriority[prio] = alpha;
+    m_evictAlphaPerPriority[prio] = alpha;
 }
 
 double
-DTEvictionControl::GetPriorityAlpha(uint32_t prio) const
+DTEvictionControl::GetPriorityDTEvictAlpha(uint32_t prio) const
 {
     NS_LOG_FUNCTION(this << prio);
-    return m_alphaPerPriority[prio];
+    return m_evictAlphaPerPriority[prio];
 }
 
 void
 DTEvictionControl::SetPriorityStopEvictTh(uint32_t prio, uint64_t th)
 {
-    NS_LOG_FUNCTION(this);
+    NS_LOG_FUNCTION(this << prio << th);
     m_stopEvictThPerPriority[prio] = th;
 }
 
 uint64_t
 DTEvictionControl::GetPriorityStopEvictTh(uint32_t prio) const
 {
-    NS_LOG_FUNCTION(this);
+    NS_LOG_FUNCTION(this << prio);
     return m_stopEvictThPerPriority[prio];
 }
 
@@ -151,14 +151,15 @@ DTEvictionControl::DoCheckEviction(std::vector<Ptr<QueueDiscItem>> &packetEvicte
         for (uint32_t prio = 0; prio < m_nPriority; prio++) {
             uint64_t sram_buffer_occupy = voqManager->GetNSramBufferOccupy(port, prio);
             uint64_t totalByte = voqManager->GetNTotalBytes(port, prio);
-            double alpha = GetPriorityAlpha(prio);
+            double alpha = GetPriorityDTEvictAlpha(prio);
             uint64_t stopEvictTh = GetPriorityStopEvictTh(prio);
             VirtualOutputQueue::State state = voqManager->GetState(port, prio);
             // std::cout << "check voq: " << port << " , " << prio << std::endl; 
 
             if (!m_protectedMap[{port, prio}]) {
                 if (state == VirtualOutputQueue::State::STABLE) {
-                    if (sram_buffer_occupy > alpha * sram_buffer_remain) {
+                    if ((sram_buffer_occupy > alpha * sram_buffer_remain) 
+                        && (sram_buffer_occupy > stopEvictTh)) {
                         // evict this voq
                         voqManager->SetState(port, prio, VirtualOutputQueue::State::CONGEST);
                     }

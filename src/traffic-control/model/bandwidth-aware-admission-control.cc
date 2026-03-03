@@ -3,6 +3,7 @@
 #include "on-chip-buffer.h"
 #include "traffic-manager.h"
 #include "virtual-output-queue-manager.h"
+#include "virtual-output-queue.h"
 
 #include "ns3/uinteger.h"
 
@@ -33,12 +34,6 @@ BandwidthAwareAdmissionControl::GetTypeId()
                 "The DT admission alpha for each priority",
                 FloatPriomapValue(FloatPriomap{{8, 4,  2, 1, 3.0 / 4, 5.0 / 8, 9.0 / 16, 17.0 / 32}}),
                 MakeFloatPriomapAccessor(&BandwidthAwareAdmissionControl::m_dtAlphaPerPriority),
-                MakeFloatPriomapChecker())
-            .AddAttribute(
-                "EvictAlphaPriomap",
-                "The DT admission alpha for each priority",
-                FloatPriomapValue(FloatPriomap{{1.0 / 4, 1.0 / 4, 1.0 / 4, 1.0 / 4, 1.0 / 4, 1.0 / 4, 1.0 / 4, 1.0 / 4}}),
-                MakeFloatPriomapAccessor(&BandwidthAwareAdmissionControl::m_evictAlphaPerPriority),
                 MakeFloatPriomapChecker())
             .AddAttribute(
                 "WredPriomap",
@@ -81,31 +76,17 @@ BandwidthAwareAdmissionControl::GetNPriority() const
 }
 
 void 
-BandwidthAwareAdmissionControl::SetDTPriorityAlpha(uint32_t prio, double alpha)
+BandwidthAwareAdmissionControl::SetPriorityDTDropAlpha(uint32_t prio, double alpha)
 {
     NS_LOG_FUNCTION(this << prio << alpha);
     m_dtAlphaPerPriority[prio] = alpha;
 }
 
 double
-BandwidthAwareAdmissionControl::GetDTPriorityAlpha(uint32_t prio) const
+BandwidthAwareAdmissionControl::GetPriorityDTDropAlpha(uint32_t prio) const
 {
     NS_LOG_FUNCTION(this << prio);
     return m_dtAlphaPerPriority[prio];
-}
-
-void 
-BandwidthAwareAdmissionControl::SetEvictPriorityAlpha(uint32_t prio, double alpha)
-{
-    NS_LOG_FUNCTION(this << prio << alpha);
-    m_evictAlphaPerPriority[prio] = alpha;
-}
-
-double
-BandwidthAwareAdmissionControl::GetEvictPriorityAlpha(uint32_t prio) const
-{
-    NS_LOG_FUNCTION(this << prio);
-    return m_evictAlphaPerPriority[prio];
 }
 
 void 
@@ -129,8 +110,7 @@ BandwidthAwareAdmissionControl::DoCheckAdmission(Ptr<QueueDiscItem> item)
     
     uint32_t port = item->GetPacket()->GetMmuUsedPort();
     uint32_t priority = item->GetPacket()->GetMmuUsedPriority();
-    double dtAlpha = GetDTPriorityAlpha(priority);
-    double evictAlpha = GetEvictPriorityAlpha(priority);
+    double dtDropAlpha = GetPriorityDTDropAlpha(priority);
 
     Ptr<OnChipBuffer> onChipBuffer = GetObject<OnChipBuffer>();
     Ptr<VirtualOutputQueueManager> voqManager = GetObject<VirtualOutputQueueManager>();
@@ -156,15 +136,14 @@ BandwidthAwareAdmissionControl::DoCheckAdmission(Ptr<QueueDiscItem> item)
     } 
     
     if ((voqManager->GetNSramBufferOccupy(port, priority) + buffer_occupy)
-        > (dtAlpha * onChipBuffer->GetNFreeOnChipBuffer())) {
+        > (dtDropAlpha * onChipBuffer->GetNFreeOnChipBuffer())) {
         // DT drop
         // std::cout << "DT drop" << std::endl;
         item->GetPacket()->SetLocation(Packet::Location::DROP);
         return AdmissionCheckResult::DROP;
     } 
 
-    if ((voqManager->GetNSramBufferOccupy(port, priority) + buffer_occupy) 
-        > (evictAlpha * onChipBuffer->GetNFreeOnChipBuffer())) {
+    if (voqManager->GetState(port, priority) == VirtualOutputQueue::State::CONGEST) {
         // enqueue dram
         item->GetPacket()->SetLocation(Packet::Location::EVICT);
         return AdmissionControl::ENQUEUE_DRAM;

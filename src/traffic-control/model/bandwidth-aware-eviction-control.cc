@@ -1,6 +1,7 @@
 #include "bandwidth-aware-eviction-control.h"
 #include "eviction-control.h"
 #include "off-chip-buffer.h"
+#include "on-chip-buffer.h"
 #include "traffic-manager.h"
 #include "virtual-output-queue-manager.h"
 
@@ -41,6 +42,18 @@ BandwidthAwareEvictionControl::GetTypeId()
                 UintegerValue(BandwidthAwareEvictionControl::DEFAULT_WEIGHT_NUM),
                 MakeUintegerAccessor(&BandwidthAwareEvictionControl::SetNWeight, &BandwidthAwareEvictionControl::GetNWeight),
                 MakeUintegerChecker<uint64_t>(1, BandwidthAwareEvictionControl::DEFAULT_WEIGHT_NUM))
+            .AddAttribute(
+                "EvictAlphaPriomap",
+                "The DT eviction alpha for each priority",
+                FloatPriomapValue(FloatPriomap{{4, 2,  1, 3.0 / 4, 3.0 / 8, 5.0 / 16, 9.0 / 32, 17.0 / 64}}),
+                MakeFloatPriomapAccessor(&BandwidthAwareEvictionControl::m_evictAlphaPerPriority),
+                MakeFloatPriomapChecker())
+            .AddAttribute(
+                "StopEvictThPriomap",
+                "The stop evict threshold for each priority",
+                IntegerPriomapValue(IntegerPriomap{{88L << 10, 80L << 10, 72L << 10, 64L << 10, 56L << 10, 48L << 10, 40L << 10, 32L << 10}}),
+                MakeIntegerPriomapAccessor(&BandwidthAwareEvictionControl::m_stopEvictThPerPriority),
+                MakeIntegerPriomapChecker());    
     ;
     return tid;
 }
@@ -129,6 +142,34 @@ BandwidthAwareEvictionControl::GetUpdateThreshold() const
     return m_weightUpdateThreshold;
 }
 
+void
+BandwidthAwareEvictionControl::SetPriorityDTEvictAlpha(uint32_t prio, double alpha)
+{
+    NS_LOG_FUNCTION(this << prio << alpha);
+    m_evictAlphaPerPriority[prio] = alpha;
+}
+
+double
+BandwidthAwareEvictionControl::GetPriorityDTEvictAlpha(uint32_t prio) const
+{
+    NS_LOG_FUNCTION(this << prio);
+    return m_evictAlphaPerPriority[prio];
+}
+
+void
+BandwidthAwareEvictionControl::SetPriorityStopEvictTh(uint32_t prio, uint64_t th)
+{
+    NS_LOG_FUNCTION(this << prio << th);
+    m_stopEvictThPerPriority[prio] = th;
+}
+
+uint64_t
+BandwidthAwareEvictionControl::GetPriorityStopEvictTh(uint32_t prio) const
+{
+    NS_LOG_FUNCTION(this << prio);
+    return m_stopEvictThPerPriority[prio];
+}
+
 bool
 BandwidthAwareEvictionControl::DoCheckEviction(std::vector<Ptr<QueueDiscItem>> &packetEvicted)
 {
@@ -136,13 +177,41 @@ BandwidthAwareEvictionControl::DoCheckEviction(std::vector<Ptr<QueueDiscItem>> &
     Ptr<VirtualOutputQueueManager> voqManager = GetObject<VirtualOutputQueueManager>();
     Ptr<OffChipBuffer> offChipBuffer = GetObject<OffChipBuffer>();
     Ptr<DramRequestScheduler> scheduler = offChipBuffer->GetDramScheduler();
+    Ptr<OnChipBuffer> onChipBuffer = GetObject<OnChipBuffer>();
 
+    uint64_t sram_buffer_remain = onChipBuffer->GetNFreeOnChipBuffer();
     uint64_t write_buffer_remain = offChipBuffer->GetNFreeWriteBuffer();
     uint64_t write_buffer_allocated = offChipBuffer->GetNAllocatedWriteBuffer();
     uint64_t dram_buffer_remain = offChipBuffer->GetNFreeOffChipBuffer();
     uint64_t dram_buffer_size = offChipBuffer->GetOffChipBufferSize();
     uint64_t write_buffer_size = offChipBuffer->GetWriteBufferSize();
     uint64_t write_buffer_required = dram_buffer_size / write_buffer_size;
+
+    // check congest voq
+    for (uint32_t port = 0; port < m_nPort; port++) {
+        for (uint32_t prio = 0; prio < m_nPriority; prio++) {
+            uint64_t sram_buffer_occupy = voqManager->GetNSramBufferOccupy(port, prio);
+            uint64_t totalByte = voqManager->GetNTotalBytes(port, prio);
+            double alpha = GetPriorityDTEvictAlpha(prio);
+            uint64_t stopEvictTh = GetPriorityStopEvictTh(prio);
+            VirtualOutputQueue::State state = voqManager->GetState(port, prio);
+            // std::cout << "check voq: " << port << " , " << prio << std::endl; 
+
+            if (!m_protectedMap[{port, prio}]) {
+                if (state == VirtualOutputQueue::State::STABLE) {
+                    if ((sram_buffer_occupy > alpha * sram_buffer_remain) 
+                        && (sram_buffer_occupy > stopEvictTh)) {
+                        // evict this voq
+                        voqManager->SetState(port, prio, VirtualOutputQueue::State::CONGEST);
+                    }
+                } else if (state == VirtualOutputQueue::State::CONGEST) {
+                    if (totalByte <= stopEvictTh) {
+                        voqManager->SetState(port, prio, VirtualOutputQueue::State::STABLE);
+                    }
+                }
+            }
+        }
+    }
 
     // update weight
     for (uint32_t port = 0; port < m_nPort; port++) {
