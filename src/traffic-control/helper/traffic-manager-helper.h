@@ -17,13 +17,13 @@
  * Authors: Shunlei Yang <yxlzqmysl0405@stu.xjtu.edu.cn>
  */
 
-#ifndef SWITCH_MMU_HELPER_H
-#define SWITCH_MMU_HELPER_H
+#ifndef TRAFFIC_MANAGER_HELPER_H
+#define TRAFFIC_MANAGER_HELPER_H
 
 #include "ns3/node-container.h"
 #include "ns3/node.h"
 #include "ns3/object.h"
-#include "ns3/switch-mmu.h"
+#include "ns3/traffic-manager.h"
 #include "ns3/buffer-pool.h"
 #include "ns3/admission-control.h"
 #include "ns3/eviction-control.h"
@@ -40,27 +40,27 @@ class Node;
 /**
  * \ingroup network
  *
- * \brief Switch MMU Helper classes
+ * \brief Traffic Manager Helper classes
  *
  * only enable Install.
  */
-class SwitchMmuHelper : public Object
+class TrafficManagerHelper : public Object
 {
   public:
     /**
      * Constructor: Create a new SwitchMmuHelper.
      */
-    SwitchMmuHelper(SwitchMmu::RouterConfig routerConfig);
+    TrafficManagerHelper(TrafficManager::RouterConfig routerConfig);
 
     /**
      * Destroy a SwitchMmuHelper.
      */
-    virtual ~SwitchMmuHelper();
+    virtual ~TrafficManagerHelper();
 
     /**
      * Install SwitchMmu at a Node.
      */
-    Ptr<SwitchMmu> Install(Ptr<Node> node);
+    Ptr<TrafficManager> Install(Ptr<Node> node);
 
     /**
      * Install SwitchMmu for every Node in NodeContainer.
@@ -82,7 +82,7 @@ class SwitchMmuHelper : public Object
     ObjectFactory m_evictionControlFactory;
     ObjectFactory m_memorySystemFactory;
 
-    SwitchMmu::RouterConfig m_routerConfig;    
+    TrafficManager::RouterConfig m_routerConfig;    
 };
 
 } // namespace ns3

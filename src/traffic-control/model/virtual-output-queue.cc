@@ -392,4 +392,11 @@ VirtualOutputQueue::UpdateAgerageQueueLength(double alpha)
     m_stats.nAverageTotalBytes = (1 - alpha) * (double)oldAvgQlen + alpha * (double)qlen;
 }
 
+uint64_t
+VirtualOutputQueue::GetEvictBatchSize()
+{
+    NS_LOG_FUNCTION(this);
+    return 0; // default is 0
+}
+
 } // namespace ns3

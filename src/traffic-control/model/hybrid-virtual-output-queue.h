@@ -21,6 +21,8 @@ class HybridVirtualOutputQueue : public VirtualOutputQueue
     using InternalQueue = Queue<QueueDiscItem>;
     void SetSecondaryQueue(Ptr<InternalQueue> queue);
     Ptr<InternalQueue> GetSecondaryQueue() const;
+
+    uint64_t GetEvictBatchSize() override;
   protected:
     void DoDispose() override;
   private:

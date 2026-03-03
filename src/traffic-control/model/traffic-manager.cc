@@ -17,7 +17,7 @@
  * Authors: Shunlei Yang <yxlzqmysl0405@stu.xjtu.edu.cn>
  */
 
-#include "switch-mmu.h"
+#include "traffic-manager.h"
 #include "admission-control.h"
 #include "DT-admission-control.h"
 #include "eviction-control.h"
@@ -47,15 +47,15 @@
 namespace ns3
 {
 
-NS_LOG_COMPONENT_DEFINE("SwitchMmu");
+NS_LOG_COMPONENT_DEFINE("TrafficManager");
 
-NS_OBJECT_ENSURE_REGISTERED(SwitchMmu);
+NS_OBJECT_ENSURE_REGISTERED(TrafficManager);
 
-ATTRIBUTE_HELPER_CPP(MmuFloatPriomap);
-ATTRIBUTE_HELPER_CPP(MmuIntegerPriomap);
+ATTRIBUTE_HELPER_CPP(FloatPriomap);
+ATTRIBUTE_HELPER_CPP(IntegerPriomap);
 
 std::ostream&
-operator<<(std::ostream& os, const MmuFloatPriomap& priomap)
+operator<<(std::ostream& os, const FloatPriomap& priomap)
 {
     std::copy(priomap.begin(), priomap.end() - 1, std::ostream_iterator<uint16_t>(os, " "));
     os << priomap.back();
@@ -63,9 +63,9 @@ operator<<(std::ostream& os, const MmuFloatPriomap& priomap)
 }
 
 std::istream&
-operator>>(std::istream& is, MmuFloatPriomap& priomap)
+operator>>(std::istream& is, FloatPriomap& priomap)
 {
-    for (int i = 0; i < SwitchMmu::MAX_PRIORITY_NUM; i++)
+    for (int i = 0; i < TrafficManager::MAX_PRIORITY_NUM; i++)
     {
         if (!(is >> priomap[i]))
         {
@@ -77,7 +77,7 @@ operator>>(std::istream& is, MmuFloatPriomap& priomap)
 }
 
 std::ostream&
-operator<<(std::ostream& os, const MmuIntegerPriomap& priomap)
+operator<<(std::ostream& os, const IntegerPriomap& priomap)
 {
     std::copy(priomap.begin(), priomap.end() - 1, std::ostream_iterator<uint16_t>(os, " "));
     os << priomap.back();
@@ -85,9 +85,9 @@ operator<<(std::ostream& os, const MmuIntegerPriomap& priomap)
 }
 
 std::istream&
-operator>>(std::istream& is, MmuIntegerPriomap& priomap)
+operator>>(std::istream& is, IntegerPriomap& priomap)
 {
-    for (int i = 0; i < SwitchMmu::MAX_PRIORITY_NUM; i++)
+    for (int i = 0; i < TrafficManager::MAX_PRIORITY_NUM; i++)
     {
         if (!(is >> priomap[i]))
         {
@@ -98,9 +98,9 @@ operator>>(std::istream& is, MmuIntegerPriomap& priomap)
     return is;
 }
 
-SwitchMmu::RouterConfig::RouterConfig()
-    : nPort(SwitchMmu::MAX_PORT_NUM),
-    nPriority(SwitchMmu::MAX_PRIORITY_NUM),
+TrafficManager::RouterConfig::RouterConfig()
+    : nPort(TrafficManager::MAX_PORT_NUM),
+    nPriority(TrafficManager::MAX_PRIORITY_NUM),
     sramBufferSize(OnChipBuffer::DEFAULT_SRAM_BUFFER_SIZE),
     sramBufferNum(OnChipBuffer::DEFAULT_SRAM_BUFFER_NUM),
     dramBufferSize(OffChipBuffer::DEFAULT_DRAM_BUFFER_SIZE),
@@ -109,16 +109,16 @@ SwitchMmu::RouterConfig::RouterConfig()
     dramConfigPath(MemorySystem::DEFAULT_DRAM_CONFIG_PATH),
     writeBufferSize(OffChipBuffer::DEFAULT_WRITE_BUFFER_SIZE),
     writeBufferNum(OffChipBuffer::DEFAULT_WRITE_BUFFER_NUM),
-    prefetchBufferSize(SwitchMmu::DEFAULT_PREFETCH_BUFFER_SIZE),
-    admissionPolicy(SwitchMmu::DEFAULT_ADMISSION_POLICY),
-    evictionPolicy(SwitchMmu::DEFAULT_EVICTION_POLICY),
+    prefetchBufferSize(TrafficManager::DEFAULT_PREFETCH_BUFFER_SIZE),
+    admissionPolicy(TrafficManager::DEFAULT_ADMISSION_POLICY),
+    evictionPolicy(TrafficManager::DEFAULT_EVICTION_POLICY),
     queueType(VirtualOutputQueueManager::QueueType::HYBRID)
 {
     NS_LOG_FUNCTION(this);
 }
 
 void
-SwitchMmu::RouterConfig::Print(std::ostream& os) const
+TrafficManager::RouterConfig::Print(std::ostream& os) const
 {
     NS_LOG_FUNCTION(this);
     
@@ -147,9 +147,9 @@ SwitchMmu::RouterConfig::Print(std::ostream& os) const
         << std::endl
         << "Prefetch Buffer Size: " << prefetchBufferSize
         << std::endl
-        << "Admission Policy: " << SwitchMmu::ToString(admissionPolicy)
+        << "Admission Policy: " << TrafficManager::ToString(admissionPolicy)
         << std::endl
-        << "Eviction Policy: " << SwitchMmu::ToString(evictionPolicy)
+        << "Eviction Policy: " << TrafficManager::ToString(evictionPolicy)
         << std::endl
         << "VOQ Type: " << VirtualOutputQueueManager::ToString(queueType)
         << std::endl;
@@ -158,32 +158,32 @@ SwitchMmu::RouterConfig::Print(std::ostream& os) const
 }
 
 std::string
-SwitchMmu::ToString(AdmissionPolicy policy)
+TrafficManager::ToString(AdmissionPolicy policy)
 {
     switch (policy) {
         case (AdmissionPolicy::DT):
             return "DT";
-        case (AdmissionPolicy::TRAFFIC_AWARE):
-            return "Traffic Aware";
+        case (AdmissionPolicy::BANDWIDTH_AWARE):
+            return "Bandwidth Aware";
         default:
             return "Unknown";
     }
 }
 
 std::string
-SwitchMmu::ToString(EvictionPolicy policy)
+TrafficManager::ToString(EvictionPolicy policy)
 {
     switch (policy) {
         case (EvictionPolicy::DT):
             return "DT";
-        case (EvictionPolicy::TRAFFIC_AWARE):
+        case (EvictionPolicy::BANDWIDTH_AWARE):
             return "Traffic Aware";
         default:
             return "Unknown";
     }
 }
 
-SwitchMmu::Stats::Stats()
+TrafficManager::Stats::Stats()
     : nTotalBufferedPackets(0),
       nTotalBufferedBytes(0),
       nTotalSramBufferedPackets(0),
@@ -197,176 +197,129 @@ SwitchMmu::Stats::Stats()
 }
 
 uint64_t 
-SwitchMmu::Stats::GetNTotalBufferedPackets() const
+TrafficManager::Stats::GetNTotalBufferedPackets() const
 {
     NS_LOG_FUNCTION(this);
     return nTotalBufferedPackets;
 }
 
 uint64_t 
-SwitchMmu::Stats::GetNTotalBufferedBytes() const
+TrafficManager::Stats::GetNTotalBufferedBytes() const
 {
     NS_LOG_FUNCTION(this);
     return nTotalBufferedBytes;
 }
 
 uint64_t 
-SwitchMmu::Stats::GetNTotalSramBufferedPackets() const
+TrafficManager::Stats::GetNTotalSramBufferedPackets() const
 {
     NS_LOG_FUNCTION(this);
     return nTotalSramBufferedPackets;
 }
 
 uint64_t 
-SwitchMmu::Stats::GetNTotalSramBufferedBytes() const
+TrafficManager::Stats::GetNTotalSramBufferedBytes() const
 {
     NS_LOG_FUNCTION(this);
     return nTotalSramBufferedBytes;
 }
 
 uint64_t 
-SwitchMmu::Stats::GetNTotalDramBufferedPackets() const
+TrafficManager::Stats::GetNTotalDramBufferedPackets() const
 {
     NS_LOG_FUNCTION(this);
     return nTotalDramBufferedPackets;
 }
 
 uint64_t 
-SwitchMmu::Stats::GetNTotalDramBufferedBytes() const
+TrafficManager::Stats::GetNTotalDramBufferedBytes() const
 {
     NS_LOG_FUNCTION(this);
     return nTotalDramBufferedBytes;
 }
 
 uint64_t
-SwitchMmu::Stats::GetNTotalDroppedPackets() const
+TrafficManager::Stats::GetNTotalDroppedPackets() const
 {
     NS_LOG_FUNCTION(this);
     return nTotalDroppedPackets;
 }
 
 uint64_t 
-SwitchMmu::Stats::GetNTotalDroppedBytes() const
+TrafficManager::Stats::GetNTotalDroppedBytes() const
 {
     NS_LOG_FUNCTION(this);
     return nTotalDroppedBytes;
 }
 
 TypeId
-SwitchMmu::GetTypeId()
+TrafficManager::GetTypeId()
 {
     static TypeId tid =
         TypeId("ns3::SwitchMmu")
             .SetParent<Object>()
             .SetGroupName("TrafficControl")
-            .AddConstructor<SwitchMmu>()
+            .AddConstructor<TrafficManager>()
             .AddAttribute(
                 "PortNum",
                 "Number of ports",
-                UintegerValue(SwitchMmu::MAX_PORT_NUM),
-                MakeUintegerAccessor(&SwitchMmu::SetNPort, &SwitchMmu::GetNPort),
-                MakeUintegerChecker<uint32_t>(1, SwitchMmu::MAX_PORT_NUM))
+                UintegerValue(TrafficManager::MAX_PORT_NUM),
+                MakeUintegerAccessor(&TrafficManager::SetNPort, &TrafficManager::GetNPort),
+                MakeUintegerChecker<uint32_t>(2, TrafficManager::MAX_PORT_NUM))
             .AddAttribute(
                 "PriorityNum",
                 "Number of priority per port",
-                UintegerValue(SwitchMmu::MAX_PRIORITY_NUM),
-                MakeUintegerAccessor(&SwitchMmu::SetNPriority, &SwitchMmu::GetNPriority),
-                MakeUintegerChecker<uint32_t>(1, SwitchMmu::MAX_PRIORITY_NUM))
+                UintegerValue(TrafficManager::MAX_PRIORITY_NUM),
+                MakeUintegerAccessor(&TrafficManager::SetNPriority, &TrafficManager::GetNPriority),
+                MakeUintegerChecker<uint32_t>(1, TrafficManager::MAX_PRIORITY_NUM))
             .AddTraceSource("PacketArrive",
                             "Router Reveice a packet",
-                            MakeTraceSourceAccessor(&SwitchMmu::m_tracePacketArrival),
+                            MakeTraceSourceAccessor(&TrafficManager::m_tracePacketArrival),
                             "ns3::SwitchMmu::TracedCallback")
             .AddTraceSource("PacketEnqueue",
                             "Enqueue a packet to VOQ",
-                            MakeTraceSourceAccessor(&SwitchMmu::m_tracePacketEnqueued),
+                            MakeTraceSourceAccessor(&TrafficManager::m_tracePacketEnqueued),
                             "ns3::SwitchMmu::TracedCallback")
             .AddTraceSource("PacketDequeue",
                             "Dequeue a packet from VOQ",
-                            MakeTraceSourceAccessor(&SwitchMmu::m_tracePacketDequeued),
+                            MakeTraceSourceAccessor(&TrafficManager::m_tracePacketDequeued),
                             "ns3::SwitchMmu::TracedCallback")
             .AddTraceSource("PacketDrop",
                             "Drop one packet before enqueue",
-                            MakeTraceSourceAccessor(&SwitchMmu::m_tracePacketDropped),
+                            MakeTraceSourceAccessor(&TrafficManager::m_tracePacketDropped),
                             "ns3::SwitchMmu::TracedCallback")
             .AddTraceSource("PacketEvict",
                             "Evict a packet to dram",
-                            MakeTraceSourceAccessor(&SwitchMmu::m_tracePacketEvicted),
+                            MakeTraceSourceAccessor(&TrafficManager::m_tracePacketEvicted),
                             "ns3::SwitchMmu::TracedCallback")
             .AddTraceSource("PortSend",
                             "Dequeue a packet from output queue",
-                            MakeTraceSourceAccessor(&SwitchMmu::m_tracePortSend),
+                            MakeTraceSourceAccessor(&TrafficManager::m_tracePortSend),
                             "ns3::SwitchMmu::TracedCallback")
         ;
 
     return tid;
 }
 
-SwitchMmu::SwitchMmu()
-{
-    NS_LOG_FUNCTION(this);
-
-    // Set the default value of HW BM
-    // m_enableOnChipPdp = true;
-    // m_cgMax = {{150 * 1024, 100 * 1024},
-    //            {170 * 1024, 120 * 1024},
-    //            {230 * 1024, 170 * 1024}};
-    // m_cgMin = {{110 * 1024, 70 * 1024},
-    //            {120 * 1024, 80 * 1024},
-    //            {180 * 1024, 110 * 1024}};
-    // m_longCgQlen = {{130 * 1024, 80 * 1024},
-    //                 {150 * 1024, 90 * 1024},
-    //                 {210 * 1024, 120 * 1024}};
-    // m_wcacheFullTh = {350 * 1024, 200 * 1024};
-    // m_wcacheCgTh = {250 * 1024, 150 * 1024};
-    // m_alphaOfPort = {0.5, 2, 4};
-    // m_alphaOfPriority = {18, 2};
-    // m_dramAlphaOfPriority = {18, 2};
-    // m_wcacheAlphaOfPriority = {18, 2};
-    // m_alphaOfQueue = {
-    //     {{{8, 6, 5}, {9.0/16, 9.0/16, 9.0/16, 9.0/16, 17.0/32}},
-    //      {{10, 9, 8.5}, {5.0/8, 5.0/8, 5.0/8, 5.0/8, 9.0/16}}},
-    //     {{{32, 16, 12}, {3.0/4, 3.0/4, 3.0/4, 3.0/4, 5.0/8}},
-    //      {{10, 9, 8.5}, {5.0/8, 5.0/8, 5.0/8, 5.0/8, 9.0/16}}},
-    //     {{{64, 32, 16}, {1.0, 1.0, 1.0, 1.0, 3.0/4}},
-    //      {{64, 32, 16}, {1.0, 1.0, 1.0, 1.0, 3.0/4}}}
-    // };
-
-    // m_dramAlphaOfQueue = {{{12, 11, 10}, {3.0 / 4, 3.0 / 4, 3.0 / 4, 3.0 / 4, 5.0 / 8}},
-    //                       {{10, 8, 7}, {5.0 / 8, 5.0 / 8, 5.0 / 8, 5.0 / 8, 9.0 / 16}}};
-
-    // m_wcacheAlphaOfQueue = {{{12, 11, 10}, {3.0 / 4, 3.0 / 4, 3.0 / 4, 3.0 / 4, 5.0 / 8}},
-    //                         {{10, 8, 7}, {5.0 / 8, 5.0 / 8, 5.0 / 8, 5.0 / 8, 9.0 / 16}}};
-
-    // m_avgQlenUpdateWeight = {0.97, 0.995};
-    // // Higher Threshold for high Priority.
-    // m_avgCgThreshold = {(800 << 10), (400 << 10)};
-    // m_avgBurstThreshold = {(20 << 10), (10 << 10)};
-
-    // m_congestionTimeThreshold = {MilliSeconds(10), MilliSeconds(6)};
-    // m_wcacheCgLowTh = {120 * 1024, 80 * 1024};
-
-    // // deter Cg Threshold.
-    // m_deterCgThLow = {20 << 10, 10 << 10};
-    // m_deterCgThMid = {40 << 10, 20 << 10};
-    // m_deterCgThHi = {50 << 10, 30 << 10};
-
-    // m_wredTh = {13100000, 13100000};
-}
-
-SwitchMmu::~SwitchMmu()
+TrafficManager::TrafficManager()
 {
     NS_LOG_FUNCTION(this);
 }
 
-const SwitchMmu::Stats&
-SwitchMmu::GetStats()
+TrafficManager::~TrafficManager()
+{
+    NS_LOG_FUNCTION(this);
+}
+
+const TrafficManager::Stats&
+TrafficManager::GetStats()
 {
     NS_LOG_FUNCTION(this);
     return m_stats;
 }
 
 void
-SwitchMmu::DoDispose()
+TrafficManager::DoDispose()
 {
     NS_LOG_FUNCTION(this);
     m_offChipBuffer = nullptr;
@@ -381,7 +334,7 @@ SwitchMmu::DoDispose()
 }
 
 void
-SwitchMmu::DoInitialize()
+TrafficManager::DoInitialize()
 {
     NS_LOG_FUNCTION(this);
 
@@ -444,144 +397,144 @@ SwitchMmu::DoInitialize()
 }
 
 void
-SwitchMmu::SetNPort(uint32_t nPort)
+TrafficManager::SetNPort(uint32_t nPort)
 {
     NS_LOG_FUNCTION(this << nPort);
     m_nPort = nPort;
 }
 
 uint32_t
-SwitchMmu::GetNPort() const
+TrafficManager::GetNPort() const
 {
     NS_LOG_FUNCTION(this);
     return m_nPort;
 }
 
 void
-SwitchMmu::SetNPriority(uint32_t nPriority)
+TrafficManager::SetNPriority(uint32_t nPriority)
 {
     NS_LOG_FUNCTION(this << nPriority);
     m_nPriority = nPriority;
 }
 
 uint32_t
-SwitchMmu::GetNPriority() const
+TrafficManager::GetNPriority() const
 {
     NS_LOG_FUNCTION(this);
     return m_nPriority;
 }
 
 void
-SwitchMmu::SetOffChipBuffer(Ptr<OffChipBuffer> offChipBuffer)
+TrafficManager::SetOffChipBuffer(Ptr<OffChipBuffer> offChipBuffer)
 {
     NS_LOG_FUNCTION(this);
 
-    offChipBuffer->SetReadCompleteCallback(MakeCallback(&SwitchMmu::ReadComplete, this));
-    offChipBuffer->SetEvictCallback(MakeCallback(&SwitchMmu::EvictNextBatch, this));
-    offChipBuffer->SetDramEnqueueCallback(MakeCallback(&SwitchMmu::PacketEnqueuedDram, this));
+    offChipBuffer->SetReadCompleteCallback(MakeCallback(&TrafficManager::ReadComplete, this));
+    offChipBuffer->SetEvictCallback(MakeCallback(&TrafficManager::EvictNextBatch, this));
+    offChipBuffer->SetDramEnqueueCallback(MakeCallback(&TrafficManager::PacketEnqueuedDram, this));
 
     m_offChipBuffer = offChipBuffer;
 }
 
 Ptr<OffChipBuffer>
-SwitchMmu::GetOffChipBuffer() const
+TrafficManager::GetOffChipBuffer() const
 {
     NS_LOG_FUNCTION(this);
     return m_offChipBuffer;
 }
 
 void
-SwitchMmu::SetOnChipBuffer(Ptr<OnChipBuffer> onChipBuffer)
+TrafficManager::SetOnChipBuffer(Ptr<OnChipBuffer> onChipBuffer)
 {
     NS_LOG_FUNCTION(this);
-    onChipBuffer->SetReadCompleteCallback(MakeCallback(&SwitchMmu::ReadComplete, this));
+    onChipBuffer->SetReadCompleteCallback(MakeCallback(&TrafficManager::ReadComplete, this));
     m_onChipBuffer = onChipBuffer;
 }
 
 Ptr<OnChipBuffer>
-SwitchMmu::GetOnChipBuffer() const
+TrafficManager::GetOnChipBuffer() const
 {
     NS_LOG_FUNCTION(this);
     return m_onChipBuffer;
 }
 
 void
-SwitchMmu::SetAdmissionControl(Ptr<AdmissionControl> admissionControl)
+TrafficManager::SetAdmissionControl(Ptr<AdmissionControl> admissionControl)
 {
     NS_LOG_FUNCTION(this);
     m_admissionControl = admissionControl;
 }
 
 Ptr<AdmissionControl>
-SwitchMmu::GetAdmissionControl() const
+TrafficManager::GetAdmissionControl() const
 {
     NS_LOG_FUNCTION(this);
     return m_admissionControl;
 }
 
 void
-SwitchMmu::SetEvictionControl(Ptr<EvictionControl> evictionControl)
+TrafficManager::SetEvictionControl(Ptr<EvictionControl> evictionControl)
 {
     NS_LOG_FUNCTION(this);
     m_evictionControl = evictionControl;
 }
 
 Ptr<EvictionControl>
-SwitchMmu::GetEvictionControl() const
+TrafficManager::GetEvictionControl() const
 {
     NS_LOG_FUNCTION(this);
     return m_evictionControl;
 }
 
 void 
-SwitchMmu::SetVOQManager(Ptr<VirtualOutputQueueManager> voqManager)
+TrafficManager::SetVOQManager(Ptr<VirtualOutputQueueManager> voqManager)
 {
     NS_LOG_FUNCTION(this);
     m_voqManager = voqManager;
 
     // set callback
-    m_voqManager->SetSendCallback(MakeCallback(&SwitchMmu::PacketDequeued, this));
-    m_voqManager->SetEnqueueCallback(MakeCallback(&SwitchMmu::PacketEnqueued, this));
-    m_voqManager->SetEvictCallback(MakeCallback(&SwitchMmu::PacketEvicted, this));
+    m_voqManager->SetSendCallback(MakeCallback(&TrafficManager::PacketDequeued, this));
+    m_voqManager->SetEnqueueCallback(MakeCallback(&TrafficManager::PacketEnqueued, this));
+    m_voqManager->SetEvictCallback(MakeCallback(&TrafficManager::PacketEvicted, this));
 }
 
 Ptr<VirtualOutputQueueManager> 
-SwitchMmu::GetVOQManager() const
+TrafficManager::GetVOQManager() const
 {
     NS_LOG_FUNCTION(this);
     return m_voqManager;
 }
 
 void 
-SwitchMmu::SetOQManager(std::vector<Ptr<OutputQueueManager>> oqManager)
+TrafficManager::SetOQManager(std::vector<Ptr<OutputQueueManager>> oqManager)
 {
     NS_LOG_FUNCTION(this);
     m_oqManager = oqManager;
 }
 
 void 
-SwitchMmu::AddOQManager(Ptr<OutputQueueManager> oqManager)
+TrafficManager::AddOQManager(Ptr<OutputQueueManager> oqManager)
 {
     NS_LOG_FUNCTION(this);
 
-    oqManager->SetSendCreditCallback(MakeCallback(&SwitchMmu::CreditReceived, this));
+    oqManager->SetSendCreditCallback(MakeCallback(&TrafficManager::CreditReceived, this));
     oqManager->TraceConnectWithoutContext(
         "PacketDequeue", 
-        MakeCallback(&SwitchMmu::PortSend, this)
+        MakeCallback(&TrafficManager::PortSend, this)
     );
     
     m_oqManager.emplace_back(oqManager);
 }
 
 const std::vector<Ptr<OutputQueueManager>>& 
-SwitchMmu::GetOQManager() const
+TrafficManager::GetOQManager() const
 {
     NS_LOG_FUNCTION(this);
     return m_oqManager;
 }
 
 Ptr<OutputQueueManager> 
-SwitchMmu::GetOQManager(size_t index) const
+TrafficManager::GetOQManager(size_t index) const
 {
     NS_LOG_FUNCTION(this);
     NS_ASSERT_MSG(index < m_oqManager.size(), "SwitchMmu::GetOQManager: index out of range");
@@ -589,105 +542,105 @@ SwitchMmu::GetOQManager(size_t index) const
 }
 
 uint64_t 
-SwitchMmu::GetOnChipBufferSize() const
+TrafficManager::GetOnChipBufferSize() const
 {
     NS_LOG_FUNCTION(this);
     return m_onChipBuffer->GetOnChipBufferSize();
 }
 
 uint64_t 
-SwitchMmu::GetNFreeOnChipBuffer() const
+TrafficManager::GetNFreeOnChipBuffer() const
 {
     NS_LOG_FUNCTION(this);
     return m_onChipBuffer->GetNFreeOnChipBuffer();
 }
 
 uint64_t 
-SwitchMmu::GetOffChipBufferSize() const
+TrafficManager::GetOffChipBufferSize() const
 {
     NS_LOG_FUNCTION(this);
     return m_offChipBuffer->GetOffChipBufferSize();
 }
 
 uint64_t 
-SwitchMmu::GetNFreeOffChipBuffer() const
+TrafficManager::GetNFreeOffChipBuffer() const
 {
     NS_LOG_FUNCTION(this);
     return m_offChipBuffer->GetNFreeOffChipBuffer();
 }
 
 uint64_t 
-SwitchMmu::GetWriteBufferSize() const
+TrafficManager::GetWriteBufferSize() const
 {
     NS_LOG_FUNCTION(this);
     return m_offChipBuffer->GetWriteBufferSize();
 }
 
 uint64_t 
-SwitchMmu::GetNFreeWriteBuffer() const
+TrafficManager::GetNFreeWriteBuffer() const
 {
     NS_LOG_FUNCTION(this);
     return m_offChipBuffer->GetNFreeWriteBuffer();
 }
 
 uint64_t 
-SwitchMmu::GetNTotalBufferedPackets() const
+TrafficManager::GetNTotalBufferedPackets() const
 {
     NS_LOG_FUNCTION(this);
     return m_stats.GetNTotalBufferedPackets();
 }
 
 uint64_t 
-SwitchMmu::GetNTotalBufferedBytes() const
+TrafficManager::GetNTotalBufferedBytes() const
 {
     NS_LOG_FUNCTION(this);
     return m_stats.GetNTotalBufferedBytes();
 }
 
 uint64_t 
-SwitchMmu::GetNTotalSramBufferedPackets() const
+TrafficManager::GetNTotalSramBufferedPackets() const
 {
     NS_LOG_FUNCTION(this);
     return m_stats.GetNTotalSramBufferedPackets();
 }
 
 uint64_t 
-SwitchMmu::GetNTotalSramBufferedBytes() const
+TrafficManager::GetNTotalSramBufferedBytes() const
 {
     NS_LOG_FUNCTION(this);
     return m_stats.GetNTotalSramBufferedBytes();
 }
 
 uint64_t 
-SwitchMmu::GetNTotalDramBufferedPackets() const
+TrafficManager::GetNTotalDramBufferedPackets() const
 {
     NS_LOG_FUNCTION(this);
     return m_stats.GetNTotalDramBufferedPackets();
 }
 
 uint64_t 
-SwitchMmu::GetNTotalDramBufferedBytes() const
+TrafficManager::GetNTotalDramBufferedBytes() const
 {
     NS_LOG_FUNCTION(this);
     return m_stats.GetNTotalDramBufferedBytes();
 }
 
 uint64_t
-SwitchMmu::GetNTotalDroppedPackets() const
+TrafficManager::GetNTotalDroppedPackets() const
 {
     NS_LOG_FUNCTION(this);
     return m_stats.GetNTotalDroppedPackets();
 }
 
 uint64_t 
-SwitchMmu::GetNTotalDroppedBytes() const
+TrafficManager::GetNTotalDroppedBytes() const
 {
     NS_LOG_FUNCTION(this);
     return m_stats.GetNTotalDroppedBytes();
 }
 
 void
-SwitchMmu::CheckAdmission(Ptr<QueueDiscItem> item)
+TrafficManager::CheckAdmission(Ptr<QueueDiscItem> item)
 {
     NS_LOG_FUNCTION(this << item);
 
@@ -699,7 +652,7 @@ SwitchMmu::CheckAdmission(Ptr<QueueDiscItem> item)
 }
 
 void
-SwitchMmu::PacketAdmissionChecked(Ptr<QueueDiscItem> item, AdmissionControl::AdmissionCheckResult res)
+TrafficManager::PacketAdmissionChecked(Ptr<QueueDiscItem> item, AdmissionControl::AdmissionCheckResult res)
 {
     NS_LOG_FUNCTION(this);
 
@@ -726,7 +679,7 @@ SwitchMmu::PacketAdmissionChecked(Ptr<QueueDiscItem> item, AdmissionControl::Adm
 }
 
 void
-SwitchMmu::PacketDropped(Ptr<QueueDiscItem> item)
+TrafficManager::PacketDropped(Ptr<QueueDiscItem> item)
 {
     NS_LOG_FUNCTION(this);
 
@@ -738,7 +691,7 @@ SwitchMmu::PacketDropped(Ptr<QueueDiscItem> item)
 }
 
 void
-SwitchMmu::PacketEnqueued(uint32_t port, Ptr<QueueDiscItem> item)
+TrafficManager::PacketEnqueued(uint32_t port, Ptr<QueueDiscItem> item)
 {
     NS_LOG_FUNCTION(this);
     // std::cout << "packet enqueued" << std::endl;
@@ -759,11 +712,11 @@ SwitchMmu::PacketEnqueued(uint32_t port, Ptr<QueueDiscItem> item)
 
     // std::cout << "try evict voq" << std::endl;
     // check eviction
-    Simulator::ScheduleNow(&SwitchMmu::CheckEviction, this);
+    Simulator::ScheduleNow(&TrafficManager::CheckEviction, this);
 }
 
 void
-SwitchMmu::CreditReceived(uint32_t portId, uint64_t credit)
+TrafficManager::CreditReceived(uint32_t portId, uint64_t credit)
 {
     NS_LOG_FUNCTION(this);
     // std::cout << "credit received" << std::endl;
@@ -772,7 +725,7 @@ SwitchMmu::CreditReceived(uint32_t portId, uint64_t credit)
 }
 
 void
-SwitchMmu::PacketDequeued(uint32_t port, std::vector<Ptr<QueueDiscItem>> &items)
+TrafficManager::PacketDequeued(uint32_t port, std::vector<Ptr<QueueDiscItem>> &items)
 {
     NS_LOG_FUNCTION(this);
     // std::cout << "voq dequeued" << std::endl;
@@ -830,11 +783,11 @@ SwitchMmu::PacketDequeued(uint32_t port, std::vector<Ptr<QueueDiscItem>> &items)
         m_offChipBuffer->Read(bundle);
     }
 
-    Simulator::ScheduleNow(&SwitchMmu::CheckEviction, this);
+    Simulator::ScheduleNow(&TrafficManager::CheckEviction, this);
 }
 
 void
-SwitchMmu::PacketEvicted(std::vector<Ptr<QueueDiscItem>> &items)
+TrafficManager::PacketEvicted(std::vector<Ptr<QueueDiscItem>> &items)
 {
     NS_LOG_FUNCTION(this);
 
@@ -879,7 +832,7 @@ SwitchMmu::PacketEvicted(std::vector<Ptr<QueueDiscItem>> &items)
 }
 
 void
-SwitchMmu::PacketEnqueuedDram(std::vector<Ptr<QueueDiscItem>> &items)
+TrafficManager::PacketEnqueuedDram(std::vector<Ptr<QueueDiscItem>> &items)
 {
     NS_LOG_FUNCTION(this);
 
@@ -901,7 +854,7 @@ SwitchMmu::PacketEnqueuedDram(std::vector<Ptr<QueueDiscItem>> &items)
 }
 
 void
-SwitchMmu::EvictNextBatch()
+TrafficManager::EvictNextBatch()
 {
     NS_LOG_FUNCTION(this);
     // evict next batch
@@ -909,7 +862,7 @@ SwitchMmu::EvictNextBatch()
 }
 
 void
-SwitchMmu::ReadComplete(Ptr<QueueDiscItem> item)
+TrafficManager::ReadComplete(Ptr<QueueDiscItem> item)
 {
     NS_LOG_FUNCTION(this);
     // std::cout << "read complete" << std::endl;
@@ -931,14 +884,14 @@ SwitchMmu::ReadComplete(Ptr<QueueDiscItem> item)
 }
 
 void
-SwitchMmu::PortSend(Ptr<const QueueDiscItem> item)
+TrafficManager::PortSend(Ptr<const QueueDiscItem> item)
 {
     NS_LOG_FUNCTION(this);
     m_tracePortSend(item, GetObject<Node>());
 }
 
 void
-SwitchMmu::CheckEviction()
+TrafficManager::CheckEviction()
 {
     NS_LOG_FUNCTION(this);
     m_voqManager->Evict();

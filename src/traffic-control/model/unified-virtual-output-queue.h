@@ -21,6 +21,8 @@ class UnifiedVirtualOutputQueue : public VirtualOutputQueue
     using InternalQueue = Queue<QueueDiscItem>;
     void SetEvictQueue(Ptr<InternalQueue> queue);
     Ptr<InternalQueue> GetEvictQueue() const;
+
+    uint64_t GetEvictBatchSize() override;
   protected:
     void DoDispose() override;
   private:

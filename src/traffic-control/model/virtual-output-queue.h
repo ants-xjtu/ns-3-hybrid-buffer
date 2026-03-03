@@ -102,6 +102,8 @@ class VirtualOutputQueue : public Object
     void UpdateAgerageQueueLength(double alpha);
     void ClearDequeuedBytes();
     void ClearArrivalBytes();
+
+    virtual uint64_t GetEvictBatchSize();
   protected:
     void DoInitialize() override;
     void DoDispose() override;

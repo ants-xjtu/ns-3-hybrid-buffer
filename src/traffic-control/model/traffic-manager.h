@@ -17,8 +17,8 @@
  * Authors: Shunlei Yang <yxlzqmysl0405@stu.xjtu.edu.cn>
  */
 
-#ifndef SWITCH_MMU_H
-#define SWITCH_MMU_H
+#ifndef TRAFFIC_MANAGER_H
+#define TRAFFIC_MANAGER_H
 
 #include "off-chip-buffer.h"
 #include "output-queue-manager.h"
@@ -50,7 +50,7 @@ class OffChipBuffer;
  *
  * \ingroup network
  *
- * \brief A switch memory management model.
+ * \brief  Traffic Management model used in switch/router
  *
  * Simple schematic of typical hybrid buffer switch mmu.
  *
@@ -86,20 +86,20 @@ class OffChipBuffer;
  *    Ingress/Egress.
  *  - a list of counters which stand for the status of Memory.
  */
-class SwitchMmu : public Object
+class TrafficManager : public Object
 {
   public:
     enum class AdmissionPolicy
     {
       DT,
-      TRAFFIC_AWARE,
+      BANDWIDTH_AWARE,
       NONE
     };
 
     enum class EvictionPolicy
     {
       DT,
-      TRAFFIC_AWARE,
+      BANDWIDTH_AWARE,
       NONE
     };
 
@@ -175,9 +175,9 @@ class SwitchMmu : public Object
 
     static TypeId GetTypeId();
 
-    SwitchMmu();
+    TrafficManager();
 
-    ~SwitchMmu() override;
+    ~TrafficManager() override;
 
     const Stats& GetStats();
 
@@ -247,7 +247,7 @@ class SwitchMmu : public Object
 
     void CheckAdmission(Ptr<QueueDiscItem> item);
     
-    static const inline uint32_t MAX_PORT_NUM = 16;
+    static const inline uint32_t MAX_PORT_NUM = 512;
     static const inline uint32_t MAX_PRIORITY_NUM = 8;
     static const inline QueueSize DEFAULT_PREFETCH_BUFFER_SIZE = QueueSize("64KB"); // 64KB
     static const inline AdmissionPolicy DEFAULT_ADMISSION_POLICY = AdmissionPolicy::DT;
@@ -290,18 +290,18 @@ class SwitchMmu : public Object
     TracedCallback<Ptr<const QueueDiscItem>, Ptr<const Node>> m_tracePortSend;
 };
 
-using MmuFloatPriomap = std::array<double, SwitchMmu::MAX_PRIORITY_NUM>;
-using MmuIntegerPriomap = std::array<uint64_t, SwitchMmu::MAX_PRIORITY_NUM>;
+using FloatPriomap = std::array<double, TrafficManager::MAX_PRIORITY_NUM>;
+using IntegerPriomap = std::array<uint64_t, TrafficManager::MAX_PRIORITY_NUM>;
 
-std::ostream& operator<<(std::ostream& os, const MmuFloatPriomap& priomap);
-std::istream& operator>>(std::istream& is, MmuFloatPriomap& priomap);
+std::ostream& operator<<(std::ostream& os, const FloatPriomap& priomap);
+std::istream& operator>>(std::istream& is, FloatPriomap& priomap);
 
-std::ostream& operator<<(std::ostream& os, const MmuIntegerPriomap& priomap);
-std::istream& operator>>(std::istream& is, MmuIntegerPriomap& priomap);
+std::ostream& operator<<(std::ostream& os, const IntegerPriomap& priomap);
+std::istream& operator>>(std::istream& is, IntegerPriomap& priomap);
 
-ATTRIBUTE_HELPER_HEADER(MmuFloatPriomap);
-ATTRIBUTE_HELPER_HEADER(MmuIntegerPriomap);
+ATTRIBUTE_HELPER_HEADER(FloatPriomap);
+ATTRIBUTE_HELPER_HEADER(IntegerPriomap);
 
 } // namespace ns3
 
-#endif /* SWITCH_MMU_H */
+#endif /* TRAFFIC_MANAGER_H */

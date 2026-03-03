@@ -1,5 +1,6 @@
 #include "unified-virtual-output-queue.h"
 #include "ns3/packet.h"
+#include "traffic-manager.h"
 #include "virtual-output-queue.h"
 #include "ns3/drop-tail-queue.h"
 #include "ns3/object-factory.h"
@@ -230,6 +231,13 @@ UnifiedVirtualOutputQueue::CheckConfig()
     }
 
     return true;
+}
+
+uint64_t 
+UnifiedVirtualOutputQueue::GetEvictBatchSize()
+{
+    NS_LOG_FUNCTION(this);
+    return GetEvictQueue()->GetNBytes();
 }
 
 } // namespace ns3

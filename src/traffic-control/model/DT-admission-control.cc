@@ -1,7 +1,7 @@
 #include "DT-admission-control.h"
 #include "admission-control.h"
 #include "on-chip-buffer.h"
-#include "switch-mmu.h"
+#include "traffic-manager.h"
 #include "virtual-output-queue-manager.h"
 
 #include "ns3/uinteger.h"
@@ -25,21 +25,21 @@ DTAdmissionControl::GetTypeId()
             .AddAttribute(
                 "PriorityNum",
                 "Number of priority per port",
-                UintegerValue(SwitchMmu::MAX_PRIORITY_NUM),
+                UintegerValue(TrafficManager::MAX_PRIORITY_NUM),
                 MakeUintegerAccessor(&DTAdmissionControl::SetNPriority, &DTAdmissionControl::GetNPriority),
-                MakeUintegerChecker<uint64_t>(1, SwitchMmu::MAX_PRIORITY_NUM))
+                MakeUintegerChecker<uint64_t>(1, TrafficManager::MAX_PRIORITY_NUM))
             .AddAttribute(
                 "AlphaPriomap",
                 "The DT admission alpha for each priority",
-                MmuFloatPriomapValue(MmuFloatPriomap{{8, 4,  2, 1, 3.0 / 4, 5.0 / 8, 9.0 / 16, 17.0 / 32}}),
-                MakeMmuFloatPriomapAccessor(&DTAdmissionControl::m_alphaPerPriority),
-                MakeMmuFloatPriomapChecker())
+                FloatPriomapValue(FloatPriomap{{8, 4,  2, 1, 3.0 / 4, 5.0 / 8, 9.0 / 16, 17.0 / 32}}),
+                MakeFloatPriomapAccessor(&DTAdmissionControl::m_alphaPerPriority),
+                MakeFloatPriomapChecker())
             .AddAttribute(
                 "WredPriomap",
                 "The WRED threshold for each priority",
-                MmuIntegerPriomapValue(MmuIntegerPriomap{{75L << 20, 75L << 20, 75L << 20, 75L << 20, 75L << 20, 75L << 20, 75L << 20, 75L << 20}}),
-                MakeMmuIntegerPriomapAccessor(&DTAdmissionControl::m_wredThPerPriority),
-                MakeMmuIntegerPriomapChecker());
+                IntegerPriomapValue(IntegerPriomap{{75L << 20, 75L << 20, 75L << 20, 75L << 20, 75L << 20, 75L << 20, 75L << 20, 75L << 20}}),
+                MakeIntegerPriomapAccessor(&DTAdmissionControl::m_wredThPerPriority),
+                MakeIntegerPriomapChecker());
     ;
     return tid;
 }

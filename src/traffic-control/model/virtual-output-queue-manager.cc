@@ -2,7 +2,7 @@
 #include "eviction-control.h"
 #include "hybrid-virtual-output-queue.h"
 #include "unified-virtual-output-queue.h"
-#include "switch-mmu.h"
+#include "traffic-manager.h"
 #include "virtual-output-queue.h"
 #include "ns3/object-factory.h"
 #include <cstdint>
@@ -39,15 +39,15 @@ VirtualOutputQueueManager::GetTypeId()
             .AddAttribute(
                 "PortNum",
                 "Number of ports",
-                UintegerValue(SwitchMmu::MAX_PORT_NUM),
+                UintegerValue(TrafficManager::MAX_PORT_NUM),
                 MakeUintegerAccessor(&VirtualOutputQueueManager::SetNPort, &VirtualOutputQueueManager::GetNPort),
-                MakeUintegerChecker<uint64_t>(1, SwitchMmu::MAX_PORT_NUM))
+                MakeUintegerChecker<uint64_t>(1, TrafficManager::MAX_PORT_NUM))
             .AddAttribute(
                 "PriorityNum",
                 "Number of priority per port",
-                UintegerValue(SwitchMmu::MAX_PRIORITY_NUM),
+                UintegerValue(TrafficManager::MAX_PRIORITY_NUM),
                 MakeUintegerAccessor(&VirtualOutputQueueManager::SetNPriority, &VirtualOutputQueueManager::GetNPriority),
-                MakeUintegerChecker<uint64_t>(1, SwitchMmu::MAX_PRIORITY_NUM))
+                MakeUintegerChecker<uint64_t>(1, TrafficManager::MAX_PRIORITY_NUM))
             .AddAttribute(
                 "QueueType",
                 "Queue Type of underlying queue",

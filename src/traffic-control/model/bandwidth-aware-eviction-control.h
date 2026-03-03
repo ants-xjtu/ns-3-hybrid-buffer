@@ -1,5 +1,5 @@
-#ifndef TRAFFIC_AWARE_EVICTION_CONTROL_H
-#define TRAFFIC_AWARE_EVICTION_CONTROL_H
+#ifndef BANDWIDTH_AWARE_EVICTION_CONTROL_H
+#define BANDWIDTH_AWARE_EVICTION_CONTROL_H
 
 #include "eviction-control.h"
 #include "ns3/object.h"
@@ -11,13 +11,13 @@
 namespace ns3 
 {
 
-class TrafficAwareEvictionControl : public EvictionControl
+class BandwidthAwareEvictionControl : public EvictionControl
 {
   public:
     static TypeId GetTypeId();
 
-    TrafficAwareEvictionControl();
-    ~TrafficAwareEvictionControl();
+    BandwidthAwareEvictionControl();
+    ~BandwidthAwareEvictionControl();
 
     void SetNPort(uint32_t nPort);
     uint32_t GetNPort() const;
@@ -58,4 +58,4 @@ class TrafficAwareEvictionControl : public EvictionControl
 
 } // namespace ns3
 
-#endif /* TRAFFIC_AWARE_EVICTION_CONTROL_H */
+#endif /* BANDWIDTH_AWARE_EVICTION_CONTROL_H */

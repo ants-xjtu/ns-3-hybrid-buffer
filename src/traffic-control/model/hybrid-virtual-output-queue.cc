@@ -205,4 +205,16 @@ HybridVirtualOutputQueue::CheckConfig()
     return true;
 }
 
+uint64_t
+HybridVirtualOutputQueue::GetEvictBatchSize()
+{
+    NS_LOG_FUNCTION(this);
+    
+    if (GetState() == State::CONGEST) {
+        return GetStats().GetNSramTotalBytes();
+    }
+
+    return 0;
+}
+
 } // namespace ns3

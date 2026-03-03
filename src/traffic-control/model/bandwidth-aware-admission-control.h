@@ -1,8 +1,8 @@
-#ifndef TRAFFIC_AWARE_ADMISSION_CONTROL_H
-#define TRAFFIC_AWARE_ADMISSION_CONTROL_H
+#ifndef BANDWIDTH_AWARE_ADMISSION_CONTROL_H
+#define BANDWIDTH_AWARE_ADMISSION_CONTROL_H
 
 #include "admission-control.h"
-#include "switch-mmu.h"
+#include "traffic-manager.h"
 
 #include "ns3/object.h"
 #include "ns3/node.h"
@@ -12,13 +12,13 @@
 namespace ns3
 {
 
-class TrafficAwareAdmissionControl : public AdmissionControl
+class BandwidthAwareAdmissionControl : public AdmissionControl
 {
   public:
     static TypeId GetTypeId();
 
-    TrafficAwareAdmissionControl();
-    ~TrafficAwareAdmissionControl();
+    BandwidthAwareAdmissionControl();
+    ~BandwidthAwareAdmissionControl();
 
     void SetNPriority(uint32_t nPriority);
     uint32_t GetNPriority() const;
@@ -36,13 +36,13 @@ class TrafficAwareAdmissionControl : public AdmissionControl
   private:
     AdmissionCheckResult DoCheckAdmission(Ptr<QueueDiscItem> item) override;
 
-    MmuFloatPriomap m_dtAlphaPerPriority;
-    MmuFloatPriomap m_evictAlphaPerPriority;
-    MmuIntegerPriomap m_wredThPerPriority;
+    FloatPriomap m_dtAlphaPerPriority;
+    FloatPriomap m_evictAlphaPerPriority;
+    IntegerPriomap m_wredThPerPriority;
 
     uint32_t m_nPriority;
 };
 
 } // namespace ns3
 
-#endif /* TRAFFIC_AWARE_ADMISSION_CONTROL */
+#endif /* BANDWIDTH_AWARE_ADMISSION_CONTROL_H */

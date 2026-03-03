@@ -4,7 +4,7 @@
 #include "eviction-control.h"
 #include "ns3/object.h"
 #include "ns3/queue-item.h"
-#include "switch-mmu.h"
+#include "traffic-manager.h"
 
 #include <cstdint>
 #include <vector>
@@ -39,8 +39,8 @@ class DTEvictionControl : public EvictionControl
     uint32_t m_nPort;
     uint32_t m_nPriority;
 
-    MmuFloatPriomap m_alphaPerPriority;
-    MmuIntegerPriomap m_stopEvictThPerPriority;
+    FloatPriomap m_alphaPerPriority;
+    IntegerPriomap m_stopEvictThPerPriority;
     std::vector<uint32_t> m_lastPort; // last send port, used in RR
 };
 

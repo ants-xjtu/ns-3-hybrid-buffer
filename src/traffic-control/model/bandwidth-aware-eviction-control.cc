@@ -1,7 +1,7 @@
-#include "traffic-aware-eviction-control.h"
+#include "bandwidth-aware-eviction-control.h"
 #include "eviction-control.h"
 #include "off-chip-buffer.h"
-#include "switch-mmu.h"
+#include "traffic-manager.h"
 #include "virtual-output-queue-manager.h"
 
 #include "ns3/uinteger.h"
@@ -11,52 +11,52 @@
 
 namespace ns3
 {
-NS_LOG_COMPONENT_DEFINE("TrafficAwareEvictionControl");
+NS_LOG_COMPONENT_DEFINE("BandwidthAwareEvictionControl");
 
-NS_OBJECT_ENSURE_REGISTERED(TrafficAwareEvictionControl);
+NS_OBJECT_ENSURE_REGISTERED(BandwidthAwareEvictionControl);
 
 TypeId
-TrafficAwareEvictionControl::GetTypeId()
+BandwidthAwareEvictionControl::GetTypeId()
 {
     static TypeId tid = 
-        TypeId("ns3::TrafficAwareEvictionControl")
+        TypeId("ns3::BandwidthAwareEvictionControl")
             .SetParent<EvictionControl>()
             .SetGroupName("TrafficControl")
-            .AddConstructor<TrafficAwareEvictionControl>()
+            .AddConstructor<BandwidthAwareEvictionControl>()
             .AddAttribute(
                 "PortNum",
                 "Number of port",
-                UintegerValue(SwitchMmu::MAX_PORT_NUM),
-                MakeUintegerAccessor(&TrafficAwareEvictionControl::SetNPort, &TrafficAwareEvictionControl::GetNPort),
-                MakeUintegerChecker<uint64_t>(1, SwitchMmu::MAX_PRIORITY_NUM))
+                UintegerValue(TrafficManager::MAX_PORT_NUM),
+                MakeUintegerAccessor(&BandwidthAwareEvictionControl::SetNPort, &BandwidthAwareEvictionControl::GetNPort),
+                MakeUintegerChecker<uint64_t>(1, TrafficManager::MAX_PRIORITY_NUM))
             .AddAttribute(
                 "PriorityNum",
                 "Number of priority per port",
-                UintegerValue(SwitchMmu::MAX_PRIORITY_NUM),
-                MakeUintegerAccessor(&TrafficAwareEvictionControl::SetNPriority, &TrafficAwareEvictionControl::GetNPriority),
-                MakeUintegerChecker<uint64_t>(1, SwitchMmu::MAX_PRIORITY_NUM))
+                UintegerValue(TrafficManager::MAX_PRIORITY_NUM),
+                MakeUintegerAccessor(&BandwidthAwareEvictionControl::SetNPriority, &BandwidthAwareEvictionControl::GetNPriority),
+                MakeUintegerChecker<uint64_t>(1, TrafficManager::MAX_PRIORITY_NUM))
             .AddAttribute(
                 "WeightNum",
                 "Number of weight queues",
-                UintegerValue(TrafficAwareEvictionControl::DEFAULT_WEIGHT_NUM),
-                MakeUintegerAccessor(&TrafficAwareEvictionControl::SetNWeight, &TrafficAwareEvictionControl::GetNWeight),
-                MakeUintegerChecker<uint64_t>(1, TrafficAwareEvictionControl::DEFAULT_WEIGHT_NUM))
+                UintegerValue(BandwidthAwareEvictionControl::DEFAULT_WEIGHT_NUM),
+                MakeUintegerAccessor(&BandwidthAwareEvictionControl::SetNWeight, &BandwidthAwareEvictionControl::GetNWeight),
+                MakeUintegerChecker<uint64_t>(1, BandwidthAwareEvictionControl::DEFAULT_WEIGHT_NUM))
     ;
     return tid;
 }
 
-TrafficAwareEvictionControl::TrafficAwareEvictionControl()
+BandwidthAwareEvictionControl::BandwidthAwareEvictionControl()
 {
     NS_LOG_FUNCTION(this);
 }
 
-TrafficAwareEvictionControl::~TrafficAwareEvictionControl()
+BandwidthAwareEvictionControl::~BandwidthAwareEvictionControl()
 {
     NS_LOG_FUNCTION(this);
 }
 
 void
-TrafficAwareEvictionControl::DoInitialize()
+BandwidthAwareEvictionControl::DoInitialize()
 {
     NS_LOG_FUNCTION(this);
     
@@ -74,63 +74,63 @@ TrafficAwareEvictionControl::DoInitialize()
 }
 
 void
-TrafficAwareEvictionControl::SetNPort(uint32_t nPort)
+BandwidthAwareEvictionControl::SetNPort(uint32_t nPort)
 {
     NS_LOG_FUNCTION(this);
     m_nPort = nPort;
 }
 
 uint32_t 
-TrafficAwareEvictionControl::GetNPort() const
+BandwidthAwareEvictionControl::GetNPort() const
 {
     NS_LOG_FUNCTION(this);
     return m_nPort;
 }
 
 void 
-TrafficAwareEvictionControl::SetNPriority(uint32_t nPriority)
+BandwidthAwareEvictionControl::SetNPriority(uint32_t nPriority)
 {
     NS_LOG_FUNCTION(this);
     m_nPriority = nPriority;
 }
 
 uint32_t 
-TrafficAwareEvictionControl::GetNPriority() const
+BandwidthAwareEvictionControl::GetNPriority() const
 {
     NS_LOG_FUNCTION(this);
     return m_nPriority;
 }
 
 void 
-TrafficAwareEvictionControl::SetNWeight(uint32_t nWeight)
+BandwidthAwareEvictionControl::SetNWeight(uint32_t nWeight)
 {
     NS_LOG_FUNCTION(this);
     m_nWeight = nWeight;
 }
 
 uint32_t
-TrafficAwareEvictionControl::GetNWeight() const
+BandwidthAwareEvictionControl::GetNWeight() const
 {
     NS_LOG_FUNCTION(this);
     return m_nWeight;
 }
 
 void
-TrafficAwareEvictionControl::SetUpdateThreshold(uint64_t th)
+BandwidthAwareEvictionControl::SetUpdateThreshold(uint64_t th)
 {
     NS_LOG_FUNCTION(this);
     m_weightUpdateThreshold = th;
 }
 
 uint64_t
-TrafficAwareEvictionControl::GetUpdateThreshold() const
+BandwidthAwareEvictionControl::GetUpdateThreshold() const
 {
     NS_LOG_FUNCTION(this);
     return m_weightUpdateThreshold;
 }
 
 bool
-TrafficAwareEvictionControl::DoCheckEviction(std::vector<Ptr<QueueDiscItem>> &packetEvicted)
+BandwidthAwareEvictionControl::DoCheckEviction(std::vector<Ptr<QueueDiscItem>> &packetEvicted)
 {
     NS_LOG_FUNCTION(this);
     Ptr<VirtualOutputQueueManager> voqManager = GetObject<VirtualOutputQueueManager>();
@@ -249,7 +249,7 @@ TrafficAwareEvictionControl::DoCheckEviction(std::vector<Ptr<QueueDiscItem>> &pa
 }
 
 void
-TrafficAwareEvictionControl::UpdateWeight(uint32_t port, uint32_t prio, uint64_t arrivalBytes, uint64_t dequeueBytes)
+BandwidthAwareEvictionControl::UpdateWeight(uint32_t port, uint32_t prio, uint64_t arrivalBytes, uint64_t dequeueBytes)
 {
     NS_LOG_FUNCTION(this);
     
@@ -298,7 +298,7 @@ TrafficAwareEvictionControl::UpdateWeight(uint32_t port, uint32_t prio, uint64_t
 }
 
 void
-TrafficAwareEvictionControl::ResetQuota()
+BandwidthAwareEvictionControl::ResetQuota()
 {
     NS_LOG_FUNCTION(this);
 

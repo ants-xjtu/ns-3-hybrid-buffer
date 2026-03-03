@@ -81,9 +81,9 @@ class StarSimBase : public SimHelper
 
     Ptr<NetDevice> GetHostDevice(uint32_t i) const;
 
-    void SetRouterConfig(SwitchMmu::RouterConfig& routerConfig);
+    void SetRouterConfig(TrafficManager::RouterConfig& routerConfig);
 
-    const SwitchMmu::RouterConfig& GetRouterConfig() const;
+    const TrafficManager::RouterConfig& GetRouterConfig() const;
 
     void SetNPort(uint32_t nPort);
 
@@ -133,13 +133,13 @@ class StarSimBase : public SimHelper
 
     QueueSize GetPrefetchBufferSize() const;
 
-    void SetAdmissionPolicy(SwitchMmu::AdmissionPolicy policy);
+    void SetAdmissionPolicy(TrafficManager::AdmissionPolicy policy);
 
-    SwitchMmu::AdmissionPolicy GetAdmissionPolicy() const;
+    TrafficManager::AdmissionPolicy GetAdmissionPolicy() const;
 
-    void SetEvictionPolicy(SwitchMmu::EvictionPolicy policy);
+    void SetEvictionPolicy(TrafficManager::EvictionPolicy policy);
 
-    SwitchMmu::EvictionPolicy GetEvictionPolicy() const;
+    TrafficManager::EvictionPolicy GetEvictionPolicy() const;
 
     void SetQueueType(VirtualOutputQueueManager::QueueType type);
 
@@ -167,7 +167,7 @@ class StarSimBase : public SimHelper
     ObjectFactory m_routerQdiscFactory;
     ObjectFactory m_simulatorFactory;
 
-    SwitchMmu::RouterConfig m_routerConfig;
+    TrafficManager::RouterConfig m_routerConfig;
 
     std::vector<uint16_t> m_listenPorts;
 
@@ -272,7 +272,7 @@ inline void
 TraceGlobalStats(Ptr<OutputStreamWrapper> stream, Ptr<const Node> node)
 {
     Time now = Simulator::Now();
-    Ptr<SwitchMmu> mmu = node->GetObject<SwitchMmu>();
+    Ptr<TrafficManager> mmu = node->GetObject<TrafficManager>();
     
     // acquire voq statics
     uint64_t nSramBufferedBytes = mmu->GetNTotalSramBufferedBytes();

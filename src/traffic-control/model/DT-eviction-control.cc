@@ -2,7 +2,7 @@
 #include "eviction-control.h"
 #include "off-chip-buffer.h"
 #include "on-chip-buffer.h"
-#include "switch-mmu.h"
+#include "traffic-manager.h"
 #include "virtual-output-queue-manager.h"
 #include "virtual-output-queue.h"
 
@@ -28,27 +28,27 @@ DTEvictionControl::GetTypeId()
             .AddAttribute(
                 "PortNum",
                 "Number of port",
-                UintegerValue(SwitchMmu::MAX_PORT_NUM),
+                UintegerValue(TrafficManager::MAX_PORT_NUM),
                 MakeUintegerAccessor(&DTEvictionControl::SetNPort, &DTEvictionControl::GetNPort),
-                MakeUintegerChecker<uint64_t>(1, SwitchMmu::MAX_PRIORITY_NUM))
+                MakeUintegerChecker<uint64_t>(1, TrafficManager::MAX_PRIORITY_NUM))
             .AddAttribute(
                 "PriorityNum",
                 "Number of priority per port",
-                UintegerValue(SwitchMmu::MAX_PRIORITY_NUM),
+                UintegerValue(TrafficManager::MAX_PRIORITY_NUM),
                 MakeUintegerAccessor(&DTEvictionControl::SetNPriority, &DTEvictionControl::GetNPriority),
-                MakeUintegerChecker<uint64_t>(1, SwitchMmu::MAX_PRIORITY_NUM))
+                MakeUintegerChecker<uint64_t>(1, TrafficManager::MAX_PRIORITY_NUM))
             .AddAttribute(
                 "AlphaPriomap",
                 "The DT eviction alpha for each priority",
-                MmuFloatPriomapValue(MmuFloatPriomap{{4, 2,  1, 3.0 / 4, 3.0 / 8, 5.0 / 16, 9.0 / 32, 17.0 / 64}}),
-                MakeMmuFloatPriomapAccessor(&DTEvictionControl::m_alphaPerPriority),
-                MakeMmuFloatPriomapChecker())
+                FloatPriomapValue(FloatPriomap{{4, 2,  1, 3.0 / 4, 3.0 / 8, 5.0 / 16, 9.0 / 32, 17.0 / 64}}),
+                MakeFloatPriomapAccessor(&DTEvictionControl::m_alphaPerPriority),
+                MakeFloatPriomapChecker())
             .AddAttribute(
                 "WredPriomap",
                 "The WRED threshold for each priority",
-                MmuIntegerPriomapValue(MmuIntegerPriomap{{88L << 10, 80L << 10, 72L << 10, 64L << 10, 56L << 10, 48L << 10, 40L << 10, 32L << 10}}),
-                MakeMmuIntegerPriomapAccessor(&DTEvictionControl::m_stopEvictThPerPriority),
-                MakeMmuIntegerPriomapChecker());
+                IntegerPriomapValue(IntegerPriomap{{88L << 10, 80L << 10, 72L << 10, 64L << 10, 56L << 10, 48L << 10, 40L << 10, 32L << 10}}),
+                MakeIntegerPriomapAccessor(&DTEvictionControl::m_stopEvictThPerPriority),
+                MakeIntegerPriomapChecker());
     ;
     return tid;
 }

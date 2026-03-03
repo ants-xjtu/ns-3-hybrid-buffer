@@ -1,7 +1,7 @@
-#include "traffic-aware-admission-control.h"
+#include "bandwidth-aware-admission-control.h"
 #include "admission-control.h"
 #include "on-chip-buffer.h"
-#include "switch-mmu.h"
+#include "traffic-manager.h"
 #include "virtual-output-queue-manager.h"
 
 #include "ns3/uinteger.h"
@@ -10,120 +10,120 @@
 
 namespace ns3
 {
-NS_LOG_COMPONENT_DEFINE("TrafficAwareAdmissionControl");
+NS_LOG_COMPONENT_DEFINE("BandwidthAwareAdmissionControl");
 
-NS_OBJECT_ENSURE_REGISTERED(TrafficAwareAdmissionControl);
+NS_OBJECT_ENSURE_REGISTERED(BandwidthAwareAdmissionControl);
 
 TypeId
-TrafficAwareAdmissionControl::GetTypeId()
+BandwidthAwareAdmissionControl::GetTypeId()
 {
     static TypeId tid = 
-        TypeId("ns3::TrafficAwareAdmissionControl")
+        TypeId("ns3::BandwidthAwareAdmissionControl")
             .SetParent<AdmissionControl>()
             .SetGroupName("TrafficControl")
-            .AddConstructor<TrafficAwareAdmissionControl>()
+            .AddConstructor<BandwidthAwareAdmissionControl>()
             .AddAttribute(
                 "PriorityNum",
                 "Number of priority per port",
-                UintegerValue(SwitchMmu::MAX_PRIORITY_NUM),
-                MakeUintegerAccessor(&TrafficAwareAdmissionControl::SetNPriority, &TrafficAwareAdmissionControl::GetNPriority),
-                MakeUintegerChecker<uint64_t>(1, SwitchMmu::MAX_PRIORITY_NUM))
+                UintegerValue(TrafficManager::MAX_PRIORITY_NUM),
+                MakeUintegerAccessor(&BandwidthAwareAdmissionControl::SetNPriority, &BandwidthAwareAdmissionControl::GetNPriority),
+                MakeUintegerChecker<uint64_t>(1, TrafficManager::MAX_PRIORITY_NUM))
             .AddAttribute(
                 "DTAlphaPriomap",
                 "The DT admission alpha for each priority",
-                MmuFloatPriomapValue(MmuFloatPriomap{{8, 4,  2, 1, 3.0 / 4, 5.0 / 8, 9.0 / 16, 17.0 / 32}}),
-                MakeMmuFloatPriomapAccessor(&TrafficAwareAdmissionControl::m_dtAlphaPerPriority),
-                MakeMmuFloatPriomapChecker())
+                FloatPriomapValue(FloatPriomap{{8, 4,  2, 1, 3.0 / 4, 5.0 / 8, 9.0 / 16, 17.0 / 32}}),
+                MakeFloatPriomapAccessor(&BandwidthAwareAdmissionControl::m_dtAlphaPerPriority),
+                MakeFloatPriomapChecker())
             .AddAttribute(
                 "EvictAlphaPriomap",
                 "The DT admission alpha for each priority",
-                MmuFloatPriomapValue(MmuFloatPriomap{{1.0 / 4, 1.0 / 4, 1.0 / 4, 1.0 / 4, 1.0 / 4, 1.0 / 4, 1.0 / 4, 1.0 / 4}}),
-                MakeMmuFloatPriomapAccessor(&TrafficAwareAdmissionControl::m_evictAlphaPerPriority),
-                MakeMmuFloatPriomapChecker())
+                FloatPriomapValue(FloatPriomap{{1.0 / 4, 1.0 / 4, 1.0 / 4, 1.0 / 4, 1.0 / 4, 1.0 / 4, 1.0 / 4, 1.0 / 4}}),
+                MakeFloatPriomapAccessor(&BandwidthAwareAdmissionControl::m_evictAlphaPerPriority),
+                MakeFloatPriomapChecker())
             .AddAttribute(
                 "WredPriomap",
                 "The WRED threshold for each priority",
-                MmuIntegerPriomapValue(MmuIntegerPriomap{{75L << 20, 75L << 20, 75L << 20, 75L << 20, 75L << 20, 75L << 20, 75L << 20, 75L << 20}}),
-                MakeMmuIntegerPriomapAccessor(&TrafficAwareAdmissionControl::m_wredThPerPriority),
-                MakeMmuIntegerPriomapChecker());
+                IntegerPriomapValue(IntegerPriomap{{75L << 20, 75L << 20, 75L << 20, 75L << 20, 75L << 20, 75L << 20, 75L << 20, 75L << 20}}),
+                MakeIntegerPriomapAccessor(&BandwidthAwareAdmissionControl::m_wredThPerPriority),
+                MakeIntegerPriomapChecker());
     ;
     return tid;
 }
 
-TrafficAwareAdmissionControl::TrafficAwareAdmissionControl()
+BandwidthAwareAdmissionControl::BandwidthAwareAdmissionControl()
 {
     NS_LOG_FUNCTION(this);
 }
 
-TrafficAwareAdmissionControl::~TrafficAwareAdmissionControl()
-{
-    NS_LOG_FUNCTION(this);
-}
-
-void
-TrafficAwareAdmissionControl::DoInitialize()
+BandwidthAwareAdmissionControl::~BandwidthAwareAdmissionControl()
 {
     NS_LOG_FUNCTION(this);
 }
 
 void
-TrafficAwareAdmissionControl::SetNPriority(uint32_t nPriority)
+BandwidthAwareAdmissionControl::DoInitialize()
+{
+    NS_LOG_FUNCTION(this);
+}
+
+void
+BandwidthAwareAdmissionControl::SetNPriority(uint32_t nPriority)
 {
     NS_LOG_FUNCTION(this << nPriority);
     m_nPriority = nPriority;
 }
 
 uint32_t
-TrafficAwareAdmissionControl::GetNPriority() const
+BandwidthAwareAdmissionControl::GetNPriority() const
 {
     NS_LOG_FUNCTION(this);
     return m_nPriority;
 }
 
 void 
-TrafficAwareAdmissionControl::SetDTPriorityAlpha(uint32_t prio, double alpha)
+BandwidthAwareAdmissionControl::SetDTPriorityAlpha(uint32_t prio, double alpha)
 {
     NS_LOG_FUNCTION(this << prio << alpha);
     m_dtAlphaPerPriority[prio] = alpha;
 }
 
 double
-TrafficAwareAdmissionControl::GetDTPriorityAlpha(uint32_t prio) const
+BandwidthAwareAdmissionControl::GetDTPriorityAlpha(uint32_t prio) const
 {
     NS_LOG_FUNCTION(this << prio);
     return m_dtAlphaPerPriority[prio];
 }
 
 void 
-TrafficAwareAdmissionControl::SetEvictPriorityAlpha(uint32_t prio, double alpha)
+BandwidthAwareAdmissionControl::SetEvictPriorityAlpha(uint32_t prio, double alpha)
 {
     NS_LOG_FUNCTION(this << prio << alpha);
     m_evictAlphaPerPriority[prio] = alpha;
 }
 
 double
-TrafficAwareAdmissionControl::GetEvictPriorityAlpha(uint32_t prio) const
+BandwidthAwareAdmissionControl::GetEvictPriorityAlpha(uint32_t prio) const
 {
     NS_LOG_FUNCTION(this << prio);
     return m_evictAlphaPerPriority[prio];
 }
 
 void 
-TrafficAwareAdmissionControl::SetPriorityWredTh(uint32_t prio, uint64_t th)
+BandwidthAwareAdmissionControl::SetPriorityWredTh(uint32_t prio, uint64_t th)
 {
     NS_LOG_FUNCTION(this << prio << th);
     m_wredThPerPriority[prio] = th;
 }
 
 uint64_t
-TrafficAwareAdmissionControl::GetPriorityWredTh(uint32_t prio) const
+BandwidthAwareAdmissionControl::GetPriorityWredTh(uint32_t prio) const
 {
     NS_LOG_FUNCTION(this << prio);
     return m_wredThPerPriority[prio];
 }
 
 AdmissionControl::AdmissionCheckResult
-TrafficAwareAdmissionControl::DoCheckAdmission(Ptr<QueueDiscItem> item)
+BandwidthAwareAdmissionControl::DoCheckAdmission(Ptr<QueueDiscItem> item)
 {
     NS_LOG_FUNCTION(this);
     

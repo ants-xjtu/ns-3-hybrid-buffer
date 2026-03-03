@@ -110,8 +110,8 @@ main(int argc, char* argv[])
     // simHelper.AddProtectedQueue(3, 2);
 
     simHelper.SetQueueType(VirtualOutputQueueManager::QueueType::UNIFIED);
-    simHelper.SetAdmissionPolicy(SwitchMmu::AdmissionPolicy::TRAFFIC_AWARE);
-    simHelper.SetEvictionPolicy(SwitchMmu::EvictionPolicy::TRAFFIC_AWARE);
+    simHelper.SetAdmissionPolicy(TrafficManager::AdmissionPolicy::BANDWIDTH_AWARE);
+    simHelper.SetEvictionPolicy(TrafficManager::EvictionPolicy::BANDWIDTH_AWARE);
     simHelper.SetWriteBufferNum(1L << 8); // 256 cells, 128KB
 
     // Add flow (5 burst, 3 stable)

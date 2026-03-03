@@ -17,7 +17,7 @@
  * Authors: Shunlei Yang <yxlzqmysl0405@stu.xjtu.edu.cn>
  */
 
-#include "switch-mmu-helper.h"
+#include "traffic-manager-helper.h"
 #include "ns3/DT-admission-control.h"
 #include "ns3/DT-eviction-control.h"
 #include "ns3/sram-buffer-pool.h"
@@ -29,9 +29,9 @@
 namespace ns3
 {
 
-NS_LOG_COMPONENT_DEFINE("SwitchMmuHelper");
+NS_LOG_COMPONENT_DEFINE("TrafficManagerHelper");
 
-SwitchMmuHelper::SwitchMmuHelper(SwitchMmu::RouterConfig routerConfig)
+TrafficManagerHelper::TrafficManagerHelper(TrafficManager::RouterConfig routerConfig)
     : m_routerConfig(routerConfig)
 {
     NS_LOG_FUNCTION(this);
@@ -39,7 +39,7 @@ SwitchMmuHelper::SwitchMmuHelper(SwitchMmu::RouterConfig routerConfig)
 }
 
 void
-SwitchMmuHelper::Setup()
+TrafficManagerHelper::Setup()
 {
     NS_LOG_FUNCTION(this);
     m_routerConfig.Print(std::cout);
@@ -78,13 +78,13 @@ SwitchMmuHelper::Setup()
     m_oqManagerFactory.SetTypeId("ns3::OutputQueueManager");
     // bm
     switch (m_routerConfig.admissionPolicy) {
-        case (SwitchMmu::AdmissionPolicy::DT): {
+        case (TrafficManager::AdmissionPolicy::DT): {
             m_admissionControlFactory.SetTypeId("ns3::DTAdmissionControl");
             m_admissionControlFactory.Set("PriorityNum", UintegerValue(m_routerConfig.nPriority));
             break;
         }
-        case (SwitchMmu::AdmissionPolicy::TRAFFIC_AWARE): {
-            m_admissionControlFactory.SetTypeId("ns3::TrafficAwareAdmissionControl");
+        case (TrafficManager::AdmissionPolicy::BANDWIDTH_AWARE): {
+            m_admissionControlFactory.SetTypeId("ns3::BandwidthAwareAdmissionControl");
             m_admissionControlFactory.Set("PriorityNum", UintegerValue(m_routerConfig.nPriority));
             break;
         }
@@ -95,14 +95,14 @@ SwitchMmuHelper::Setup()
     }
 
     switch (m_routerConfig.evictionPolicy) {
-        case (SwitchMmu::EvictionPolicy::DT): {
+        case (TrafficManager::EvictionPolicy::DT): {
             m_evictionControlFactory.SetTypeId("ns3::DTEvictionControl");
             m_evictionControlFactory.Set("PortNum", UintegerValue(m_routerConfig.nPort));
             m_evictionControlFactory.Set("PriorityNum", UintegerValue(m_routerConfig.nPriority));
             break;
         }
-        case (SwitchMmu::EvictionPolicy::TRAFFIC_AWARE): {
-            m_evictionControlFactory.SetTypeId("ns3::TrafficAwareEvictionControl");
+        case (TrafficManager::EvictionPolicy::BANDWIDTH_AWARE): {
+            m_evictionControlFactory.SetTypeId("ns3::BandwidthAwareEvictionControl");
             m_evictionControlFactory.Set("PortNum", UintegerValue(m_routerConfig.nPort));
             m_evictionControlFactory.Set("PriorityNum", UintegerValue(m_routerConfig.nPriority));
             m_evictionControlFactory.Set("WeightNum", UintegerValue(8));
@@ -115,15 +115,15 @@ SwitchMmuHelper::Setup()
     }
 }
 
-SwitchMmuHelper::~SwitchMmuHelper()
+TrafficManagerHelper::~TrafficManagerHelper()
 {
     NS_LOG_FUNCTION(this);
 }
 
-Ptr<SwitchMmu>
-SwitchMmuHelper::Install(Ptr<Node> node)
+Ptr<TrafficManager>
+TrafficManagerHelper::Install(Ptr<Node> node)
 {
-    if (node->GetObject<SwitchMmu>()) {
+    if (node->GetObject<TrafficManager>()) {
         NS_FATAL_ERROR("SwitchMmuHelper:Install (): Aggregating "
                        "an switch mmu to a node with an existing SwitchMmu object");
     }
@@ -131,7 +131,7 @@ SwitchMmuHelper::Install(Ptr<Node> node)
     std::cout << "router node id: " << node->GetId() << std::endl;
 
     // create mmu
-    Ptr<SwitchMmu> mmu = m_mmuFactory.Create<SwitchMmu>();
+    Ptr<TrafficManager> tm = m_mmuFactory.Create<TrafficManager>();
     
     // create off chip buffer
     Ptr<OffChipBuffer> offChipBuffer = m_offChipBufferFactory.Create<OffChipBuffer>();
@@ -143,7 +143,7 @@ SwitchMmuHelper::Install(Ptr<Node> node)
     offChipBuffer->SetOffChipBufferPool(dramBufferPool);
     offChipBuffer->SetWriteBufferPool(writeBufferPool);
 
-    mmu->SetOffChipBuffer(offChipBuffer);
+    tm->SetOffChipBuffer(offChipBuffer);
 
     // create on chip buffer
     Ptr<OnChipBuffer> onChipBuffer = m_onChipBufferFactory.Create<OnChipBuffer>();
@@ -151,44 +151,44 @@ SwitchMmuHelper::Install(Ptr<Node> node)
 
     onChipBuffer->SetOnChipBufferPool(sramBufferPool);
 
-    mmu->SetOnChipBuffer(onChipBuffer);
+    tm->SetOnChipBuffer(onChipBuffer);
 
     // create admission control
     Ptr<AdmissionControl> admissionControl = m_admissionControlFactory.Create<AdmissionControl>();
-    mmu->SetAdmissionControl(admissionControl);
+    tm->SetAdmissionControl(admissionControl);
 
     // create eviction control
     Ptr<EvictionControl> evictionControl = m_evictionControlFactory.Create<EvictionControl>();
-    mmu->SetEvictionControl(evictionControl);
+    tm->SetEvictionControl(evictionControl);
     evictionControl->SetProtectedMap(m_routerConfig.m_protectedMap);
 
     // create voq manager
     Ptr<VirtualOutputQueueManager> voqManager = m_voqManagerFactory.Create<VirtualOutputQueueManager>();
-    mmu->SetVOQManager(voqManager);
+    tm->SetVOQManager(voqManager);
 
-    mmu->AggregateObject(offChipBuffer);
-    mmu->AggregateObject(onChipBuffer);
-    mmu->AggregateObject(admissionControl);
-    mmu->AggregateObject(evictionControl);
-    mmu->AggregateObject(voqManager);
+    tm->AggregateObject(offChipBuffer);
+    tm->AggregateObject(onChipBuffer);
+    tm->AggregateObject(admissionControl);
+    tm->AggregateObject(evictionControl);
+    tm->AggregateObject(voqManager);
 
-    for (uint32_t port = 0; port < mmu->GetNPort(); port++) {
+    for (uint32_t port = 0; port < tm->GetNPort(); port++) {
         Ptr<NetDevice> dev = node->GetDevice(port);
         Ptr<TrafficControlLayer> tc = node->GetObject<TrafficControlLayer>();
         Ptr<QueueDisc> qd = tc->GetRootQueueDiscOnDevice(dev);
         m_oqManagerFactory.Set("Port", UintegerValue(port));
         Ptr<OutputQueueManager> oqManager = m_oqManagerFactory.Create<OutputQueueManager>();
         oqManager->SetRootQueueDisc(qd);
-        mmu->AddOQManager(oqManager);
+        tm->AddOQManager(oqManager);
     }
 
-    node->AggregateObject(mmu);
+    node->AggregateObject(tm);
 
-    return mmu;
+    return tm;
 }
 
 void
-SwitchMmuHelper::Install(NodeContainer c)
+TrafficManagerHelper::Install(NodeContainer c)
 {
     for (NodeContainer::Iterator i = c.Begin(); i != c.End(); ++i)
     {

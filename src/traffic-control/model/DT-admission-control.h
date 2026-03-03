@@ -2,7 +2,7 @@
 #define DT_ADMISSION_CONTROL_H
 
 #include "admission-control.h"
-#include "switch-mmu.h"
+#include "traffic-manager.h"
 
 #include "ns3/object.h"
 #include "ns3/node.h"
@@ -33,8 +33,8 @@ class DTAdmissionControl : public AdmissionControl
   private:
     AdmissionCheckResult DoCheckAdmission(Ptr<QueueDiscItem> item) override;
 
-    MmuFloatPriomap m_alphaPerPriority;
-    MmuIntegerPriomap m_wredThPerPriority;
+    FloatPriomap m_alphaPerPriority;
+    IntegerPriomap m_wredThPerPriority;
 
     uint32_t m_nPriority;
 };

@@ -72,8 +72,8 @@ main(int argc, char* argv[])
                              linkDelay);
 
     simHelper.SetQueueType(VirtualOutputQueueManager::QueueType::UNIFIED);
-    simHelper.SetAdmissionPolicy(SwitchMmu::AdmissionPolicy::TRAFFIC_AWARE);
-    simHelper.SetEvictionPolicy(SwitchMmu::EvictionPolicy::TRAFFIC_AWARE);
+    simHelper.SetAdmissionPolicy(TrafficManager::AdmissionPolicy::BANDWIDTH_AWARE);
+    simHelper.SetEvictionPolicy(TrafficManager::EvictionPolicy::BANDWIDTH_AWARE);
     simHelper.SetWriteBufferNum(1L << 8); // 256 cells, 128KB
 
     // congest flow

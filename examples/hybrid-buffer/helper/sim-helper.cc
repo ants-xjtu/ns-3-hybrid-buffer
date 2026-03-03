@@ -1,6 +1,5 @@
 #include "sim-helper.h"
 
-#include <cstddef>
 #include <ctime>
 
 namespace ns3

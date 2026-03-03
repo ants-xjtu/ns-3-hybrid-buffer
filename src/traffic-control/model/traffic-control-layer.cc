@@ -17,6 +17,7 @@
  */
 
 #include "traffic-control-layer.h"
+#include "traffic-manager.h"
 
 #include "ns3/five-tuple-packet-filter.h"
 #include "ns3/log.h"
@@ -25,7 +26,6 @@
 #include "ns3/packet.h"
 #include "ns3/queue-disc.h"
 #include "ns3/socket.h"
-#include "ns3/switch-mmu.h"
 
 #include <tuple>
 
@@ -415,8 +415,8 @@ TrafficControlLayer::Send(Ptr<NetDevice> device, Ptr<QueueDiscItem> item)
         Ptr<QueueDisc> qDisc = ndi->second.m_queueDiscsToWake[txq];
         NS_ASSERT(qDisc);
 
-        Ptr<SwitchMmu> mmu = m_node->GetObject<SwitchMmu>();
-        if (mmu == nullptr)
+        Ptr<TrafficManager> tm = m_node->GetObject<TrafficManager>();
+        if (tm == nullptr)
         {
             // This node may be a host and does not need buffer management
             qDisc->Enqueue(item);
@@ -455,7 +455,7 @@ TrafficControlLayer::Send(Ptr<NetDevice> device, Ptr<QueueDiscItem> item)
             pkt->SetMmuUsedPriority(prior);
 
             // check admission and it will automaticlly enqueue
-            mmu->CheckAdmission(item);
+            tm->CheckAdmission(item);
         }
     }
 }

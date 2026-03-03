@@ -1,6 +1,4 @@
 #include "eviction-control.h"
-#include "switch-mmu.h"
-#include <cstdint>
 
 namespace ns3 
 {

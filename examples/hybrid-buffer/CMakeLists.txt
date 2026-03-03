@@ -9,8 +9,8 @@ build_example(
     helper/star-sim-cdf-helper.cc
     helper/cdf.cc
     helper/star-sim-base.cc
-    helper/multi-node-base.cc
-    helper/leaf-spine-sim-helper.cc
+    # helper/multi-node-base.cc
+    # helper/leaf-spine-sim-helper.cc
   HEADER_FILES
     helper/sim-helper.h
     helper/star-sim-helper.h
@@ -19,8 +19,8 @@ build_example(
     helper/star-sim-cdf-helper.h
     helper/cdf.h
     helper/star-sim-base.h
-    helper/multi-node-base.h
-    helper/leaf-spine-sim-helper.h
+    # helper/multi-node-base.h
+    # helper/leaf-spine-sim-helper.h
   LIBRARIES_TO_LINK
     ${libcore}
     ${libinternet}
@@ -77,5 +77,5 @@ build_example(
 # endforeach()
 add_subdirectory(star-sim-tests)
 add_subdirectory(star-sim-cdf-tests)
-add_subdirectory(leaf-spine-tests)
+# add_subdirectory(leaf-spine-tests)
 # add_subdirectory(helper)
