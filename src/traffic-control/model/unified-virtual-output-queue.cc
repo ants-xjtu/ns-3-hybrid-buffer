@@ -67,8 +67,8 @@ UnifiedVirtualOutputQueue::DoEnqueue(Ptr<QueueDiscItem> item)
     Ptr<InternalQueue> voq = GetPrimaryQueue();
     NS_ASSERT_MSG(voq, "UnifiedVirtualOutputQueue::DoEnqueue: primary queue not set");
 
-    Ptr<InternalQueue> evict_queue = GetEvictQueue();
-    NS_ASSERT_MSG(evict_queue, "UnifiedVirtualOutputQueue::DoEnqueue: evict queue not set");
+    Ptr<InternalQueue> evictQueue = GetEvictQueue();
+    NS_ASSERT_MSG(evictQueue, "UnifiedVirtualOutputQueue::DoEnqueue: evict queue not set");
 
     if (item->GetPacket()->GetLocation() == Packet::Location::SRAM) {
         return voq->Enqueue(item);
@@ -81,7 +81,7 @@ UnifiedVirtualOutputQueue::DoEnqueue(Ptr<QueueDiscItem> item)
             return false;
         }
 
-        ok = evict_queue->Enqueue(item);
+        ok = evictQueue->Enqueue(item);
         NS_ASSERT_MSG(ok, "UnifiedVirtualOutputQueue::DoEnqueue: evict enqueue failed");
         return true;
     }
@@ -98,8 +98,8 @@ UnifiedVirtualOutputQueue::DoDequeue(uint64_t &credit, std::vector<Ptr<QueueDisc
     Ptr<Queue<QueueDiscItem>> voq = GetPrimaryQueue();
     NS_ASSERT_MSG(voq, "HybridVirtualOutputQueue::DoDequeue: can not get voq");
 
-    Ptr<Queue<QueueDiscItem>> evict_queue = GetEvictQueue();
-    NS_ASSERT_MSG(evict_queue, "HybridVirtualOutputQueue::DoDequeue: can not get evict queue");
+    Ptr<Queue<QueueDiscItem>> evictQueue = GetEvictQueue();
+    NS_ASSERT_MSG(evictQueue, "HybridVirtualOutputQueue::DoDequeue: can not get evict queue");
 
     Ptr<const QueueDiscItem> item = voq->Peek();
 
@@ -109,12 +109,22 @@ UnifiedVirtualOutputQueue::DoDequeue(uint64_t &credit, std::vector<Ptr<QueueDisc
         return true;
     }
 
-    if (item->GetPacket()->GetLocation() == Packet::SRAM) {
+    if (item->GetPacket()->GetLocation() == Packet::SRAM 
+        || item->GetPacket()->GetLocation() == Packet::EVICT) {
         // dequeue from sram
         // check if voq is empty
         if (item->GetSize() > credit) {
             // can not dequeue
             return false;
+        }
+
+        if (item->GetPacket()->GetLocation() == Packet::EVICT) {
+            Ptr<const QueueDiscItem> evictItem = evictQueue->Peek();
+            // std::cout << evictItem->GetPacket()->GetUid() << ", " << item->GetPacket()->GetUid() << std::endl;
+            NS_ASSERT_MSG(
+                item->GetPacket()->GetUid() == evictItem->GetPacket()->GetUid(), 
+                "UnifiedVirtualOutputQueue::DoDequeue: packet id mismatch");
+            evictQueue->Dequeue();
         }
 
         // std::cout << "packet dequeued from sram" << std::endl;
@@ -130,30 +140,17 @@ UnifiedVirtualOutputQueue::DoDequeue(uint64_t &credit, std::vector<Ptr<QueueDisc
             return false;
         }
 
-        std::cout << "dram location: " << item->GetPacket()->GetLocation() << std::endl;
-        std::cout << "packed size: " << dramPacketSize << std::endl;
+        // std::cout << "dram location: " << item->GetPacket()->GetLocation() << std::endl;
+        // std::cout << "packed size: " << dramPacketSize << std::endl;
         credit -= dramPacketSize;
         // dequeue batch packets
         while (item && (buffer_id == item->GetPacket()->GetDramBufferId())) {
             // check read from evict queue
             Packet::Location location = item->GetPacket()->GetLocation();
             NS_ASSERT_MSG(
-                (location == Packet::Location::DRAM) || (location == Packet::Location::WBUFFER) || (location == Packet::Location::EVICT), 
+                (location == Packet::Location::DRAM) || (location == Packet::Location::WBUFFER), 
                 "SwitchMmu::PacketDequeued: dram dequeue location error"
             );
-            
-            // pop items from evict queue
-            if (item->GetPacket()->GetLocation() == Packet::Location::EVICT) {
-                std::cout << "packet dequeued from evict queue" << std::endl;
-                Ptr<const QueueDiscItem> evictItem = evict_queue->Peek();
-                NS_ASSERT_MSG(evictItem, "UnifiedVirtualOutputQueue::DoDequeue: evict packet should be in evict queue");
-                NS_ASSERT_MSG(
-                    evictItem->GetPacket()->GetUid() == item->GetPacket()->GetUid(), 
-                    "UnifiedVirtualOutputQueue::DoDequeue: evict packet should have same uid"
-                );
-                evict_queue->Dequeue();
-            }
-
             
             packetDequeued.emplace_back(voq->Dequeue());
             item = voq->Peek();
@@ -161,7 +158,7 @@ UnifiedVirtualOutputQueue::DoDequeue(uint64_t &credit, std::vector<Ptr<QueueDisc
             if (item == nullptr) {
                 std::cout << "no more packets" << std::endl;
             }
-            std::cout << "packet dequeued from dram: " << item->GetPacket()->GetDramBufferId() << ", " << buffer_id << ", " << item->GetPacket()->GetUid() << ", " << item->GetPacket()->GetLocation() << std::endl;
+            // std::cout << "packet dequeued from dram: " << item->GetPacket()->GetDramBufferId() << ", " << buffer_id << ", " << item->GetPacket()->GetUid() << ", " << item->GetPacket()->GetLocation() << std::endl;
         }
     }
 
@@ -176,11 +173,11 @@ UnifiedVirtualOutputQueue::DoEvict(uint64_t maxPackets, uint64_t maxBytes, std::
     Ptr<Queue<QueueDiscItem>> voq = GetPrimaryQueue();
     NS_ASSERT_MSG(voq, "HybridVirtualOutputQueue::DoEvict: can not get voq");
 
-    Ptr<Queue<QueueDiscItem>> evict_queue = GetEvictQueue();
-    NS_ASSERT_MSG(evict_queue, "HybridVirtualOutputQueue::DoEvict: can not get evict queue");
+    Ptr<Queue<QueueDiscItem>> evictQueue = GetEvictQueue();
+    NS_ASSERT_MSG(evictQueue, "HybridVirtualOutputQueue::DoEvict: can not get evict queue");
 
-    uint32_t current_pkts = evict_queue->GetNPackets();   
-    uint32_t current_bytes = evict_queue->GetNBytes();
+    uint32_t current_pkts = evictQueue->GetNPackets();   
+    uint32_t current_bytes = evictQueue->GetNBytes();
 
     // can not fill up one batch
     if (current_bytes < maxBytes && current_pkts < maxPackets) {
@@ -190,21 +187,20 @@ UnifiedVirtualOutputQueue::DoEvict(uint64_t maxPackets, uint64_t maxBytes, std::
     uint64_t batch_packets = 0;
     uint64_t batch_bytes = 0;
     // evict from evict queue
-    Ptr<const QueueDiscItem> item = evict_queue->Peek();
+    Ptr<const QueueDiscItem> item = evictQueue->Peek();
     while (item && batch_packets < maxPackets && batch_bytes + item->GetSize() <= maxBytes) {
-        // enqueue it to dram voq
-        Ptr<QueueDiscItem> deque_item = evict_queue->Dequeue();
+        Ptr<QueueDiscItem> deque_item = evictQueue->Dequeue();
         
         batch_bytes += deque_item->GetSize();
         batch_packets += 1;
 
         packetEvicted.emplace_back(deque_item);
-        item = evict_queue->Peek();
+        item = evictQueue->Peek();
     }
 
     for (auto& item : packetEvicted) {
         // set packed packet size for each evict packet
-        std::cout << "evict packet: " << item->GetPacket()->GetUid() << std::endl;
+        // std::cout << "evict packet: " << item->GetPacket()->GetUid() << std::endl;
         item->GetPacket()->SetPackedPacketSize(batch_bytes);
     }
 

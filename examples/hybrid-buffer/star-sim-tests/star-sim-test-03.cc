@@ -71,6 +71,10 @@ main(int argc, char* argv[])
                              sendLinkCapacity,
                              linkDelay);
 
+    simHelper.SetQueueType(VirtualOutputQueueManager::QueueType::UNIFIED);
+    simHelper.SetBMPolicy(TrafficManager::BMPolicy::BANDWIDTH_AWARE);
+    simHelper.SetWriteBufferNum(1L << 8); // 256 cells, 128KB
+
     // congest flow
     simHelper.AddFlow(0, 1, MicroSeconds(0), MicroSeconds(200), DataRate("200Gbps"));
     // burst flow

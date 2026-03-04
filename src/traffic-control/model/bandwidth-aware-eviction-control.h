@@ -38,12 +38,12 @@ class BandwidthAwareEvictionControl : public EvictionControl
 
     void SetPriorityStopEvictTh(uint32_t prio, uint64_t th);
     uint64_t GetPriorityStopEvictTh(uint32_t prio) const;
+
+    static const inline uint32_t DEFAULT_WEIGHT_NUM = 8;
+    static const inline uint64_t DEFAULT_UPDATE_TH = 64L << 10; // 64KB
   protected:
     void DoInitialize() override;
   private:
-    static const uint32_t DEFAULT_WEIGHT_NUM = 8;
-    static const uint64_t DEFAULT_UPDATE_TH = 64L << 10; // 64KB
-    
     bool DoCheckEviction(std::vector<Ptr<QueueDiscItem>> &packetEvicted) override;
     void UpdateWeight(uint32_t port, uint32_t prio, uint64_t arrivalBytes, uint64_t dequeueBytes);
     void ResetQuota();

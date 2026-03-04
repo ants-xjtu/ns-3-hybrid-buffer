@@ -88,7 +88,7 @@ DramBufferPool::DoAlloc(std::vector<Ptr<QueueDiscItem>> &items, bool allocCache)
 
     // record packet buffer id
     for (auto &item : items) {
-        std::cout << "alloc dram buffer: " << bd.m_bufferId << ", " << item->GetPacket()->GetUid() << std::endl;
+        // std::cout << "alloc dram buffer: " << bd.m_bufferId << ", " << item->GetPacket()->GetUid() << std::endl;
         item->GetPacket()->SetDramBufferId(bd.m_bufferId);
     }
 
@@ -113,7 +113,7 @@ DramBufferPool::DoFree(uint64_t bufferId, uint64_t size, std::vector<Ptr<QueueDi
         bd.m_bufferCachedSize -= size;
         if (bd.m_bufferCachedSize == 0) {
             items = bd.m_items;
-            std::cout << "free dram buffer cache: " << bd.m_bufferId << std::endl; 
+            // std::cout << "free dram buffer cache: " << bd.m_bufferId << std::endl; 
             return true;
         }
     } else {
@@ -136,7 +136,7 @@ DramBufferPool::DoFree(uint64_t bufferId, uint64_t size, std::vector<Ptr<QueueDi
             m_freeBufferPool.emplace_back(std::move(bd));
             m_allocatedBufferPool.erase(it);
 
-            std::cout << "free dram buffer: " << bd.m_bufferId << std::endl;
+            // std::cout << "free dram buffer: " << bd.m_bufferId << std::endl;
             return true;
         }
     }
@@ -149,7 +149,7 @@ DramBufferPool::DoGetAllocatedBuffer(uint64_t bufferId)
 {
     NS_LOG_FUNCTION(this);
     
-    std::cout << "find buffer: " << bufferId << std::endl;
+    // std::cout << "find buffer: " << bufferId << std::endl;
     auto it = m_allocatedBufferPool.find(bufferId);
     NS_ASSERT_MSG(it != m_allocatedBufferPool.end(), "DramBufferPool::DoGetAllocatedBuffer: buffer not found");
 

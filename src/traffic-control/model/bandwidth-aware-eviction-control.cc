@@ -29,19 +29,25 @@ BandwidthAwareEvictionControl::GetTypeId()
                 "Number of port",
                 UintegerValue(TrafficManager::MAX_PORT_NUM),
                 MakeUintegerAccessor(&BandwidthAwareEvictionControl::SetNPort, &BandwidthAwareEvictionControl::GetNPort),
-                MakeUintegerChecker<uint64_t>(1, TrafficManager::MAX_PRIORITY_NUM))
+                MakeUintegerChecker<uint32_t>(1, TrafficManager::MAX_PRIORITY_NUM))
             .AddAttribute(
                 "PriorityNum",
                 "Number of priority per port",
                 UintegerValue(TrafficManager::MAX_PRIORITY_NUM),
                 MakeUintegerAccessor(&BandwidthAwareEvictionControl::SetNPriority, &BandwidthAwareEvictionControl::GetNPriority),
-                MakeUintegerChecker<uint64_t>(1, TrafficManager::MAX_PRIORITY_NUM))
+                MakeUintegerChecker<uint32_t>(1, TrafficManager::MAX_PRIORITY_NUM))
             .AddAttribute(
                 "WeightNum",
                 "Number of weight queues",
                 UintegerValue(BandwidthAwareEvictionControl::DEFAULT_WEIGHT_NUM),
                 MakeUintegerAccessor(&BandwidthAwareEvictionControl::SetNWeight, &BandwidthAwareEvictionControl::GetNWeight),
-                MakeUintegerChecker<uint64_t>(1, BandwidthAwareEvictionControl::DEFAULT_WEIGHT_NUM))
+                MakeUintegerChecker<uint32_t>(1, BandwidthAwareEvictionControl::DEFAULT_WEIGHT_NUM))
+            .AddAttribute(
+                "WeightUpdateTh",
+                "Weight Update Threshold",
+                UintegerValue(BandwidthAwareEvictionControl::DEFAULT_UPDATE_TH),
+                MakeUintegerAccessor(&BandwidthAwareEvictionControl::m_weightUpdateThreshold),
+                MakeUintegerChecker<uint64_t>())
             .AddAttribute(
                 "EvictAlphaPriomap",
                 "The DT eviction alpha for each priority",
@@ -59,6 +65,8 @@ BandwidthAwareEvictionControl::GetTypeId()
 }
 
 BandwidthAwareEvictionControl::BandwidthAwareEvictionControl()
+    : m_maxRank(0),
+    m_minRank(0)
 {
     NS_LOG_FUNCTION(this);
 }
@@ -199,9 +207,11 @@ BandwidthAwareEvictionControl::DoCheckEviction(std::vector<Ptr<QueueDiscItem>> &
 
             if (!m_protectedMap[{port, prio}]) {
                 if (state == VirtualOutputQueue::State::STABLE) {
+                    // std::cout << sram_buffer_occupy << ", " << stopEvictTh << std::endl;
                     if ((sram_buffer_occupy > alpha * sram_buffer_remain) 
-                        && (sram_buffer_occupy > stopEvictTh)) {
+                        && (totalByte > stopEvictTh)) {
                         // evict this voq
+                        // std::cout << "evict port: " << port << ", prio: " << prio << std::endl;
                         voqManager->SetState(port, prio, VirtualOutputQueue::State::CONGEST);
                     }
                 } else if (state == VirtualOutputQueue::State::CONGEST) {
@@ -266,7 +276,9 @@ BandwidthAwareEvictionControl::DoCheckEviction(std::vector<Ptr<QueueDiscItem>> &
                 uint64_t lastRank = m_LastRank[step];
                 uint64_t minRank = scheduler->GetMinRank();
                 uint64_t newRank = std::max(lastRank, minRank) + step + 1;
+
                 for (Ptr<QueueDiscItem> item : packetEvicted) {
+                    // std::cout << item->GetPacket()->GetMmuUsedPort() << ", " << lastRank << ", " << minRank <<  ", " << newRank << std::endl;
                     item->GetPacket()->SetRank(newRank);
                 }
 
@@ -291,9 +303,11 @@ BandwidthAwareEvictionControl::DoCheckEviction(std::vector<Ptr<QueueDiscItem>> &
 
         if (write_buffer_remain > write_buffer_allocated) {
             // wbuffer usage < 50%, forcely enqueue
+            // std::cout << "forcely put into wcache" << std::endl;
             uint64_t newRank = packetEvicted[0]->GetPacket()->GetRank();
             m_maxRank = std::max(m_maxRank, newRank);
             m_LastRank[step] = newRank;
+            // std::cout << step << ", " << m_maxRank << ", " << m_LastRank[step] << std::endl; 
             return true;
         }
 
@@ -363,6 +377,7 @@ BandwidthAwareEvictionControl::UpdateWeight(uint32_t port, uint32_t prio, uint64
     NS_ASSERT_MSG(step > 0, "TrafficAwareEvictionControl::UpdateWeight: step not set");
 
     // save step
+    // std::cout << "update weight: " << port << ", " << prio << ", " << step << std::endl;
     m_step[port][prio] = step;
 }
 

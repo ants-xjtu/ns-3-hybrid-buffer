@@ -135,6 +135,8 @@ BandwidthAwareAdmissionControl::DoCheckAdmission(Ptr<QueueDiscItem> item)
         return AdmissionCheckResult::DROP;
     } 
     
+    // uint64_t sram_buffer_occupy = voqManager->GetNSramBufferOccupy(port, priority);
+    // std::cout << "admission: " << sram_buffer_occupy << std::endl;
     if ((voqManager->GetNSramBufferOccupy(port, priority) + buffer_occupy)
         > (dtDropAlpha * onChipBuffer->GetNFreeOnChipBuffer())) {
         // DT drop
@@ -145,6 +147,7 @@ BandwidthAwareAdmissionControl::DoCheckAdmission(Ptr<QueueDiscItem> item)
 
     if (voqManager->GetState(port, priority) == VirtualOutputQueue::State::CONGEST) {
         // enqueue dram
+        // place packets into evict queue
         item->GetPacket()->SetLocation(Packet::Location::EVICT);
         return AdmissionControl::ENQUEUE_DRAM;
     }

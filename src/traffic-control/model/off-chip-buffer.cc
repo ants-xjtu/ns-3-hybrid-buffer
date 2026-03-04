@@ -255,7 +255,7 @@ DramRequestScheduler::EnqueueBatch(std::vector<Ptr<QueueDiscItem>>& items, Memor
             // std::cout << "enqueue read batch: " << item->GetPacket()->GetUid() << std::endl;    
             m_stats.nTotalReceivedReadBytes += item->GetSize();
             m_stats.nTotalReceivedReadPackets += 1;
-            std::cout << "enqueue batch: " << item->GetPacket()->GetDramBufferId() << std::endl;
+            // std::cout << "enqueue batch: " << item->GetPacket()->GetDramBufferId() << std::endl;
         } else if (type == MemorySystem::ReqType::WRITE) {
             Ptr<InternalQueue> queue = GetWriteRequestQueue();
             NS_ASSERT_MSG(queue, "DramRequestScheduler::EnqueueBatch: get write queue failed");
@@ -319,6 +319,7 @@ DramRequestScheduler::ScheduleNextBatch()
         Ptr<const QueueDiscItem> item = writeQueue->Peek();
         batch.m_batchId = item->GetPacket()->GetDramBufferId();
         batch.m_type = MemorySystem::WRITE;
+        // std::cout << "write port: " << item->GetPacket()->GetMmuUsedPort() << std::endl;
         ok = true;
     }
 
@@ -802,7 +803,7 @@ OffChipBuffer::Send(MemorySystem::BatchReq& batch, bool forward)
     // trace queuing delay
     if (ok) {
         if (batch.m_type == MemorySystem::READ) {
-            std::cout << "set batch queue delay: " << batch.m_batchId << std::endl;
+            // std::cout << "set batch queue delay: " << batch.m_batchId << std::endl;
             BufferPool::BufferDescriptor &bd = m_offChipBufferPool->GetAllocatedBuffer(batch.m_batchId);
             for (Ptr<QueueDiscItem> item : bd.m_items) {
                 item->GetPacket()->SetQueueEnd(Simulator::Now());
@@ -861,7 +862,7 @@ OffChipBuffer::ReadCallback(int bufferId, uint64_t size, bool forward, int64_t d
         m_traceDramBufferReadDone(size);
     }
 
-    std::cout << "try free dram buffer: " << bufferId << ", " << size << std::endl;
+    // std::cout << "try free dram buffer: " << bufferId << ", " << size << std::endl;
     bool ok = m_offChipBufferPool->Free(bufferId, size, items);
 
     if (ok) {

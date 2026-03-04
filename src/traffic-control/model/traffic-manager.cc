@@ -726,7 +726,7 @@ TrafficManager::PacketDequeued(uint32_t port, std::vector<Ptr<QueueDiscItem>> &i
             // dequeue from sram
             Packet::Location location = item->GetPacket()->GetLocation();
             NS_ASSERT_MSG(
-                location == Packet::Location::SRAM, 
+                (location == Packet::Location::SRAM) || (location == Packet::Location::EVICT), 
                 "SwitchMmu::PacketDequeued: sram dequeue location error"
             );
             
