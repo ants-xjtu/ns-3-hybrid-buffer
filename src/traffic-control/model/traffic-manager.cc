@@ -110,8 +110,7 @@ TrafficManager::RouterConfig::RouterConfig()
     writeBufferSize(OffChipBuffer::DEFAULT_WRITE_BUFFER_SIZE),
     writeBufferNum(OffChipBuffer::DEFAULT_WRITE_BUFFER_NUM),
     prefetchBufferSize(TrafficManager::DEFAULT_PREFETCH_BUFFER_SIZE),
-    admissionPolicy(TrafficManager::DEFAULT_ADMISSION_POLICY),
-    evictionPolicy(TrafficManager::DEFAULT_EVICTION_POLICY),
+    bmPolicy(TrafficManager::DEFAULT_BM_POLICY),
     queueType(VirtualOutputQueueManager::QueueType::HYBRID)
 {
     NS_LOG_FUNCTION(this);
@@ -147,9 +146,7 @@ TrafficManager::RouterConfig::Print(std::ostream& os) const
         << std::endl
         << "Prefetch Buffer Size: " << prefetchBufferSize
         << std::endl
-        << "Admission Policy: " << TrafficManager::ToString(admissionPolicy)
-        << std::endl
-        << "Eviction Policy: " << TrafficManager::ToString(evictionPolicy)
+        << "BM Policy: " << TrafficManager::ToString(bmPolicy)
         << std::endl
         << "VOQ Type: " << VirtualOutputQueueManager::ToString(queueType)
         << std::endl;
@@ -158,26 +155,15 @@ TrafficManager::RouterConfig::Print(std::ostream& os) const
 }
 
 std::string
-TrafficManager::ToString(AdmissionPolicy policy)
+TrafficManager::ToString(BMPolicy policy)
 {
     switch (policy) {
-        case (AdmissionPolicy::DT):
+        case (BMPolicy::DT):
             return "DT";
-        case (AdmissionPolicy::BANDWIDTH_AWARE):
-            return "Bandwidth Aware";
-        default:
-            return "Unknown";
-    }
-}
-
-std::string
-TrafficManager::ToString(EvictionPolicy policy)
-{
-    switch (policy) {
-        case (EvictionPolicy::DT):
-            return "DT";
-        case (EvictionPolicy::BANDWIDTH_AWARE):
-            return "Traffic Aware";
+        case (BMPolicy::BANDWIDTH_AWARE):
+            return "BBM";
+        case (BMPolicy::OCCAMY):
+            return "Occamy";
         default:
             return "Unknown";
     }

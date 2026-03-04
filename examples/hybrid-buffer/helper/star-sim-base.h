@@ -133,13 +133,9 @@ class StarSimBase : public SimHelper
 
     QueueSize GetPrefetchBufferSize() const;
 
-    void SetAdmissionPolicy(TrafficManager::AdmissionPolicy policy);
+    void SetBMPolicy(TrafficManager::BMPolicy policy);
 
-    TrafficManager::AdmissionPolicy GetAdmissionPolicy() const;
-
-    void SetEvictionPolicy(TrafficManager::EvictionPolicy policy);
-
-    TrafficManager::EvictionPolicy GetEvictionPolicy() const;
+    TrafficManager::BMPolicy GetBMPolicy() const;
 
     void SetQueueType(VirtualOutputQueueManager::QueueType type);
 

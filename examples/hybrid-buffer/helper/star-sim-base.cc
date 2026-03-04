@@ -353,31 +353,17 @@ StarSimBase::GetPrefetchBufferSize() const
 }
 
 void 
-StarSimBase::SetAdmissionPolicy(TrafficManager::AdmissionPolicy policy)
+StarSimBase::SetBMPolicy(TrafficManager::BMPolicy policy)
 {
     NS_LOG_FUNCTION(this);
-    m_routerConfig.admissionPolicy = policy;
+    m_routerConfig.bmPolicy = policy;
 }
 
-TrafficManager::AdmissionPolicy 
-StarSimBase::GetAdmissionPolicy() const
+TrafficManager::BMPolicy 
+StarSimBase::GetBMPolicy() const
 {
     NS_LOG_FUNCTION(this);
-    return m_routerConfig.admissionPolicy;
-}
-
-void 
-StarSimBase::SetEvictionPolicy(TrafficManager::EvictionPolicy policy)
-{
-    NS_LOG_FUNCTION(this);
-    m_routerConfig.evictionPolicy = policy;
-}
-
-TrafficManager::EvictionPolicy 
-StarSimBase::GetEvictionPolicy() const
-{
-    NS_LOG_FUNCTION(this);
-    return m_routerConfig.evictionPolicy;
+    return m_routerConfig.bmPolicy;
 }
 
 void

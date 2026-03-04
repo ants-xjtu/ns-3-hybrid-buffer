@@ -77,35 +77,33 @@ TrafficManagerHelper::Setup()
     // prefetch
     m_oqManagerFactory.SetTypeId("ns3::OutputQueueManager");
     // bm
-    switch (m_routerConfig.admissionPolicy) {
-        case (TrafficManager::AdmissionPolicy::DT): {
+    switch (m_routerConfig.bmPolicy) {
+        case (TrafficManager::BMPolicy::DT): {
             m_admissionControlFactory.SetTypeId("ns3::DTAdmissionControl");
             m_admissionControlFactory.Set("PriorityNum", UintegerValue(m_routerConfig.nPriority));
-            break;
-        }
-        case (TrafficManager::AdmissionPolicy::BANDWIDTH_AWARE): {
-            m_admissionControlFactory.SetTypeId("ns3::BandwidthAwareAdmissionControl");
-            m_admissionControlFactory.Set("PriorityNum", UintegerValue(m_routerConfig.nPriority));
-            break;
-        }
-        default: {
-            // do nothing
-            NS_ASSERT_MSG(false, "SwitchMmuHelper: unknown admission policy");
-        }
-    }
-
-    switch (m_routerConfig.evictionPolicy) {
-        case (TrafficManager::EvictionPolicy::DT): {
+            
             m_evictionControlFactory.SetTypeId("ns3::DTEvictionControl");
             m_evictionControlFactory.Set("PortNum", UintegerValue(m_routerConfig.nPort));
             m_evictionControlFactory.Set("PriorityNum", UintegerValue(m_routerConfig.nPriority));
             break;
         }
-        case (TrafficManager::EvictionPolicy::BANDWIDTH_AWARE): {
+        case (TrafficManager::BMPolicy::BANDWIDTH_AWARE): {
+            m_admissionControlFactory.SetTypeId("ns3::BandwidthAwareAdmissionControl");
+            m_admissionControlFactory.Set("PriorityNum", UintegerValue(m_routerConfig.nPriority));
+            
             m_evictionControlFactory.SetTypeId("ns3::BandwidthAwareEvictionControl");
             m_evictionControlFactory.Set("PortNum", UintegerValue(m_routerConfig.nPort));
             m_evictionControlFactory.Set("PriorityNum", UintegerValue(m_routerConfig.nPriority));
             m_evictionControlFactory.Set("WeightNum", UintegerValue(8));
+            break;
+        }
+        case (TrafficManager::BMPolicy::OCCAMY): {
+            m_admissionControlFactory.SetTypeId("ns3::OccamyAdmissionControl");
+            m_admissionControlFactory.Set("PriorityNum", UintegerValue(m_routerConfig.nPriority));
+            
+            m_evictionControlFactory.SetTypeId("ns3::OccamyEvictionControl");
+            m_evictionControlFactory.Set("PortNum", UintegerValue(m_routerConfig.nPort));
+            m_evictionControlFactory.Set("PriorityNum", UintegerValue(m_routerConfig.nPriority));
             break;
         }
         default: {

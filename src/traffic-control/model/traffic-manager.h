@@ -89,22 +89,15 @@ class OffChipBuffer;
 class TrafficManager : public Object
 {
   public:
-    enum class AdmissionPolicy
+    enum class BMPolicy
     {
       DT,
       BANDWIDTH_AWARE,
+      OCCAMY,
       NONE
     };
 
-    enum class EvictionPolicy
-    {
-      DT,
-      BANDWIDTH_AWARE,
-      NONE
-    };
-
-    static std::string ToString(AdmissionPolicy policy);
-    static std::string ToString(EvictionPolicy policy);
+    static std::string ToString(BMPolicy bm);
 
     struct RouterConfig
     {
@@ -127,8 +120,7 @@ class TrafficManager : public Object
         // prefetch buffer
         QueueSize prefetchBufferSize;
         // bm
-        AdmissionPolicy admissionPolicy;
-        EvictionPolicy evictionPolicy;
+        BMPolicy bmPolicy;
         // voq
         VirtualOutputQueueManager::QueueType queueType;
 
@@ -250,8 +242,7 @@ class TrafficManager : public Object
     static const inline uint32_t MAX_PORT_NUM = 512;
     static const inline uint32_t MAX_PRIORITY_NUM = 8;
     static const inline QueueSize DEFAULT_PREFETCH_BUFFER_SIZE = QueueSize("64KB"); // 64KB
-    static const inline AdmissionPolicy DEFAULT_ADMISSION_POLICY = AdmissionPolicy::DT;
-    static const inline EvictionPolicy DEFAULT_EVICTION_POLICY = EvictionPolicy::DT;
+    static const inline BMPolicy DEFAULT_BM_POLICY = BMPolicy::DT;
   protected:
     void DoDispose() override;
     void DoInitialize() override;
