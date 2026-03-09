@@ -20,8 +20,8 @@ build_lib(
     model/drr-queue-disc.cc
     model/htbf-queue-disc.cc
     model/traffic-control-layer.cc
-    helper/traffic-manager-helper.cc
     ### hybrid buffer
+    helper/traffic-manager-helper.cc
     model/traffic-manager.cc
     model/buffer-pool.cc
     model/sram-buffer-pool.cc
@@ -41,6 +41,8 @@ build_lib(
     model/bandwidth-aware-admission-control.cc
     model/bandwidth-aware-eviction-control.cc
     model/unified-virtual-output-queue.cc
+    model/occamy-admission-control.cc
+    model/occamy-eviction-control.cc
   HEADER_FILES
     helper/queue-disc-container.h
     helper/traffic-control-helper.h
@@ -62,6 +64,7 @@ build_lib(
     model/htbf-queue-disc.h
     model/traffic-control-layer.h
     ### hybrid buffer
+    helper/traffic-manager-helper.h
     model/traffic-manager.h
     model/buffer-pool.h
     model/sram-buffer-pool.h
@@ -81,7 +84,8 @@ build_lib(
     model/bandwidth-aware-admission-control.h
     model/bandwidth-aware-eviction-control.h
     model/unified-virtual-output-queue.h
-    helper/traffic-manager-helper.h
+    model/occamy-admission-control.h
+    model/occamy-eviction-control.h
   LIBRARIES_TO_LINK ${libnetwork}
                     ${libcore}
   TEST_SOURCES

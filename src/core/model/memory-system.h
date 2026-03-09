@@ -93,9 +93,8 @@ class MemorySystem : public Object
 
     void Finalize();
 
-    int GetClockRatio() const;
-
-    float GetTCK() const;
+    void SetClockPeriod(Time period);
+    Time GetClockPeriod() const;
 
     uint64_t GetNCK() const;
 
@@ -142,6 +141,7 @@ class MemorySystem : public Object
     uint32_t m_dramAtomicOpSize = 32; //<! one atomic operation data size is 32B 
     uint32_t m_batchSize; // batch size (reqs) per channel
     uint32_t m_nDramChannel;
+    Time m_clockPeriod;
 
     std::string m_config;
 

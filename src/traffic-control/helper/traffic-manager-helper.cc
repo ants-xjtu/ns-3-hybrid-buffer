@@ -61,8 +61,8 @@ TrafficManagerHelper::Setup()
     m_memorySystemFactory.SetTypeId("ns3::MemorySystem");
     m_memorySystemFactory.Set("DramAtomicOpsize", UintegerValue(m_routerConfig.dramAtomicOpsize));
     m_memorySystemFactory.Set("DramConfigPath", StringValue(m_routerConfig.dramConfigPath));
-    m_memorySystemFactory.Set("DramBatchSize", UintegerValue(MemorySystem::DEFAULT_BATCH_SIZE));
-    m_memorySystemFactory.Set("DramChannelNum", UintegerValue(MemorySystem::DEFAULT_CHANNEL_NUM));
+    m_memorySystemFactory.Set("DramChannelNum", UintegerValue(m_routerConfig.dramChannelNum));
+    m_memorySystemFactory.Set("ClockPeriod", TimeValue(m_routerConfig.dramClockPeriod));
     // on chip buffer
     m_onChipBufferFactory.SetTypeId("ns3::OnChipBuffer");
 

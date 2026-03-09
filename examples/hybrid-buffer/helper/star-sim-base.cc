@@ -324,6 +324,20 @@ StarSimBase::GetNDramChannel() const
     return m_routerConfig.dramChannelNum;
 }
 
+void
+StarSimBase::SetDramClockPeriod(Time period)
+{
+    NS_LOG_FUNCTION(this);
+    m_routerConfig.dramClockPeriod = period;
+}
+
+Time
+StarSimBase::GetDramClockPeriod() const
+{
+    NS_LOG_FUNCTION(this);
+    return m_routerConfig.dramClockPeriod;
+}
+
 void 
 StarSimBase::SetDramConfigPath(std::string& configPath)
 {

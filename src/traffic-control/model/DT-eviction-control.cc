@@ -159,7 +159,7 @@ DTEvictionControl::DoCheckEviction(std::vector<Ptr<QueueDiscItem>> &packetEvicte
             if (!m_protectedMap[{port, prio}]) {
                 if (state == VirtualOutputQueue::State::STABLE) {
                     if ((sram_buffer_occupy > alpha * sram_buffer_remain) 
-                        && (sram_buffer_occupy > stopEvictTh)) {
+                        && (totalByte > stopEvictTh)) {
                         // evict this voq
                         voqManager->SetState(port, prio, VirtualOutputQueue::State::CONGEST);
                     }

@@ -106,7 +106,9 @@ TrafficManager::RouterConfig::RouterConfig()
     dramBufferSize(OffChipBuffer::DEFAULT_DRAM_BUFFER_SIZE),
     dramBufferNum(OffChipBuffer::DEFAULT_DRAM_BUFFER_NUM),
     dramAtomicOpsize(MemorySystem::DEFAULT_DRAM_ATOMIC_OPSIZE),
+    dramChannelNum(MemorySystem::DEFAULT_CHANNEL_NUM),
     dramConfigPath(MemorySystem::DEFAULT_DRAM_CONFIG_PATH),
+    dramClockPeriod(NanoSeconds(1)),
     writeBufferSize(OffChipBuffer::DEFAULT_WRITE_BUFFER_SIZE),
     writeBufferNum(OffChipBuffer::DEFAULT_WRITE_BUFFER_NUM),
     prefetchBufferSize(TrafficManager::DEFAULT_PREFETCH_BUFFER_SIZE),
@@ -135,6 +137,12 @@ TrafficManager::RouterConfig::Print(std::ostream& os) const
         << "Dram Buffer Size: " << dramBufferSize
         << std::endl
         << "Dram Buffer Num: " << dramBufferNum
+        << std::endl
+        << "Dram Atomic Opsize: " << dramAtomicOpsize
+        << std::endl
+        << "Dram Channel Num: " << dramChannelNum
+        << std::endl
+        << "Dram Clock Period: " << dramClockPeriod
         << std::endl
         << "Write Buffer Size: " << writeBufferSize
         << std::endl

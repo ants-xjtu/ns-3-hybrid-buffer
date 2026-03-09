@@ -140,10 +140,10 @@ HybridVirtualOutputQueue::DoEvict(uint64_t maxPackets, uint64_t maxBytes, std::v
 {
     NS_LOG_FUNCTION(this);
 
-    if (GetState() != CONGEST) {
-        // only do evict in congest state
-        return false;
-    }
+    // if (GetState() != CONGEST) {
+    //     // only do evict in congest state
+    //     return false;
+    // }
 
     Ptr<Queue<QueueDiscItem>> sram_voq = GetPrimaryQueue();
     NS_ASSERT_MSG(sram_voq, "HybridVirtualOutputQueue::DoEvict: can not get sram voq");
@@ -156,6 +156,7 @@ HybridVirtualOutputQueue::DoEvict(uint64_t maxPackets, uint64_t maxBytes, std::v
 
     // can not fill up one batch
     if (current_bytes < maxBytes && current_pkts < maxPackets) {
+        // std::cout << "can not fill up one batch" << std::endl;
         return false;
     }
     

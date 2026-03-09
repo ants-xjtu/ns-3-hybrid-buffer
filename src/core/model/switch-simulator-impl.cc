@@ -18,9 +18,10 @@
  */
 
 #include "switch-simulator-impl.h"
-
 #include "assert.h"
+#include "log-macros-enabled.h"
 #include "log.h"
+#include "nstime.h"
 #include "scheduler.h"
 #include "simulator.h"
 
@@ -46,10 +47,13 @@ NS_OBJECT_ENSURE_REGISTERED(SwitchSimulatorImpl);
 TypeId
 SwitchSimulatorImpl::GetTypeId()
 {
-    static TypeId tid = TypeId("ns3::SwitchSimulatorImpl")
-                            .SetParent<SimulatorImpl>()
-                            .SetGroupName("Core")
-                            .AddConstructor<SwitchSimulatorImpl>();
+    static TypeId tid = 
+        TypeId("ns3::SwitchSimulatorImpl")
+            .SetParent<SimulatorImpl>()
+            .SetGroupName("Core")
+            .AddConstructor<SwitchSimulatorImpl>()
+    ;
+    
     return tid;
 }
 
@@ -154,7 +158,7 @@ SwitchSimulatorImpl::ProcessOneEvent()
 
 void
 SwitchSimulatorImpl::PreEventHook(const EventId& id) 
-{
+{   
     if (id.GetTs() == m_currentTs) 
     {
         return;
@@ -162,22 +166,29 @@ SwitchSimulatorImpl::PreEventHook(const EventId& id)
     
     NS_ASSERT(id.GetTs() > m_currentTs);
 
-    NS_ASSERT(m_currentTs == m_memorySystem->GetNCK());
+    Time memoryTime = m_memorySystem->GetCurrentTime();
+    NS_ASSERT(m_currentTs >= memoryTime.GetTimeStep());
 
     // std::cout << "tick at " << m_currentTs << " " << m_memorySystem->GetNCK() << std::endl;
     
-    uint64_t i = m_currentTs;
     uint64_t ahead = id.GetTs();
-    
+    Time clockPeriod = m_memorySystem->GetClockPeriod();
+
     // std::cout << "next event at: " << ahead << std::endl;
 
-    while (i < ahead) 
+    while ((memoryTime + clockPeriod).GetTimeStep() <= ahead) 
     {
         // std::cout << "tick! " << i << std::endl;
-        ++i;
-        NS_ASSERT_MSG(m_memorySystem->GetNCK() >= m_currentTs, "time inversion");
+        // check and update dram time
+        NS_ASSERT_MSG(memoryTime == m_memorySystem->GetCurrentTime(), "memory time mismatch");
+        memoryTime += clockPeriod;
+        NS_ASSERT_MSG(memoryTime.GetTimeStep() >= m_currentTs, "time inversion");
+        
+        // tick dram
         m_memorySystem->Tick();
         // std::cout << "tick end\n";
+        
+        // update next event time
         NS_ASSERT(!m_events->IsEmpty());
         Scheduler::Event next = m_events->PeekNext();
         ahead = std::min(next.key.m_ts, ahead);

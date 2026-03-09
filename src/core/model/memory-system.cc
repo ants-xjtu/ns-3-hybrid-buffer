@@ -224,6 +224,12 @@ MemorySystem::GetTypeId()
                 UintegerValue(MemorySystem::DEFAULT_CHANNEL_NUM), // 8
                 MakeUintegerAccessor(&MemorySystem::SetNDramChannel, &MemorySystem::GetNDramChannel),
                 MakeUintegerChecker<uint64_t>())
+            .AddAttribute(
+                "ClockPeriod",
+                "Time of dram clock period",
+                TimeValue(NanoSeconds(1)), // default 1ns
+                MakeTimeAccessor(&MemorySystem::SetClockPeriod, &MemorySystem::GetClockPeriod),
+                MakeTimeChecker())
     ;
     return tid;
 }
@@ -377,27 +383,24 @@ MemorySystem::Finalize()
     m_memorySystem->finalize();
 }
 
-int
-MemorySystem::GetClockRatio() const
+void
+MemorySystem::SetClockPeriod(Time period)
 {
     NS_LOG_FUNCTION(this);
-
-    return m_memorySystem->get_clock_ratio();
+    m_clockPeriod = period;
 }
 
-float
-MemorySystem::GetTCK() const
-{
+Time
+MemorySystem::GetClockPeriod() const
+{   
     NS_LOG_FUNCTION(this);
-
-    return m_memorySystem->get_tCK();
+    return m_clockPeriod;
 }
 
 uint64_t
 MemorySystem::GetNCK() const
 {
     NS_LOG_FUNCTION(this);
-
     return m_memorySystem->get_clk();
 }
 
@@ -405,8 +408,7 @@ Time
 MemorySystem::GetCurrentTime() const
 {
     NS_LOG_FUNCTION(this);
-
-    return TimeStep((uint64_t)(((double)m_memorySystem->get_clk()) * m_memorySystem->get_tCK()));
+    return m_clockPeriod * GetNCK();
 }
 
 void

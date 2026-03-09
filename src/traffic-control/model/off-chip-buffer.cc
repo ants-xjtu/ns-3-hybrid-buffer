@@ -873,8 +873,8 @@ OffChipBuffer::ReadCallback(int bufferId, uint64_t size, bool forward, int64_t d
 
         // callback
         for (auto &item : items) {
-            item->GetPacket()->SetArrive(Time(arrive));
-            item->GetPacket()->SetDepart(Time(depart));
+            item->GetPacket()->SetArrive(arrive * m_memorySystem->GetClockPeriod());
+            item->GetPacket()->SetDepart(depart * m_memorySystem->GetClockPeriod());
             m_readComplete(item);
         }
     }

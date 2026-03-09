@@ -114,6 +114,7 @@ class TrafficManager : public Object
         uint32_t dramAtomicOpsize;
         uint32_t dramChannelNum;
         std::string dramConfigPath;
+        Time dramClockPeriod;
         // write buffer
         uint64_t writeBufferSize;
         uint64_t writeBufferNum;

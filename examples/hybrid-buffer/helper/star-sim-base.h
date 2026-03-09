@@ -125,6 +125,10 @@ class StarSimBase : public SimHelper
 
     uint32_t GetNDramChannel() const;
 
+    void SetDramClockPeriod(Time period);
+
+    Time GetDramClockPeriod() const;
+
     void SetDramConfigPath(std::string& configPath);
 
     const std::string& GetDramConfigPath() const;

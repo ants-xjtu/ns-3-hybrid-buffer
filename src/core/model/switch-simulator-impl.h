@@ -60,9 +60,9 @@ class SwitchSimulatorImpl : public SimulatorImpl
     uint32_t GetSystemId() const override;
     uint32_t GetContext() const override;
     uint64_t GetEventCount() const override;
-    void PreEventHook(const EventId& id); 
+    void PreEventHook(const EventId& id) override; 
 
-    //New
+    // New
     void SetMemorySystem(Ptr<MemorySystem> memorySystem);
   private:
     void DoDispose() override;

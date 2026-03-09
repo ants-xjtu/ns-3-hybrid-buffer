@@ -160,12 +160,13 @@ OccamyEvictionControl::DoCheckEviction(std::vector<Ptr<QueueDiscItem>> &packetEv
             for (uint32_t i = 0; i < m_nPort; i++) {
                 uint32_t port = (last + i + 1) % GetNPort();
                 uint64_t sram_buffer_occupy = voqManager->GetNSramBufferOccupy(port, prio);
-                // std::cout << port << ", " << prio << std::endl;
                 if (sram_buffer_occupy > alpha * sram_buffer_remain) {
                     // evict when queue len > DT evict threshold
+                    // std::cout << sram_buffer_occupy << ", " << alpha << ", " << sram_buffer_remain << std::endl;
                     if (voqManager->TryEvictOneBatch(
                         port, prio, write_buffer_required, dram_buffer_size, packetEvicted)) {
                         // update last port
+                        // std::cout << "evict one batch" << std::endl;
                         m_lastPort[prio] = port;
                         return true;
                     }
