@@ -14,15 +14,16 @@ class AdmissionControl : public Object
   public:
     enum AdmissionCheckResult 
     {
-      DROP,
-      ENQUEUE_SRAM,
-      ENQUEUE_DRAM,
+        DROP,
+        ENQUEUE_SRAM,
+        ENQUEUE_DRAM,
     };
+
+    static std::string ToString(AdmissionCheckResult result);
   public:
     static TypeId GetTypeId();
 
     AdmissionCheckResult CheckAdmission(Ptr<QueueDiscItem> item);
-
   private:
     virtual AdmissionCheckResult DoCheckAdmission(Ptr<QueueDiscItem> item) = 0;
 };

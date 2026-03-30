@@ -51,19 +51,8 @@ main(int argc, char* argv[])
 {
     hb::StarSimHelper simHelper("example");
 
-    // buffer usage
-    simHelper.EnableSramBufferUsageTracing();
-    simHelper.EnableDramBufferUsageTracing();
-    simHelper.EnableWriteBufferUsageTracing();
-
-    // queue status
-    simHelper.EnableVOQUsageTracing();
-
-    // throughput
-    simHelper.EnablePortThroughputTracing();
-    simHelper.EnableSramThroughputTracing();
-    simHelper.EnableWBufferThroughputTracing();
-    simHelper.EnableHbmThroughputTracing();
+    // trace
+    simHelper.EnableAllTracing();
 
     simHelper.Run();
 

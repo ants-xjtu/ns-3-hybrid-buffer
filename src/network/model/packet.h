@@ -723,118 +723,56 @@ class Packet : public SimpleRefCount<Packet>
      */
     Ptr<NixVector> GetNixVector() const;
 
-    /**
-     * Set the ready state.
-     *
-     * This method should be called when this packet is completely read
-     * from the buffer.
-     *
-     * \param [in] status the status to be set
-     */
-    void SetMmuFetchStatus(bool status);
+    void SetTmReadComplete(bool status);
+    bool GetTmReadComplete() const;
 
-    /**
-     * Get the ready state.
-     *
-     * \returns true if the packet is fetched from mmu
-     */
-    bool GetMmuFetchStatus() const;
+    void SetTmDstPort(uint32_t port);
+    uint32_t GetTmDstPort() const;
 
-    /**
-     * Set the mmu used destination port.
-     *
-     * \param [in] port The port number.
-     */
-    void SetMmuUsedPort(uint32_t port);
-
-    /**
-     * Get the mmu used destination port.
-     *
-     * \returns The port number.
-     */
-    uint32_t GetMmuUsedPort() const;
-
-    /**
-     * Set the mmu used priority.
-     *
-     * \param [in] prior The priority.
-     */
-    void SetMmuUsedPriority(uint32_t prior);
-
-    /**
-     * Get the mmu used priority.
-     *
-     * \returns The priority.
-     */
-    uint32_t GetMmuUsedPriority() const;
+    void SetTmTrafficClass(uint32_t tc);
+    uint32_t GetTmTrafficClass() const;
 
     /**
      * \brief The Packet Location Enum Type.
      */
-    typedef enum
+    enum class Location
     {
         NOTINBUFFER,        //!< The Packet not in Buffer, maybe in egress channel or ingress netdeive
         SRAM,               //!< The Packet is buffered in sram
-        EVICT,              //!< The Packet is pending to be evicted
-        WBUFFER,            //!< The Packet is buffered in wbuffer.
         DRAM,               //!< The Packet is buffered in dram
-        DROP                //!< The Packet is dropped
-    } Location;
+    };
 
-    /**
-     * \brief Set the which buffer the packet is in
-     *
-     * \param [in] location Location.
-     */
     void SetLocation(Location location);
-
-    /**
-     * \brief Get the location of this Packet.
-     *
-     * \returns Return the location.
-     */
     Location GetLocation() const;
 
-    void SetDramBufferId(uint64_t bufferId);
+    void SetDramBundleId(uint32_t bufferId);
+    uint32_t GetDramBundleId() const;
 
-    int GetDramBufferId() const;
+    void SetDramBundleOffset(uint32_t offset);
+    uint32_t GetDramBundleOffset() const;
 
-    void SetSramBufferId(uint64_t bufferId);
+    void SetWcacheChunckOccupy(uint32_t length);
+    uint32_t GetWcacheChunckOccupy() const;
 
-    int GetSramBufferId() const;
-
-    void ResetSramBufferOccupy();
-
-    void IncreaseSramBufferOccupy();
-
-    uint64_t GetSramBufferOccupy() const;
- 
-    void SetPackedPacketSize(uint64_t size);
-
-    uint64_t GetPackedPacketSize() const;
+    void SetSramBufferOccupy(uint32_t occupy);
+    uint32_t GetSramBufferOccupy() const;
 
     Time GetReadStart() const;
-
     void SetReadStart(Time start);
 
     Time GetReadEnd() const;
-
     void SetReadEnd(Time end);
 
     Time GetQueueEnd() const;
-
     void SetQueueEnd(Time end);
 
     Time GetDepart() const;
-    
     void SetDepart(Time time);
 
     Time GetArrive() const;
-    
     void SetArrive(Time time);
 
     void SetRank(uint64_t rank);
-
     uint64_t GetRank() const;
 
     /**
@@ -909,7 +847,6 @@ class Packet : public SimpleRefCount<Packet>
     uint32_t Deserialize(const uint8_t* buffer, uint32_t size);
 
     Buffer m_buffer;               //!< the packet buffer (it's actual contents)
-    Location m_location;           //!< the Packet Location;
     ByteTagList m_byteTagList;     //!< the ByteTag list
     PacketTagList m_packetTagList; //!< the packet's Tag list
     PacketMetadata m_metadata;     //!< the packet's metadata
@@ -919,18 +856,20 @@ class Packet : public SimpleRefCount<Packet>
 
     static uint32_t m_globalUid; //!< Global counter of packets Uid
 
-    /* State used in reorder model */
-    bool m_mmuFetchStatus; //!< the state to indicate whether this packet is fetched from mmu
+    // used in traffic manager
+    Location m_location;           //!< the Packet Location;
 
-    /* State used in switch mmu */
-    uint32_t m_mmuDstPort;  //!< the destination port in passing switch
-    uint32_t m_mmuPriority; //!< the priority in passing switch
+    bool m_tmReadComplete; //!< the state to indicate whether this packet is fetched from buffer
+
+    uint32_t m_tmDstPort;  //!< the destination port in passing switch
+    uint32_t m_tmTrafficClass; //!< the priority in passing switch
     
-    uint64_t m_dramBufferId;
-    uint64_t m_sramBufferId;
+    uint32_t m_dramBundleId;
+    
+    uint32_t m_dramBundleOffset;
+    uint32_t m_wcacheChunckOccupy;
 
-    uint64_t m_sramBufferOccupy;
-    uint64_t m_packedPacketSize; //!< the actual size of packed packet bundle
+    uint32_t m_sramBufferOccupy;
 
     Time m_readStart;
     Time m_readEnd;

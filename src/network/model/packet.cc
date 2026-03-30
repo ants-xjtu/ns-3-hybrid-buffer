@@ -29,7 +29,7 @@
 
 namespace ns3
 {
-  
+
 NS_LOG_COMPONENT_DEFINE("Packet");
 
 uint32_t Packet::m_globalUid = 0;
@@ -140,7 +140,6 @@ Packet::Copy() const
 
 Packet::Packet()
     : m_buffer(),
-      m_location(NOTINBUFFER),
       m_byteTagList(),
       m_packetTagList(),
       /* The upper 32 bits of the packet id in
@@ -151,13 +150,14 @@ Packet::Packet()
        */
       m_metadata(static_cast<uint64_t>(Simulator::GetSystemId()) << 32 | m_globalUid, 0),
       m_nixVector(nullptr),
-      m_mmuFetchStatus(false),
-      m_mmuDstPort(0),
-      m_mmuPriority(0),
-      m_dramBufferId(0),
-      m_sramBufferId(0),
+      m_location(Location::NOTINBUFFER),
+      m_tmReadComplete(false),
+      m_tmDstPort(0),
+      m_tmTrafficClass(0),
+      m_dramBundleId(0),
+      m_dramBundleOffset(0),
+      m_wcacheChunckOccupy(0),
       m_sramBufferOccupy(0),
-      m_packedPacketSize(0),
       m_readStart(Time(0)),
       m_readEnd(Time(0)),
       m_queueEnd(Time(0)),
@@ -170,10 +170,23 @@ Packet::Packet()
 
 Packet::Packet(const Packet& o)
     : m_buffer(o.m_buffer),
-      m_location(NOTINBUFFER),
       m_byteTagList(o.m_byteTagList),
       m_packetTagList(o.m_packetTagList),
-      m_metadata(o.m_metadata)
+      m_metadata(o.m_metadata),
+      m_location(o.m_location),
+      m_tmReadComplete(o.m_tmReadComplete),
+      m_tmDstPort(o.m_tmDstPort),
+      m_tmTrafficClass(o.m_tmTrafficClass),
+      m_dramBundleId(o.m_dramBundleId),
+      m_dramBundleOffset(o.m_dramBundleOffset),
+      m_wcacheChunckOccupy(o.m_wcacheChunckOccupy),
+      m_sramBufferOccupy(o.m_sramBufferOccupy),
+      m_readStart(o.m_readStart),
+      m_readEnd(o.m_readEnd),
+      m_queueEnd(o.m_queueEnd),
+      m_arrive(o.m_arrive),
+      m_depart(o.m_depart),
+      m_rank(o.m_rank)
 {
     o.m_nixVector ? m_nixVector = o.m_nixVector->Copy() : m_nixVector = nullptr;
 }
@@ -190,12 +203,27 @@ Packet::operator=(const Packet& o)
     m_packetTagList = o.m_packetTagList;
     m_metadata = o.m_metadata;
     o.m_nixVector ? m_nixVector = o.m_nixVector->Copy() : m_nixVector = nullptr;
+
+    m_location = o.m_location;
+    m_tmReadComplete = o.m_tmReadComplete;
+    m_tmDstPort = o.m_tmDstPort;
+    m_tmTrafficClass = o.m_tmTrafficClass;
+    m_dramBundleId = o.m_dramBundleId;
+    m_dramBundleOffset = o.m_dramBundleOffset;
+    m_wcacheChunckOccupy = o.m_wcacheChunckOccupy;
+    m_sramBufferOccupy = o.m_sramBufferOccupy;
+    m_readStart = o.m_readStart;
+    m_readEnd = o.m_readEnd;
+    m_queueEnd = o.m_queueEnd;
+    m_arrive = o.m_arrive;
+    m_depart = o.m_depart;
+    m_rank = o.m_rank;
+
     return *this;
 }
 
 Packet::Packet(uint32_t size)
     : m_buffer(size),
-      m_location(NOTINBUFFER),
       m_byteTagList(),
       m_packetTagList(),
       /* The upper 32 bits of the packet id in
@@ -205,18 +233,45 @@ Packet::Packet(uint32_t size)
        * global UID
        */
       m_metadata(static_cast<uint64_t>(Simulator::GetSystemId()) << 32 | m_globalUid, size),
-      m_nixVector(nullptr)
+      m_nixVector(nullptr),
+      m_location(Location::NOTINBUFFER),
+      m_tmReadComplete(false),
+      m_tmDstPort(0),
+      m_tmTrafficClass(0),
+      m_dramBundleId(0),
+      m_dramBundleOffset(0),
+      m_wcacheChunckOccupy(0),
+      m_sramBufferOccupy(0),
+      m_readStart(Time(0)),
+      m_readEnd(Time(0)),
+      m_queueEnd(Time(0)),
+      m_arrive(Time(0)),
+      m_depart(Time(0)),
+      m_rank(0)
 {
     m_globalUid++;
 }
 
 Packet::Packet(const uint8_t* buffer, uint32_t size, bool magic)
     : m_buffer(0, false),
-      m_location(NOTINBUFFER),
       m_byteTagList(),
       m_packetTagList(),
       m_metadata(0, 0),
-      m_nixVector(nullptr)
+      m_nixVector(nullptr),
+      m_location(Location::NOTINBUFFER),
+      m_tmReadComplete(false),
+      m_tmDstPort(0),
+      m_tmTrafficClass(0),
+      m_dramBundleId(0),
+      m_dramBundleOffset(0),
+      m_wcacheChunckOccupy(0),
+      m_sramBufferOccupy(0),
+      m_readStart(Time(0)),
+      m_readEnd(Time(0)),
+      m_queueEnd(Time(0)),
+      m_arrive(Time(0)),
+      m_depart(Time(0)),
+      m_rank(0)
 {
     NS_ASSERT(magic);
     Deserialize(buffer, size);
@@ -224,7 +279,6 @@ Packet::Packet(const uint8_t* buffer, uint32_t size, bool magic)
 
 Packet::Packet(const uint8_t* buffer, uint32_t size)
     : m_buffer(),
-      m_location(NOTINBUFFER),
       m_byteTagList(),
       m_packetTagList(),
       /* The upper 32 bits of the packet id in
@@ -234,7 +288,21 @@ Packet::Packet(const uint8_t* buffer, uint32_t size)
        * global UID
        */
       m_metadata(static_cast<uint64_t>(Simulator::GetSystemId()) << 32 | m_globalUid, size),
-      m_nixVector(nullptr)
+      m_nixVector(nullptr),
+      m_location(Location::NOTINBUFFER),
+      m_tmReadComplete(false),
+      m_tmDstPort(0),
+      m_tmTrafficClass(0),
+      m_dramBundleId(0),
+      m_dramBundleOffset(0),
+      m_wcacheChunckOccupy(0),
+      m_sramBufferOccupy(0),
+      m_readStart(Time(0)),
+      m_readEnd(Time(0)),
+      m_queueEnd(Time(0)),
+      m_arrive(Time(0)),
+      m_depart(Time(0)),
+      m_rank(0)
 {
     m_globalUid++;
     m_buffer.AddAtStart(size);
@@ -247,11 +315,24 @@ Packet::Packet(const Buffer& buffer,
                const PacketTagList& packetTagList,
                const PacketMetadata& metadata)
     : m_buffer(buffer),
-      m_location(NOTINBUFFER),
       m_byteTagList(byteTagList),
       m_packetTagList(packetTagList),
       m_metadata(metadata),
-      m_nixVector(nullptr)
+      m_nixVector(nullptr),
+      m_location(Location::NOTINBUFFER),
+      m_tmReadComplete(false),
+      m_tmDstPort(0),
+      m_tmTrafficClass(0),
+      m_dramBundleId(0),
+      m_dramBundleOffset(0),
+      m_wcacheChunckOccupy(0),
+      m_sramBufferOccupy(0),
+      m_readStart(Time(0)),
+      m_readEnd(Time(0)),
+      m_queueEnd(Time(0)),
+      m_arrive(Time(0)),
+      m_depart(Time(0)),
+      m_rank(0)
 {
 }
 
@@ -315,7 +396,8 @@ uint32_t
 Packet::RemoveHeader(Header& header)
 {
     uint32_t deserialized = header.Deserialize(m_buffer.Begin());
-    if (deserialized == 0) {
+    if (deserialized == 0)
+    {
         return 0;
     }
     NS_LOG_FUNCTION(this << header.GetInstanceTypeId().GetName() << deserialized);
@@ -1066,45 +1148,45 @@ Packet::GetPacketTagIterator() const
 }
 
 void
-Packet::SetMmuFetchStatus(bool status)
+Packet::SetTmReadComplete(bool status)
 {
     NS_LOG_FUNCTION(this);
-    m_mmuFetchStatus = status;
+    m_tmReadComplete = status;
 }
 
 bool
-Packet::GetMmuFetchStatus() const
+Packet::GetTmReadComplete() const
 {
     NS_LOG_FUNCTION(this);
-    return m_mmuFetchStatus;
+    return m_tmReadComplete;
 }
 
 void
-Packet::SetMmuUsedPort(uint32_t port)
+Packet::SetTmDstPort(uint32_t port)
 {
     NS_LOG_FUNCTION(this);
-    m_mmuDstPort = port;
+    m_tmDstPort = port;
 }
 
 uint32_t
-Packet::GetMmuUsedPort() const
+Packet::GetTmDstPort() const
 {
     NS_LOG_FUNCTION(this);
-    return m_mmuDstPort;
+    return m_tmDstPort;
 }
 
 void
-Packet::SetMmuUsedPriority(uint32_t prior)
+Packet::SetTmTrafficClass(uint32_t prior)
 {
     NS_LOG_FUNCTION(this);
-    m_mmuPriority = prior;
+    m_tmTrafficClass = prior;
 }
 
 uint32_t
-Packet::GetMmuUsedPriority() const
+Packet::GetTmTrafficClass() const
 {
     NS_LOG_FUNCTION(this);
-    return m_mmuPriority;
+    return m_tmTrafficClass;
 }
 
 void
@@ -1117,145 +1199,138 @@ Packet::SetLocation(Location location)
 Packet::Location
 Packet::GetLocation() const
 {
-    NS_LOG_FUNCTION(this); 
+    NS_LOG_FUNCTION(this);
     return m_location;
 }
 
-void 
-Packet::SetDramBufferId(uint64_t bufferId) 
+void
+Packet::SetDramBundleId(uint32_t bufferId)
 {
     NS_LOG_FUNCTION(this);
-    m_dramBufferId = bufferId;
+    m_dramBundleId = bufferId;
 }
 
-int 
-Packet::GetDramBufferId() const 
+uint32_t
+Packet::GetDramBundleId() const
 {
     NS_LOG_FUNCTION(this);
-    return m_dramBufferId;
+    return m_dramBundleId;
 }
 
 void
-Packet::SetSramBufferId(uint64_t bufferId) 
+Packet::SetSramBufferOccupy(uint32_t occupy)
 {
     NS_LOG_FUNCTION(this);
-    m_sramBufferId = bufferId;
+    m_sramBufferOccupy = occupy;
 }
 
-int 
-Packet::GetSramBufferId() const 
-{
-    NS_LOG_FUNCTION(this);
-    return m_sramBufferId;
-}
-
-void
-Packet::ResetSramBufferOccupy() 
-{
-    NS_LOG_FUNCTION(this);
-    m_sramBufferOccupy = 0;
-}
-
-void
-Packet::IncreaseSramBufferOccupy() 
-{
-    NS_LOG_FUNCTION(this);
-    m_sramBufferOccupy += 1;
-}
-
-uint64_t
-Packet::GetSramBufferOccupy() const 
+uint32_t
+Packet::GetSramBufferOccupy() const
 {
     NS_LOG_FUNCTION(this);
     return m_sramBufferOccupy;
 }
 
 void
-Packet::SetPackedPacketSize(uint64_t size) 
+Packet::SetDramBundleOffset(uint32_t offset)
 {
     NS_LOG_FUNCTION(this);
-    m_packedPacketSize = size;
+    m_dramBundleOffset = offset;
 }
 
-uint64_t
-Packet::GetPackedPacketSize() const 
+uint32_t
+Packet::GetDramBundleOffset() const
 {
     NS_LOG_FUNCTION(this);
-    return m_packedPacketSize;
+    return m_dramBundleOffset;
 }
 
-Time 
-Packet::GetReadStart() const 
+void
+Packet::SetWcacheChunckOccupy(uint32_t occupy)
+{
+    NS_LOG_FUNCTION(this);
+    m_wcacheChunckOccupy = occupy;
+}
+
+uint32_t
+Packet::GetWcacheChunckOccupy() const
+{
+    NS_LOG_FUNCTION(this);
+    return m_wcacheChunckOccupy;
+}
+
+Time
+Packet::GetReadStart() const
 {
     NS_LOG_FUNCTION(this);
     return m_readStart;
 }
 
-void 
-Packet::SetReadStart(Time start) 
+void
+Packet::SetReadStart(Time start)
 {
     NS_LOG_FUNCTION(this << start);
     m_readStart = start;
 }
 
 Time
-Packet::GetReadEnd() const 
+Packet::GetReadEnd() const
 {
     NS_LOG_FUNCTION(this);
     return m_readEnd;
 }
 
-void 
-Packet::SetReadEnd(Time end) 
+void
+Packet::SetReadEnd(Time end)
 {
     NS_LOG_FUNCTION(this << end);
     m_readEnd = end;
 }
 
 Time
-Packet::GetQueueEnd() const 
+Packet::GetQueueEnd() const
 {
     NS_LOG_FUNCTION(this);
     return m_queueEnd;
 }
 
-void 
-Packet::SetQueueEnd(Time end) 
+void
+Packet::SetQueueEnd(Time end)
 {
     NS_LOG_FUNCTION(this << end);
     m_queueEnd = end;
 }
 
 Time
-Packet::GetDepart() const 
+Packet::GetDepart() const
 {
     NS_LOG_FUNCTION(this);
     return m_depart;
 }
 
-void 
-Packet::SetDepart(Time time) 
+void
+Packet::SetDepart(Time time)
 {
     NS_LOG_FUNCTION(this << time);
     m_depart = time;
 }
 
 Time
-Packet::GetArrive() const 
+Packet::GetArrive() const
 {
     NS_LOG_FUNCTION(this);
     return m_arrive;
 }
 
-void 
-Packet::SetArrive(Time time) 
+void
+Packet::SetArrive(Time time)
 {
     NS_LOG_FUNCTION(this << time);
     m_arrive = time;
 }
 
 void
-Packet::SetRank(uint64_t rank) 
+Packet::SetRank(uint64_t rank)
 {
     NS_LOG_FUNCTION(this);
     m_rank = rank;

@@ -20,11 +20,12 @@
 #ifndef TRAFFIC_MANAGER_HELPER_H
 #define TRAFFIC_MANAGER_HELPER_H
 
+#include "ns3/dram-scheduler.h"
+#include "ns3/traffic-manager-config.h"
 #include "ns3/node-container.h"
 #include "ns3/node.h"
 #include "ns3/object.h"
 #include "ns3/traffic-manager.h"
-#include "ns3/buffer-pool.h"
 #include "ns3/admission-control.h"
 #include "ns3/eviction-control.h"
 #include "ns3/off-chip-buffer.h"
@@ -50,7 +51,7 @@ class TrafficManagerHelper : public Object
     /**
      * Constructor: Create a new SwitchMmuHelper.
      */
-    TrafficManagerHelper(TrafficManager::RouterConfig routerConfig);
+    TrafficManagerHelper(TrafficManagerConfig routerConfig);
 
     /**
      * Destroy a SwitchMmuHelper.
@@ -70,19 +71,17 @@ class TrafficManagerHelper : public Object
   private:
     void Setup();
 
-    ObjectFactory m_mmuFactory;
+    ObjectFactory m_trafficManagerFactory;
     ObjectFactory m_offChipBufferFactory;
     ObjectFactory m_onChipBufferFactory;
-    ObjectFactory m_sramBufferPoolFactory;
-    ObjectFactory m_writeBufferPoolFactory;
-    ObjectFactory m_dramBufferPoolFactory;
     ObjectFactory m_voqManagerFactory;
     ObjectFactory m_oqManagerFactory;
     ObjectFactory m_admissionControlFactory;
     ObjectFactory m_evictionControlFactory;
     ObjectFactory m_memorySystemFactory;
+    ObjectFactory m_dramSchedulerFactory;
 
-    TrafficManager::RouterConfig m_routerConfig;    
+    TrafficManagerConfig m_tmConfig;
 };
 
 } // namespace ns3

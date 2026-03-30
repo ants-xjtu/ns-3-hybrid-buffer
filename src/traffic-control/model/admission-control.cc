@@ -21,9 +21,25 @@ AdmissionControl::GetTypeId()
 AdmissionControl::AdmissionCheckResult
 AdmissionControl::CheckAdmission(Ptr<QueueDiscItem> item)
 {
-    NS_LOG_FUNCTION(this << item);
+    NS_LOG_FUNCTION(this);
     AdmissionCheckResult res =  DoCheckAdmission(item);
     return res;
+}
+
+std::string
+AdmissionControl::ToString(AdmissionCheckResult result)
+{
+    switch (result) {
+        case AdmissionCheckResult::DROP:
+            return "drop";
+        case AdmissionCheckResult::ENQUEUE_SRAM:
+            return "sram";
+        case AdmissionCheckResult::ENQUEUE_DRAM:
+            return "dram";
+        default: break;
+    }
+
+    return "";
 }
 
 }

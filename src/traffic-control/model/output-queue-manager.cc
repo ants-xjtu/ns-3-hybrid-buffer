@@ -1,6 +1,7 @@
 #include "output-queue-manager.h"
 #include "ns3/pointer.h"
 #include "ns3/simulator.h"
+#include <cstdint>
 
 namespace ns3 
 {
@@ -21,22 +22,41 @@ OutputQueueManager::GetTypeId()
             PointerValue(),
             MakePointerAccessor(&OutputQueueManager::m_queueDisc),
             MakePointerChecker<QueueDisc>())
-            .AddAttribute("Port",
-                "Output Port Number",
-                UintegerValue(0),
-                MakeUintegerAccessor(&OutputQueueManager::SetPortId, &OutputQueueManager::GetPortId),
-                MakeUintegerChecker<uint32_t>())
-            .AddTraceSource("PortSend",
-                "Send a packet to netdevice",
-                MakeTraceSourceAccessor(&OutputQueueManager::m_tracePortSend),
-                "ns3::OutputQueueManager::TracedCallback")
-            .AddTraceSource("PacketDequeue",
-                "Send a packet to netdevice",
-                MakeTraceSourceAccessor(&OutputQueueManager::m_tracePacketDequeued),
-                "ns3::OutputQueueManager::TracedCallback")
+        .AddAttribute("Port",
+            "Output Port Number",
+            UintegerValue(0),
+            MakeUintegerAccessor(&OutputQueueManager::SetPortId, &OutputQueueManager::GetPortId),
+            MakeUintegerChecker<uint32_t>())
+        .AddAttribute("CreditSize",
+            "Credit Size",
+            UintegerValue(OutputQueueManager::DEFAULT_CREDIT_SIZE),
+            MakeUintegerAccessor(&OutputQueueManager::SetCreditSize, &OutputQueueManager::GetCreditSize),
+            MakeUintegerChecker<uint32_t>())
+        .AddAttribute("EgressBufferSize",
+            "Egress Buffer Size per port",
+            UintegerValue(OutputQueueManager::DEFAULT_EGRESS_BUFFER_SIZE),
+            MakeUintegerAccessor(&OutputQueueManager::SetEgressBufferSize, &OutputQueueManager::GetEgressBufferSize),
+            MakeUintegerChecker<uint32_t>())
+        .AddTraceSource("EgressBufferUsage",
+            "Trace Egress Buffer Usage",
+            MakeTraceSourceAccessor(&OutputQueueManager::m_traceEgressBufferUsage),
+            "ns3::OutputQueueManager::TracedCallback")
         ;
 
     return tid;
+}
+
+OutputQueueManager::Stats::Stats()
+    : egressBufferOccupy(0)
+{
+    NS_LOG_FUNCTION(this);
+}
+
+const OutputQueueManager::Stats&
+OutputQueueManager::GetStats()
+{
+    NS_LOG_FUNCTION(this);
+    return m_stats;
 }
 
 OutputQueueManager::OutputQueueManager()
@@ -118,13 +138,16 @@ void
 OutputQueueManager::CreditGrant()
 {
     NS_LOG_FUNCTION(this);
-    
-    NS_ASSERT(m_queueDisc->GetMaxSize().GetUnit() == QueueSizeUnit::BYTES);
-    uint64_t credit_value = m_queueDisc->GetMaxSize().GetValue() - m_queueDisc->GetNBytes();
 
-    if (!m_sendCredit.IsNull()) {
-        m_sendCredit(m_portId, credit_value);
+    uint32_t creditRemain;
+    if (!m_sendCredit.IsNull() && GetEgressBufferRemain() >= m_creditSize) {
+        m_stats.egressBufferOccupy += m_creditSize;
+        m_sendCredit(m_portId, m_creditSize, creditRemain);
+        // std::cout << "credit remain: " << creditRemain << std::endl;
+        m_stats.egressBufferOccupy -= creditRemain;
     }
+
+    m_traceEgressBufferUsage(m_portId);
 }
 
 void
@@ -153,14 +176,51 @@ void
 OutputQueueManager::PacketDequeued(Ptr<const QueueDiscItem> item)
 {
     NS_LOG_FUNCTION(this);
-
-    item->GetPacket()->SetLocation(Packet::Location::NOTINBUFFER);
-
-    m_tracePortSend(item);
-
-    m_tracePacketDequeued(item);
-
+    m_stats.egressBufferOccupy -= item->GetSize();
+    // m_traceEgressBufferUsage(m_portId);
     Simulator::ScheduleNow(&OutputQueueManager::CreditGrant, this);
+}
+
+void
+OutputQueueManager::SetCreditSize(uint32_t size)
+{
+    NS_LOG_FUNCTION(this);
+    m_creditSize = size;
+}
+
+uint32_t
+OutputQueueManager::GetCreditSize() const
+{
+    NS_LOG_FUNCTION(this);
+    return m_creditSize;
+}
+
+void
+OutputQueueManager::SetEgressBufferSize(uint64_t size)
+{
+    NS_LOG_FUNCTION(this);
+    m_egressBufferSize = size;
+}
+
+uint64_t
+OutputQueueManager::GetEgressBufferSize() const
+{
+    NS_LOG_FUNCTION(this);
+    return m_egressBufferSize;
+}
+
+uint64_t
+OutputQueueManager::GetEgressBufferOccupy() const
+{
+    NS_LOG_FUNCTION(this);
+    return m_stats.egressBufferOccupy;
+}
+
+uint64_t
+OutputQueueManager::GetEgressBufferRemain() const
+{
+    NS_LOG_FUNCTION(this);
+    return m_egressBufferSize - m_stats.egressBufferOccupy;
 }
 
 }

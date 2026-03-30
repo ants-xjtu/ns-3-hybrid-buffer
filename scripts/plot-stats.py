@@ -2,6 +2,7 @@ import pandas as pd
 import matplotlib.pyplot as plt
 import argparse
 import os
+import matplotlib as mpl
 
 def main():
     # 1. 配置命令行参数
@@ -24,7 +25,8 @@ def main():
 
     # 3. 绘图设置
     plt.figure(figsize=(12, 7))
-    
+    mpl.rcParams['agg.path.chunksize'] = 10000
+
     # 检查 X 轴是否存在
     if args.x_axis not in df.columns:
         print(f"错误: X 轴列名 '{args.x_axis}' 不存在。")
@@ -50,6 +52,7 @@ def main():
     plt.ylabel("Value", fontsize=12)
     plt.grid(True, linestyle='--', alpha=0.6)
     plt.legend(loc='best') # 自动寻找最佳图例位置
+    plt.ylim(bottom=0)
 
     # 6. 保存图片
     if args.output:

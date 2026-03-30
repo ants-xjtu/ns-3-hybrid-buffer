@@ -19,12 +19,13 @@
 
 #include "traffic-manager.h"
 #include "admission-control.h"
-#include "DT-admission-control.h"
+#include "credit-scheduler.h"
+#include "dram-bundle.h"
 #include "eviction-control.h"
-#include "DT-eviction-control.h"
 #include "off-chip-buffer.h"
 #include "on-chip-buffer.h"
 #include "output-queue-manager.h"
+#include "traffic-manager-config.h"
 #include "virtual-output-queue-manager.h"
 
 #include "ns3/simulator.h"
@@ -39,8 +40,8 @@
 #include "ns3/ipv4-header.h"
 #include "ns3/ipv4-queue-disc-item.h"
 
+#include <cstddef>
 #include <cstdint>
-#include <ostream>
 #include <string>
 #include <vector>
 
@@ -50,132 +51,6 @@ namespace ns3
 NS_LOG_COMPONENT_DEFINE("TrafficManager");
 
 NS_OBJECT_ENSURE_REGISTERED(TrafficManager);
-
-ATTRIBUTE_HELPER_CPP(FloatPriomap);
-ATTRIBUTE_HELPER_CPP(IntegerPriomap);
-
-std::ostream&
-operator<<(std::ostream& os, const FloatPriomap& priomap)
-{
-    std::copy(priomap.begin(), priomap.end() - 1, std::ostream_iterator<uint16_t>(os, " "));
-    os << priomap.back();
-    return os;
-}
-
-std::istream&
-operator>>(std::istream& is, FloatPriomap& priomap)
-{
-    for (int i = 0; i < TrafficManager::MAX_PRIORITY_NUM; i++)
-    {
-        if (!(is >> priomap[i]))
-        {
-            NS_FATAL_ERROR("Incomplete priomap specification ("
-                           << i << " values provided, 8 required)");
-        }
-    }
-    return is;
-}
-
-std::ostream&
-operator<<(std::ostream& os, const IntegerPriomap& priomap)
-{
-    std::copy(priomap.begin(), priomap.end() - 1, std::ostream_iterator<uint16_t>(os, " "));
-    os << priomap.back();
-    return os;
-}
-
-std::istream&
-operator>>(std::istream& is, IntegerPriomap& priomap)
-{
-    for (int i = 0; i < TrafficManager::MAX_PRIORITY_NUM; i++)
-    {
-        if (!(is >> priomap[i]))
-        {
-            NS_FATAL_ERROR("Incomplete priomap specification ("
-                           << i << " values provided, 8 required)");
-        }
-    }
-    return is;
-}
-
-TrafficManager::RouterConfig::RouterConfig()
-    : nPort(TrafficManager::MAX_PORT_NUM),
-    nPriority(TrafficManager::MAX_PRIORITY_NUM),
-    sramBufferSize(OnChipBuffer::DEFAULT_SRAM_BUFFER_SIZE),
-    sramBufferNum(OnChipBuffer::DEFAULT_SRAM_BUFFER_NUM),
-    dramBufferSize(OffChipBuffer::DEFAULT_DRAM_BUFFER_SIZE),
-    dramBufferNum(OffChipBuffer::DEFAULT_DRAM_BUFFER_NUM),
-    dramAtomicOpsize(MemorySystem::DEFAULT_DRAM_ATOMIC_OPSIZE),
-    dramChannelNum(MemorySystem::DEFAULT_CHANNEL_NUM),
-    dramConfigPath(MemorySystem::DEFAULT_DRAM_CONFIG_PATH),
-    dramClockPeriod(NanoSeconds(1)),
-    writeBufferSize(OffChipBuffer::DEFAULT_WRITE_BUFFER_SIZE),
-    writeBufferNum(OffChipBuffer::DEFAULT_WRITE_BUFFER_NUM),
-    prefetchBufferSize(TrafficManager::DEFAULT_PREFETCH_BUFFER_SIZE),
-    bmPolicy(TrafficManager::DEFAULT_BM_POLICY),
-    queueType(VirtualOutputQueueManager::QueueType::HYBRID)
-{
-    NS_LOG_FUNCTION(this);
-}
-
-void
-TrafficManager::RouterConfig::Print(std::ostream& os) const
-{
-    NS_LOG_FUNCTION(this);
-    
-    os << std::endl
-        << "Router Config: " 
-        << std::endl
-        << "Port: " << nPort 
-        << std::endl
-        << "Priority: " << nPriority
-        << std::endl
-        << "Sram Buffer Size: " << sramBufferSize
-        << std::endl
-        << "Sram Buffer Num: " << sramBufferNum
-        << std::endl
-        << "Dram Buffer Size: " << dramBufferSize
-        << std::endl
-        << "Dram Buffer Num: " << dramBufferNum
-        << std::endl
-        << "Dram Atomic Opsize: " << dramAtomicOpsize
-        << std::endl
-        << "Dram Channel Num: " << dramChannelNum
-        << std::endl
-        << "Dram Clock Period: " << dramClockPeriod
-        << std::endl
-        << "Write Buffer Size: " << writeBufferSize
-        << std::endl
-        << "Write Buffer Num: " << writeBufferNum
-        << std::endl
-        << "Dram Atomic Op Size: " << dramAtomicOpsize
-        << std::endl
-        << "Dram Config Path " << dramConfigPath
-        << std::endl
-        << "Prefetch Buffer Size: " << prefetchBufferSize
-        << std::endl
-        << "BM Policy: " << TrafficManager::ToString(bmPolicy)
-        << std::endl
-        << "VOQ Type: " << VirtualOutputQueueManager::ToString(queueType)
-        << std::endl;
-
-    os << std::endl;
-}
-
-std::string
-TrafficManager::ToString(BMPolicy policy)
-{
-    switch (policy) {
-        case (BMPolicy::DT):
-            return "DT";
-        case (BMPolicy::BANDWIDTH_AWARE):
-            return "BBM";
-        case (BMPolicy::OCCAMY):
-            return "Occamy";
-        default:
-            return "Unknown";
-    }
-}
 
 TrafficManager::Stats::Stats()
     : nTotalBufferedPackets(0),
@@ -190,67 +65,11 @@ TrafficManager::Stats::Stats()
     NS_LOG_FUNCTION(this);
 }
 
-uint64_t 
-TrafficManager::Stats::GetNTotalBufferedPackets() const
-{
-    NS_LOG_FUNCTION(this);
-    return nTotalBufferedPackets;
-}
-
-uint64_t 
-TrafficManager::Stats::GetNTotalBufferedBytes() const
-{
-    NS_LOG_FUNCTION(this);
-    return nTotalBufferedBytes;
-}
-
-uint64_t 
-TrafficManager::Stats::GetNTotalSramBufferedPackets() const
-{
-    NS_LOG_FUNCTION(this);
-    return nTotalSramBufferedPackets;
-}
-
-uint64_t 
-TrafficManager::Stats::GetNTotalSramBufferedBytes() const
-{
-    NS_LOG_FUNCTION(this);
-    return nTotalSramBufferedBytes;
-}
-
-uint64_t 
-TrafficManager::Stats::GetNTotalDramBufferedPackets() const
-{
-    NS_LOG_FUNCTION(this);
-    return nTotalDramBufferedPackets;
-}
-
-uint64_t 
-TrafficManager::Stats::GetNTotalDramBufferedBytes() const
-{
-    NS_LOG_FUNCTION(this);
-    return nTotalDramBufferedBytes;
-}
-
-uint64_t
-TrafficManager::Stats::GetNTotalDroppedPackets() const
-{
-    NS_LOG_FUNCTION(this);
-    return nTotalDroppedPackets;
-}
-
-uint64_t 
-TrafficManager::Stats::GetNTotalDroppedBytes() const
-{
-    NS_LOG_FUNCTION(this);
-    return nTotalDroppedBytes;
-}
-
 TypeId
 TrafficManager::GetTypeId()
 {
     static TypeId tid =
-        TypeId("ns3::SwitchMmu")
+        TypeId("ns3::TrafficManager")
             .SetParent<Object>()
             .SetGroupName("TrafficControl")
             .AddConstructor<TrafficManager>()
@@ -261,35 +80,39 @@ TrafficManager::GetTypeId()
                 MakeUintegerAccessor(&TrafficManager::SetNPort, &TrafficManager::GetNPort),
                 MakeUintegerChecker<uint32_t>(2, TrafficManager::MAX_PORT_NUM))
             .AddAttribute(
-                "PriorityNum",
-                "Number of priority per port",
-                UintegerValue(TrafficManager::MAX_PRIORITY_NUM),
-                MakeUintegerAccessor(&TrafficManager::SetNPriority, &TrafficManager::GetNPriority),
-                MakeUintegerChecker<uint32_t>(1, TrafficManager::MAX_PRIORITY_NUM))
+                "TrafficClassNum",
+                "Number of traffic class",
+                UintegerValue(TrafficManager::MAX_TC_NUM),
+                MakeUintegerAccessor(&TrafficManager::SetNTrafficClass, &TrafficManager::GetNTrafficClass),
+                MakeUintegerChecker<uint32_t>(1, TrafficManager::MAX_TC_NUM))
             .AddTraceSource("PacketArrive",
                             "Router Reveice a packet",
                             MakeTraceSourceAccessor(&TrafficManager::m_tracePacketArrival),
-                            "ns3::SwitchMmu::TracedCallback")
+                            "ns3::TrafficManager::TracedCallback")
             .AddTraceSource("PacketEnqueue",
                             "Enqueue a packet to VOQ",
                             MakeTraceSourceAccessor(&TrafficManager::m_tracePacketEnqueued),
-                            "ns3::SwitchMmu::TracedCallback")
+                            "ns3::TrafficManager::TracedCallback")
             .AddTraceSource("PacketDequeue",
                             "Dequeue a packet from VOQ",
                             MakeTraceSourceAccessor(&TrafficManager::m_tracePacketDequeued),
-                            "ns3::SwitchMmu::TracedCallback")
+                            "ns3::TrafficManager::TracedCallback")
             .AddTraceSource("PacketDrop",
                             "Drop one packet before enqueue",
                             MakeTraceSourceAccessor(&TrafficManager::m_tracePacketDropped),
-                            "ns3::SwitchMmu::TracedCallback")
+                            "ns3::TrafficManager::TracedCallback")
             .AddTraceSource("PacketEvict",
                             "Evict a packet to dram",
                             MakeTraceSourceAccessor(&TrafficManager::m_tracePacketEvicted),
-                            "ns3::SwitchMmu::TracedCallback")
-            .AddTraceSource("PortSend",
+                            "ns3::TrafficManager::TracedCallback")
+            .AddTraceSource("PacketReadLatency",
                             "Dequeue a packet from output queue",
-                            MakeTraceSourceAccessor(&TrafficManager::m_tracePortSend),
-                            "ns3::SwitchMmu::TracedCallback")
+                            MakeTraceSourceAccessor(&TrafficManager::m_tracePacketReadLatency),
+                            "ns3::TrafficManager::TracedCallback")
+            .AddTraceSource("EgressBufferUsage",
+                            "Trace Egress Buffer Usage",
+                        MakeTraceSourceAccessor(&TrafficManager::m_traceEgressBufferUsage),
+                        "ns3::TrafficManager::TracedCallback")
         ;
 
     return tid;
@@ -332,62 +155,84 @@ TrafficManager::DoInitialize()
 {
     NS_LOG_FUNCTION(this);
 
-    if (GetOffChipBuffer() == nullptr) {
-        Ptr<OffChipBuffer> offChipBuffer = CreateObjectWithAttributes<OffChipBuffer>();
-        SetOffChipBuffer(offChipBuffer);
-        NS_ASSERT_MSG(m_offChipBuffer, "SwitchMmu::DoInitialize: off chip buffer not set");
-        AggregateObject(m_offChipBuffer);
-    }
+    m_dropAlphaPerPriority = {8, 8,  4, 4, 4, 2, 2, 2};
+    m_evictAlphaPerPriority = {4, 4, 2, 2, 2, 1, 1, 1.0 / 2};
 
-    if (GetOnChipBuffer() == nullptr) {
-        Ptr<OnChipBuffer> onChipBuffer = CreateObjectWithAttributes<OnChipBuffer>();
-        SetOnChipBuffer(onChipBuffer);
-        NS_ASSERT_MSG(m_onChipBuffer, "SwitchMmu::DoInitialize: on chip buffer not set");
-        AggregateObject(m_onChipBuffer);
-    }
+    Ptr<OnChipBuffer> onChipBuffer = GetOnChipBuffer();
+    NS_ASSERT_MSG(onChipBuffer, "TrafficManager::DoInitialize: on chip buffer not set");
 
-    if (GetEvictionControl() == nullptr) {
-        // default DT eviction
-        Ptr<EvictionControl> evictionControl = CreateObjectWithAttributes<DTEvictionControl>(
-            "PortNum", UintegerValue(32),
-            "PriorityNum", UintegerValue(8)
-        );
-        SetEvictionControl(evictionControl);
-        NS_ASSERT_MSG(m_evictionControl, "SwitchMmu::DoInitialize: eviction control not set");
-        AggregateObject(m_evictionControl);
-    }
+    Ptr<OffChipBuffer> offChipBuffer = GetOffChipBuffer();
+    NS_ASSERT_MSG(offChipBuffer, "TrafficManager::DoInitialize: off chip buffer not set");
 
-    if (GetAdmissionControl() == nullptr) {
-        // default DT admission
-        Ptr<AdmissionControl> admissionControl = CreateObjectWithAttributes<DTAdmissionControl>(
-            "PriorityNum", UintegerValue(8)
-        );
-        SetAdmissionControl(admissionControl);
-        NS_ASSERT_MSG(m_admissionControl, "SwitchMmu::DoInitialize: admission control not set");
-        AggregateObject(m_admissionControl);
-    }
+    Ptr<AdmissionControl> admissionControl = GetAdmissionControl();
+    NS_ASSERT_MSG(admissionControl, "TrafficManager::DoInitialize: admission control not set");
 
-    if (GetVOQManager() == nullptr) {
-        Ptr<VirtualOutputQueueManager> voqManager = CreateObjectWithAttributes<VirtualOutputQueueManager>(
-            "PortNum", UintegerValue(32),
-            "PriorityNum", UintegerValue(8),
-            "MaxSize", QueueSizeValue(QueueSize("100MB")),
-            "QueueType", EnumValue(VirtualOutputQueueManager::QueueType::HYBRID)
-        );
-        SetVOQManager(voqManager);
-        NS_ASSERT_MSG(m_voqManager, "SwitchMmu::DoInitialize: VOQ manager not set");
-        AggregateObject(m_voqManager);
-    }
+    Ptr<EvictionControl> evictionControl = GetEvictionControl();
+    NS_ASSERT_MSG(evictionControl, "TrafficManager::DoInitialize: eviction control not set");
 
-    NS_ASSERT_MSG(m_oqManager.size() == m_nPort, "SwitchMmu::DoInitialize: OQ manager size mismatch");
-    for (uint32_t port = 0; port < m_nPort; port++) {
+    Ptr<VirtualOutputQueueManager> voqManager = GetVOQManager();
+    NS_ASSERT_MSG(voqManager, "TrafficManager::DoInitialize: voq manager not set");
+
+    for (uint32_t port = 0; port < GetNPort(); port++) {
         Ptr<OutputQueueManager> oqManager = GetOQManager(port);
-        NS_ASSERT_MSG(oqManager, "SwitchMmu::DoInitialize: OQ manager not set");
-        // initialize OQ manager
+        NS_ASSERT_MSG(oqManager, "TrafficManager::DoInitialize: oq manager not set");
         oqManager->Initialize();
     }
 
+    for (uint32_t port = 0; port < GetNPort(); port++) {
+        Ptr<ScheduleNode> creditScheduler = GetCreditScheduler(port);
+        NS_ASSERT_MSG(creditScheduler, "TrafficManager::DoInitialize: credit scheduler not set");
+        creditScheduler->Initialize();
+    }
+
+    Ptr<ScheduleNode> evictScheduler = GetEvictScheduler();
+    NS_ASSERT_MSG(evictScheduler, "TrafficManager::DoInitialize: evict scheduler not set");
+    evictScheduler->Initialize();
+
     Object::DoInitialize();
+}
+
+Ptr<ScheduleNode>
+TrafficManager::GetCreditScheduler(uint32_t port) const 
+{
+    NS_LOG_FUNCTION(this);
+    NS_ASSERT_MSG(port < m_nPort, "VirtualOutputQueueManager::GetScheduler: port index overflow");
+    return m_creditScheduler[port];
+}
+
+void
+TrafficManager::AddCreditScheduler(Ptr<ScheduleNode> node)
+{
+    NS_LOG_FUNCTION(this);
+    m_creditScheduler.emplace_back(node);
+}
+
+Ptr<ScheduleNode>
+TrafficManager::GetEvictScheduler() const 
+{
+    NS_LOG_FUNCTION(this);
+    return m_evictScheduler;
+}
+
+void
+TrafficManager::SetEvictScheduler(Ptr<ScheduleNode> node)
+{
+    NS_LOG_FUNCTION(this);
+    m_evictScheduler = node;
+}
+
+void
+TrafficManager::SetConfig(TrafficManagerConfig config)
+{
+    NS_LOG_FUNCTION(this);
+    m_config = config;
+}
+
+const TrafficManagerConfig&
+TrafficManager::GetConfig()
+{
+    NS_LOG_FUNCTION(this);
+    return m_config;
 }
 
 void
@@ -405,17 +250,17 @@ TrafficManager::GetNPort() const
 }
 
 void
-TrafficManager::SetNPriority(uint32_t nPriority)
+TrafficManager::SetNTrafficClass(uint32_t nTrafficClass)
 {
-    NS_LOG_FUNCTION(this << nPriority);
-    m_nPriority = nPriority;
+    NS_LOG_FUNCTION(this << nTrafficClass);
+    m_nTrafficClass = nTrafficClass;
 }
 
 uint32_t
-TrafficManager::GetNPriority() const
+TrafficManager::GetNTrafficClass() const
 {
     NS_LOG_FUNCTION(this);
-    return m_nPriority;
+    return m_nTrafficClass;
 }
 
 void
@@ -424,8 +269,7 @@ TrafficManager::SetOffChipBuffer(Ptr<OffChipBuffer> offChipBuffer)
     NS_LOG_FUNCTION(this);
 
     offChipBuffer->SetReadCompleteCallback(MakeCallback(&TrafficManager::ReadComplete, this));
-    offChipBuffer->SetEvictCallback(MakeCallback(&TrafficManager::EvictNextBatch, this));
-    offChipBuffer->SetDramEnqueueCallback(MakeCallback(&TrafficManager::PacketEnqueuedDram, this));
+    offChipBuffer->SetEvictCallback(MakeCallback(&TrafficManager::CheckEviction, this));
 
     m_offChipBuffer = offChipBuffer;
 }
@@ -471,6 +315,9 @@ TrafficManager::SetEvictionControl(Ptr<EvictionControl> evictionControl)
 {
     NS_LOG_FUNCTION(this);
     m_evictionControl = evictionControl;
+
+    m_evictionControl->SetEvictCallback(
+        MakeCallback(&TrafficManager::DoEvict, this));
 }
 
 Ptr<EvictionControl>
@@ -485,11 +332,6 @@ TrafficManager::SetVOQManager(Ptr<VirtualOutputQueueManager> voqManager)
 {
     NS_LOG_FUNCTION(this);
     m_voqManager = voqManager;
-
-    // set callback
-    m_voqManager->SetSendCallback(MakeCallback(&TrafficManager::PacketDequeued, this));
-    m_voqManager->SetEnqueueCallback(MakeCallback(&TrafficManager::PacketEnqueued, this));
-    m_voqManager->SetEvictCallback(MakeCallback(&TrafficManager::PacketEvicted, this));
 }
 
 Ptr<VirtualOutputQueueManager> 
@@ -511,12 +353,13 @@ TrafficManager::AddOQManager(Ptr<OutputQueueManager> oqManager)
 {
     NS_LOG_FUNCTION(this);
 
-    oqManager->SetSendCreditCallback(MakeCallback(&TrafficManager::CreditReceived, this));
-    oqManager->TraceConnectWithoutContext(
-        "PacketDequeue", 
-        MakeCallback(&TrafficManager::PortSend, this)
-    );
+    oqManager->SetSendCreditCallback(
+        MakeCallback(&TrafficManager::CreditReceived, this));
     
+    oqManager->TraceConnectWithoutContext(
+        "EgressBufferUsage", 
+        MakeCallback(&TrafficManager::EgressBufferUsage, this));
+
     m_oqManager.emplace_back(oqManager);
 }
 
@@ -535,112 +378,154 @@ TrafficManager::GetOQManager(size_t index) const
     return m_oqManager[index];
 }
 
-uint64_t 
+uint32_t 
 TrafficManager::GetOnChipBufferSize() const
 {
     NS_LOG_FUNCTION(this);
     return m_onChipBuffer->GetOnChipBufferSize();
 }
 
-uint64_t 
+uint32_t 
 TrafficManager::GetNFreeOnChipBuffer() const
 {
     NS_LOG_FUNCTION(this);
     return m_onChipBuffer->GetNFreeOnChipBuffer();
 }
 
-uint64_t 
+uint32_t 
+TrafficManager::GetNAllocatedOnChipBuffer() const
+{
+    NS_LOG_FUNCTION(this);
+    return m_onChipBuffer->GetNAllocatedOnChipBuffer();
+}
+
+uint32_t 
+TrafficManager::GetNTotalOnChipBuffer() const
+{
+    NS_LOG_FUNCTION(this);
+    return m_onChipBuffer->GetNTotalOnChipBuffer();
+}
+
+uint32_t 
 TrafficManager::GetOffChipBufferSize() const
 {
     NS_LOG_FUNCTION(this);
     return m_offChipBuffer->GetOffChipBufferSize();
 }
 
-uint64_t 
+uint32_t 
 TrafficManager::GetNFreeOffChipBuffer() const
 {
     NS_LOG_FUNCTION(this);
     return m_offChipBuffer->GetNFreeOffChipBuffer();
 }
 
-uint64_t 
-TrafficManager::GetWriteBufferSize() const
+uint32_t 
+TrafficManager::GetNAllocatedOffChipBuffer() const
 {
     NS_LOG_FUNCTION(this);
-    return m_offChipBuffer->GetWriteBufferSize();
+    return m_offChipBuffer->GetNAllocatedOffChipBuffer();
 }
 
-uint64_t 
-TrafficManager::GetNFreeWriteBuffer() const
+uint32_t 
+TrafficManager::GetNTotalOffChipBuffer() const
 {
     NS_LOG_FUNCTION(this);
-    return m_offChipBuffer->GetNFreeWriteBuffer();
+    return m_offChipBuffer->GetNTotalOffChipBuffer();
+}
+
+uint32_t 
+TrafficManager::GetWcacheChunckSize() const
+{
+    NS_LOG_FUNCTION(this);
+    return m_offChipBuffer->GetWcacheChunckSize();
+}
+    
+uint32_t 
+TrafficManager::GetNTotalWcacheChunck() const
+{
+    NS_LOG_FUNCTION(this);
+    return m_offChipBuffer->GetNTotalWcacheChunck();
+}
+    
+uint32_t 
+TrafficManager::GetNFreeWcacheCunck() const
+{
+    NS_LOG_FUNCTION(this);
+    return m_offChipBuffer->GetNFreeWcacheCunck();
+}
+    
+uint32_t 
+TrafficManager::GetNAllocatedWcacheChunck() const
+{
+    NS_LOG_FUNCTION(this);
+    return m_offChipBuffer->GetNAllocatedWcacheChunck();
 }
 
 uint64_t 
 TrafficManager::GetNTotalBufferedPackets() const
 {
     NS_LOG_FUNCTION(this);
-    return m_stats.GetNTotalBufferedPackets();
+    return m_stats.nTotalBufferedPackets;
 }
 
 uint64_t 
 TrafficManager::GetNTotalBufferedBytes() const
 {
     NS_LOG_FUNCTION(this);
-    return m_stats.GetNTotalBufferedBytes();
+    return m_stats.nTotalBufferedBytes;
 }
 
 uint64_t 
 TrafficManager::GetNTotalSramBufferedPackets() const
 {
     NS_LOG_FUNCTION(this);
-    return m_stats.GetNTotalSramBufferedPackets();
+    return m_stats.nTotalSramBufferedPackets;
 }
 
 uint64_t 
 TrafficManager::GetNTotalSramBufferedBytes() const
 {
     NS_LOG_FUNCTION(this);
-    return m_stats.GetNTotalSramBufferedBytes();
+    return m_stats.nTotalSramBufferedBytes;
 }
 
 uint64_t 
 TrafficManager::GetNTotalDramBufferedPackets() const
 {
     NS_LOG_FUNCTION(this);
-    return m_stats.GetNTotalDramBufferedPackets();
+    return m_stats.nTotalDramBufferedPackets;
 }
 
 uint64_t 
 TrafficManager::GetNTotalDramBufferedBytes() const
 {
     NS_LOG_FUNCTION(this);
-    return m_stats.GetNTotalDramBufferedBytes();
+    return m_stats.nTotalDramBufferedBytes;
 }
 
 uint64_t
 TrafficManager::GetNTotalDroppedPackets() const
 {
     NS_LOG_FUNCTION(this);
-    return m_stats.GetNTotalDroppedPackets();
+    return m_stats.nTotalDroppedPackets;
 }
 
 uint64_t 
 TrafficManager::GetNTotalDroppedBytes() const
 {
     NS_LOG_FUNCTION(this);
-    return m_stats.GetNTotalDroppedBytes();
+    return m_stats.nTotalDroppedBytes;
 }
 
 void
 TrafficManager::CheckAdmission(Ptr<QueueDiscItem> item)
 {
-    NS_LOG_FUNCTION(this << item);
+    NS_LOG_FUNCTION(this);
 
     // do admission control
-    AdmissionControl::AdmissionCheckResult res; 
-    res = m_admissionControl->CheckAdmission(item);
+    AdmissionControl::AdmissionCheckResult res = 
+        m_admissionControl->CheckAdmission(item);
 
     PacketAdmissionChecked(item, res);
 }
@@ -651,24 +536,67 @@ TrafficManager::PacketAdmissionChecked(Ptr<QueueDiscItem> item, AdmissionControl
     NS_LOG_FUNCTION(this);
 
     // trace arrival
-    m_tracePacketArrival(item, GetObject<Node>());
+    m_tracePacketArrival(item, res, GetObject<Node>());
 
-    if (res == AdmissionControl::AdmissionCheckResult::DROP) {
-        // drop this packet
-        m_voqManager->DropBeforeEnqueue(item);
-        
-        PacketDropped(item);
-    } else {
-        // enqueue it to sram / dram
-        item->GetPacket()->SetMmuFetchStatus(false);
-        item->GetPacket()->SetRank(0); // default is 0
+    uint32_t port = item->GetPacket()->GetTmDstPort();
+    uint32_t tc = item->GetPacket()->GetTmTrafficClass();
+    uint32_t voqId = MapVOQId(port, tc);
+    if (res == AdmissionControl::AdmissionCheckResult::ENQUEUE_SRAM) {
+        // enqueue to sram
+        m_voqManager->SetDramBundle(voqId, nullptr); // close existing bundle
 
-        // note: allocate buffer first
-        // sram buffer id and occupy should be set first
         m_onChipBuffer->Write(item);
+        m_voqManager->Enqueue(item, voqId);
 
-        // then enqueue it to voq
-        m_voqManager->Enqueue(item);
+        PacketEnqueued(item);
+    } else if (res == AdmissionControl::AdmissionCheckResult::ENQUEUE_DRAM) {
+        // enqueue to dram
+        // std::cout << "packet enqueue dram with rank: " << item->GetPacket()->GetRank() << std::endl;
+        Ptr<DramBundle> bundle = m_voqManager->GetDramBundle(voqId);
+
+        uint32_t wcacheChunckSize = GetWcacheChunckSize();
+        uint32_t dramBufferSize = GetOffChipBufferSize();
+        uint32_t maxChunckNum = dramBufferSize / wcacheChunckSize;
+
+        uint32_t wcacheChunckOccupy = item->GetPacket()->GetWcacheChunckOccupy();
+
+        if ((bundle == nullptr) 
+            || (wcacheChunckOccupy + bundle->GetWcacheChunckOccupy() > maxChunckNum)) {
+            // alloc new bundle
+            bundle = m_offChipBuffer->AllocDramBundle();
+            NS_ASSERT_MSG(bundle, "TrafficManager::PacketAdmissionChecked: can not get evict bundle");
+            m_voqManager->SetDramBundle(voqId, bundle);
+            
+            uint32_t dramBundleId = bundle->GetDramBundleId();
+            uint32_t offset = bundle->GetNextOffset();
+            item->GetPacket()->SetDramBundleId(dramBundleId);
+            item->GetPacket()->SetDramBundleOffset(offset);
+
+            bundle->AddOneItem(item, wcacheChunckSize, wcacheChunckOccupy);
+            // std::cout << "set bundle rank: " << item->GetPacket()->GetRank() << std::endl;
+            bundle->SetRank(item->GetPacket()->GetRank());
+        } else {
+            // reuse existing bundle
+            uint32_t dramBundleId = bundle->GetDramBundleId();
+            uint32_t offset = bundle->GetNextOffset();
+
+            item->GetPacket()->SetDramBundleId(dramBundleId);
+            item->GetPacket()->SetDramBundleOffset(offset);
+
+            bundle->AddOneItem(item, wcacheChunckSize, wcacheChunckOccupy);
+        }
+        
+        // alloc dram channel
+        m_offChipBuffer->MapChannelId(bundle);
+
+        m_offChipBuffer->Write(item);
+        m_voqManager->Enqueue(item, voqId);
+
+        PacketEnqueued(item);
+    } else {
+        // drop this packet
+        m_voqManager->DropBeforeEnqueue(item, voqId);
+        PacketDropped(item);
     }
 }
 
@@ -685,20 +613,32 @@ TrafficManager::PacketDropped(Ptr<QueueDiscItem> item)
 }
 
 void
-TrafficManager::PacketEnqueued(uint32_t port, Ptr<QueueDiscItem> item)
+TrafficManager::PacketEnqueued(Ptr<QueueDiscItem> item)
 {
     NS_LOG_FUNCTION(this);
     // std::cout << "packet enqueued" << std::endl;
 
     // update statistic
-    m_stats.nTotalSramBufferedBytes += item->GetSize();
-    m_stats.nTotalSramBufferedPackets += 1;
-    m_stats.nTotalBufferedPackets += 1;
+    if (item->GetPacket()->GetLocation() == Packet::Location::SRAM) {
+        m_stats.nTotalSramBufferedBytes += item->GetSize();
+        m_stats.nTotalSramBufferedPackets += 1;
+    } else if (item->GetPacket()->GetLocation() == Packet::Location::DRAM) {
+        m_stats.nTotalDramBufferedBytes += item->GetSize();
+        m_stats.nTotalDramBufferedPackets += 1;
+    }
+
     m_stats.nTotalBufferedBytes += item->GetSize();
+    m_stats.nTotalBufferedPackets += 1;
+
+    NS_ASSERT_MSG(m_stats.nTotalSramBufferedBytes + m_stats.nTotalDramBufferedBytes == m_stats.nTotalBufferedBytes, 
+        "TrafficManager::PacketEnqueued: buffered bytes stats error");
+    NS_ASSERT_MSG(m_stats.nTotalSramBufferedPackets + m_stats.nTotalDramBufferedPackets == m_stats.nTotalBufferedPackets, 
+        "TrafficManager::PacketEnqueued: buffered pkts stats error");
 
     m_tracePacketEnqueued(GetObject<Node>());
     
-    // send credit on packet enqueue
+    uint32_t port = item->GetPacket()->GetTmDstPort();
+    // send credit upon packet enqueue
     Ptr<OutputQueueManager> oq_manager = GetOQManager(port);
     NS_ASSERT_MSG(oq_manager, "SwitchMmu::PacketEnqueued: cannot get oq manager");
     // std::cout << "send credit request" << std::endl;
@@ -706,78 +646,81 @@ TrafficManager::PacketEnqueued(uint32_t port, Ptr<QueueDiscItem> item)
 
     // std::cout << "try evict voq" << std::endl;
     // check eviction
-    Simulator::ScheduleNow(&TrafficManager::CheckEviction, this);
+    CheckEviction();
 }
 
 void
-TrafficManager::CreditReceived(uint32_t portId, uint64_t credit)
+TrafficManager::CreditReceived(uint32_t port, uint32_t credit, uint32_t &creditRemain)
 {
     NS_LOG_FUNCTION(this);
     // std::cout << "credit received" << std::endl;
     // schedule one batch on receiving credits
-    m_voqManager->Run(portId, credit);
+    std::vector<Ptr<QueueDiscItem>> items;
+    Ptr<ScheduleNode> scheduler = GetCreditScheduler(port);
+
+    items.clear();
+    bool ok = scheduler->Schedule(credit, items);
+    creditRemain = credit;
+    if (ok) {
+        // send to egress
+        PacketDequeued(items);
+    }
 }
 
 void
-TrafficManager::PacketDequeued(uint32_t port, std::vector<Ptr<QueueDiscItem>> &items)
+TrafficManager::PacketDequeued(std::vector<Ptr<QueueDiscItem>> &items)
 {
     NS_LOG_FUNCTION(this);
     // std::cout << "voq dequeued" << std::endl;
 
-    NS_ASSERT_MSG(!items.empty(), "SwitchMmu::PacketDequeued: dequeued packets is empty");
+    NS_ASSERT_MSG(!items.empty(), "TrafficManager::PacketDequeued: items should not be empty");
 
     bool dequeue_dram = false;
-    Ptr<OutputQueueManager> oq_manager = GetOQManager(port);
-    for (auto &item : items) {
-        if (item->GetPacket()->GetLocation() == Packet::Location::SRAM 
-            || item->GetPacket()->GetLocation() == Packet::Location::EVICT) {
+
+    for (auto& item : items) {
+        if (item->GetPacket()->GetLocation() == Packet::Location::SRAM) {
             // dequeue from sram
-            Packet::Location location = item->GetPacket()->GetLocation();
-            NS_ASSERT_MSG(
-                (location == Packet::Location::SRAM) || (location == Packet::Location::EVICT), 
-                "SwitchMmu::PacketDequeued: sram dequeue location error"
-            );
-            
-            //  std::cout << "dequeue from sram: " << item->GetPacket()->GetUid() << std::endl;
+            dequeue_dram = false;
             m_stats.nTotalSramBufferedBytes -= item->GetSize();
             m_stats.nTotalSramBufferedPackets -= 1;
-        } else {
+        } else if (item->GetPacket()->GetLocation() == Packet::Location::DRAM) {
             // dequeue from dram
-            // packet may be in evict queue, wbuffer or dram
-            // std::cout << "dequeue from dram: " << item->GetPacket()->GetUid() << std::endl;
-            Packet::Location location = item->GetPacket()->GetLocation();
-            NS_ASSERT_MSG(
-                (location == Packet::Location::DRAM) || (location == Packet::Location::WBUFFER) || (location == Packet::Location::EVICT), 
-                "SwitchMmu::PacketDequeued: dram dequeue location error"
-            );
-
             dequeue_dram = true;
             m_stats.nTotalDramBufferedBytes -= item->GetSize();
             m_stats.nTotalDramBufferedPackets -= 1;
+        } else {
+            NS_ASSERT_MSG(false, "TrafficManager::PacketDequeued: location error");
         }
-        m_stats.nTotalBufferedPackets -= 1;
-        m_stats.nTotalBufferedBytes -= item->GetSize();
 
-        item->GetPacket()->SetReadStart(Simulator::Now());
+        m_stats.nTotalBufferedBytes -= item->GetSize();
+        m_stats.nTotalBufferedPackets -= 1;
+
+        NS_ASSERT_MSG(m_stats.nTotalSramBufferedBytes + m_stats.nTotalDramBufferedBytes == m_stats.nTotalBufferedBytes, 
+            "TrafficManager::PacketEnqueued: buffered bytes stats error");
+        NS_ASSERT_MSG(m_stats.nTotalSramBufferedPackets + m_stats.nTotalDramBufferedPackets == m_stats.nTotalBufferedPackets, 
+            "TrafficManager::PacketEnqueued: buffered pkts stats error");
 
         m_tracePacketDequeued(GetObject<Node>());
-        // read from sram
+
+        // send it to egress
+        uint32_t port = item->GetPacket()->GetTmDstPort();
+        Ptr<OutputQueueManager> oq_manager = GetOQManager(port);
+        
+        item->GetPacket()->SetTmReadComplete(false);
+        item->GetPacket()->SetReadStart(Simulator::Now());
+
+        oq_manager->Enqueue(item);
+
+        // read from buffer
         if (!dequeue_dram) {
             m_onChipBuffer->Read(item);
+        } else {
+            m_offChipBuffer->Read(item);
         }
-        // send it to egress
-        oq_manager->Enqueue(item);
     }
-
-    if (dequeue_dram) {
-        // read from dram
-        OffChipBuffer::PacketBundle bundle;
-        // make bundle
-        bundle.m_items = items;
-        m_offChipBuffer->Read(bundle);
-    }
-
-    Simulator::ScheduleNow(&TrafficManager::CheckEviction, this);
+    
+    // check eviction
+    CheckEviction();
 }
 
 void
@@ -785,92 +728,66 @@ TrafficManager::PacketEvicted(std::vector<Ptr<QueueDiscItem>> &items)
 {
     NS_LOG_FUNCTION(this);
 
-    OffChipBuffer::PacketBundle bundle;
+    NS_ASSERT_MSG(!items.empty(), "TrafficManager::PacketEvicted: items should not be empty");
+    // std::cout << "item size: " << items.size() << std::endl;
 
-    // std::cout << "wbuffer size: " << m_offChipBuffer->GetWriteBufferSize() << std::endl;
-
-    // make bundle
-    bundle.m_dramBufferOccupy = 1;
-    for (auto &item : items) {
-        // packet should be buffered in sram or evict queue
-        Packet::Location location = item->GetPacket()->GetLocation();
-        NS_ASSERT_MSG(
-            (location == Packet::Location::SRAM) || (location == Packet::Location::EVICT), 
-            "SwitchMmu::PacketDequeued: dram dequeue location error"
-        );
-
-        bundle.m_items.emplace_back(item);
-        uint64_t write_buffer_size = m_offChipBuffer->GetWriteBufferSize();
-        uint64_t buffer_occupy = (item->GetSize() + write_buffer_size - 1) / write_buffer_size;
-        // std::cout << "buffer occupy per packet: " << buffer_occupy << std::endl;
-        bundle.m_writeBufferOccupy += buffer_occupy;
-    }
+    // alloc dram bundle
+    Ptr<DramBundle> bundle = m_offChipBuffer->AllocDramBundle();
+    uint32_t dramBundleId = bundle->GetDramBundleId();
+    uint32_t wcacheChunckSize = m_offChipBuffer->GetWcacheChunckSize();
 
     for (auto &item : items) {
+        uint32_t offset = bundle->GetNextOffset();
+        uint32_t occupy = item->GetPacket()->GetWcacheChunckOccupy();
+        item->GetPacket()->SetDramBundleId(dramBundleId);
+        item->GetPacket()->SetDramBundleOffset(offset);
+
+        // add item to bundle
+        bundle->AddOneItem(item, wcacheChunckSize, occupy);
+        
+        // alloc dram channel
+        m_offChipBuffer->MapChannelId(bundle);
+
         m_stats.nTotalSramBufferedBytes -= item->GetSize();
         m_stats.nTotalSramBufferedPackets -= 1;
         m_stats.nTotalDramBufferedBytes += item->GetSize();
         m_stats.nTotalDramBufferedPackets += 1;
-
+        
+        // std::cout << "read from sram" << std::endl;
+        m_onChipBuffer->Read(item, false);
+        // std::cout << "write to dram" << std::endl;
+        m_offChipBuffer->Write(item);
+        
+        // std::cout << "write to dram done" << std::endl;
         m_tracePacketEvicted(GetObject<Node>());
-        // read from sram and send to dram
-        m_onChipBuffer->Read(item, false); 
+        // std::cout << "trace done" << std::endl;
     }
 
-    // std::cout << "bundle dram buffers: " << bundle.m_dramBufferOccupy << std::endl;
-    // std::cout << "bundle sram buffers: " << bundle.m_sramBufferOccupy << std::endl;
-    // std::cout << "bundle packets: " << bundle.m_items.size() << std::endl;
-
-    // send to off chip buffer
-    m_offChipBuffer->Write(bundle);
-}
-
-void
-TrafficManager::PacketEnqueuedDram(std::vector<Ptr<QueueDiscItem>> &items)
-{
-    NS_LOG_FUNCTION(this);
-
-    NS_ASSERT_MSG(items.size() > 0, "SwitchMmu::PacketEnqueuedDram: packets evict to dram is empty");
-    // update location
-    for (auto &item : items) {
-        Ptr<Packet> packet = item->GetPacket();
-        // std::cout << "packet loaction: " << packet << ", " << packet->GetLocation() << std::endl;
-        packet->SetLocation(Packet::Location::DRAM);
-        // std::cout << "packet enqueued dram: " << packet << ", " << packet->GetLocation() << std::endl;
-    }
-    // std::cout << "update location to dram" << std::endl;
-
-    uint32_t port = items[0]->GetPacket()->GetMmuUsedPort();
-
-    // try to dequeue packet, in case voq stuck on dram packets
-    Ptr<OutputQueueManager> oqManager = GetOQManager(port);
-    oqManager->CreditRequest();
-}
-
-void
-TrafficManager::EvictNextBatch()
-{
-    NS_LOG_FUNCTION(this);
-    // evict next batch
-    m_voqManager->Evict();
+    NS_ASSERT_MSG(m_stats.nTotalSramBufferedBytes + m_stats.nTotalDramBufferedBytes == m_stats.nTotalBufferedBytes, 
+        "TrafficManager::PacketEnqueued: buffered bytes stats error");
+    NS_ASSERT_MSG(m_stats.nTotalSramBufferedPackets + m_stats.nTotalDramBufferedPackets == m_stats.nTotalBufferedPackets, 
+        "TrafficManager::PacketEnqueued: buffered pkts stats error");
 }
 
 void
 TrafficManager::ReadComplete(Ptr<QueueDiscItem> item)
 {
     NS_LOG_FUNCTION(this);
-    // std::cout << "read complete" << std::endl;
-    uint32_t port = item->GetPacket()->GetMmuUsedPort();
-
+    
+    uint32_t port = item->GetPacket()->GetTmDstPort();
+    NS_ASSERT_MSG(item->GetPacket()->GetReadStart() != Time(0), 
+        "TrafficManager::ReadComplete: read start not set");
     item->GetPacket()->SetReadEnd(Simulator::Now());
-
-    // std::cout << "read complete" << std::endl;
-    // item->GetPacket()->SetLocation(Packet::Location::ONCHIPBUFFER);
+    
     NS_ASSERT_MSG(
-        !item->GetPacket()->GetMmuFetchStatus(), 
+        !item->GetPacket()->GetTmReadComplete(),
         "SwitchMmu::ReadComplete: packet has already been fetched"
     );
-    item->GetPacket()->SetMmuFetchStatus(true);
+
+    item->GetPacket()->SetTmReadComplete(true);
+    item->GetPacket()->SetLocation(Packet::Location::NOTINBUFFER);
+
+    m_tracePacketReadLatency(item, GetObject<Node>());
 
     // try to schedule from output queue
     Ptr<OutputQueueManager> oq_manager = GetOQManager(port);
@@ -878,705 +795,95 @@ TrafficManager::ReadComplete(Ptr<QueueDiscItem> item)
 }
 
 void
-TrafficManager::PortSend(Ptr<const QueueDiscItem> item)
-{
-    NS_LOG_FUNCTION(this);
-    m_tracePortSend(item, GetObject<Node>());
-}
-
-void
 TrafficManager::CheckEviction()
 {
     NS_LOG_FUNCTION(this);
-    m_voqManager->Evict();
+
+    // check if need eviction
+    // do evict if dram is enabled
+    if (m_config.bufferModel != TrafficManagerConfig::BufferModel::SRAM_ONLY) {
+        Simulator::ScheduleNow(&EvictionControl::CheckEviction, m_evictionControl);
+    }
 }
 
-// void
-// SwitchMmu::UpdateAvgQlen(Ptr<Packet> packet)
-// {
-//     NS_LOG_FUNCTION(this);
-//     uint32_t port = packet->GetMmuUsedPort();
-//     uint32_t qIndex = packet->GetMmuUsedQueueId();
-//     uint32_t priority = packet->GetMmuUsedPriority();
-//     uint64_t qlen = m_qUsed[port][priority][qIndex];
-//     uint64_t avgqlen = m_avgQlen[port][priority][qIndex];
+void
+TrafficManager::DoEvict()
+{
+    NS_LOG_FUNCTION(this);
+    // std::cout << "do evict" << std::endl;
 
-//     m_avgQlen[port][priority][qIndex] = (uint64_t)((double)avgqlen * m_avgQlenUpdateWeight[priority]
-//                                     + (double)qlen * (1 - m_avgQlenUpdateWeight[priority]));
-// }
+    std::vector<Ptr<QueueDiscItem>> items;
 
-// uint64_t
-// SwitchMmu::UpdateDroppingRate(Ptr<Packet> packet)
-// {
-//     NS_LOG_FUNCTION(this);
-//     uint32_t port = packet->GetMmuUsedPort();
-//     uint32_t qIndex = packet->GetMmuUsedQueueId();
-//     uint32_t priority = packet->GetMmuUsedPriority();
-//     int64_t now = Simulator::Now().GetInteger();
-//     int64_t burstTime = m_burstTime[port][priority][qIndex].GetInteger();
-//     int64_t timeOutTh = m_congestionTimeThreshold[priority].GetInteger();
+    uint32_t dramBufferSize = m_offChipBuffer->GetOffChipBufferSize();
+    uint32_t wcacheChunckSize = m_offChipBuffer->GetWcacheChunckSize();
 
-//     return (double)(now - burstTime - timeOutTh) / (double)timeOutTh * 100;
-// }
+    uint32_t maxChunckNum = dramBufferSize / wcacheChunckSize;
 
+    Ptr<ScheduleNode> evictScheduler = GetEvictScheduler();
+    NS_ASSERT_MSG(evictScheduler, "TrafficManager::DoEvict: cannot get evict scheduler");
 
-// void
-// SwitchMmu::FlowTypeOrientedPacketLocationAlgorithm(Ptr<Packet> packet)
-// {
-//     NS_LOG_FUNCTION(this);
-//     // This function is about to set the algorithm which help to
-//     // determine the Buffer Location place of Input Packet.
-//     uint32_t port = packet->GetMmuUsedPort();
-//     uint32_t qIndex = packet->GetMmuUsedQueueId();
-//     uint32_t priority = packet->GetMmuUsedPriority();
-//     uint64_t qlen = m_qUsed[port][priority][qIndex];
-//     uint64_t avgqlen = m_avgQlen[port][priority][qIndex];
-//     uint32_t wcacheUsed = m_offChipBuffer->GetWcacheUsed();
-//     ns3::Time now = Simulator::Now();
-//     ns3::Time burstTime = m_burstTime[port][priority][qIndex];
-//     QueueStatus cgStatus = GetQueueStatus(port, qIndex, priority);
+    bool ok = evictScheduler->Schedule(wcacheChunckSize, maxChunckNum, items);
 
-//     if (cgStatus == STABLE)
-//         UpdateAvgQlen(packet);
-    
-//     if (cgStatus == LIKELYCONGESTION)
-//     {
-//         // if the buffer is in high pressure or totaly overtime.
-//         if ((m_onChipBufferRemain < m_onChipBufferSize / 6 && wcacheUsed > m_wcacheCgLowTh[priority])
-//             || now - burstTime > 2 * m_congestionTimeThreshold[priority])
-//         {
-//             std::cout << port << " " << priority << " " << qIndex << "likelyCg queue facing out of time or wcache pressure high, get to congestion." << std::endl;
-//             UpdateQueueStatus(port, priority, qIndex, CONGESTION);
-//         }
-//     }
-    
-//     // transition a.
-//     if (avgqlen > m_avgCgThreshold[priority] && cgStatus == STABLE)
-//     {
-//         std::cout << port << " " << priority << " " << qIndex << "avgQlen too high, get to burst" << std::endl;
-//         UpdateQueueStatus(port, priority, qIndex, BURST);
-//     }
-//     else if (qlen > avgqlen + m_avgBurstThreshold[priority] &&
-//             cgStatus == STABLE) 
-//     {
-//         std::cout << port << " " << priority << " " << qIndex  << "avgqlen now: " << avgqlen << " qlen now: " << qlen << std::endl;
-//         std::cout << port << " " << priority << " " << qIndex << "get to burst" << std::endl;
-//         UpdateQueueStatus(port, priority, qIndex, BURST);
-//     }
-//     else if (qlen <= m_avgQlen[port][priority][qIndex] &&
-//             (cgStatus == BURST || cgStatus == LIKELYCONGESTION))
-//     {
-//         // transition b.
-//         std::cout << port << " " << priority << " " << qIndex << "get back to stable" << std::endl;
-//         UpdateQueueStatus(port, priority, qIndex, STABLE);
-//     }
-//     else if (cgStatus == BURST && burstTime != Time(0) &&
-//              Simulator::Now() - burstTime > 
-//              m_congestionTimeThreshold[priority])
-//     {
-//         // transition c.
-//         std::cout << "begin burst Time: " << burstTime << " Now time: " << Simulator::Now() << std::endl;
-//         if (qlen > m_avgCgThreshold[priority])
-//         {
-//             // Not in very high pressure.
-//             if (wcacheUsed < m_wcacheCgLowTh[priority] || m_onChipBufferRemain > m_onChipBufferSize / 6) {
-//                 std::cout << port << " " << priority << " " << qIndex << "Over Time but the OffChip Pressure is not that high. change to LikelyCg." << std::endl;
-//                 UpdateQueueStatus(port, priority, qIndex, LIKELYCONGESTION);
-//             }
-//             else
-//             {
-//                 std::cout << port << " " << priority << " " << qIndex << "burst TimeOut, get to Congestion." << std::endl;
-//                 UpdateQueueStatus(port, priority, qIndex, CONGESTION);
-//             }
-//         }
-//         else
-//         {
-//             m_avgQlen[port][priority][qIndex] = qlen;
-//             UpdateQueueStatus(port, priority, qIndex, STABLE);
-//         }
-//     }
-//     else if (cgStatus == CONGESTION &&
-//              qlen < m_deterCgThMid[priority])
-//     {
-//         std::cout << port << " " << priority << " " << qIndex << "Congestion get low enough, get to CgMonitor." << std::endl;
-//         UpdateQueueStatus(port, priority, qIndex, CGMONITOR);
-//     }
-//     else if (cgStatus == CGMONITOR)
-//     {
-//         // transition e
-//         if (qlen < m_deterCgThLow[priority])
-//         {
-//             std::cout << port << " " << priority << " " << qIndex << "Congestion get low down, get back to stable." << std::endl;
-//             UpdateQueueStatus(port, priority, qIndex, STABLE);
-//         }
-//         else if (qlen > m_deterCgThHi[priority])
-//         {
-//             // transition d
-//             std::cout << port << " " << priority << " " << qIndex << "Congestion get high again, get back to Congestion." << std::endl;
-//             UpdateQueueStatus(port, priority, qIndex, CONGESTION);
-//         }
-//     }
-// }
+    if (ok) {
+        // std::cout << "packet evicted" << std::endl;
+        PacketEvicted(items);
+    }
+}
 
-// SwitchMmu::BmResult
-// SwitchMmu::FlowTypeOrientedPacketReceptionAlgorithm(Ptr<Packet> packet)
-// {
-//     uint32_t port = packet->GetMmuUsedPort();
-//     uint32_t qIndex = packet->GetMmuUsedQueueId();
-//     uint32_t priority = packet->GetMmuUsedPriority();
-//     uint32_t pktSize = packet->GetSize() + IPV4_INPUT_PKTSIZE_CORRECTION;
-//     uint64_t qlen = m_qUsed[port][priority][qIndex];
-//     uint64_t dramRemain = m_offChipBuffer->GetDramRemain();
-//     uint32_t wcacheUsed = m_offChipBuffer->GetWcacheUsed();
-//     Flow type = down; // TODO: decide the flow type
-//     BmResult bmResult;
-//     QueueStatus cgStatus = GetQueueStatus(port, qIndex, priority);
-//     PortType portType = m_portRates[port];
+void 
+TrafficManager::SetPriorityDTEvictAlpha(uint32_t prio, double alpha)
+{
+    NS_LOG_FUNCTION(this << prio << alpha);
+    m_evictAlphaPerPriority[prio] = alpha;
+}
 
-//     if (cgStatus == STABLE || cgStatus == CGMONITOR)
-//     {
-//         if (qlen == 0 && m_onChipBufferRemain >= pktSize)
-//         {
-//             // Qlen == 0
-//             bmResult = BmResult(TO_ONCHIPBUFFER);
-//         }
-//         else if (m_onChipBufferRemain >= pktSize &&
-//         qlen <= m_alphaOfQueue[portType][type][priority][qIndex] * m_onChipBufferRemain &&
-//         m_priOnChipUsed[priority] < m_alphaOfPriority[priority] * m_onChipBufferRemain &&
-//         (m_enableOnChipPdp == 0 || m_priDpUsed[port][priority] * (m_alphaOfPriority[priority] + 1) <
-//         m_alphaOfPort[portType] * (m_alphaOfPriority[priority] * m_onChipBufferRemain - m_priOnChipUsed[priority])))
-//         {
-//             // DT enable.
-//             bmResult = BmResult(TO_ONCHIPBUFFER);
-//         }
-//         else if (wcacheUsed < m_wcacheFullTh[priority])
-//         {
-//             // offchip.
-//             bmResult = BmResult(TO_OFFCHIPBUFFER);
-//         }
-//         else
-//         {
-//             bmResult = BmResult(DROP2);
-//         }
-//     }
-//     else if (cgStatus == BURST || cgStatus == LIKELYCONGESTION)
-//     {
-//         if (cgStatus == LIKELYCONGESTION)
-//         {
-//             uint64_t r = rand() % 100;
+double
+TrafficManager::GetPriorityDTEvictAlpha(uint32_t prio) const
+{
+    NS_LOG_FUNCTION(this << prio);
+    return m_evictAlphaPerPriority[prio];
+}
 
-//             if (r < UpdateDroppingRate(packet))
-//             {
-//                 // RED.
-//                 std::cout << port << " " << priority << " " << qIndex << "rand: "
-//                 << UpdateDroppingRate(packet) << "begin burst time:" << m_burstTime[port][priority][qIndex]
-//                 << " Now time: " << Simulator::Now() << std::endl;
-//                 std::cout << "Randome early detection drop." << std::endl;
-//                 bmResult = BmResult(DROP3);
-//                 return bmResult;
-//             }
-//         }
+void 
+TrafficManager::SetPriorityDTDropAlpha(uint32_t prio, double alpha)
+{
+    NS_LOG_FUNCTION(this << prio << alpha);
+    m_dropAlphaPerPriority[prio] = alpha;
+}
 
-//         if (wcacheUsed < m_wcacheCgTh[priority] && dramRemain >= pktSize)
-//         {
-//             bmResult = BmResult(TO_OFFCHIPBUFFER);
-//         }
-//         else if (m_onChipBufferRemain > m_onChipBufferSize / 6 && m_onChipBufferRemain >= pktSize &&
-//                 qlen <= m_alphaOfQueue[portType][type][priority][qIndex] * m_onChipBufferRemain &&
-//                 m_priOnChipUsed[priority] < m_alphaOfPriority[priority] * m_onChipBufferRemain &&
-//                 (m_enableOnChipPdp == 0 || m_priDpUsed[port][priority] * (m_alphaOfPriority[priority] + 1) <
-//                 m_alphaOfPort[portType] * (m_alphaOfPriority[priority] * m_onChipBufferRemain - m_priOnChipUsed[priority])))
-//         {
-//             bmResult = BmResult(TO_ONCHIPBUFFER);
-//         }
-//         else
-//         {
-//             bmResult = BmResult(DROP3);
-//         }
-//     }
-//     else
-//     {
-//         // CONGESTION.
-//         if (qlen < m_deterCgThMid[priority])
-//         {
-//             bmResult = BmResult(TO_ONCHIPBUFFER);
-//         }
-//         // // For Congestion, we just try to get it all out.
-//         // // Maybe with posibility to drop. to improve TCP performance.
-//         // else if (wcacheUsed < m_wcacheLowTh[priority] && dramRemain >= pktSize)
-//         // {
-//         //     bmResult = BmResult(TO_OFFCHIPBUFFER);
-//         // }
-//         else
-//         {
-//             bmResult = BmResult(DROP1);
-//         }
-//     }
+double
+TrafficManager::GetPriorityDTDropAlpha(uint32_t prio) const
+{
+    NS_LOG_FUNCTION(this << prio);
+    return m_dropAlphaPerPriority[prio];
+}
 
-//     return bmResult;
-// }
+uint32_t
+TrafficManager::MapVOQId(uint32_t port, uint32_t tc) const
+{
+    NS_LOG_FUNCTION(this);
+    return port * m_nTrafficClass + tc;
+}
 
-// SwitchMmu::BmResult
-// SwitchMmu::CheckFlowTypeOrientedBmAlgorithm(Ptr<Packet> packet)
-// {
-//     NS_LOG_FUNCTION(this);
-//     // This function is about to set the algorithm which help to
-//     // determine the Buffer Location place of Input Packet.
+uint32_t 
+TrafficManager::MapVOQPort(uint32_t id)
+{
+    NS_LOG_FUNCTION(this);
+    return id / m_nTrafficClass;
+}
 
-//     SwitchMmu::FlowTypeOrientedPacketLocationAlgorithm(packet);
+uint32_t 
+TrafficManager::MapVOQTC(uint32_t id)
+{
+    NS_LOG_FUNCTION(this);
+    return id % m_nTrafficClass;
+}
 
-// 	return FlowTypeOrientedPacketReceptionAlgorithm(packet);
-// }
-
-// SwitchMmu::BmResult
-// SwitchMmu::CheckHWBmAlgorithm(Ptr<Packet> packet)
-// {
-//     NS_LOG_FUNCTION(this << packet);
-//     // This function is about to set the algorithm which help to
-//     // determine the Buffer Location place of Input Packet.
-//     uint32_t port = packet->GetMmuUsedPort();
-//     uint32_t qIndex = packet->GetMmuUsedQueueId();
-//     uint32_t priority = packet->GetMmuUsedPriority();
-//     uint32_t pktSize = packet->GetSize() + IPV4_INPUT_PKTSIZE_CORRECTION;
-//     uint64_t qlen = m_qUsed[port][priority][qIndex];
-//     uint64_t wcacheUsed = m_offChipBuffer->GetWcacheUsed();
-//     uint64_t dramRemain = m_offChipBuffer->GetDramRemain();
-//     QueueStatus cgStatus = GetQueueStatus(port, qIndex, priority);
-//     Flow type = down; // TODO: decide the flow type
-//     BmResult bmResult;
-
-//     PortType portType = m_portRates[port];
-//     NS_LOG_DEBUG("Port: " << port << "\tQueue: " << qIndex << "\tPriority: " << priority);
-//     NS_LOG_DEBUG("Queue Length: " << qlen << "\tWcache Used: " << wcacheUsed);
-//     NS_LOG_DEBUG("Onchip buffer Remain: " << m_onChipBufferRemain
-//                                           << "\tDRAM Remain: " << dramRemain);
-//     NS_LOG_DEBUG("Wcache Full Threshold: " << m_wcacheFullTh[priority]
-//                                            << "\tWcache Congestion Threshold: "
-//                                            << m_wcacheCgTh[priority]);
-//     NS_LOG_DEBUG("Congestion Status: " << cgStatus
-//                                        << "\tLong Congestion Qlen: " << m_longCgQlen[portType][priority]);
-//     NS_LOG_DEBUG("Enable on-chip buffer PDP: "
-//                  << m_enableOnChipPdp
-//                  << "\tOnChip Buffer Used By Priority: " << m_priOnChipUsed[priority]
-//                  << "\tUsed By Pri&Dp: " << m_priDpUsed[port][priority]);
-
-//     if (qlen == 0 && m_onChipBufferRemain >= pktSize)
-//     {
-//         bmResult = BmResult(TO_ONCHIPBUFFER);
-//     }
-//     else if (qlen + pktSize > m_wredTh[priority])
-//     {
-//         bmResult = BmResult(DROP);
-//     }
-//     else if (cgStatus == CONGESTION && wcacheUsed >= m_wcacheFullTh[priority])
-//     {
-//         bmResult = BmResult(DROP);
-//     }
-//     else if (cgStatus == CONGESTION && wcacheUsed >= m_wcacheCgTh[priority] &&
-//              qlen > m_longCgQlen[portType][priority])
-//     {
-//         bmResult = BmResult(DROP);
-//     }
-//     else if (cgStatus == CONGESTION && wcacheUsed < m_wcacheFullTh[priority] && dramRemain >= pktSize)
-//     {
-//         bmResult = BmResult(TO_OFFCHIPBUFFER);
-//     }
-//     else if (m_onChipBufferRemain >= pktSize &&
-//              qlen <= m_alphaOfQueue[portType][type][priority][qIndex] * m_onChipBufferRemain &&
-//              m_priOnChipUsed[priority] < m_alphaOfPriority[priority] * m_onChipBufferRemain &&
-//              (m_enableOnChipPdp == 0 ||
-//               m_priDpUsed[port][priority] * (m_alphaOfPriority[priority] + 1) <
-//                   m_alphaOfPort[portType] * (m_alphaOfPriority[priority] * m_onChipBufferRemain -
-//                                          m_priOnChipUsed[priority])))
-//     {
-//         bmResult = BmResult(TO_ONCHIPBUFFER);
-//     }
-//     else if (wcacheUsed < m_wcacheFullTh[priority] && dramRemain >= pktSize)
-//     {
-//         bmResult = BmResult(TO_OFFCHIPBUFFER);
-//     }
-//     else
-//     {
-//         bmResult = BmResult(DROP);
-//     }
-//     return bmResult;
-// }
-
-// SwitchMmu::BmResult
-// SwitchMmu::CheckBaselineBmAlgorithm(Ptr<Packet> packet)
-// {
-//     NS_LOG_FUNCTION(this << packet);
-//     BmResult bmResult;
-//     uint32_t port = packet->GetMmuUsedPort();
-//     uint32_t qIndex = packet->GetMmuUsedQueueId();
-//     uint32_t priority = packet->GetMmuUsedPriority();
-//     uint32_t pktSize = packet->GetSize() + IPV4_INPUT_PKTSIZE_CORRECTION;
-//     uint64_t qlen = m_qUsed[port][priority][qIndex];
-
-//     if (qlen + pktSize <= m_wredTh[priority]) 
-//     {
-//         bmResult = BmResult(TO_ONCHIPBUFFER);
-//     }
-//     else 
-//     {
-//         bmResult = BmResult(DROP);
-//     }
-//     return bmResult;
-// }
-
-// SwitchMmu::BmResult
-// SwitchMmu::Check3DTBmAlgorithm(Ptr<Packet> packet)
-// {
-//     NS_LOG_FUNCTION(this << packet);
-//     // This function is about to set the algorithm which help to
-//     // determine the Buffer Location place of Input Packet.
-//     uint32_t port = packet->GetMmuUsedPort();
-//     uint32_t qIndex = packet->GetMmuUsedQueueId();
-//     uint32_t priority = packet->GetMmuUsedPriority();
-//     uint32_t pktSize = packet->GetSize() + IPV4_INPUT_PKTSIZE_CORRECTION;
-//     uint64_t qlen = m_qUsed[port][priority][qIndex];
-//     uint64_t sramQlen = m_sramQlen[port][priority][qIndex];
-//     uint32_t wcacheQlen = m_wcacheQlen[port][priority][qIndex];
-//     uint32_t wcachePri = m_priWcacheUsed[priority];
-//     uint64_t dramQlen = m_dramQlen[port][priority][qIndex];
-//     uint64_t dramPri = m_priWcacheUsed[priority];
-//     uint64_t dramRemain = m_offChipBuffer->GetDramRemain();
-//     uint32_t wcacheUsed = m_offChipBuffer->GetWcacheUsed();
-//     uint32_t wcacheSize = m_offChipBuffer->GetWcacheSize();
-//     uint32_t wcacheRemain = wcacheSize - wcacheUsed;
-//     Flow type = down; // TODO: decide the flow type
-//     BmResult bmResult;
-
-//     PortType portType = m_portRates[port];
-
-//     // Note: 3DT Algorithm refers to be 3 DT to different buffer.
-//     // First Use DT to analyze if there is enough place for WCache.
-//     // In fact, at most the WCache is low usage while the bandwidth of
-//     // Hbm has not be ocupied by Input traffic, but for heavy load, The
-//     // proportion of wcache is actually the proportion of write bandwidth.
-//     // So we just use it to allocate the bandwidth.
-//     if (qlen == 0 && m_onChipBufferRemain >= pktSize)
-//     {
-//         bmResult = BmResult(TO_ONCHIPBUFFER);
-//     }
-//     if (wcacheRemain >= pktSize &&
-//         wcacheQlen <= m_wcacheAlphaOfQueue[type][priority][qIndex] * wcacheRemain &&
-//         wcachePri <= m_wcacheAlphaOfPriority[priority] * wcacheRemain)
-//     {
-//         // For the allocation by Dram.
-//         // the capacity is divided for every one.
-//         if (dramRemain >= pktSize &&
-//             dramQlen <= m_dramAlphaOfQueue[type][priority][qIndex] * dramRemain &&
-//             dramPri <= m_dramAlphaOfPriority[priority] * dramRemain)
-//             bmResult = BmResult(TO_OFFCHIPBUFFER);
-//         else
-//             bmResult = BmResult(DROP);
-//     }
-//     // If the Bandwidth is bigger than the can be allocate.
-//     // So we just try to absorb it by SRAM.
-//     else if (m_onChipBufferRemain >= pktSize &&
-//              sramQlen <= m_alphaOfQueue[portType][type][priority][qIndex] * m_onChipBufferRemain &&
-//              m_priOnChipUsed[priority] < m_alphaOfPriority[priority] * m_onChipBufferRemain &&
-//              (m_enableOnChipPdp == 0 ||
-//               m_priDpUsed[port][priority] * (m_alphaOfPriority[priority] + 1) <
-//                   m_alphaOfPort[portType] * (m_alphaOfPriority[priority] * m_onChipBufferRemain -
-//                                          m_priOnChipUsed[priority])))
-//     {
-//         bmResult = BmResult(TO_ONCHIPBUFFER);
-//     }
-//     else {
-//         bmResult = BmResult(DROP);
-//     }
-
-//     return bmResult;
-// }
-
-// uint64_t
-// SwitchMmu::GetDynamicAlphaSramThreshold(uint32_t qIndex)
-// {
-//     // With this simple. we just allocate static 10KB for each Queue.
-
-//     // 10KB
-//     return 10UL << 10;
-// }
-
-// SwitchMmu::BmResult
-// SwitchMmu::CheckYSLBmAlgorithm(Ptr<Packet> packet)
-// {
-//     NS_LOG_FUNCTION(this);
-//     // This function is about to set the algorithm which help to
-//     // determine the Buffer Location place of Input Packet.
-//     uint32_t port = packet->GetMmuUsedPort();
-//     uint32_t qIndex = packet->GetMmuUsedQueueId();
-//     uint32_t priority = packet->GetMmuUsedPriority();
-//     uint32_t pktSize = packet->GetSize() + IPV4_INPUT_PKTSIZE_CORRECTION;
-//     uint64_t qlen = m_qUsed[port][priority][qIndex];
-//     uint64_t dramRemain = m_offChipBuffer->GetDramRemain();
-//     uint32_t wcacheUsed = m_offChipBuffer->GetWcacheUsed();
-//     QueueStatus cgStatus = GetQueueStatus(port, qIndex, priority);
-//     Flow type = down; // TODO: decide the flow type
-//     BmResult bmResult;
-
-//     PortType portType = m_portRates[port];
-
-//     // if (qlen == 0 && m_onChipBufferRemain > pktSize)
-//     // {
-//     //     // For good queue, we just let it in OnChipBuffer.
-//     //     bmResult = BmResult(TO_ONCHIPBUFFER);
-//     // }
-//     // else 
-//     if (qlen + pktSize > m_wredTh[priority])
-//     {
-//         bmResult = BmResult(DROP);
-//     }
-//     else if (cgStatus == CONGESTION && qlen > 0)
-//     {
-//         // For Congestion, we just try to get it all out.
-//         bmResult = BmResult(DROP);
-//     }
-//     else if (wcacheUsed < m_wcacheFullTh[priority] && dramRemain >= pktSize)
-//     {
-//         // For the flow that is not bigger than the 
-//         bmResult = BmResult(TO_OFFCHIPBUFFER);
-//     }
-//     else {
-//         // If the Bandwidth is bigger than the can be allocate.
-//         // So we just try to absorb it by SRAM.
-//         if (m_onChipBufferRemain >= pktSize &&
-//             qlen <= m_alphaOfQueue[portType][type][priority][qIndex] * m_onChipBufferRemain &&
-//             m_priOnChipUsed[priority] < m_alphaOfPriority[priority] * m_onChipBufferRemain &&
-//             (m_enableOnChipPdp == 0 ||
-//             m_priDpUsed[port][priority] * (m_alphaOfPriority[priority] + 1) <
-//                 m_alphaOfPort[portType] * (m_alphaOfPriority[priority] * m_onChipBufferRemain -
-//                                         m_priOnChipUsed[priority])))
-//         {
-//             bmResult = BmResult(TO_ONCHIPBUFFER);
-//         }
-//         else { 
-//             bmResult = BmResult(DROP);
-//         }
-//     } 
-
-// 	return bmResult;
-// }
-
-
-// /**
-//  * TODO:!!! There are still something need to be solved.
-//  * This Function wanna to give an unified interface of Buffer
-//  * Management Algorithm so that we can use this API to call diff-
-//  * erent BM Algorithm, like DT, ABM...But there may be a concern
-//  * that needs to be addressed: the counters of OnChipBuffer and OffChipBuffer
-//  * are different. Therefore, it is still doubtful whether a unified
-//  * interface can be used to implement different BM algorithm.
-//  */
-// bool
-// SwitchMmu::CheckBmAdmission(Ptr<Packet> packet, SwitchMmu::BmResult location)
-// {
-//     NS_LOG_FUNCTION(this << packet << location);
-//     // Left for Future Use.
-//     return true;
-// }
-
-// SwitchMmu::BmResult
-// SwitchMmu::FindBufferLocation(Ptr<Packet> packet)
-// {
-//     NS_LOG_FUNCTION(this << packet);
-//     BmResult result = DROP;
-//     BmAlgorithm bm = m_bmAlgorithm;
-
-//     // BM Switch Here.
-//     switch (bm)
-//     {
-//     case (HW):
-//         result = CheckHWBmAlgorithm(packet);
-//         break;
-//     case (TDT):
-//         result = Check3DTBmAlgorithm(packet);
-//         break;
-//     case (YSL):
-//         result = CheckYSLBmAlgorithm(packet);
-//         break;
-//     case (BASELINE):
-//         result = CheckBaselineBmAlgorithm(packet);
-//         break;
-//     case (FLOWTYPEORIENTED):
-//         result = CheckFlowTypeOrientedBmAlgorithm(packet);
-//         break;
-//     default:
-//         result = SwitchMmu::TO_OFFCHIPBUFFER;
-//     }
-
-//     // LOG some BM result.
-//     if (result == SwitchMmu::DROP)
-//     {
-//         m_stats.nTotalBmDropPackets++;
-//     }
-
-//     m_traceCheckAdmission(packet, result, m_node);
-//     return result;
-// }
-
-// SwitchMmu::BmResult
-// SwitchMmu::CheckIngressAdmission(Ptr<Packet> packet)
-// {
-//     NS_LOG_FUNCTION(this << packet);
-//     uint32_t port = packet->GetMmuUsedPort();
-//     uint32_t qIndex = packet->GetMmuUsedQueueId();
-//     uint32_t prio = packet->GetMmuUsedPriority();
-
-//     // Check the validity of incoming parameters before go into BM algorithm.
-//     if (packet == nullptr || port >= m_nPorts || qIndex >= m_nQueuesPerPort ||
-//         prio >= m_nPriorities)
-//     {
-//         NS_FATAL_ERROR("The input packet has invalid input parameters!!!");
-//         return DROP;
-//     }
-
-//     return FindBufferLocation(packet);
-// }
-
-
-// SwitchMmu::QueueStatus
-// SwitchMmu::GetHWCgStatus(uint32_t port, uint32_t qIndex, uint32_t pri)
-// {
-//     NS_LOG_FUNCTION(this << port << qIndex << pri);
-//     PortType type = m_portRates[port];
-//     if (m_qUsed[port][pri][qIndex] > m_cgMax[type][pri])
-//     {
-//         m_cgStatus[port][pri][qIndex] = CONGESTION;
-//     }
-//     else if (m_cgStatus[port][pri][qIndex] == true && m_qUsed[port][pri][qIndex] < m_cgMin[type][pri])
-//     {
-//         m_cgStatus[port][pri][qIndex] = STABLE;
-//     }
-
-//     // For HW they just use it to classified Congestion or not.
-//     return m_cgStatus[port][pri][qIndex];
-// }
-
-// void
-// SwitchMmu::UpdateQueueStatus(uint32_t port, uint32_t priority, uint32_t qIndex, QueueStatus status)
-// {
-//     NS_LOG_FUNCTION(this);
-
-//     if (status == STABLE || status == CONGESTION)
-//     {
-//         if (m_avgQlen[port][priority][qIndex] > m_avgCgThreshold[priority])
-//         {
-//             m_avgQlen[port][priority][qIndex] = m_deterCgThMid[priority];
-//         }
-//         // set valid time
-//         m_burstTime[port][priority][qIndex] = Time(0);
-//     }
-//     else if (status == BURST)
-//     {
-//         // set burst time
-//         m_burstTime[port][priority][qIndex] = Simulator::Now();
-//         if (m_avgQlen[port][priority][qIndex] > m_avgCgThreshold[priority]) {
-//             m_avgQlen[port][priority][qIndex] = m_avgQlen[port][priority][qIndex] / 2;
-//         }
-
-//     }
-
-//     m_cgStatus[port][priority][qIndex] = status;
-// }
-
-// void
-// SwitchMmu::SelectLRUCongestion()
-// {
-//     NS_LOG_FUNCTION(this);
-
-//     uint32_t maxI = 0;
-//     uint32_t maxJ = 0;
-//     uint32_t maxT = 0;
-//     uint32_t CgQueue = 0;
-
-//     // Timer to figure the Congestion Control.
-//     for (uint32_t i = 0; i < m_nPorts; i++)
-//     {
-//         for (uint32_t j = 0; j < m_nQueuesPerPort; j++)
-//         {
-//             if (m_cgStatus[i][0][j] == BURST)
-//             {
-//                 if (m_cgTimer[i][j] > 100)
-//                 {
-//                     m_cgStatus[i][0][j] = CONGESTION;
-//                     CgQueue ++;
-//                     break;
-//                 }
-
-//                 if (maxT < m_cgTimer[i][j] && m_cgStatus[i][0][j] == BURST)
-//                 {
-//                     maxT = m_cgTimer[i][j];
-//                     maxI = i;
-//                     maxJ = j;
-//                 }
-//             }
-//         }
-//     }
-
-//     if (CgQueue == 0 && m_cgTimer[maxI][maxJ] > 10)
-//     {
-//         m_cgStatus[maxI][0][maxJ] = CONGESTION;
-//     }
-
-// }
-
-// void
-// SwitchMmu::UpdateLruTimer()
-// {
-//     NS_LOG_FUNCTION(this);
-
-//     for (uint32_t i = 0; i < m_nPorts; i++)
-//     {
-//         for (uint32_t j = 0; j < m_nQueuesPerPort; j++)
-//         {
-//             if (m_cgStatus[i][0][j] == BURST) {
-//                 m_cgTimer[i][j] ++;
-//             }
-//         }
-//     }
-
-//     Simulator::Schedule(m_updateLruTimeWindow, &SwitchMmu::UpdateLruTimer, this);
-// }
-
-// SwitchMmu::QueueStatus
-// SwitchMmu::GetTimerQueueStatus(uint32_t port, uint32_t qIndex, uint32_t pri)
-// {
-//     NS_LOG_FUNCTION(this << port << qIndex << pri);
-
-//     // Maybe Timer.
-
-//     // For HW they just use it to classified Congestion or not.
-//     return m_cgStatus[port][pri][qIndex];
-// }
-
-// SwitchMmu::QueueStatus
-// SwitchMmu::GetQueueStatus(uint32_t port, uint32_t qIndex, uint32_t pri)
-// {
-//     NS_LOG_FUNCTION(this);
-//     BmAlgorithm bm = m_bmAlgorithm;
-//     SwitchMmu::QueueStatus status;
-
-//     // BM Congestion Switch Here.
-//     switch (bm)
-//     {
-//     case (HW):
-//         status = GetHWCgStatus(port, qIndex, pri);
-//         break;
-//     case (TDT):
-//         status = GetHWCgStatus(port, qIndex, pri);
-//         break;
-//     case (YSL):
-//         status = GetTimerQueueStatus(port, qIndex, pri);
-//         break;
-//     default:
-//         status = m_cgStatus[port][pri][qIndex];
-//     }
-
-//     return status;
-// }
-
+void
+TrafficManager::EgressBufferUsage(uint32_t port)
+{
+    NS_LOG_FUNCTION(this);
+    m_traceEgressBufferUsage(port, GetObject<Node>());
+}
 
 } // namespace ns3

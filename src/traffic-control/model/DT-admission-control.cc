@@ -1,6 +1,8 @@
 #include "DT-admission-control.h"
 #include "admission-control.h"
+#include "off-chip-buffer.h"
 #include "on-chip-buffer.h"
+#include "traffic-manager-config.h"
 #include "traffic-manager.h"
 #include "virtual-output-queue-manager.h"
 
@@ -22,24 +24,6 @@ DTAdmissionControl::GetTypeId()
             .SetParent<AdmissionControl>()
             .SetGroupName("TrafficControl")
             .AddConstructor<DTAdmissionControl>()
-            .AddAttribute(
-                "PriorityNum",
-                "Number of priority per port",
-                UintegerValue(TrafficManager::MAX_PRIORITY_NUM),
-                MakeUintegerAccessor(&DTAdmissionControl::SetNPriority, &DTAdmissionControl::GetNPriority),
-                MakeUintegerChecker<uint64_t>(1, TrafficManager::MAX_PRIORITY_NUM))
-            .AddAttribute(
-                "AlphaPriomap",
-                "The DT admission alpha for each priority",
-                FloatPriomapValue(FloatPriomap{{8, 4,  2, 1, 3.0 / 4, 5.0 / 8, 9.0 / 16, 17.0 / 32}}),
-                MakeFloatPriomapAccessor(&DTAdmissionControl::m_alphaPerPriority),
-                MakeFloatPriomapChecker())
-            .AddAttribute(
-                "WredPriomap",
-                "The WRED threshold for each priority",
-                IntegerPriomapValue(IntegerPriomap{{75L << 20, 75L << 20, 75L << 20, 75L << 20, 75L << 20, 75L << 20, 75L << 20, 75L << 20}}),
-                MakeIntegerPriomapAccessor(&DTAdmissionControl::m_wredThPerPriority),
-                MakeIntegerPriomapChecker());
     ;
     return tid;
 }
@@ -54,93 +38,61 @@ DTAdmissionControl::~DTAdmissionControl()
     NS_LOG_FUNCTION(this);
 }
 
-void
-DTAdmissionControl::DoInitialize()
-{
-    NS_LOG_FUNCTION(this);
-}
-
-void
-DTAdmissionControl::SetNPriority(uint32_t nPriority)
-{
-    NS_LOG_FUNCTION(this << nPriority);
-    m_nPriority = nPriority;
-}
-
-uint32_t
-DTAdmissionControl::GetNPriority() const
-{
-    NS_LOG_FUNCTION(this);
-    return m_nPriority;
-}
-
-void 
-DTAdmissionControl::SetPriorityAlpha(uint32_t prio, double alpha)
-{
-    NS_LOG_FUNCTION(this << prio << alpha);
-    m_alphaPerPriority[prio] = alpha;
-}
-
-double
-DTAdmissionControl::GetPriorityAlpha(uint32_t prio) const
-{
-    NS_LOG_FUNCTION(this << prio);
-    return m_alphaPerPriority[prio];
-}
-
-void 
-DTAdmissionControl::SetPriorityWredTh(uint32_t prio, uint64_t th)
-{
-    NS_LOG_FUNCTION(this << prio << th);
-    m_wredThPerPriority[prio] = th;
-}
-
-uint64_t
-DTAdmissionControl::GetPriorityWredTh(uint32_t prio) const
-{
-    NS_LOG_FUNCTION(this << prio);
-    return m_wredThPerPriority[prio];
-}
-
 AdmissionControl::AdmissionCheckResult
 DTAdmissionControl::DoCheckAdmission(Ptr<QueueDiscItem> item)
 {
     NS_LOG_FUNCTION(this);
-    
-    uint32_t port = item->GetPacket()->GetMmuUsedPort();
-    uint32_t priority = item->GetPacket()->GetMmuUsedPriority();
-    double alpha = GetPriorityAlpha(priority);
 
     Ptr<OnChipBuffer> onChipBuffer = GetObject<OnChipBuffer>();
+    Ptr<OffChipBuffer> offChipBuffer = GetObject<OffChipBuffer>();
     Ptr<VirtualOutputQueueManager> voqManager = GetObject<VirtualOutputQueueManager>();
+    Ptr<TrafficManager> tm = GetObject<TrafficManager>();
 
-    uint64_t buffer_occupy = 
-        (item->GetSize() + onChipBuffer->GetOnChipBufferSize() - 1) / onChipBuffer->GetOnChipBufferSize();
+    uint32_t port = item->GetPacket()->GetTmDstPort();
+    uint32_t tc = item->GetPacket()->GetTmTrafficClass();
+    uint32_t voqId = tm->MapVOQId(port, tc);
+    double dtDropAlpha = tm->GetPriorityDTDropAlpha(tc);
 
-    // std::cout << "buffer occupy: " << buffer_occupy << std::endl;
-    // std::cout << "free buffers: " << onChipBuffer->GetNFreeOnChipBuffer() << std::endl;
+    TrafficManagerConfig::AdmissionPolicy adminPolicy 
+        = tm->GetConfig().admissionPolicy;
 
-    if (voqManager->GetNTotalBytes(port, priority) + item->GetSize() > GetPriorityWredTh(priority)) {
+    uint32_t size = item->GetSize();
+    uint32_t sramBufferSize = tm->GetOnChipBufferSize();
+    uint32_t dramChunckSize = tm->GetWcacheChunckSize();
+
+    uint32_t sramBufferRequired = (size + sramBufferSize - 1) / sramBufferSize;
+    uint32_t wcacheChunckRequired = (size + dramChunckSize - 1) / dramChunckSize;
+
+    uint32_t wcacheChunckRemain = offChipBuffer->GetNFreeWcacheCunck();
+    uint32_t dramBufferRemain = offChipBuffer->GetNFreeOffChipBuffer();
+
+    uint32_t maxQueueSize = voqManager->GetMaxQueueSize(voqId);
+    if (voqManager->GetNTotalBytes(voqId) + item->GetSize() > maxQueueSize) {
         // AQM drop
-        // std::cout << "aqm drop" << std::endl;
-        item->GetPacket()->SetLocation(Packet::Location::DROP);
-        return AdmissionCheckResult::DROP;
-    } else if (onChipBuffer->GetNFreeOnChipBuffer() < buffer_occupy) {
-        // no enough buffers
-        // std::cout << "buffer overflow drop" << std::endl;
-        item->GetPacket()->SetLocation(Packet::Location::DROP);
-        return AdmissionCheckResult::DROP;
-    } else if (voqManager->GetNSramBufferOccupy(port, priority) + buffer_occupy 
-        > alpha * onChipBuffer->GetNFreeOnChipBuffer()) {
-        // DT drop
-        // std::cout << "DT drop" << std::endl;
-        item->GetPacket()->SetLocation(Packet::Location::DROP);
         return AdmissionCheckResult::DROP;
     } 
+    
+    // check DT
+    if ((onChipBuffer->GetNFreeOnChipBuffer() >= sramBufferRequired) 
+        && (voqManager->GetNSramBufferOccupy(voqId) + sramBufferRequired 
+        < dtDropAlpha * onChipBuffer->GetNFreeOnChipBuffer())) {
+        // enqueue sram
+        item->GetPacket()->SetSramBufferOccupy(sramBufferRequired);
+        return AdmissionCheckResult::ENQUEUE_SRAM;
+    } 
+    
+    // try spills over into dram
+    if (adminPolicy == TrafficManagerConfig::AdmissionPolicy::HYBRID) {
+        // enqueue dram
+        if ((wcacheChunckRemain >= wcacheChunckRequired) && (dramBufferRemain >= 1)) {
+            // push to write buffer
+            item->GetPacket()->SetWcacheChunckOccupy(wcacheChunckRequired);
+            return AdmissionCheckResult::ENQUEUE_DRAM;
+        }
+    }
 
-    item->GetPacket()->SetLocation(Packet::Location::SRAM);
-    // enqueue sram now
-    return AdmissionCheckResult::ENQUEUE_SRAM;
+    // fallback: drop
+    return AdmissionCheckResult::DROP;
 }
 
 } // namespace ns3

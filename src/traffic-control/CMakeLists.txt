@@ -20,29 +20,38 @@ build_lib(
     model/drr-queue-disc.cc
     model/htbf-queue-disc.cc
     model/traffic-control-layer.cc
-    ### hybrid buffer
+    ## hybrid buffer
+    ### helper
     helper/traffic-manager-helper.cc
+    ### traffic manager
+    model/traffic-manager-config.cc
     model/traffic-manager.cc
-    model/buffer-pool.cc
-    model/sram-buffer-pool.cc
-    model/dram-buffer-pool.cc
+    ### off chip buffer
     model/off-chip-buffer.cc
+    model/dram-bundle.cc
+    ### on chip buffer
     model/on-chip-buffer.cc
+    ### voq
     model/virtual-output-queue-manager.cc
     model/virtual-output-queue.cc
     model/hybrid-virtual-output-queue.cc
+    model/unified-virtual-output-queue.cc
+    ### eviction control
     model/eviction-control.cc
-    model/admission-control.cc
+    model/bandwidth-aware-eviction-control.cc
     model/DT-eviction-control.cc
+    model/occamy-eviction-control.cc
+    ### admission control
+    model/admission-control.cc
     model/DT-admission-control.cc
+    model/bandwidth-aware-admission-control.cc
+    ### scheduler
+    model/credit-scheduler.cc
+    model/dram-scheduler.cc
+    ### queue
     model/output-queue-disc.cc
     model/output-queue-manager.cc
     model/pifo-queue.cc
-    model/bandwidth-aware-admission-control.cc
-    model/bandwidth-aware-eviction-control.cc
-    model/unified-virtual-output-queue.cc
-    model/occamy-admission-control.cc
-    model/occamy-eviction-control.cc
   HEADER_FILES
     helper/queue-disc-container.h
     helper/traffic-control-helper.h
@@ -63,29 +72,38 @@ build_lib(
     model/drr-queue-disc.h
     model/htbf-queue-disc.h
     model/traffic-control-layer.h
-    ### hybrid buffer
+    ## hybrid buffer
+    ### helper
     helper/traffic-manager-helper.h
+    ### traffic manager
+    model/traffic-manager-config.h
     model/traffic-manager.h
-    model/buffer-pool.h
-    model/sram-buffer-pool.h
-    model/dram-buffer-pool.h
+    ### off chip buffer
     model/off-chip-buffer.h
+    model/dram-bundle.h
+    ### on chip buffer
     model/on-chip-buffer.h
+    ### voq
     model/virtual-output-queue-manager.h
     model/virtual-output-queue.h
     model/hybrid-virtual-output-queue.h
+    model/unified-virtual-output-queue.h
+    ### eviction control
     model/eviction-control.h
-    model/admission-control.h
+    model/bandwidth-aware-eviction-control.h
     model/DT-eviction-control.h
+    model/occamy-eviction-control.h
+    ### admission control
+    model/admission-control.h
     model/DT-admission-control.h
+    model/bandwidth-aware-admission-control.h
+    ### scheduler
+    model/credit-scheduler.h
+    model/dram-scheduler.h
+    ### queue
     model/output-queue-disc.h
     model/output-queue-manager.h
     model/pifo-queue.h
-    model/bandwidth-aware-admission-control.h
-    model/bandwidth-aware-eviction-control.h
-    model/unified-virtual-output-queue.h
-    model/occamy-admission-control.h
-    model/occamy-eviction-control.h
   LIBRARIES_TO_LINK ${libnetwork}
                     ${libcore}
   TEST_SOURCES

@@ -75,7 +75,7 @@ OutputQueueDisc::DoDequeue()
     }
 
     // whether packet exist in prefetch buffer
-    if (!item->GetPacket()->GetMmuFetchStatus())
+    if (!item->GetPacket()->GetTmReadComplete())
     {
         // std::cout << "oq packet does not read complete" << std::endl;
         NS_LOG_LOGIC("Packet has not fetched from MMU");

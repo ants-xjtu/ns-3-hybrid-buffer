@@ -3,6 +3,7 @@
 
 #include "sim-helper.h"
 
+#include <algorithm>
 #include <cstdint>
 #include <vector>
 
@@ -40,7 +41,7 @@ class StarSimBase : public SimHelper
     void SetupSwitch() override;
 
     // void TraceSocket() override;
-    void TraceMmu() override;
+    void TraceTrafficManager() override;
     void TraceOffChipBuffer() override;
     void TraceOnChipBuffer() override;
     void TracePort() override;
@@ -51,101 +52,83 @@ class StarSimBase : public SimHelper
 
     uint64_t GetBdp() override;
 
-    void EnableHbmThroughputTracing(Time measureWindow = MicroSeconds(10));
-
-    void EnableWBufferThroughputTracing(Time measureWindow = MicroSeconds(10));
-
+    void EnableDramThroughputTracing(Time measureWindow = MicroSeconds(10));
+    void EnableWCacheThroughputTracing(Time measureWindow = MicroSeconds(10));
     void EnableSramThroughputTracing(Time measureWindow = MicroSeconds(10));
-
     void EnableSramBufferUsageTracing();
-
     void EnableDramBufferUsageTracing();
-
-    void EnableWriteBufferUsageTracing();
-
-    void EnableVOQUsageTracing();
-
-    void EnableGlobalStatsTracing();
-
+    void EnableWCacheUsageTracing();
+    void EnableVOQStatsTracing();
+    void EnableTrafficManagerStatsTracing();
     void EnablePortThroughputTracing(Time measureWindow = MicroSeconds(10));
-
     void EnablePacketReadLatencyTracing();
-
     void EnableAverageVOQUsageTracing();
-
     void EnablePacketArrivalTracing();
-
     void EnableDramSchedulerTracing();
+    void EnableEgressPortTracing();
+
+    void EnableAllTracing(Time measureWindow = MicroSeconds(10));
+    void SetTracePorts(const std::vector<uint32_t>& ports);
+    void ClearTracePorts();
 
     Ptr<Node> GetHostNode(uint32_t i) const;
-
     Ptr<NetDevice> GetHostDevice(uint32_t i) const;
 
-    void SetRouterConfig(TrafficManager::RouterConfig& routerConfig);
-
-    const TrafficManager::RouterConfig& GetRouterConfig() const;
+    void SetRouterConfig(TrafficManagerConfig routerConfig);
+    const TrafficManagerConfig& GetRouterConfig() const;
 
     void SetNPort(uint32_t nPort);
-
     uint32_t GetNPort() const;
 
-    void SetNPriority(uint32_t nPriority);
+    void SetNTrafficClass(uint32_t nTrafficClass);
+    uint32_t GetNTrafficClass() const;
 
-    uint32_t GetNPriority() const;
+    void SetSramBufferSize(uint32_t sramBufferSize);
+    uint32_t GetSramBufferSize() const;
 
-    void SetSramBufferSize(uint64_t sramBufferSize);
+    void SetSramBufferNum(uint32_t sramBufferNum);
+    uint32_t GetSramBufferNum() const;
 
-    uint64_t GetSramBufferSize() const;
+    void SetDramBufferSize(uint32_t dramBufferSize);
+    uint32_t GetDramBufferSize() const;
 
-    void SetSramBufferNum(uint64_t sramBufferNum);
+    void SetDramBufferNum(uint32_t dramBufferNum);
+    uint32_t GetDramBufferNum() const;
 
-    uint64_t GetSramBufferNum() const;
+    void SetWCacheChunckSize(uint32_t wcacheChunckSize);
+    uint32_t GetWCacheChunckSize() const;
 
-    void SetDramBufferSize(uint64_t dramBufferSize);
-
-    uint64_t GetDramBufferSize() const;
-
-    void SetDramBufferNum(uint64_t dramBufferNum);
-
-    uint64_t GetDramBufferNum() const;
-
-    void SetWriteBufferSize(uint64_t writeBufferSize);
-
-    uint64_t GetWriteBufferSize() const;
-
-    void SetWriteBufferNum(uint64_t writeBufferNum);
-
-    uint64_t GetWriteBufferNum() const;
+    void SetWCacheChunckNum(uint32_t wcacheChunckNum);
+    uint32_t GetWCacheChunckNum() const;
 
     void SetDramAtomicOpsize(uint32_t dramAtomicOpsize);
-
     uint32_t GetDramAtomicOpsize() const;
 
     void SetNDramChannel(uint32_t nDramChannel);
-
     uint32_t GetNDramChannel() const;
 
     void SetDramClockPeriod(Time period);
-
     Time GetDramClockPeriod() const;
 
     void SetDramConfigPath(std::string& configPath);
-
     const std::string& GetDramConfigPath() const;
 
-    void SetPrefetchBufferSize(QueueSize size);
+    void SetEgressBufferSize(uint64_t size);
+    uint64_t GetEgressBufferSize() const;
 
-    QueueSize GetPrefetchBufferSize() const;
+    void SetBMPolicy(TrafficManagerConfig::BufferManagerPolicy policy);
+    TrafficManagerConfig::BufferManagerPolicy GetBMPolicy() const;
 
-    void SetBMPolicy(TrafficManager::BMPolicy policy);
+    void SetBufferModel(TrafficManagerConfig::BufferModel model);
+    TrafficManagerConfig::BufferModel GetBufferModel() const;
 
-    TrafficManager::BMPolicy GetBMPolicy() const;
+    void SetAdminPolicy(TrafficManagerConfig::AdmissionPolicy policy);
+    TrafficManagerConfig::AdmissionPolicy GetAdminPolicy() const;
 
-    void SetQueueType(VirtualOutputQueueManager::QueueType type);
+    void SetScheduleHierarchy(TrafficManagerConfig::ScheduleHierarchy qos);
+    TrafficManagerConfig::ScheduleHierarchy GetScheduleHierarchy() const;
 
-    VirtualOutputQueueManager::QueueType GetQueueType() const;
-
-    void AddProtectedQueue(uint32_t port, uint32_t prio);
+    void AddProtectedQueue(uint32_t port, uint32_t tc);
 
   protected:
     // topology parameters
@@ -167,39 +150,41 @@ class StarSimBase : public SimHelper
     ObjectFactory m_routerQdiscFactory;
     ObjectFactory m_simulatorFactory;
 
-    TrafficManager::RouterConfig m_routerConfig;
+    TrafficManagerConfig m_routerConfig;
 
     std::vector<uint16_t> m_listenPorts;
 
     // Tracing
     // Throughput
-    bool m_enableHbmThroughputTracing;
-    bool m_enableWBufferThroughputTracing;
+    bool m_enableDramThroughputTracing;
+    bool m_enableWCacheThroughputTracing;
     bool m_enableSramThroughputTracing;
     bool m_enablePortThroughputTracing;
     // statistics in one window
-    uint64_t m_hbmReadBytes;
-    uint64_t m_hbmWriteBytes;
-    uint64_t m_wbufferReadBytes;
-    uint64_t m_wbufferWriteBytes;
+    uint64_t m_dramReadBytes;
+    uint64_t m_dramWriteBytes;
+    uint64_t m_wcacheReadBytes;
+    uint64_t m_wcacheWriteBytes;
     uint64_t m_sramReadBytes;
     uint64_t m_sramWriteBytes;
     std::vector<uint64_t> m_portSendBytes;
+    std::vector<uint32_t> m_tracePorts;
     // window
-    Time m_hbmThroughputMeasureWindow;
-    Time m_wbufferThroughputMeasureWindow;
+    Time m_dramThroughputMeasureWindow;
+    Time m_wcacheThroughputMeasureWindow;
     Time m_sramThroughputMeasureWindow;
     Time m_portThroughputMeasureWindow;
     // statistics
     bool m_enableSramBufferUsageTracing;
-    bool m_enableWriteBufferUsageTracing;
+    bool m_enableWCacheUsageTracing;
     bool m_enableDramBufferUsageTracing;
-    bool m_enableGlobalStatsTracing; // global statistics
-    bool m_enableVOQUsageTracing;
+    bool m_enableTrafficManagerStatsTracing; // global statistics
+    bool m_enableVOQStatsTracing;
     bool m_enablePacketReadLatencyTracing;
     bool m_enablePacketArrivalTracing;
     bool m_enableAverageVOQUsageTracing;
     bool m_enableDramSchedulerTracing;
+    bool m_enableEgressPortTracing;
 };
 
 } // namespace hb
@@ -231,21 +216,21 @@ TraceSramBufferUsage(Ptr<OutputStreamWrapper> stream, Ptr<const Node> node)
 }
 
 inline void
-TraceWriteBufferUsage(Ptr<OutputStreamWrapper> stream, Ptr<const Node> node)
+TraceWCacheUsage(Ptr<OutputStreamWrapper> stream, Ptr<const Node> node)
 {
     Time now = Simulator::Now();
 
     Ptr<OffChipBuffer> offChipBuffer = node->GetObject<OffChipBuffer>();
-    uint64_t nFreeWriteBuffer = offChipBuffer->GetNFreeWriteBuffer();
-    uint64_t nAllocatedWriteBuffer = offChipBuffer->GetNAllocatedWriteBuffer();
-    uint64_t writeBufferSize = offChipBuffer->GetWriteBufferSize();
+    uint64_t nFreeWCacheCunck = offChipBuffer->GetNFreeWcacheCunck();
+    uint64_t nAllocatedWCacheChunck = offChipBuffer->GetNAllocatedWcacheChunck();
+    uint64_t wcacheChunckSize = offChipBuffer->GetWcacheChunckSize();
     
     *stream->GetStream() 
         << now.GetSeconds() << "," 
-        << nFreeWriteBuffer << ","
-        << nFreeWriteBuffer * writeBufferSize << ","
-        << nAllocatedWriteBuffer << ","
-        << nAllocatedWriteBuffer * writeBufferSize
+        << nFreeWCacheCunck << ","
+        << nFreeWCacheCunck * wcacheChunckSize << ","
+        << nAllocatedWCacheChunck << ","
+        << nAllocatedWCacheChunck * wcacheChunckSize
         << std::endl;
 }
 
@@ -269,7 +254,7 @@ TraceDramBufferUsage(Ptr<OutputStreamWrapper> stream, Ptr<const Node> node)
 }
 
 inline void
-TraceGlobalStats(Ptr<OutputStreamWrapper> stream, Ptr<const Node> node)
+TraceTrafficManagerStats(Ptr<OutputStreamWrapper> stream, Ptr<const Node> node)
 {
     Time now = Simulator::Now();
     Ptr<TrafficManager> mmu = node->GetObject<TrafficManager>();
@@ -298,33 +283,45 @@ TraceGlobalStats(Ptr<OutputStreamWrapper> stream, Ptr<const Node> node)
 }
 
 inline void
-TraceVOQUsage(Ptr<OutputStreamWrapper> stream, uint32_t port, uint32_t prio, Ptr<const Node> node)
+TraceVOQStats(Ptr<OutputStreamWrapper> stream, uint32_t id, Ptr<const Node> node)
 {
     Time now = Simulator::Now();
     Ptr<VirtualOutputQueueManager> voqManager = node->GetObject<VirtualOutputQueueManager>();
-    
+    Ptr<TrafficManager> tm = node->GetObject<TrafficManager>();
+
     // acquire voq statics
-    uint64_t nSramTotalBytes = voqManager->GetNSramTotalBytes(port, prio);
-    uint64_t nDramTotalBytes = voqManager->GetNDramTotalBytes(port, prio);
-    uint64_t nTotalBytes = voqManager->GetNTotalBytes(port, prio);
-    uint64_t nSramBufferOccupy = voqManager->GetNSramBufferOccupy(port, prio);
-    uint64_t nDramBufferOccupy = voqManager->GetNDramBufferOccupy(port, prio);
-    uint64_t nTotalDroppedBytes = voqManager->GetNTotalDroppedBytes(port, prio);
-    uint64_t nTotalDroppedPackets = voqManager->GetNTotalDroppedPackets(port, prio);
-    int state = voqManager->GetState(port, prio);
+    uint64_t nSramTotalBytes = voqManager->GetNSramTotalBytes(id);
+    uint32_t nSramTotalPackets = voqManager->GetNSramTotalPackets(id);
+    uint64_t nDramTotalBytes = voqManager->GetNDramTotalBytes(id);
+    uint64_t nDramTotalPackets = voqManager->GetNDramTotalPackets(id);
+    uint64_t nTotalBytes = voqManager->GetNTotalBytes(id);
+    uint64_t nTotalPackets = voqManager->GetNTotalPackets(id);
+    uint64_t nSramBufferOccupy = voqManager->GetNSramBufferOccupy(id);
+    uint64_t nDramBufferOccupy = voqManager->GetNDramBufferOccupy(id);
+    uint64_t nTotalDroppedBytes = voqManager->GetNTotalDroppedBytes(id);
+    uint64_t nTotalDroppedPackets = voqManager->GetNTotalDroppedPackets(id);
+    
+    VirtualOutputQueue::State state = voqManager->GetState(id);
+
+    uint32_t port = tm->MapVOQPort(id);
+    uint32_t tc = tm->MapVOQTC(id);
 
     *stream->GetStream() 
         << now.GetSeconds() << "," 
         << port << "," 
-        << prio << ","
+        << tc << ","
+        << id << ","
         << nSramTotalBytes << ","
+        << nSramTotalPackets << ","
         << nSramBufferOccupy << ","
         << nDramTotalBytes << ","
+        << nDramTotalPackets << ","
         << nDramBufferOccupy << ","
         << nTotalBytes << ","
+        << nTotalPackets << ","
         << nTotalDroppedBytes << ","
         << nTotalDroppedPackets << ","
-        << state
+        << ((state == VirtualOutputQueue::State::STABLE) ? "stable" : "congest")
         << std::endl;
 }
 
@@ -362,12 +359,32 @@ TraceMemoryThroughput(Ptr<OutputStreamWrapper> stream,
 }
 
 inline void
-TracePortTxComplete(std::vector<uint64_t>* pTotalBytes, Ptr<const Packet> packet)
+TracePortTxComplete(Ptr<OutputStreamWrapper> stream, uint64_t* pTotalBytes, Ptr<const Packet> packet)
 {
-    uint32_t port = packet->GetMmuUsedPort();
     uint64_t psize = packet->GetSize();
 
-    (*pTotalBytes)[port] += psize;
+    *pTotalBytes += psize;
+
+    *stream->GetStream() << Now().GetSeconds() << "," << psize << "," << packet->GetUid() << std::endl;
+}
+
+inline void
+TracePortTxCompleteWithPort(Ptr<OutputStreamWrapper> stream,
+                            uint32_t port,
+                            Ptr<const Packet> packet)
+{
+    *stream->GetStream()
+        << Now().GetSeconds() << ","
+        << port << ","
+        << packet->GetSize() << ","
+        << packet->GetUid()
+        << std::endl;
+}
+
+inline bool
+ShouldTracePort(const std::vector<uint32_t>* tracePorts, uint32_t port)
+{
+    return tracePorts->empty() || std::find(tracePorts->begin(), tracePorts->end(), port) != tracePorts->end();
 }
 
 inline void
@@ -389,8 +406,8 @@ TracePacketReadDelay(Ptr<OutputStreamWrapper> stream, Ptr<const QueueDiscItem> i
 {
     Time now = Simulator::Now();
  
-    uint32_t port = item->GetPacket()->GetMmuUsedPort();
-    uint32_t prio = item->GetPacket()->GetMmuUsedPriority();
+    uint32_t port = item->GetPacket()->GetTmDstPort();
+    uint32_t tc = item->GetPacket()->GetTmTrafficClass();
     auto start = item->GetPacket()->GetReadStart().GetNanoSeconds();
     auto end = item->GetPacket()->GetReadEnd().GetNanoSeconds();
     auto queueEnd = item->GetPacket()->GetQueueEnd().GetNanoSeconds();
@@ -410,7 +427,7 @@ TracePacketReadDelay(Ptr<OutputStreamWrapper> stream, Ptr<const QueueDiscItem> i
     *stream->GetStream() 
         << now.GetSeconds() << "," 
         << port << "," 
-        << prio << ","
+        << tc << ","
         << start << ","
         << queueEnd << ","
         << arrive << ","
@@ -424,21 +441,22 @@ TracePacketReadDelay(Ptr<OutputStreamWrapper> stream, Ptr<const QueueDiscItem> i
 }
 
 inline void
-TracePacketArrival(Ptr<OutputStreamWrapper> stream, Ptr<const QueueDiscItem> item, Ptr<const Node> node)
+TracePacketArrival(Ptr<OutputStreamWrapper> stream, Ptr<const QueueDiscItem> item, AdmissionControl::AdmissionCheckResult result, Ptr<const Node> node)
 {
     Time now = Simulator::Now();
     Ptr<VirtualOutputQueueManager> voqManager = node->GetObject<VirtualOutputQueueManager>();
 
-    uint32_t port = item->GetPacket()->GetMmuUsedPort();
-    uint32_t prio = item->GetPacket()->GetMmuUsedPriority();
-    uint32_t bm_result = item->GetPacket()->GetLocation();
+    uint32_t port = item->GetPacket()->GetTmDstPort();
+    uint32_t tc = item->GetPacket()->GetTmTrafficClass();
     uint64_t uid = item->GetPacket()->GetUid();
+    uint64_t rank = item->GetPacket()->GetRank();
     
     *stream->GetStream() 
         << now.GetSeconds() << "," 
         << port << "," 
-        << prio << ","
-        << bm_result << ","
+        << tc << ","
+        << AdmissionControl::ToString(result) << ","
+        << rank << ","
         << uid
         << std::endl;
 }
@@ -450,19 +468,19 @@ TraceDramScheduler(Ptr<OutputStreamWrapper> stream, Ptr<const Node> node)
     Ptr<OffChipBuffer> offChipBuffer = node->GetObject<OffChipBuffer>();
     Ptr<DramRequestScheduler> scheduler = offChipBuffer->GetDramScheduler();
     
-    uint64_t recvWriteBytes = scheduler->GetStats().GetNTotalReceivedWriteBytes();
-    uint64_t recvWritePackets = scheduler->GetStats().GetNTotalReceivedWritePackets();
-    uint64_t issuedWriteBytes = scheduler->GetStats().GetNTotalIssuedWriteBytes();
-    uint64_t issuedWritePackets = scheduler->GetStats().GetNTotalIssuedWritePackets();
-    uint64_t canceledWriteBytes = scheduler->GetStats().GetNTotalCanceledWriteBytes();
-    uint64_t canceledWritePackets = scheduler->GetStats().GetNTotalCanceledWritePackets();
+    uint64_t recvWriteBytes = scheduler->GetNTotalReceivedWriteBytes();
+    uint64_t recvWritePackets = scheduler->GetNTotalReceivedWritePackets();
+    uint64_t issuedWriteBytes = scheduler->GetNTotalIssuedWriteBytes();
+    uint64_t issuedWritePackets = scheduler->GetNTotalIssuedWritePackets();
+    uint64_t canceledWriteBytes = scheduler->GetNTotalCanceledWriteBytes();
+    uint64_t canceledWritePackets = scheduler->GetNTotalCanceledWritePackets();
     
-    uint64_t recvReadBytes = scheduler->GetStats().GetNTotalReceivedReadBytes();
-    uint64_t recvReadPackets = scheduler->GetStats().GetNTotalReceivedReadPackets();
-    uint64_t issuedReadBytes = scheduler->GetStats().GetNTotalIssuedReadBytes();
-    uint64_t issuedReadPackets = scheduler->GetStats().GetNTotalIssuedReadPackets();
-    uint64_t forwardReadBytes = scheduler->GetStats().GetNTotalForwardReadBytes();
-    uint64_t forwardReadPackets = scheduler->GetStats().GetNTotalForwardReadPackets();
+    uint64_t recvReadBytes = scheduler->GetNTotalReceivedReadBytes();
+    uint64_t recvReadPackets = scheduler->GetNTotalReceivedReadPackets();
+    uint64_t issuedReadBytes = scheduler->GetNTotalIssuedReadBytes();
+    uint64_t issuedReadPackets = scheduler->GetNTotalIssuedReadPackets();
+    uint64_t forwardReadBytes = scheduler->GetNTotalForwardReadBytes();
+    uint64_t forwardReadPackets = scheduler->GetNTotalForwardReadPackets();
 
     *stream->GetStream()
         << now.GetSeconds() << ","
@@ -479,6 +497,37 @@ TraceDramScheduler(Ptr<OutputStreamWrapper> stream, Ptr<const Node> node)
         << forwardReadBytes << ","
         << forwardReadPackets
         << std::endl;
+}
+
+inline void
+TraceEgressBufferUsage(Ptr<OutputStreamWrapper> stream, uint32_t port, Ptr<const Node> node)
+{
+    Time now = Simulator::Now();
+    Ptr<TrafficManager> tm = node->GetObject<TrafficManager>();
+    Ptr<OutputQueueManager> oqManager = tm->GetOQManager(port);
+    // std::cout << port << std::endl;
+    NS_ASSERT_MSG(oqManager, "TraceEgressBufferUsage: can not get oq manager");
+
+    uint64_t egressBufferOccupy = oqManager->GetEgressBufferOccupy();
+
+    *stream->GetStream()
+        << now.GetSeconds() << ","
+        << port << ","
+        << egressBufferOccupy
+        << std::endl;
+}
+
+inline void
+TraceSelectedEgressBufferUsage(Ptr<OutputStreamWrapper> stream,
+                               const std::vector<uint32_t>* tracePorts,
+                               uint32_t port,
+                               Ptr<const Node> node)
+{
+    if (!ShouldTracePort(tracePorts, port))
+    {
+        return;
+    }
+    TraceEgressBufferUsage(stream, port, node);
 }
 
 } // namespace ns3

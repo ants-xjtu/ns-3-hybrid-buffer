@@ -1,10 +1,13 @@
 #ifndef VIRTUAL_OUTPUT_QUEUE_H
 #define VIRTUAL_OUTPUT_QUEUE_H
 
+#include "dram-bundle.h"
+
 #include "ns3/object.h"
 #include "ns3/queue.h"
 #include "ns3/queue-item.h"
 #include <cstdint>
+#include <vector>
 
 namespace ns3 
 {
@@ -12,7 +15,7 @@ namespace ns3
 class VirtualOutputQueue : public Object
 {
   public:
-    enum State
+    enum class State
     {
         STABLE,
         CONGEST,
@@ -43,38 +46,14 @@ class VirtualOutputQueue : public Object
         uint64_t nTotalArrivalBytes;
         uint64_t nTotalArrivalPackets;
 
-        uint64_t nDequeuedBytes; // dequeued bytes in one period
-        uint64_t nArrivalBytes; // arrival bytes in one period
+        // used in BBM
+        uint64_t nPeriodDequeuedBytes; // dequeued bytes in one period
+        uint64_t nPeriodArrivalBytes; // arrival bytes in one period
+        
+        uint64_t lastRank;
+        uint32_t step;
 
         Stats();
-
-        uint64_t GetNSramTotalBytes() const;
-        uint64_t GetNTotalBytes() const;
-        uint64_t GetNDramTotalBytes() const;
-
-        uint64_t GetNSramTotalPackets() const;
-        uint64_t GetNTotalPackets() const;
-        uint64_t GetNDramTotalPackets() const;
-
-        uint64_t GetNSramBufferOccupy() const;
-        uint64_t GetNDramBufferOccupy() const;
-
-        uint64_t GetNTotalDroppedPackets() const;
-        uint64_t GetNTotalDroppedBytes() const;
-
-        uint64_t GetAverageTotalBytes() const;
-
-        uint64_t GetNTotalEnqueuedBytes() const;
-        uint64_t GetNTotalEnqueuedPackets() const;
-
-        uint64_t GetNTotalDequeuedBytes() const;
-        uint64_t GetNTotalDequeuedPackets() const;
-
-        uint64_t GetNTotalArrivalBytes() const;
-        uint64_t GetNTotalArrivalPackets() const;
-
-        uint64_t GetNDequeudBytes() const;
-        uint64_t GetNArrivalBytes() const;
     };
 
     static TypeId GetTypeId();
@@ -84,47 +63,114 @@ class VirtualOutputQueue : public Object
 
     const Stats& GetStats();
 
+    void SetMaxQueueSize(uint64_t size);
+    uint64_t GetMaxQueueSize() const;
+
+    void SetAverageFactor(double factor);
+    double GetAverageFactor() const;
+
+    void SetSramOnlyFlag(bool flag);
+    bool GetSramOnlyFlag() const;
+
+    void SetEvictHighTh(uint64_t th);
+    uint64_t GetEvictHighTh();
+
+    void SetEvictLowTh(uint64_t th);
+    uint64_t GetEvictLowTh();
+
     void SetState(State state);
     State GetState() const;
 
+    void SetId(uint32_t id);
+    uint32_t GetId() const;
+
+    uint64_t GetNSramTotalBytes() const;
+    uint64_t GetNTotalBytes() const;
+    uint64_t GetNDramTotalBytes() const;
+
+    uint64_t GetNSramTotalPackets() const;
+    uint64_t GetNTotalPackets() const;
+    uint64_t GetNDramTotalPackets() const;
+
+    uint64_t GetNSramBufferOccupy() const;
+    uint64_t GetNDramBufferOccupy() const;
+
+    uint64_t GetNTotalDroppedPackets() const;
+    uint64_t GetNTotalDroppedBytes() const;
+
+    uint64_t GetAverageTotalBytes() const;
+    void UpdateAgerageTotalBytes();
+
+    uint64_t GetNTotalEnqueuedBytes() const;
+    uint64_t GetNTotalEnqueuedPackets() const;
+
+    uint64_t GetNTotalDequeuedBytes() const;
+    uint64_t GetNTotalDequeuedPackets() const;
+
+    uint64_t GetNTotalArrivalBytes() const;
+    uint64_t GetNTotalArrivalPackets() const;
+
+    uint64_t GetNPeriodDequeudBytes() const;
+    void ClearNPeriodDequeuedBytes();
+
+    uint64_t GetNPeriodArrivalBytes() const;
+    void ClearNPeriodArrivalBytes();
+
     void DropBeforeEnqueue(Ptr<QueueDiscItem> item);
     bool Enqueue(Ptr<QueueDiscItem> item);
-    bool Dequeue(uint64_t &credit, std::vector<Ptr<QueueDiscItem>> &packetDequeued);
-    bool Evict(uint64_t maxPackets, uint64_t maxBytes, std::vector<Ptr<QueueDiscItem>> &packetEvicted);
+    bool Dequeue(uint32_t &credit, std::vector<Ptr<QueueDiscItem>>& items);
+    bool Evict(uint32_t chunkSize, uint32_t maxChunckNum, std::vector<Ptr<QueueDiscItem>>& items);
 
     using InternalQueue = Queue<QueueDiscItem>;
     void SetPrimaryQueue(Ptr<InternalQueue> queue);
     Ptr<InternalQueue> GetPrimaryQueue() const;
 
-    void SetMaxSize(QueueSize size);
-    QueueSize GetMaxSize() const;
+    void SetDramBundle(Ptr<DramBundle> bundle);
+    Ptr<DramBundle> GetDramBundle() const;
 
-    void UpdateAgerageQueueLength(double alpha);
-    void ClearDequeuedBytes();
-    void ClearArrivalBytes();
+    void SetLastRank(uint64_t rank);
+    uint64_t GetLastRank() const;
 
-    virtual uint64_t GetEvictBatchSize();
+    void SetStep(uint32_t step);
+    uint32_t GetStep() const;
+
+    static inline const State DEFAULT_STATE = State::STABLE;
+    static inline const uint64_t DEFAULT_MAX_QUEUE_SIZE = 75 << 20; // 75MB
+    static inline const uint64_t DEFAULT_EVICT_HIGH_TH = 200 << 10; // 64KB
+    static inline const uint64_t DEFAULT_EVICT_LOW_TH = 64 << 10; // 64KB
+    static inline const double DEFAULT_AVERAGE_FACTOR = 1 >> 4; // 1 / 16
   protected:
     void DoInitialize() override;
     void DoDispose() override;
-  private:
-    virtual bool CheckConfig() = 0;  
-
-    virtual bool DoEnqueue(Ptr<QueueDiscItem> item) = 0;
-    virtual bool DoDequeue(uint64_t &credit, std::vector<Ptr<QueueDiscItem>> &packetDequeued) = 0;
-    virtual bool DoEvict(uint64_t maxPackets, uint64_t maxBytes, std::vector<Ptr<QueueDiscItem>> &packetEvicted) = 0;
 
     Ptr<InternalQueue> m_primaryQueue;
 
     Stats m_stats;
+
+    // attributes
+    uint32_t m_id;
+    uint64_t m_maxQueueSize; // drop tail threshold
+    double m_averageFactor; // used to compute average queue length
+    bool m_sramOnly; // if this queue should reside on SRAM
+
+    // used in eviction
     State m_state;
-    QueueSize m_maxSize;
+    uint64_t m_evictHighTh;
+    uint64_t m_evictLowTh;
+
+    Ptr<DramBundle> m_lastDramBundle;
+  private:
+    virtual bool CheckConfig() = 0;
+
+    virtual bool DoEnqueue(Ptr<QueueDiscItem> item) = 0;
+    virtual bool DoDequeue(uint32_t &credit, std::vector<Ptr<QueueDiscItem>>& items) = 0;
+    virtual bool DoEvict(uint32_t chunckSize, uint32_t maxChunckNum, std::vector<Ptr<QueueDiscItem>> &items) = 0;
 
     // trace voq status
-    TracedCallback<Ptr<const QueueDiscItem>> m_tracePacketDropped;
-    TracedCallback<Ptr<const QueueDiscItem>> m_tracePacketEnqueued;
-    TracedCallback<Ptr<const QueueDiscItem>> m_tracePacketDequeued;
-    TracedCallback<Ptr<const QueueDiscItem>> m_tracePacketEvicted;
+    TracedCallback<uint32_t> m_tracePacketDropped;
+    TracedCallback<uint32_t> m_tracePacketEnqueued;
+    TracedCallback<uint32_t> m_tracePacketDequeued;
+    TracedCallback<uint32_t> m_tracePacketEvicted;
 };
 
 } // namespace ns3

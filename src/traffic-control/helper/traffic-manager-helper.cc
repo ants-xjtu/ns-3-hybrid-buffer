@@ -18,10 +18,11 @@
  */
 
 #include "traffic-manager-helper.h"
+
+#include "ns3/hybrid-virtual-output-queue.h"
+#include "ns3/unified-virtual-output-queue.h"
 #include "ns3/DT-admission-control.h"
 #include "ns3/DT-eviction-control.h"
-#include "ns3/sram-buffer-pool.h"
-#include "ns3/dram-buffer-pool.h"
 #include "ns3/string.h"
 
 #include "ns3/log.h"
@@ -31,8 +32,8 @@ namespace ns3
 
 NS_LOG_COMPONENT_DEFINE("TrafficManagerHelper");
 
-TrafficManagerHelper::TrafficManagerHelper(TrafficManager::RouterConfig routerConfig)
-    : m_routerConfig(routerConfig)
+TrafficManagerHelper::TrafficManagerHelper(TrafficManagerConfig tmConfig)
+    : m_tmConfig(tmConfig)
 {
     NS_LOG_FUNCTION(this);
     Setup();
@@ -42,68 +43,51 @@ void
 TrafficManagerHelper::Setup()
 {
     NS_LOG_FUNCTION(this);
-    m_routerConfig.Print(std::cout);
-    // mmu
-    m_mmuFactory.SetTypeId("ns3::SwitchMmu");
-    m_mmuFactory.Set("PortNum", UintegerValue(m_routerConfig.nPort));
-    m_mmuFactory.Set("PriorityNum", UintegerValue(m_routerConfig.nPriority));
+    m_tmConfig.Print(std::cout);
+    m_tmConfig.CheckValid();
+    // traffic manager
+    m_trafficManagerFactory.SetTypeId("ns3::TrafficManager");
+    m_trafficManagerFactory.Set("PortNum", UintegerValue(m_tmConfig.nPort));
+    m_trafficManagerFactory.Set("TrafficClassNum", UintegerValue(m_tmConfig.nTrafficClass));
     // off chip buffer
     m_offChipBufferFactory.SetTypeId("ns3::OffChipBuffer");
+    m_offChipBufferFactory.Set("WCacheChunckSize", UintegerValue(m_tmConfig.wcacheChunckSize));
+    m_offChipBufferFactory.Set("WCacheChunckNum", UintegerValue(m_tmConfig.wcacheChunckNum));
+    m_offChipBufferFactory.Set("DramBufferSize", UintegerValue(m_tmConfig.dramBufferSize));
+    m_offChipBufferFactory.Set("DramBufferNum", UintegerValue(m_tmConfig.dramBufferNum));
 
-    m_writeBufferPoolFactory.SetTypeId("ns3::SramBufferPool");
-    m_writeBufferPoolFactory.Set("BufferSize", UintegerValue(m_routerConfig.writeBufferSize));
-    m_writeBufferPoolFactory.Set("TotalBufferNum", UintegerValue(m_routerConfig.writeBufferNum));
-    
-    m_dramBufferPoolFactory.SetTypeId("ns3::DramBufferPool");
-    m_dramBufferPoolFactory.Set("BufferSize", UintegerValue(m_routerConfig.dramBufferSize));
-    m_dramBufferPoolFactory.Set("TotalBufferNum", UintegerValue(m_routerConfig.dramBufferNum));
+    m_dramSchedulerFactory.SetTypeId("ns3::DramRequestScheduler");
 
     m_memorySystemFactory.SetTypeId("ns3::MemorySystem");
-    m_memorySystemFactory.Set("DramAtomicOpsize", UintegerValue(m_routerConfig.dramAtomicOpsize));
-    m_memorySystemFactory.Set("DramConfigPath", StringValue(m_routerConfig.dramConfigPath));
-    m_memorySystemFactory.Set("DramChannelNum", UintegerValue(m_routerConfig.dramChannelNum));
-    m_memorySystemFactory.Set("ClockPeriod", TimeValue(m_routerConfig.dramClockPeriod));
+    m_memorySystemFactory.Set("DramAtomicOpsize", UintegerValue(m_tmConfig.dramAtomicOpsize));
+    m_memorySystemFactory.Set("DramConfigPath", StringValue(m_tmConfig.dramConfigPath));
+    m_memorySystemFactory.Set("DramChannelNum", UintegerValue(m_tmConfig.dramChannelNum));
+    m_memorySystemFactory.Set("ClockPeriod", TimeValue(m_tmConfig.dramClockPeriod));
     // on chip buffer
     m_onChipBufferFactory.SetTypeId("ns3::OnChipBuffer");
+    m_onChipBufferFactory.Set("SramBufferSize", UintegerValue(m_tmConfig.sramBufferSize));
+    m_onChipBufferFactory.Set("SramBufferNum", UintegerValue(m_tmConfig.sramBufferNum));
 
-    m_sramBufferPoolFactory.SetTypeId("ns3::SramBufferPool");
-    m_sramBufferPoolFactory.Set("BufferSize", UintegerValue(m_routerConfig.sramBufferSize));
-    m_sramBufferPoolFactory.Set("TotalBufferNum", UintegerValue(m_routerConfig.sramBufferNum));
     // voq
     m_voqManagerFactory.SetTypeId("ns3::VirtualOutputQueueManager");
-    m_voqManagerFactory.Set("PortNum", UintegerValue(m_routerConfig.nPort));
-    m_voqManagerFactory.Set("PriorityNum", UintegerValue(m_routerConfig.nPriority));
-    m_voqManagerFactory.Set("QueueType", EnumValue(m_routerConfig.queueType));
+    m_voqManagerFactory.Set("VOQNum", UintegerValue(m_tmConfig.nPort * m_tmConfig.nTrafficClass));
     // prefetch
     m_oqManagerFactory.SetTypeId("ns3::OutputQueueManager");
     // bm
-    switch (m_routerConfig.bmPolicy) {
-        case (TrafficManager::BMPolicy::DT): {
+    switch (m_tmConfig.bmPolicy) {
+        case (TrafficManagerConfig::BufferManagerPolicy::DT): {
             m_admissionControlFactory.SetTypeId("ns3::DTAdmissionControl");
-            m_admissionControlFactory.Set("PriorityNum", UintegerValue(m_routerConfig.nPriority));
-            
             m_evictionControlFactory.SetTypeId("ns3::DTEvictionControl");
-            m_evictionControlFactory.Set("PortNum", UintegerValue(m_routerConfig.nPort));
-            m_evictionControlFactory.Set("PriorityNum", UintegerValue(m_routerConfig.nPriority));
             break;
         }
-        case (TrafficManager::BMPolicy::BANDWIDTH_AWARE): {
+        case (TrafficManagerConfig::BufferManagerPolicy::BANDWIDTH_AWARE): {
             m_admissionControlFactory.SetTypeId("ns3::BandwidthAwareAdmissionControl");
-            m_admissionControlFactory.Set("PriorityNum", UintegerValue(m_routerConfig.nPriority));
-            
             m_evictionControlFactory.SetTypeId("ns3::BandwidthAwareEvictionControl");
-            m_evictionControlFactory.Set("PortNum", UintegerValue(m_routerConfig.nPort));
-            m_evictionControlFactory.Set("PriorityNum", UintegerValue(m_routerConfig.nPriority));
-            m_evictionControlFactory.Set("WeightNum", UintegerValue(8));
             break;
         }
-        case (TrafficManager::BMPolicy::OCCAMY): {
-            m_admissionControlFactory.SetTypeId("ns3::OccamyAdmissionControl");
-            m_admissionControlFactory.Set("PriorityNum", UintegerValue(m_routerConfig.nPriority));
-            
+        case (TrafficManagerConfig::BufferManagerPolicy::OCCAMY): {
+            m_admissionControlFactory.SetTypeId("ns3::DTAdmissionControl");              
             m_evictionControlFactory.SetTypeId("ns3::OccamyEvictionControl");
-            m_evictionControlFactory.Set("PortNum", UintegerValue(m_routerConfig.nPort));
-            m_evictionControlFactory.Set("PriorityNum", UintegerValue(m_routerConfig.nPriority));
             break;
         }
         default: {
@@ -122,47 +106,129 @@ Ptr<TrafficManager>
 TrafficManagerHelper::Install(Ptr<Node> node)
 {
     if (node->GetObject<TrafficManager>()) {
-        NS_FATAL_ERROR("SwitchMmuHelper:Install (): Aggregating "
-                       "an switch mmu to a node with an existing SwitchMmu object");
+        NS_FATAL_ERROR("TrafficManagerHelper::Install: Aggregating "
+                       "traffic manager to a node with an existing TrafficManager object");
     }
     
     std::cout << "router node id: " << node->GetId() << std::endl;
 
-    // create mmu
-    Ptr<TrafficManager> tm = m_mmuFactory.Create<TrafficManager>();
-    
+    std::cout << "create tm" << std::endl;
+    // create tm
+    Ptr<TrafficManager> tm = m_trafficManagerFactory.Create<TrafficManager>();
+    NS_ASSERT_MSG(tm, "TrafficManagerHelper::Install: create traffic manager failed");
+    tm->SetConfig(m_tmConfig);
+
     // create off chip buffer
+    std::cout << "create off chip buffer" << std::endl;
     Ptr<OffChipBuffer> offChipBuffer = m_offChipBufferFactory.Create<OffChipBuffer>();
-    Ptr<BufferPool> dramBufferPool = m_dramBufferPoolFactory.Create<BufferPool>();
-    Ptr<BufferPool> writeBufferPool = m_writeBufferPoolFactory.Create<BufferPool>();
     Ptr<MemorySystem> memorySystem = m_memorySystemFactory.Create<MemorySystem>();
+    Ptr<DramRequestScheduler> dramScheduler = m_dramSchedulerFactory.Create<DramRequestScheduler>();
+
+    NS_ASSERT_MSG(offChipBuffer, "TrafficManagerHelper::Install: create off chip buffer failed");
+    NS_ASSERT_MSG(memorySystem, "TrafficManagerHelper::Install: create memory system failed");
+    NS_ASSERT_MSG(dramScheduler, "TrafficManagerHelper::Install: create dram scheduler failed");
+
+    uint32_t wcacheChunckSize = offChipBuffer->GetWcacheChunckSize();
+    uint32_t dramAtomicOpsize = memorySystem->GetDramAtomicOpsize();
+    memorySystem->SetDramBatchSize(wcacheChunckSize / dramAtomicOpsize);
 
     offChipBuffer->SetMemorySystem(memorySystem);
-    offChipBuffer->SetOffChipBufferPool(dramBufferPool);
-    offChipBuffer->SetWriteBufferPool(writeBufferPool);
+    offChipBuffer->SetDramScheduler(dramScheduler);
 
     tm->SetOffChipBuffer(offChipBuffer);
 
+    std::cout << "create on chip buffer" << std::endl;
     // create on chip buffer
     Ptr<OnChipBuffer> onChipBuffer = m_onChipBufferFactory.Create<OnChipBuffer>();
-    Ptr<BufferPool> sramBufferPool = m_sramBufferPoolFactory.Create<BufferPool>();
-
-    onChipBuffer->SetOnChipBufferPool(sramBufferPool);
-
+    NS_ASSERT_MSG(onChipBuffer, "TrafficManagerHelper::Install: create on chip buffer failed");
+    
     tm->SetOnChipBuffer(onChipBuffer);
 
+    std::cout << "create admission control" << std::endl;
     // create admission control
     Ptr<AdmissionControl> admissionControl = m_admissionControlFactory.Create<AdmissionControl>();
+    NS_ASSERT_MSG(admissionControl, "TrafficManagerHelper::Install: create admission control failed");
+    
     tm->SetAdmissionControl(admissionControl);
 
+    std::cout << "create eviction control" << std::endl;
     // create eviction control
     Ptr<EvictionControl> evictionControl = m_evictionControlFactory.Create<EvictionControl>();
+    NS_ASSERT_MSG(evictionControl, "TrafficManagerHelper::Install: create eviction control failed");
     tm->SetEvictionControl(evictionControl);
-    evictionControl->SetProtectedMap(m_routerConfig.m_protectedMap);
 
+    std::cout << "create voq manager" << std::endl;
     // create voq manager
     Ptr<VirtualOutputQueueManager> voqManager = m_voqManagerFactory.Create<VirtualOutputQueueManager>();
+    NS_ASSERT_MSG(voqManager, "TrafficManagerHelper::Install: create voq manager failed");
+
+    std::cout << "voqs: " << voqManager->GetNVOQ() << std::endl;
+    for (uint32_t i = 0; i < voqManager->GetNVOQ(); i++) {
+        // only support one queue per priority now
+        Ptr<VirtualOutputQueue> queue;
+        if (m_tmConfig.bufferModel == TrafficManagerConfig::BufferModel::SRAM_EVICT_DRAM) {
+            queue = CreateObject<HybridVirtualOutputQueue>();
+        } else if ((m_tmConfig.bufferModel == TrafficManagerConfig::BufferModel::SRAM_ONLY)
+            || (m_tmConfig.bufferModel == TrafficManagerConfig::BufferModel::DRAM_DIRECT)) {
+            queue = CreateObject<UnifiedVirtualOutputQueue>();
+        } else {
+            NS_ASSERT_MSG(false, "TrafficManagerHelper::Install: unknown type");
+        }
+
+        NS_ASSERT_MSG(queue, "TrafficManagerHelper::Install: create voq failed");
+        queue->SetId(i);
+        voqManager->AddInternalQueue(queue);
+    }
+
+    std::cout << "config sram only queue" << std::endl;
+    for (auto id : m_tmConfig.m_protectedMap) {
+        uint32_t port = id.first;
+        uint32_t tc = id.second;
+        uint32_t voqId = tm->MapVOQId(port, tc);
+        
+        Ptr<VirtualOutputQueue> voq = voqManager->GetInternalQueue(voqId);
+        NS_ASSERT_MSG(voq, "TrafficManagerHelper::Install: can not get voq");
+        voq->SetSramOnlyFlag(true);
+        std::cout << "set voq protected: " << port << ", " << tc << ", " << voqId << std::endl;
+    }
+    
     tm->SetVOQManager(voqManager);
+    
+    // create credit scheudler
+    for (uint32_t port = 0; port < tm->GetNPort(); port++) {
+        std::cout << "create credit scheduler for port: " << port << std::endl;
+        Ptr<LeafNode> root = CreateObject<LeafNode>();
+        NS_ASSERT_MSG(root, "TrafficManagerHelper::Install: create scheduler failed");
+        root->SetPolicy(ScheduleNode::Policy::SP);
+        for (uint32_t tc = 0; tc < tm->GetNTrafficClass(); tc++) {
+            uint32_t id = tm->MapVOQId(port, tc);
+            std::cout << "credit scheduler connect voq: " << id << std::endl;
+            Ptr<VirtualOutputQueue> queue = voqManager->GetInternalQueue(id);
+            NS_ASSERT_MSG(queue, "TrafficManagerHelper::Install: can not get voq");
+            root->AddChild(queue);
+        }
+        tm->AddCreditScheduler(root);
+    }
+
+    std::cout << "create evict scheduler" << std::endl;
+    // create evict scheduler
+    Ptr<InternalNode> root = CreateObject<InternalNode>();
+    NS_ASSERT_MSG(root, "TrafficManagerHelper::Install: create root evict scheduler failed");
+    root->SetPolicy(ScheduleNode::Policy::SP);
+    for (uint32_t tc = 0; tc < tm->GetNTrafficClass(); tc++) {
+        Ptr<LeafNode> leaf = CreateObject<LeafNode>();
+        NS_ASSERT_MSG(leaf, "TrafficManagerHelper::Install: create leaf evict scheduler failed");
+        leaf->SetPolicy(ScheduleNode::Policy::RR);
+        for (uint32_t port = 0; port < tm->GetNPort(); port++) {
+            uint32_t id = tm->MapVOQId(port, tc);
+            std::cout << "evict scheduler connect voq: " << id << std::endl;
+            Ptr<VirtualOutputQueue> queue = voqManager->GetInternalQueue(id);
+            NS_ASSERT_MSG(queue, "TrafficManagerHelper::Install: can not get voq");
+            leaf->AddChild(queue);
+        }
+        root->AddChild(leaf);
+    }
+    tm->SetEvictScheduler(root);
 
     tm->AggregateObject(offChipBuffer);
     tm->AggregateObject(onChipBuffer);
@@ -174,8 +240,11 @@ TrafficManagerHelper::Install(Ptr<Node> node)
         Ptr<NetDevice> dev = node->GetDevice(port);
         Ptr<TrafficControlLayer> tc = node->GetObject<TrafficControlLayer>();
         Ptr<QueueDisc> qd = tc->GetRootQueueDiscOnDevice(dev);
+        
         m_oqManagerFactory.Set("Port", UintegerValue(port));
         Ptr<OutputQueueManager> oqManager = m_oqManagerFactory.Create<OutputQueueManager>();
+        NS_ASSERT_MSG(oqManager, "TrafficManagerHelper::Install: create oq manager failed");
+        
         oqManager->SetRootQueueDisc(qd);
         tm->AddOQManager(oqManager);
     }
@@ -193,4 +262,5 @@ TrafficManagerHelper::Install(NodeContainer c)
         Install(*i);
     }
 }
+
 } // namespace ns3

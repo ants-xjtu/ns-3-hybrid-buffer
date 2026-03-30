@@ -18,18 +18,23 @@ EvictionControl::GetTypeId()
     return tid;
 }
 
-bool
-EvictionControl::CheckEviction(std::vector<Ptr<QueueDiscItem>> &packetEvicted)
+void
+EvictionControl::CheckEviction()
 {
     NS_LOG_FUNCTION(this);
-    return DoCheckEviction(packetEvicted);
+    bool ok = DoCheckEviction();
+    if (ok) {
+        if (!m_evict.IsNull()) {
+            m_evict();
+        }
+    }
 }
 
-void
-EvictionControl::SetProtectedMap(std::map<QID, bool>& map)
+void 
+EvictionControl::SetEvictCallback(EvictCallback func)
 {
     NS_LOG_FUNCTION(this);
-    m_protectedMap = map;
+    m_evict = func;
 }
 
 } // namespace ns3

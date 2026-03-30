@@ -77,7 +77,7 @@ StarSimHelperTc104::SetupRouterPacketFilter()
                                         0xffff,
                                         dport,
                                         dport,
-                                        2);
+                                        7);
         }
         rootQdisc->AddPacketFilter(rootFilter);
     }
@@ -89,139 +89,129 @@ StarSimHelperTc104::SetupRouterPacketFilter()
 int
 main(int argc, char* argv[])
 {
-    uint32_t nHost = 8;
-    DataRate recvLinkCapacity = DataRate("200Gbps");
+    // config time
+    Time::SetResolution(Time::PS);
+
+    // config router
+    uint32_t nHost = 32;
+    std::string bm = "DT";
+
+    CommandLine cmd;
+    cmd.AddValue("nHost", "Number of router ports", nHost);
+    cmd.AddValue("bm", "Type of buffer management scheme", bm);
+
+    cmd.Parse(argc, argv);
+
+    // config topo
+    DataRate recvLinkCapacity = DataRate("100Gbps");
     DataRate sendLinkCapacity = DataRate("100Gbps");
     Time linkDelay = MicroSeconds(1);
     Time measureWindow = MicroSeconds(1);
 
-    std::string burstOnTime200G = "ns3::ConstantRandomVariable[Constant=0.000040]";
-    std::string burstOffTime200G = "ns3::ConstantRandomVariable[Constant=0.000040]";
+    // config flow
+    std::string burstOnTime200G = "ns3::ConstantRandomVariable[Constant=0.000060]";
+    std::string burstOffTime200G = "ns3::ConstantRandomVariable[Constant=0.000060]";
 
-    hb::StarSimHelperTc104 simHelper("star-sim-test-04", MicroSeconds(0), MicroSeconds(1000));
+    hb::StarSimHelperTc104 simHelper(
+        "star-sim-test-04", 
+        MilliSeconds(0), 
+        MilliSeconds(10));
 
     simHelper.ConfigTopology(nHost,
                              recvLinkCapacity,
                              sendLinkCapacity,
                              linkDelay);
 
-    // simHelper.AddProtectedQueue(1, 2);
-    // simHelper.AddProtectedQueue(2, 2);
-    // simHelper.AddProtectedQueue(3, 2);
+    simHelper.SetDramClockPeriod(PicoSeconds(1250)); // 1.25ns 
+    simHelper.SetMTU(1000);
 
-    simHelper.SetQueueType(VirtualOutputQueueManager::QueueType::UNIFIED);
-    simHelper.SetBMPolicy(TrafficManager::BMPolicy::BANDWIDTH_AWARE);
-    simHelper.SetWriteBufferNum(1L << 8); // 256 cells, 128KB
+    if (strcasecmp(bm.c_str(), "dt-evict") == 0) {
+        simHelper.SetBufferModel(TrafficManagerConfig::BufferModel::SRAM_EVICT_DRAM);
+        simHelper.SetBMPolicy(TrafficManagerConfig::BufferManagerPolicy::DT);
+        simHelper.SetAdminPolicy(TrafficManagerConfig::AdmissionPolicy::SRAM_ONLY);
+    } else if (strcasecmp(bm.c_str(), "bbm") == 0) {
+        simHelper.SetBufferModel(TrafficManagerConfig::BufferModel::DRAM_DIRECT);
+        simHelper.SetBMPolicy(TrafficManagerConfig::BufferManagerPolicy::BANDWIDTH_AWARE);
+        simHelper.SetAdminPolicy(TrafficManagerConfig::AdmissionPolicy::HYBRID);
+    } else if (strcasecmp(bm.c_str(), "occamy") == 0) {
+        simHelper.SetBufferModel(TrafficManagerConfig::BufferModel::SRAM_EVICT_DRAM);
+        simHelper.SetBMPolicy(TrafficManagerConfig::BufferManagerPolicy::OCCAMY);
+        simHelper.SetAdminPolicy(TrafficManagerConfig::AdmissionPolicy::SRAM_ONLY);
+    } else if (strcasecmp(bm.c_str(), "dt-spill") == 0) {
+        simHelper.SetBufferModel(TrafficManagerConfig::BufferModel::DRAM_DIRECT);
+        simHelper.SetBMPolicy(TrafficManagerConfig::BufferManagerPolicy::DT);
+        simHelper.SetAdminPolicy(TrafficManagerConfig::AdmissionPolicy::HYBRID);
+    } else if (strcasecmp(bm.c_str(), "dt-1s") == 0) {
+        simHelper.SetBufferModel(TrafficManagerConfig::BufferModel::SRAM_EVICT_DRAM);
+        simHelper.SetBMPolicy(TrafficManagerConfig::BufferManagerPolicy::DT);
+        simHelper.SetAdminPolicy(TrafficManagerConfig::AdmissionPolicy::SRAM_ONLY);
 
-    // Add flow (5 burst, 3 stable)
-    // brust flow, 200G->100G, ontime 36us, offtime 144us, flowsize 900KB (450KB accumulated), 
-    // set flowsize to 0 to infinitely send packets
+        simHelper.AddProtectedQueue(0, 7);
+    } else if (strcasecmp(bm.c_str(), "dt-2s") == 0) {
+        simHelper.SetBufferModel(TrafficManagerConfig::BufferModel::SRAM_EVICT_DRAM);
+        simHelper.SetBMPolicy(TrafficManagerConfig::BufferManagerPolicy::DT);
+        simHelper.SetAdminPolicy(TrafficManagerConfig::AdmissionPolicy::SRAM_ONLY);
+        
+        simHelper.AddProtectedQueue(0, 7);
+        simHelper.AddProtectedQueue(1, 7);
+    } else if (strcasecmp(bm.c_str(), "dt-3s") == 0) {
+        simHelper.SetBufferModel(TrafficManagerConfig::BufferModel::SRAM_EVICT_DRAM);
+        simHelper.SetBMPolicy(TrafficManagerConfig::BufferManagerPolicy::DT);
+        simHelper.SetAdminPolicy(TrafficManagerConfig::AdmissionPolicy::SRAM_ONLY);
+    
+        simHelper.AddProtectedQueue(0, 7);
+        simHelper.AddProtectedQueue(1, 7);
+        simHelper.AddProtectedQueue(2, 7);
+    } else {
+        // fallback to default router BM config
+    }
 
-    // burst 1
-    simHelper.AddFlow(
-        0,
-        1,
-        MicroSeconds(0), 
-        MicroSeconds(720), 
-        DataRate("200Gbps"),
-        0,
-        burstOnTime200G,
-        burstOffTime200G
-    );
+    // Add flow (4 incast receivers, 4 stable receivers)
+    uint32_t RecvNode = 8;
+    uint32_t incastSendNode = 2;
+    uint32_t incastRecvNode = 4;
+    uint32_t srcId = RecvNode;
 
-    // burst 2
-    simHelper.AddFlow(
-        1,
-        2,
-        MicroSeconds(0), 
-        MicroSeconds(720), 
-        DataRate("200Gbps"),
-        0,
-        burstOnTime200G,
-        burstOffTime200G
-    );
+    // burst 
+    for (uint32_t dstId = 0; dstId < incastRecvNode; dstId++) {
+        for (uint32_t i = 0; i < incastSendNode; i++) {
+            simHelper.AddFlow(
+                srcId,
+                dstId,
+                MicroSeconds(0), 
+                MicroSeconds(1000), 
+                DataRate("100Gbps"),
+                0,
+                burstOnTime200G,
+                burstOffTime200G
+            );
+            std::cout << "add flow from server " << srcId << " to server " << dstId << std::endl;
+            srcId++;
+        }
+    }
 
-    // burst 3
-    simHelper.AddFlow(
-        2,
-        3,
-        MicroSeconds(0), 
-        MicroSeconds(720), 
-        DataRate("200Gbps"),
-        0,
-        burstOnTime200G,
-        burstOffTime200G
-    );
+    // stable
+    for (uint32_t dstId = incastRecvNode; dstId < RecvNode; dstId++) {
+        simHelper.AddFlow(
+                srcId,
+                dstId,
+                MicroSeconds(0), 
+                MicroSeconds(1000), 
+                DataRate("100Gbps")
+        );
+        std::cout << "add flow from server " << srcId << " to server " << dstId << std::endl;
+        srcId++;
+    }
 
-    // burst 4
-    simHelper.AddFlow(
-        3,
-        4,
-        MicroSeconds(0), 
-        MicroSeconds(720), 
-        DataRate("200Gbps"),
-        0,
-        burstOnTime200G,
-        burstOffTime200G
-    );
+    std::vector<uint32_t> tracePorts;
+    for (uint32_t port = 0; port < RecvNode; port++)
+    {
+        tracePorts.push_back(port);
+    }
+    simHelper.SetTracePorts(tracePorts);
 
-    // burst 5
-    simHelper.AddFlow(
-        4,
-        5,
-        MicroSeconds(0), 
-        MicroSeconds(720), 
-        DataRate("200Gbps"),
-        0,
-        burstOnTime200G,
-        burstOffTime200G
-    );
-
-    // stable 1
-    simHelper.AddFlow(
-        5,
-        6,
-        MicroSeconds(0), 
-        MicroSeconds(900), 
-        DataRate("100Gbps")
-    );
-
-    // stable 2
-    simHelper.AddFlow(
-        6,
-        7,
-        MicroSeconds(0), 
-        MicroSeconds(900), 
-        DataRate("100Gbps")
-    );
-
-    // stable 3
-    simHelper.AddFlow(
-        7,
-        0,
-        MicroSeconds(0), 
-        MicroSeconds(900), 
-        DataRate("100Gbps")
-    );
-
-    // buffer usage
-    simHelper.EnableSramBufferUsageTracing();
-    simHelper.EnableDramBufferUsageTracing();
-    simHelper.EnableWriteBufferUsageTracing();
-
-    // queue status
-    simHelper.EnableVOQUsageTracing();
-    simHelper.EnableGlobalStatsTracing();
-
-    // throughput
-    simHelper.EnablePortThroughputTracing(measureWindow);
-    simHelper.EnableSramThroughputTracing(measureWindow);
-    simHelper.EnableWBufferThroughputTracing(measureWindow);
-    simHelper.EnableHbmThroughputTracing(measureWindow);
-
-    simHelper.EnablePacketArrivalTracing();
-    simHelper.EnablePacketReadLatencyTracing();
-    simHelper.EnableDramSchedulerTracing();
+    // trace
+    simHelper.EnableAllTracing(measureWindow);
 
     simHelper.Run();
 

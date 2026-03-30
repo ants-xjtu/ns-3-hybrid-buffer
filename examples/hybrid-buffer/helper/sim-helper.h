@@ -11,6 +11,7 @@
 #include "ns3/point-to-point-module.h"
 #include "ns3/traffic-control-module.h"
 
+#include <cstdint>
 #include <iostream>
 
 namespace ns3
@@ -33,42 +34,39 @@ class SimHelper : public Object
     virtual void Finish();
 
     // MTU size in bytes
-    static const uint32_t MTU_BYTES = 1500;
-    // Length of ppp header
-    static const uint32_t PPPHDR_BYTES = 2;
+    static inline const uint32_t DEFAULT_MTU_BYTES = 1500;
     // Length of ip header
-    static const uint32_t IPHDR_BYTES = 20;
+    static inline const uint32_t DEFAULT_IPHDR_BYTES = 20;
     // Length of tcp header, including 12 bytes of options
-    static const uint32_t TCPHDR_BYTES = 20 + 12;
+    static inline const uint32_t DEFAULT_TCPHDR_BYTES = 20 + 12;
     // Length of udp header
-    static const uint32_t UDPHDR_BYTES = 8;
+    static inline const uint32_t UDPHDR_BYTES = 8;
     // length of ip payload
-    static const uint32_t IPPAYLOAD_BYTES = MTU_BYTES - IPHDR_BYTES;
+    static inline const uint32_t DEFAULT_IPPAYLOAD_BYTES = DEFAULT_MTU_BYTES - DEFAULT_IPHDR_BYTES;
     // Length of tcp payload
-    static const uint32_t TCPPAYLOAD_BYTES = IPPAYLOAD_BYTES - TCPHDR_BYTES;
+    static inline const uint32_t DEFAULT_TCPPAYLOAD_BYTES = DEFAULT_IPPAYLOAD_BYTES - DEFAULT_TCPHDR_BYTES;
     // Length of udp payload
-    static const uint32_t UDPPAYLOAD_BYTES = IPPAYLOAD_BYTES - UDPHDR_BYTES;
+    static inline const uint32_t DEFAULT_UDPPAYLOAD_BYTES = DEFAULT_IPPAYLOAD_BYTES - UDPHDR_BYTES;
 
     // Convert applicate-layer traffic rate to physical-layer traffic rate
-    static DataRate ConvertPhyRateToAppRate(DataRate phyRate, std::string socketType);
-
+    DataRate ConvertPhyRateToAppRate(DataRate phyRate, std::string socketType);
     DataRate ConvertPhyRateToAppRate(DataRate phyRate);
  
     // Get the payload size of a packet
     // Payload size = MTU - header length
-    uint32_t GetPayloadSize()
+    uint32_t GetPayloadSize(std::string socketType)
     {
-        if (m_socketType == "tcp")
+        if (socketType == "tcp")
         {
-            return TCPPAYLOAD_BYTES;
+            return m_mtu_bytes - m_ip_header_bytes - m_tcp_header_bytes;
         }
-        else if (m_socketType == "udp")
+        else if (socketType == "udp")
         {
-            return UDPPAYLOAD_BYTES;
+            return m_mtu_bytes - m_ip_header_bytes - UDPHDR_BYTES;
         }
         else
         {
-            return MTU_BYTES - IPHDR_BYTES;
+            return m_mtu_bytes - m_ip_header_bytes;
         }
     }
 
@@ -83,6 +81,10 @@ class SimHelper : public Object
     {
         Config::SetDefault("ns3::Ipv4GlobalRouting::RandomEcmpRouting", BooleanValue(true));
     }
+
+    void SetMTU(uint32_t byte);
+    void SetTCPHeaderBytes(uint32_t byte);
+    void SetIPHeaderBytes(uint32_t byte);
 
     virtual void ConfigTraffic() = 0;
     virtual void CreateTopology() = 0;
@@ -100,7 +102,7 @@ class SimHelper : public Object
     virtual void SetupSimulator() = 0;
   
     // virtual void TraceSocket() = 0;
-    virtual void TraceMmu() = 0;
+    virtual void TraceTrafficManager() = 0;
     virtual void TraceOffChipBuffer() = 0;
     virtual void TraceOnChipBuffer() = 0;
     virtual void TracePort() = 0;
@@ -159,6 +161,10 @@ class SimHelper : public Object
     }
 
   protected:
+    uint32_t m_mtu_bytes;
+    uint32_t m_ip_header_bytes;
+    uint32_t m_tcp_header_bytes;
+
     Time m_startTime;
     Time m_stopTime;
 

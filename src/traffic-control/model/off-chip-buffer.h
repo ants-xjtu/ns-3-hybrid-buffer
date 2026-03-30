@@ -20,7 +20,8 @@
 #ifndef OFF_CHIP_BUFFER_H
 #define OFF_CHIP_BUFFER_H
 
-#include "buffer-pool.h"
+#include "dram-bundle.h"
+#include "dram-scheduler.h"
 
 #include "ns3/node.h"
 #include "ns3/callback.h"
@@ -34,108 +35,11 @@
 
 #include <cstdint>
 #include <sys/stat.h>
-#include <vector>
 
 namespace ns3 {
 
 class Packet;
 class BufferPool;
-
-class DramRequestScheduler : public Object
-{
-  public:
-    struct Stats 
-    {
-        uint64_t nTotalReceivedWriteBytes;
-        uint64_t nTotalReceivedWritePackets;
-        
-        uint64_t nTotalReceivedReadBytes;
-        uint64_t nTotalReceivedReadPackets;
-
-        uint64_t nTotalIssuedWriteBytes;
-        uint64_t nTotalIssuedWritePackets;
-
-        uint64_t nTotalCanceledWriteBytes;
-        uint64_t nTotalCanceledWritePackets;
-
-        uint64_t nTotalIssuedReadBytes;
-        uint64_t nTotalIssuedReadPackets;
-
-        uint64_t nTotalForwardReadBytes;
-        uint64_t nTotalForwardReadPackets;
-
-        Stats();
-
-        uint64_t GetNTotalReceivedWriteBytes() const;
-        uint64_t GetNTotalReceivedWritePackets() const;
-
-        uint64_t GetNTotalReceivedReadBytes() const;
-        uint64_t GetNTotalReceivedReadPackets() const;
-
-        uint64_t GetNTotalIssuedWriteBytes() const;
-        uint64_t GetNTotalIssuedWritePackets() const;
-
-        uint64_t GetNTotalCanceledWriteBytes() const;
-        uint64_t GetNTotalCanceledWritePackets() const;
-
-        uint64_t GetNTotalIssuedReadBytes() const;
-        uint64_t GetNTotalIssuedReadPackets() const;
-
-        uint64_t GetNTotalForwardReadBytes() const;
-        uint64_t GetNTotalForwardReadPackets() const;
-    };
-
-    DramRequestScheduler();
-    ~DramRequestScheduler();
-
-    static TypeId GetTypeId();
-
-    void EnqueueBatch(std::vector<Ptr<QueueDiscItem>>& items, MemorySystem::ReqType type);
-    void ScheduleNextBatch();
-
-    using SendCallback = Callback<bool, MemorySystem::BatchReq&, bool>;
-    using FreeWriteBufferCallback = Callback<bool, MemorySystem::BatchReq>;
-    using ReqDoneCallback = Callback<void, int, uint64_t, MemorySystem::ReqType, bool, int64_t, int64_t>;
-    void SetSendRequestCallback(SendCallback sendRequest);
-    void SetFreeWriteBufferCallback(FreeWriteBufferCallback freeWriteBuffer);
-    void SetReqDoneCallback(ReqDoneCallback reqDoneCallback);
-
-    bool NeedWake() const;
-
-    using InternalQueue = Queue<QueueDiscItem>;
-    void SetReadRequestQueue(Ptr<InternalQueue> queue);
-    Ptr<InternalQueue> GetReadRequestQueue() const;
-
-    void SetWriteRequestQueue(Ptr<InternalQueue> queue);
-    Ptr<InternalQueue> GetWriteRequestQueue() const;
-
-    uint64_t GetMinRank() const;
-
-    const Stats& GetStats() const;
-  protected:
-    void DoInitialize() override;
-    void DoDispose() override;
-  private:
-    MemorySystem::ReqType m_currentType;
-
-    bool m_needWake;
-
-    // request queue
-    Ptr<InternalQueue> m_readQueue;
-    Ptr<InternalQueue> m_writeQueue;
-
-    uint64_t m_minRank;
-
-    Stats m_stats;
-
-    // callback
-    SendCallback m_sendRequest;
-    FreeWriteBufferCallback m_freeWriteBuffer;
-    ReqDoneCallback m_reqDoneCallback;
-
-    TracedCallback<> m_tracedEnqueue;
-    TracedCallback<> m_tracedDequeue;
-};
 
 /**
 *
@@ -210,13 +114,11 @@ class DramRequestScheduler : public Object
 class OffChipBuffer : public Object 
 {
   public:
-    struct PacketBundle 
-    {
-      std::vector<Ptr<QueueDiscItem>> m_items;
-      uint64_t m_writeBufferOccupy;
-      uint64_t m_dramBufferOccupy;
+    struct Stats {
+        uint32_t m_nAllocatedWcacheChunck;
+        uint32_t m_nAllocatedDramBuffer;
 
-      PacketBundle();
+        Stats();
     };
   public:
     static TypeId GetTypeId();
@@ -224,22 +126,34 @@ class OffChipBuffer : public Object
     OffChipBuffer();
     ~OffChipBuffer() override;
 
-    void Write(PacketBundle &packetBundle);
-    void Read(PacketBundle &packetBundle);
+    const Stats& GetStats() const;
 
-    uint64_t GetWriteBufferSize() const;
-    uint64_t GetNFreeWriteBuffer() const;
-    uint64_t GetNAllocatedWriteBuffer() const;
+    void Write(Ptr<QueueDiscItem> item);
+    void Read(Ptr<QueueDiscItem> item);
 
-    uint64_t GetOffChipBufferSize() const;
-    uint64_t GetNFreeOffChipBuffer() const;
-    uint64_t GetNAllocatedOffChipBuffer() const;
+    Ptr<DramBundle> GetDramBundle(uint32_t id);
+    Ptr<DramBundle> AllocDramBundle();
+    void FreeDramBundle(Ptr<DramBundle> bundle);
 
-    void SetOffChipBufferPool(Ptr<BufferPool> offChipBufferPool);
-    Ptr<BufferPool> GetOffChipBufferPool() const;
+    void MapChannelId(Ptr<DramBundle> bundle);
 
-    void SetWriteBufferPool(Ptr<BufferPool> writeBufferPool);
-    Ptr<BufferPool> GetWriteBufferPool() const;
+    void SetWcacheChunckSize(uint32_t size);
+    uint32_t GetWcacheChunckSize() const;
+    
+    void SetNTotalWcacheChunck(uint32_t num);
+    uint32_t GetNTotalWcacheChunck() const;
+
+    uint32_t GetNFreeWcacheCunck() const;
+    uint32_t GetNAllocatedWcacheChunck() const;
+
+    void SetOffChipBufferSize(uint32_t size);
+    uint32_t GetOffChipBufferSize() const;
+
+    uint32_t GetNFreeOffChipBuffer() const;
+    uint32_t GetNAllocatedOffChipBuffer() const;
+
+    void SetNTotalOffChipBuffer(uint32_t size);
+    uint32_t GetNTotalOffChipBuffer() const;
 
     void SetMemorySystem(Ptr<MemorySystem> memorySystem);
     Ptr<MemorySystem> GetMemorySystem() const;
@@ -247,55 +161,67 @@ class OffChipBuffer : public Object
     void SetDramScheduler(Ptr<DramRequestScheduler> scheduler);
     Ptr<DramRequestScheduler> GetDramScheduler() const;
 
-    bool Send(MemorySystem::BatchReq& batch, bool forward);
+    bool Send(Ptr<DramRequest> req);
 
     using EvictCallback = Callback<void>;
-    using DramEnqueueCallback = Callback<void, std::vector<Ptr<QueueDiscItem>>&>;
     using ReadCompleteCallback = Callback<void, Ptr<QueueDiscItem>>;
 
     void SetEvictCallback(EvictCallback evictCallback);
-    void SetDramEnqueueCallback(DramEnqueueCallback dramEnqueueCallback);
     void SetReadCompleteCallback(ReadCompleteCallback readCompleteCallback);
-  
-    static const inline uint64_t DEFAULT_WRITE_BUFFER_NUM = 1L << 7; // 128 write buffers
-    static const inline uint64_t DEFAULT_WRITE_BUFFER_SIZE = 1L << 9; // 512B
-    static const inline uint64_t DEFAULT_DRAM_BUFFER_NUM = 1L << 18; // 256K dram buffers
-    static const inline uint64_t DEFAULT_DRAM_BUFFER_SIZE = 1L << 13; // 8KB
-    static const inline uint64_t DEFAULT_WRITE_RANKS = 1;
+
+    uint64_t GetMedianRank();
+    uint64_t GetVirtualTime();
+
+    static const inline uint32_t DEFAULT_WCACHE_CHUNCK_NUM = 1L << 6; // 64 wcache chuncks 
+    static const inline uint32_t DEFAULT_WCACHE_CHUNCK_SIZE = 1L << 10; // 1KB wcache chunck slots
+    static const inline uint32_t DEFAULT_DRAM_BUFFER_NUM = 1L << 18; // 256K dram buffers
+    static const inline uint32_t DEFAULT_DRAM_BUFFER_SIZE = 1L << 13; // 8KB
   protected:
     void DoInitialize() override;
     void DoDispose() override;
   private:
     void SendDone();
-    void RequestDone(int bufferId, uint64_t size, MemorySystem::ReqType, bool forward, int64_t depart, int64_t arrive);
+    void RequestDone(FinishedRequest req);
 
-    void ReadCallback(int bufferId, uint64_t size, bool forward, int64_t depart, int64_t arrive);
-    void WriteCallback(int bufferId, uint64_t size);
-
-    void FreeWriteBuffer(MemorySystem::BatchReq batch);
+    void FreeWCacheSlots();
+    void AllocWCacheSlots(uint32_t num);
 
     void DramSchedulerEnqueued();
     void DramSchedulerDequeued();
 
-    Ptr<BufferPool> m_offChipBufferPool; //<! Ptr to buffer pool which the OffChipBuffer attach to.
-    Ptr<BufferPool> m_writeBufferPool;
     Ptr<DramRequestScheduler> m_scheduler;
     Ptr<MemorySystem> m_memorySystem;
 
-    DramEnqueueCallback m_dramEnqueue;
+    uint32_t m_wcacheChunckSize;
+    uint32_t m_wcacheChunckNum;
+
+    uint32_t m_dramBufferSize;
+    uint32_t m_dramBufferNum;
+
+    Stats m_stats;
+
     EvictCallback m_evictNextBatch;
     ReadCompleteCallback m_readComplete;
+
+    using FreeBufferPool = std::deque<Ptr<DramBundle>>;
+    using AllocatedBufferPool = std::unordered_map<uint32_t, Ptr<DramBundle>>;
     
+    FreeBufferPool m_freeDramBundleBuffer; //<! Free buffer pool
+    AllocatedBufferPool m_allocatedDramBundleBuffer; //<! Assigned buffers
+
     // trace buffer usage
-    TracedCallback<Ptr<const Node>> m_traceWriteBufferWrite;
-    TracedCallback<Ptr<const Node>> m_traceWriteBufferRead;
-    TracedCallback<uint64_t> m_traceWriteBufferWriteDone;
-    TracedCallback<uint64_t> m_traceWriteBufferReadDone;
-    TracedCallback<Ptr<const Node>> m_traceDramBufferWrite;
-    TracedCallback<Ptr<const Node>> m_traceDramBufferRead;
+    TracedCallback<Ptr<const Node>> m_traceWcacheAlloc;
+    TracedCallback<Ptr<const Node>> m_traceWcacheFree;
+    TracedCallback<Ptr<const Node>> m_traceDramBufferAlloc;
+    TracedCallback<Ptr<const Node>> m_traceDramBufferFree;
+
+    // trace buffer throughput
+    TracedCallback<uint64_t> m_traceWcacheWriteDone;
+    TracedCallback<uint64_t> m_traceWcacheReadDone;
     TracedCallback<uint64_t> m_traceDramBufferWriteDone;
     TracedCallback<uint64_t> m_traceDramBufferReadDone;
 
+    // trace dram scheduler
     TracedCallback<Ptr<const Node>> m_traceDramSchedulerEnqueue;
     TracedCallback<Ptr<const Node>> m_traceDramSchedulerDequeue;
 };

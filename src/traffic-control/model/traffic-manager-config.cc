@@ -1,0 +1,150 @@
+#include "traffic-manager-config.h"
+#include "off-chip-buffer.h"
+#include "on-chip-buffer.h"
+#include "output-queue-manager.h"
+#include "traffic-manager.h"
+
+namespace ns3 {
+
+NS_LOG_COMPONENT_DEFINE("TrafficManagerConfig");
+
+TrafficManagerConfig::TrafficManagerConfig()
+    : nPort(TrafficManager::MAX_PORT_NUM),
+    nTrafficClass(TrafficManager::MAX_TC_NUM),
+    bufferModel(BufferModel::SRAM_EVICT_DRAM),
+    sramBufferSize(OnChipBuffer::DEFAULT_SRAM_BUFFER_SIZE),
+    sramBufferNum(OnChipBuffer::DEFAULT_SRAM_BUFFER_NUM),
+    dramBufferSize(OffChipBuffer::DEFAULT_DRAM_BUFFER_SIZE),
+    dramBufferNum(OffChipBuffer::DEFAULT_DRAM_BUFFER_NUM),
+    dramAtomicOpsize(MemorySystem::DEFAULT_DRAM_ATOMIC_OPSIZE),
+    dramChannelNum(MemorySystem::DEFAULT_CHANNEL_NUM),
+    dramConfigPath(MemorySystem::DEFAULT_DRAM_CONFIG_PATH),
+    dramClockPeriod(MemorySystem::DEFAULT_CLOCK_PERIOD),
+    wcacheChunckSize(OffChipBuffer::DEFAULT_WCACHE_CHUNCK_SIZE),
+    wcacheChunckNum(OffChipBuffer::DEFAULT_WCACHE_CHUNCK_NUM),
+    egressBufferSize(OutputQueueManager::DEFAULT_EGRESS_BUFFER_SIZE),
+    bmPolicy(TrafficManager::DEFAULT_BM_POLICY),
+    admissionPolicy(AdmissionPolicy::SRAM_ONLY),
+    schedulerHierarchy(ScheduleHierarchy::DEFAULT)
+{
+    NS_LOG_FUNCTION(this);
+}
+
+void
+TrafficManagerConfig::Print(std::ostream& os) const
+{
+    NS_LOG_FUNCTION(this);
+    
+    os << std::endl
+        << "Router Config: " 
+        << std::endl
+        << "Port: " << nPort 
+        << std::endl
+        << "TrafficClass: " << nTrafficClass
+        << std::endl
+        << "Buffer Model: " << ToString(bufferModel)
+        << std::endl
+        << "Sram Buffer Size: " << sramBufferSize
+        << std::endl
+        << "Sram Buffer Num: " << sramBufferNum
+        << std::endl
+        << "Dram Buffer Size: " << dramBufferSize
+        << std::endl
+        << "Dram Buffer Num: " << dramBufferNum
+        << std::endl
+        << "Dram Atomic Opsize: " << dramAtomicOpsize
+        << std::endl
+        << "Dram Channel Num: " << dramChannelNum
+        << std::endl
+        << "Dram Clock Period: " << dramClockPeriod
+        << std::endl
+        << "WCache Chunck Size: " << wcacheChunckSize
+        << std::endl
+        << "WCache Chunck Num: " << wcacheChunckNum
+        << std::endl
+        << "Dram Atomic Op Size: " << dramAtomicOpsize
+        << std::endl
+        << "Dram Config Path " << dramConfigPath
+        << std::endl
+        << "Prefetch Buffer Size: " << egressBufferSize
+        << std::endl
+        << "BM Policy: " << ToString(bmPolicy)
+        << std::endl
+        << "Admission Policy: " << ToString(admissionPolicy)
+        << std::endl
+        << "Scheduler Hierarchy: " << ToString(schedulerHierarchy)
+        << std::endl;
+
+    os << std::endl;
+}
+
+void
+TrafficManagerConfig::CheckValid()
+{
+    if (bufferModel == BufferModel::SRAM_EVICT_DRAM 
+        || bufferModel == BufferModel::SRAM_ONLY) {
+        NS_ASSERT_MSG(admissionPolicy == AdmissionPolicy::SRAM_ONLY, 
+        "TrafficManagerConfig::CheckValid: admission and buffer model mismatch");
+    }
+
+    NS_ASSERT_MSG(dramChannelNum * wcacheChunckSize == dramBufferSize, 
+        "TrafficManagerConfig::CheckValid: wcache slots mismatch dram buffer");
+}
+
+std::string
+TrafficManagerConfig::ToString(TrafficManagerConfig::BufferManagerPolicy policy)
+{
+    switch (policy) {
+        case (TrafficManagerConfig::BufferManagerPolicy::DT):
+            return "DT";
+        case (TrafficManagerConfig::BufferManagerPolicy::BANDWIDTH_AWARE):
+            return "BBM";
+        case (TrafficManagerConfig::BufferManagerPolicy::OCCAMY):
+            return "Occamy";
+        default:
+            return "Unknown";
+    }
+}
+
+std::string
+TrafficManagerConfig::ToString(TrafficManagerConfig::AdmissionPolicy policy)
+{
+    switch (policy) {
+        case (TrafficManagerConfig::AdmissionPolicy::SRAM_ONLY):
+            return "Sram-Only";
+        case (TrafficManagerConfig::AdmissionPolicy::HYBRID):
+            return "Sram-Dram";
+        default:
+            return "None";
+    }
+}
+
+std::string
+TrafficManagerConfig::ToString(TrafficManagerConfig::BufferModel type)
+{
+    switch (type) {
+        case (TrafficManagerConfig::BufferModel::SRAM_ONLY):
+            return "Sram-Only";
+        case (TrafficManagerConfig::BufferModel::SRAM_EVICT_DRAM):
+            return "Sram-2-Dram";
+        case (TrafficManagerConfig::BufferModel::DRAM_DIRECT):
+            return "Dram-Direct";
+        default:
+            return "Unknown";
+    }
+}
+
+std::string 
+TrafficManagerConfig::ToString(ScheduleHierarchy type)
+{
+    switch (type) {
+        case ScheduleHierarchy::DEFAULT:
+            return "Default";
+        case ScheduleHierarchy::TC8:
+            return "8-tc";
+        default:
+            return "Unknown";
+    }
+}
+
+}

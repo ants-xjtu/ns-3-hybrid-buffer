@@ -11,10 +11,11 @@
 
 #include "base/request.h"
 #include "ramulator/src/base/config.h"
-#include "string.h"
-#include "uinteger.h"
 
 #include "ns3/log.h"
+#include "ns3/uinteger.h"
+#include "ns3/string.h"
+
 #include <cstddef>
 #include <cstdint>
 #include <string>
@@ -26,7 +27,124 @@ namespace ns3
 /* ... */
 NS_LOG_COMPONENT_DEFINE("MemorySystem");
 
+NS_OBJECT_ENSURE_REGISTERED(TxnQueue);
+NS_OBJECT_ENSURE_REGISTERED(TxnQueueInterface);
 NS_OBJECT_ENSURE_REGISTERED(MemorySystem);
+
+DramRequest::DramRequest()
+    : m_type(READ),
+    m_bufferId(0),
+    m_channelId(0),
+    m_batchSize(0),
+    m_baseAddr(0),
+    m_rank(0),
+    m_lastChunck(false)
+{
+    NS_LOG_FUNCTION(this);
+}
+
+DramRequest::~DramRequest()
+{
+    NS_LOG_FUNCTION(this);
+}
+
+void 
+DramRequest::SetType(Type type)
+{
+    NS_LOG_FUNCTION(this);
+    m_type = type;
+}
+
+DramRequest::Type 
+DramRequest::GetType() const
+{
+    NS_LOG_FUNCTION(this);
+    return m_type;
+}
+
+void 
+DramRequest::SetBufferId(uint32_t id)
+{
+    NS_LOG_FUNCTION(this);
+    m_bufferId = id;
+}
+
+uint32_t 
+DramRequest::GetBufferId() const
+{
+    NS_LOG_FUNCTION(this);
+    return m_bufferId;
+}
+
+void 
+DramRequest::SetChannelId(uint32_t id)
+{
+    NS_LOG_FUNCTION(this);
+    m_channelId = id;
+}
+
+uint32_t 
+DramRequest::GetChannelId() const
+{
+    NS_LOG_FUNCTION(this);
+    return m_channelId;
+}
+    
+void 
+DramRequest::SetSize(uint32_t size)
+{
+    NS_LOG_FUNCTION(this);
+    m_batchSize = size;
+}
+
+uint32_t 
+DramRequest::GetSize() const
+{
+    NS_LOG_FUNCTION(this);
+    return m_batchSize;
+}
+
+void 
+DramRequest::SetBaseAddr(uint64_t addr)
+{
+    NS_LOG_FUNCTION(this);
+    m_baseAddr = addr;
+}
+    
+uint64_t 
+DramRequest::GetBaseAddr() const
+{
+    NS_LOG_FUNCTION(this);
+    return m_baseAddr;
+}
+
+void 
+DramRequest::SetRank(uint64_t rank)
+{
+    NS_LOG_FUNCTION(this);
+    m_rank = rank;
+}
+
+uint64_t 
+DramRequest::GetRank() const
+{
+    NS_LOG_FUNCTION(this);
+    return m_rank;
+}
+
+void 
+DramRequest::MarkLastChunck()
+{
+    NS_LOG_FUNCTION(this);
+    m_lastChunck = true;
+}
+
+bool 
+DramRequest::IsLastChucnk() const
+{
+    NS_LOG_FUNCTION(this);
+    return m_lastChunck;
+}
 
 TypeId
 TxnQueue::GetTypeId()
@@ -183,15 +301,6 @@ TxnQueueInterface::GetTxnQueue(std::size_t i) const
     return queue;
 }
 
-MemorySystem::BatchReq::BatchReq()
-    : m_batchId(0),
-    m_type(READ),
-    m_baseAddr(0),
-    m_batchSize(0)
-{
-    NS_LOG_FUNCTION(this);
-}
-
 TypeId
 MemorySystem::GetTypeId()
 {  
@@ -212,12 +321,6 @@ MemorySystem::GetTypeId()
                 StringValue(MemorySystem::DEFAULT_DRAM_CONFIG_PATH), // 32B
                 MakeStringAccessor(&MemorySystem::SetConfig, &MemorySystem::GetConfig),
                 MakeStringChecker())
-            .AddAttribute(
-                "DramBatchSize",
-                "Batch size of dram ops",
-                UintegerValue(MemorySystem::DEFAULT_BATCH_SIZE), // 32
-                MakeUintegerAccessor(&MemorySystem::SetDramBatchSize, &MemorySystem::GetDramBatchSize),
-                MakeUintegerChecker<uint64_t>())
             .AddAttribute(
                 "DramChannelNum",
                 "Number of dram channels",
@@ -307,48 +410,40 @@ MemorySystem::GetConfig() const
 }
 
 bool
-MemorySystem::Send(BatchReq& batch)
+MemorySystem::Send(Ptr<DramRequest> req)
 {
     NS_LOG_FUNCTION(this);
-    std::vector<Ramulator::Request> batch_req;
-    
+    std::vector<Ramulator::Request> batchReq;
+    // std::cout << "send req" << std::endl;
     // check txn queue capacity
     Ptr<TxnQueueInterface> txnQueueInterface = GetTxnQueueInterface();
     NS_ASSERT_MSG(txnQueueInterface, "MemorySystem::Send: txnQueueInterface not set");
     
-    uint32_t nTxnQueues = txnQueueInterface->GetNTxnQueues();
-    for (uint32_t i = 0; i < nTxnQueues; i++) {
-        Ptr<TxnQueue> queue = m_txnQueueInterface->GetTxnQueue(i);
-        NS_ASSERT_MSG(queue, "MemorySystem::Send: txnQueue not set");
-        if ((queue->GetMaxQueueSize() - queue->GetCurrentQueueSize()) < m_batchSize) {
-            // can not send
-            // std::cout << "txn queue is full" << std::endl;
-            return false;    
-        }
+    Ptr<TxnQueue> queue = m_txnQueueInterface->GetTxnQueue(req->GetChannelId());
+    NS_ASSERT_MSG(queue, "MemorySystem::Send: txnQueue not set");
+    if ((queue->GetMaxQueueSize() - queue->GetCurrentQueueSize()) < m_batchSize) {
+        // can not send
+        // std::cout << "txn queue is full" << std::endl;
+        return false;    
     }
 
-    uint64_t subBatchSize = batch.m_batchSize / m_nDramChannel;
-    uint64_t opsize = subBatchSize / m_dramAtomicOpSize;
-    uint64_t baseAddr = batch.m_baseAddr / m_nDramChannel; // partitioned into all channels
-    // make ramulator batch
-    for (uint32_t i = 0; i < m_nDramChannel; i++) {
-        batch_req.clear();
-        for (uint64_t i = 0; i < opsize; i++) {
-            uint64_t addr = baseAddr + i * m_dramAtomicOpSize;
-            batch_req.emplace_back(addr, batch.m_type, batch.m_batchId, [&](Ramulator::Request& req){
-                // std::cout << "req callback at " << GetCurrentTime() << ", " << Simulator::Now() << std::endl;
-                Simulator::Schedule(GetCurrentTime() - Simulator::Now(),
-                    &MemorySystem::RequestFinished,
-                    this,
-                    req
-                );
-            });
-        }
-
-        // std::cout << "batch size: " << batch_req.size() << ", channel: " << i << std::endl;
-        bool ok = m_memorySystem->send_batch(batch_req, i);
-        NS_ASSERT_MSG(ok, "MemorySystem::Send: send batch failed");
+    uint64_t opsize = (req->GetSize() + m_dramAtomicOpSize - 1) / m_dramAtomicOpSize;
+    batchReq.clear();
+    for (uint64_t i = 0; i < opsize; i++) {
+        uint64_t addr = req->GetBaseAddr() + i * m_dramAtomicOpSize;
+        batchReq.emplace_back(addr, req->GetType(), req->GetBufferId(), [&](Ramulator::Request& req){
+            // std::cout << "req callback at " << GetCurrentTime() << ", " << Simulator::Now() << std::endl;
+            Simulator::Schedule(GetCurrentTime() - Simulator::Now(),
+                &MemorySystem::RequestFinished,
+                this,
+                req
+            );
+        });
     }
+
+    // std::cout << "batch size: " << batch_req.size() << ", channel: " << i << std::endl;
+    bool ok = m_memorySystem->send_batch(batchReq, req->GetChannelId());
+    NS_ASSERT_MSG(ok, "MemorySystem::Send: send batch failed");
 
     return true;
 }
@@ -430,13 +525,6 @@ MemorySystem::TryWakeup()
 {
     NS_LOG_FUNCTION(this);
 
-    for (std::size_t i = 0; i < m_txnQueueInterface->GetNTxnQueues(); i++) {
-        Ptr<TxnQueue> txnQueue = m_txnQueueInterface->GetTxnQueue(i);
-        if ((txnQueue->GetMaxQueueSize() - txnQueue->GetCurrentQueueSize()) < m_batchSize) {
-            return;
-        }
-    }
-
     // try to send next batch
     if (!m_reqSendCallback.IsNull()) {
         m_reqSendCallback();
@@ -447,12 +535,22 @@ void
 MemorySystem::RequestFinished(Ramulator::Request req)
 {
     NS_LOG_FUNCTION(this);
+
+    FinishedRequest finishedReq;
+    finishedReq.bufferId = req.source_id;
+    finishedReq.reqForward = req.forward;
+    finishedReq.size = GetDramAtomicOpsize();
+    finishedReq.startTime = (req.arrive + 1) * GetClockPeriod();
+    finishedReq.finishTime = req.depart * GetClockPeriod();
+    
     if (req.type_id == 0) {
         // read
-        m_reqDoneCallback(req.source_id, GetDramAtomicOpsize(), ReqType::READ, req.forward, req.depart, req.arrive);
+        finishedReq.type = DramRequest::READ;
+        m_reqDoneCallback(finishedReq);
     } else if (req.type_id == 1) {
         // write
-        m_reqDoneCallback(req.source_id, GetDramAtomicOpsize(), ReqType::WRITE, req.forward, req.depart, req.arrive);
+        finishedReq.type = DramRequest::WRITE;
+        m_reqDoneCallback(finishedReq);
     } else {
         NS_ASSERT_MSG(false, "MemorySystem: Unknown request type");
     }
@@ -473,13 +571,13 @@ MemorySystem::GetTxnQueueInterface() const
 }
 
 void 
-MemorySystem::SetDramBatchSize(uint64_t size)
+MemorySystem::SetDramBatchSize(uint32_t size)
 {
     NS_LOG_FUNCTION(this);
     m_batchSize = size;
 }
 
-uint64_t 
+uint32_t 
 MemorySystem::GetDramBatchSize() const
 {
     NS_LOG_FUNCTION(this);

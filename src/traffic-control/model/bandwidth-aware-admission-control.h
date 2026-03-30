@@ -2,7 +2,6 @@
 #define BANDWIDTH_AWARE_ADMISSION_CONTROL_H
 
 #include "admission-control.h"
-#include "traffic-manager.h"
 
 #include "ns3/object.h"
 #include "ns3/node.h"
@@ -19,24 +18,8 @@ class BandwidthAwareAdmissionControl : public AdmissionControl
 
     BandwidthAwareAdmissionControl();
     ~BandwidthAwareAdmissionControl();
-
-    void SetNPriority(uint32_t nPriority);
-    uint32_t GetNPriority() const;
-
-    void SetPriorityDTDropAlpha(uint32_t prio, double alpha);
-    double GetPriorityDTDropAlpha(uint32_t prio) const;
-
-    void SetPriorityWredTh(uint32_t prio, uint64_t th);
-    uint64_t GetPriorityWredTh(uint32_t prio) const;
-  protected:
-    void DoInitialize() override;
   private:
     AdmissionCheckResult DoCheckAdmission(Ptr<QueueDiscItem> item) override;
-
-    FloatPriomap m_dtAlphaPerPriority;
-    IntegerPriomap m_wredThPerPriority;
-
-    uint32_t m_nPriority;
 };
 
 } // namespace ns3

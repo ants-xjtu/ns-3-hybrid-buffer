@@ -20,6 +20,8 @@
 #ifndef TRAFFIC_MANAGER_H
 #define TRAFFIC_MANAGER_H
 
+#include "credit-scheduler.h"
+#include "traffic-manager-config.h"
 #include "off-chip-buffer.h"
 #include "output-queue-manager.h"
 #include "on-chip-buffer.h"
@@ -35,8 +37,8 @@
 #include "ns3/traced-value.h"
 #include "ns3/memory-system.h"
 
+#include <array>
 #include <cstdint>
-#include <ostream>
 #include <sys/stat.h>
 #include <vector>
 
@@ -86,53 +88,10 @@ class OffChipBuffer;
  *    Ingress/Egress.
  *  - a list of counters which stand for the status of Memory.
  */
+
 class TrafficManager : public Object
 {
   public:
-    enum class BMPolicy
-    {
-      DT,
-      BANDWIDTH_AWARE,
-      OCCAMY,
-      NONE
-    };
-
-    static std::string ToString(BMPolicy bm);
-
-    struct RouterConfig
-    {
-        // used to configure attribute
-        // mmu
-        uint32_t nPort;
-        uint32_t nPriority;
-        // on chip buffer
-        uint64_t sramBufferSize;
-        uint64_t sramBufferNum;
-        // off chip buffer
-        uint64_t dramBufferSize;
-        uint32_t dramBufferNum;
-        uint32_t dramAtomicOpsize;
-        uint32_t dramChannelNum;
-        std::string dramConfigPath;
-        Time dramClockPeriod;
-        // write buffer
-        uint64_t writeBufferSize;
-        uint64_t writeBufferNum;
-        // prefetch buffer
-        QueueSize prefetchBufferSize;
-        // bm
-        BMPolicy bmPolicy;
-        // voq
-        VirtualOutputQueueManager::QueueType queueType;
-
-        using QID = std::pair<uint32_t, uint32_t>;
-        std::map<QID, bool> m_protectedMap;
-
-        RouterConfig();
-
-        void Print(std::ostream& os) const;
-    };
-
     struct Stats
     {
         uint64_t nTotalBufferedPackets; 
@@ -148,120 +107,114 @@ class TrafficManager : public Object
         uint64_t nTotalDroppedBytes;
 
         Stats();
-
-        uint64_t GetNTotalBufferedPackets() const;
-
-        uint64_t GetNTotalBufferedBytes() const;
-
-        uint64_t GetNTotalSramBufferedPackets() const;
-
-        uint64_t GetNTotalSramBufferedBytes() const;
-
-        uint64_t GetNTotalDramBufferedPackets() const;
-
-        uint64_t GetNTotalDramBufferedBytes() const;
-
-        uint64_t GetNTotalDroppedPackets() const;
-
-        uint64_t GetNTotalDroppedBytes() const;
     };
 
     static TypeId GetTypeId();
 
     TrafficManager();
-
-    ~TrafficManager() override;
+    ~TrafficManager();
 
     const Stats& GetStats();
 
-    void SetNPort(uint32_t nPort);
+    void SetConfig(TrafficManagerConfig config);
+    const TrafficManagerConfig& GetConfig();
 
+    void SetNPort(uint32_t nPort);
     uint32_t GetNPort() const;
 
-    void SetNPriority(uint32_t nPriority);
-
-    uint32_t GetNPriority() const;
+    void SetNTrafficClass(uint32_t nTrafficClass);
+    uint32_t GetNTrafficClass() const;
 
     void SetOnChipBuffer(Ptr<OnChipBuffer> onChipBuffer);
-
     Ptr<OnChipBuffer> GetOnChipBuffer() const;
 
     void SetOffChipBuffer(Ptr<OffChipBuffer> offChipBuffer);
-
     Ptr<OffChipBuffer> GetOffChipBuffer() const;
 
     void SetAdmissionControl(Ptr<AdmissionControl> admissionControl);
-
     Ptr<AdmissionControl> GetAdmissionControl() const;
 
     void SetEvictionControl(Ptr<EvictionControl> evictionControl);
-
     Ptr<EvictionControl> GetEvictionControl() const;
 
     void SetVOQManager(Ptr<VirtualOutputQueueManager> voqManager);
-
     Ptr<VirtualOutputQueueManager> GetVOQManager() const;
 
     void SetOQManager(std::vector<Ptr<OutputQueueManager>> oqManager);
-
     void AddOQManager(Ptr<OutputQueueManager> oqManager);
-
     const std::vector<Ptr<OutputQueueManager>>& GetOQManager() const;
-
     Ptr<OutputQueueManager> GetOQManager(size_t index) const;
 
-    uint64_t GetOnChipBufferSize() const;
+    void AddCreditScheduler(Ptr<ScheduleNode> node);
+    Ptr<ScheduleNode> GetCreditScheduler(uint32_t port) const;
 
-    uint64_t GetNFreeOnChipBuffer() const;
+    void SetEvictScheduler(Ptr<ScheduleNode> node);
+    Ptr<ScheduleNode> GetEvictScheduler() const;
 
-    uint64_t GetOffChipBufferSize() const;
+    void SetPriorityDTDropAlpha(uint32_t prio, double alpha);
+    double GetPriorityDTDropAlpha(uint32_t prio) const;
 
-    uint64_t GetNFreeOffChipBuffer() const;
+    void SetPriorityDTEvictAlpha(uint32_t prio, double alpha);
+    double GetPriorityDTEvictAlpha(uint32_t prio) const;
 
-    uint64_t GetWriteBufferSize() const;
+    uint32_t GetOnChipBufferSize() const;
+    uint32_t GetNFreeOnChipBuffer() const;
+    uint32_t GetNAllocatedOnChipBuffer() const;
+    uint32_t GetNTotalOnChipBuffer() const;
 
-    uint64_t GetNFreeWriteBuffer() const;
+    uint32_t GetOffChipBufferSize() const;
+    uint32_t GetNFreeOffChipBuffer() const;
+    uint32_t GetNAllocatedOffChipBuffer() const;
+    uint32_t GetNTotalOffChipBuffer() const;
+
+    uint32_t GetWcacheChunckSize() const;
+    uint32_t GetNTotalWcacheChunck() const;
+    uint32_t GetNFreeWcacheCunck() const;
+    uint32_t GetNAllocatedWcacheChunck() const;
 
     uint64_t GetNTotalBufferedPackets() const;
-
     uint64_t GetNTotalBufferedBytes() const;
-
     uint64_t GetNTotalSramBufferedPackets() const;
-
     uint64_t GetNTotalSramBufferedBytes() const;
-
     uint64_t GetNTotalDramBufferedPackets() const;
-
     uint64_t GetNTotalDramBufferedBytes() const;
-
     uint64_t GetNTotalDroppedPackets() const;
-
     uint64_t GetNTotalDroppedBytes() const;
 
     void CheckAdmission(Ptr<QueueDiscItem> item);
-    
-    static const inline uint32_t MAX_PORT_NUM = 512;
-    static const inline uint32_t MAX_PRIORITY_NUM = 8;
-    static const inline QueueSize DEFAULT_PREFETCH_BUFFER_SIZE = QueueSize("64KB"); // 64KB
-    static const inline BMPolicy DEFAULT_BM_POLICY = BMPolicy::DT;
+
+    uint32_t MapVOQId(uint32_t port, uint32_t tc) const;
+    uint32_t MapVOQPort(uint32_t id);
+    uint32_t MapVOQTC(uint32_t id);
+
+    static const inline uint32_t MAX_PORT_NUM = 512; // max 512 ports
+    static const inline uint32_t MAX_TC_NUM = 8; // 8 priorities per port
+    static const inline uint32_t DEFAULT_PRIORITY = 2;
+    static const inline TrafficManagerConfig::BufferManagerPolicy DEFAULT_BM_POLICY 
+      = TrafficManagerConfig::BufferManagerPolicy::DT;
+
+    using DTAlphaPriorityGroup = std::array<double, MAX_TC_NUM>;
   protected:
     void DoDispose() override;
     void DoInitialize() override;
   private:
     void PacketAdmissionChecked(Ptr<QueueDiscItem> item, AdmissionControl::AdmissionCheckResult res);
     void PacketDropped(Ptr<QueueDiscItem> item);
-    void PacketEnqueued(uint32_t port, Ptr<QueueDiscItem> item);
-    void PacketDequeued(uint32_t port, std::vector<Ptr<QueueDiscItem>> &items);
+    void PacketEnqueued(Ptr<QueueDiscItem> item);
+    void PacketDequeued(std::vector<Ptr<QueueDiscItem>> &items);
     void PacketEvicted(std::vector<Ptr<QueueDiscItem>> &items);
-    void CreditReceived(uint32_t portId, uint64_t credit);
-    void EvictNextBatch();
-    void PacketEnqueuedDram(std::vector<Ptr<QueueDiscItem>> &items);
+    
+    void CreditReceived(uint32_t portId, uint32_t credit, uint32_t &creditRemain);
+    
     void ReadComplete(Ptr<QueueDiscItem> item);
-    void PortSend(Ptr<const QueueDiscItem> item);
+    
     void CheckEviction();
+    void DoEvict();
+
+    void EgressBufferUsage(uint32_t port);
 
     uint32_t m_nPort; // Number of router ports
-    uint32_t m_nPriority; // Number of priorities per port
+    uint32_t m_nTrafficClass; // Number of traffic class
 
     Ptr<OffChipBuffer> m_offChipBuffer;
     std::vector<Ptr<OutputQueueManager>> m_oqManager;
@@ -272,27 +225,25 @@ class TrafficManager : public Object
 
     Stats m_stats;
 
+    TrafficManagerConfig m_config;
+
+    std::vector<Ptr<ScheduleNode>> m_creditScheduler;
+    Ptr<ScheduleNode> m_evictScheduler;
+
+    DTAlphaPriorityGroup m_dropAlphaPerPriority;
+    DTAlphaPriorityGroup m_evictAlphaPerPriority;
+
     // trace global status
-    TracedCallback<Ptr<const QueueDiscItem>, Ptr<const Node>> m_tracePacketArrival;
+    TracedCallback<Ptr<const QueueDiscItem>, AdmissionControl::AdmissionCheckResult, Ptr<const Node>> m_tracePacketArrival;
     TracedCallback<Ptr<const Node>> m_tracePacketDropped;
     TracedCallback<Ptr<const Node>> m_tracePacketEnqueued;
     TracedCallback<Ptr<const Node>> m_tracePacketDequeued;
     TracedCallback<Ptr<const Node>> m_tracePacketEvicted;
     // trace port status
-    TracedCallback<Ptr<const QueueDiscItem>, Ptr<const Node>> m_tracePortSend;
+    TracedCallback<Ptr<const QueueDiscItem>, Ptr<const Node>> m_tracePacketReadLatency;
+    // trace egress port
+    TracedCallback<uint32_t, Ptr<const Node>> m_traceEgressBufferUsage;
 };
-
-using FloatPriomap = std::array<double, TrafficManager::MAX_PRIORITY_NUM>;
-using IntegerPriomap = std::array<uint64_t, TrafficManager::MAX_PRIORITY_NUM>;
-
-std::ostream& operator<<(std::ostream& os, const FloatPriomap& priomap);
-std::istream& operator>>(std::istream& is, FloatPriomap& priomap);
-
-std::ostream& operator<<(std::ostream& os, const IntegerPriomap& priomap);
-std::istream& operator>>(std::istream& is, IntegerPriomap& priomap);
-
-ATTRIBUTE_HELPER_HEADER(FloatPriomap);
-ATTRIBUTE_HELPER_HEADER(IntegerPriomap);
 
 } // namespace ns3
 

@@ -1,5 +1,8 @@
 #include "virtual-output-queue.h"
+#include "dram-bundle.h"
+
 #include "ns3/packet.h"
+
 #include <cstdint>
 
 namespace ns3
@@ -11,6 +14,8 @@ NS_OBJECT_ENSURE_REGISTERED(VirtualOutputQueue);
 VirtualOutputQueue::Stats::Stats()
     : nSramTotalBytes(0),
     nTotalBytes(0),
+    nSramTotalPackets(0),
+    nTotalPackets(0),
     nSramBufferOccupy(0),
     nDramBufferOccupy(0),
     nTotalDroppedPackets(0),
@@ -22,143 +27,145 @@ VirtualOutputQueue::Stats::Stats()
     nTotalDequeuedPackets(0),
     nTotalArrivalBytes(0),
     nTotalArrivalPackets(0),
-    nDequeuedBytes(0),
-    nArrivalBytes(0)
+    nPeriodDequeuedBytes(0),
+    nPeriodArrivalBytes(0),
+    lastRank(0),
+    step(0)
 {
     NS_LOG_FUNCTION(this);
 }
 
 uint64_t
-VirtualOutputQueue::Stats::GetNSramTotalBytes() const
+VirtualOutputQueue::GetNSramTotalBytes() const
 {
     NS_LOG_FUNCTION(this);
-    return nSramTotalBytes;
+    return m_stats.nSramTotalBytes;
 }
 
 uint64_t
-VirtualOutputQueue::Stats::GetNTotalBytes() const
+VirtualOutputQueue::GetNTotalBytes() const
 {
     NS_LOG_FUNCTION(this);
-    return nTotalBytes;
+    return m_stats.nTotalBytes;
 }
 
 uint64_t
-VirtualOutputQueue::Stats::GetNDramTotalBytes() const
+VirtualOutputQueue::GetNDramTotalBytes() const
 {
     NS_LOG_FUNCTION(this);
-    return nTotalBytes - nSramTotalBytes;
+    return m_stats.nTotalBytes - m_stats.nSramTotalBytes;
 }
 
 uint64_t
-VirtualOutputQueue::Stats::GetNSramTotalPackets() const
+VirtualOutputQueue::GetNSramTotalPackets() const
 {
     NS_LOG_FUNCTION(this);
-    return nSramTotalPackets;
+    return m_stats.nSramTotalPackets;
 }
 
 uint64_t
-VirtualOutputQueue::Stats::GetNTotalPackets() const
+VirtualOutputQueue::GetNTotalPackets() const
 {
     NS_LOG_FUNCTION(this);
-    return nTotalPackets;
+    return m_stats.nTotalPackets;
 }
 
 uint64_t
-VirtualOutputQueue::Stats::GetNDramTotalPackets() const
+VirtualOutputQueue::GetNDramTotalPackets() const
 {
     NS_LOG_FUNCTION(this);
-    return nTotalBytes - nSramTotalPackets;
+    return m_stats.nTotalPackets - m_stats.nSramTotalPackets;
 }
 
 uint64_t
-VirtualOutputQueue::Stats::GetNSramBufferOccupy() const
+VirtualOutputQueue::GetNSramBufferOccupy() const
 {
     NS_LOG_FUNCTION(this);
-    return nSramBufferOccupy;
+    return m_stats.nSramBufferOccupy;
 }
 
 uint64_t
-VirtualOutputQueue::Stats::GetNDramBufferOccupy() const
+VirtualOutputQueue::GetNDramBufferOccupy() const
 {
     NS_LOG_FUNCTION(this);
-    return nDramBufferOccupy;
+    return m_stats.nDramBufferOccupy;
 }
 
 uint64_t
-VirtualOutputQueue::Stats::GetNTotalDroppedBytes() const
+VirtualOutputQueue::GetNTotalDroppedBytes() const
 {
     NS_LOG_FUNCTION(this);
-    return nTotalDroppedBytes;
+    return m_stats.nTotalDroppedBytes;
 }
 
 uint64_t
-VirtualOutputQueue::Stats::GetNTotalDroppedPackets() const
+VirtualOutputQueue::GetNTotalDroppedPackets() const
 {
     NS_LOG_FUNCTION(this);
-    return nTotalDroppedPackets;
+    return m_stats.nTotalDroppedPackets;
 }
 
 uint64_t
-VirtualOutputQueue::Stats::GetAverageTotalBytes() const
+VirtualOutputQueue::GetAverageTotalBytes() const
 {
     NS_LOG_FUNCTION(this);
-    return nAverageTotalBytes;
+    return m_stats.nAverageTotalBytes;
 }
 
 uint64_t
-VirtualOutputQueue::Stats::GetNTotalEnqueuedBytes() const
+VirtualOutputQueue::GetNTotalEnqueuedBytes() const
 {
     NS_LOG_FUNCTION(this);
-    return nTotalEnqueuedBytes;
+    return m_stats.nTotalEnqueuedBytes;
 }
 
 uint64_t
-VirtualOutputQueue::Stats::GetNTotalEnqueuedPackets() const
+VirtualOutputQueue::GetNTotalEnqueuedPackets() const
 {
     NS_LOG_FUNCTION(this);
-    return nTotalEnqueuedPackets;
+    return m_stats.nTotalEnqueuedPackets;
 }
 
 uint64_t
-VirtualOutputQueue::Stats::GetNTotalDequeuedBytes() const
+VirtualOutputQueue::GetNTotalDequeuedBytes() const
 {
     NS_LOG_FUNCTION(this);
-    return nTotalDequeuedBytes;
+    return m_stats.nTotalDequeuedBytes;
 }
 
 uint64_t
-VirtualOutputQueue::Stats::GetNTotalDequeuedPackets() const
+VirtualOutputQueue::GetNTotalDequeuedPackets() const
 {
     NS_LOG_FUNCTION(this);
-    return nTotalDequeuedPackets;
+    return m_stats.nTotalDequeuedPackets;
 }
 
 uint64_t
-VirtualOutputQueue::Stats::GetNTotalArrivalBytes() const
+VirtualOutputQueue::GetNTotalArrivalBytes() const
 {
     NS_LOG_FUNCTION(this);
-    return nTotalArrivalBytes;
+    return m_stats.nTotalArrivalBytes;
 }
 
 uint64_t
-VirtualOutputQueue::Stats::GetNTotalArrivalPackets() const
+VirtualOutputQueue::GetNTotalArrivalPackets() const
 {
     NS_LOG_FUNCTION(this);
-    return nTotalArrivalPackets;
+    return m_stats.nTotalArrivalPackets;
 }
 
 uint64_t
-VirtualOutputQueue::Stats::GetNDequeudBytes() const
+VirtualOutputQueue::GetNPeriodDequeudBytes() const
 {
     NS_LOG_FUNCTION(this);
-    return nDequeuedBytes;
+    return m_stats.nPeriodDequeuedBytes;
 }
 
 uint64_t
-VirtualOutputQueue::Stats::GetNArrivalBytes() const
+VirtualOutputQueue::GetNPeriodArrivalBytes() const
 {
     NS_LOG_FUNCTION(this);
-    return nArrivalBytes;
+    return m_stats.nPeriodArrivalBytes;
 }
 
 TypeId 
@@ -168,11 +175,6 @@ VirtualOutputQueue::GetTypeId()
         TypeId("ns3::VirtualOutputQueue")
             .SetParent<Object>()
             .SetGroupName("TrafficControl")
-            .AddAttribute("MaxSize",
-                          "The max queue size",
-                          QueueSizeValue(QueueSize("16MB")),
-                          MakeQueueSizeAccessor(&VirtualOutputQueue::SetMaxSize, &VirtualOutputQueue::GetMaxSize),
-                          MakeQueueSizeChecker())
             .AddTraceSource("PacketEnqueue",
                             "Enqueue a packet to a VOQ",
                             MakeTraceSourceAccessor(&VirtualOutputQueue::m_tracePacketEnqueued),
@@ -214,7 +216,13 @@ VirtualOutputQueue::DoDispose()
 }
 
 VirtualOutputQueue::VirtualOutputQueue()
-    : m_state(State::STABLE)
+    : m_id(0),
+    m_maxQueueSize(VirtualOutputQueue::DEFAULT_MAX_QUEUE_SIZE),
+    m_averageFactor(VirtualOutputQueue::DEFAULT_AVERAGE_FACTOR),
+    m_sramOnly(false),
+    m_state(DEFAULT_STATE),
+    m_evictHighTh(VirtualOutputQueue::DEFAULT_EVICT_HIGH_TH),
+    m_evictLowTh(VirtualOutputQueue::DEFAULT_EVICT_LOW_TH)
 {
     NS_LOG_FUNCTION(this);
 }
@@ -232,6 +240,20 @@ VirtualOutputQueue::GetStats()
 }
 
 void
+VirtualOutputQueue::SetId(uint32_t id)
+{
+    NS_LOG_FUNCTION(this);
+    m_id = id;
+}
+
+uint32_t
+VirtualOutputQueue::GetId() const
+{
+    NS_LOG_FUNCTION(this);
+    return m_id;
+}
+
+void
 VirtualOutputQueue::SetState(State state)
 {
     NS_LOG_FUNCTION(this);
@@ -243,6 +265,75 @@ VirtualOutputQueue::GetState() const
 {
     NS_LOG_FUNCTION(this);
     return m_state;
+}
+
+void 
+VirtualOutputQueue::SetMaxQueueSize(uint64_t size)
+{
+    NS_LOG_FUNCTION(this);
+    m_maxQueueSize = size;
+}
+
+uint64_t 
+VirtualOutputQueue::GetMaxQueueSize() const
+{
+    NS_LOG_FUNCTION(this);
+    return m_maxQueueSize;
+}
+
+void 
+VirtualOutputQueue::SetAverageFactor(double factor)
+{
+    NS_LOG_FUNCTION(this);
+    m_averageFactor = factor;
+}
+
+double 
+VirtualOutputQueue::GetAverageFactor() const
+{
+    NS_LOG_FUNCTION(this);
+    return m_averageFactor;
+}
+
+void 
+VirtualOutputQueue::SetSramOnlyFlag(bool flag)
+{
+    NS_LOG_FUNCTION(this);
+    m_sramOnly = flag;
+}
+
+bool 
+VirtualOutputQueue::GetSramOnlyFlag() const
+{
+    NS_LOG_FUNCTION(this);
+    return m_sramOnly;
+}
+
+void 
+VirtualOutputQueue::SetEvictHighTh(uint64_t th)
+{
+    NS_LOG_FUNCTION(this);
+    m_evictHighTh = th;
+}
+
+uint64_t 
+VirtualOutputQueue::GetEvictHighTh()
+{
+    return m_evictHighTh;
+}
+
+void 
+VirtualOutputQueue::SetEvictLowTh(uint64_t th)
+{
+    NS_LOG_FUNCTION(this);
+    m_evictLowTh = th;
+}
+
+uint64_t 
+VirtualOutputQueue::GetEvictLowTh()
+{
+    NS_LOG_FUNCTION(this);
+    return m_evictLowTh;
 }
 
 void
@@ -270,9 +361,9 @@ VirtualOutputQueue::DropBeforeEnqueue(Ptr<QueueDiscItem> item)
     m_stats.nTotalArrivalBytes += item->GetSize();
     m_stats.nTotalArrivalPackets += 1;
     
-    m_stats.nArrivalBytes += item->GetSize();
+    m_stats.nPeriodArrivalBytes += item->GetSize();
 
-    m_tracePacketDropped(item);
+    m_tracePacketDropped(GetId());
 }
 
 bool
@@ -284,119 +375,178 @@ VirtualOutputQueue::Enqueue(Ptr<QueueDiscItem> item)
         m_stats.nTotalBytes += item->GetSize();
         m_stats.nTotalPackets += 1;
 
-        m_stats.nSramTotalBytes += item->GetSize();
-        m_stats.nSramTotalPackets += 1;
-        
-        m_stats.nSramBufferOccupy += item->GetPacket()->GetSramBufferOccupy();
-        
+        if (item->GetPacket()->GetLocation() == Packet::Location::SRAM) {
+            m_stats.nSramTotalBytes += item->GetSize();
+            m_stats.nSramTotalPackets += 1;
+            m_stats.nSramBufferOccupy += item->GetPacket()->GetSramBufferOccupy();
+        }
+
+        if (item->GetPacket()->GetLocation() == Packet::Location::DRAM) {
+            if (item->GetPacket()->GetDramBundleOffset() == 0) {
+                // first packet in this dram bundle
+                m_stats.nDramBufferOccupy += 1;
+            }
+        }
+
         m_stats.nTotalEnqueuedBytes += item->GetSize();
         m_stats.nTotalEnqueuedPackets += 1;
 
         m_stats.nTotalArrivalBytes += item->GetSize();
         m_stats.nTotalArrivalPackets += 1;
 
-        m_stats.nArrivalBytes += item->GetSize();
-        m_tracePacketEnqueued(item);
+        m_stats.nPeriodArrivalBytes += item->GetSize();
+        m_tracePacketEnqueued(GetId());
     }
     return success;
 }
 
 bool
-VirtualOutputQueue::Dequeue(uint64_t &credit, std::vector<Ptr<QueueDiscItem>> &packetDequeued)
+VirtualOutputQueue::Dequeue(uint32_t &credit, std::vector<Ptr<QueueDiscItem>>& items)
 {
     NS_LOG_FUNCTION(this);
-    bool success = DoDequeue(credit, packetDequeued);
+    bool success = DoDequeue(credit, items);
     if (success) {
-        bool dequeue_dram = false;
-        for (auto &item : packetDequeued) {
+        bool dequeueDram = false;
+        for (auto item : items) {
+            NS_ASSERT_MSG(m_stats.nTotalBytes >= item->GetSize(), "VirtualOutputQueue::Dequeue: voq total bytes error");
+            NS_ASSERT_MSG(m_stats.nTotalPackets >= 1, "VirtualOutputQueue::Dequeue: voq total pkts error");
             m_stats.nTotalBytes -= item->GetSize();
             m_stats.nTotalPackets -= 1;
+
             m_stats.nTotalDequeuedBytes += item->GetSize();
-            m_stats.nTotalDequeuedPackets += 1;
-            m_stats.nDequeuedBytes += item->GetSize();
-            if (item->GetPacket()->GetLocation() == Packet::Location::SRAM
-                || item->GetPacket()->GetLocation() == Packet::Location::EVICT) {
+            m_stats.nTotalDequeuedPackets += item->GetSize();
+            m_stats.nPeriodDequeuedBytes += item->GetSize();
+
+            if (item->GetPacket()->GetLocation() == Packet::Location::SRAM) {
                 // dequeue from sram
+                NS_ASSERT_MSG(!dequeueDram, "VirtualOutputQueue::Dequeue: cannot dequeue from both sram and dram!");
+                NS_ASSERT_MSG(m_stats.nSramTotalBytes >= item->GetSize(), "VirtualOutputQueue::Dequeue: voq sram total bytes error");
+                NS_ASSERT_MSG(m_stats.nSramTotalPackets >= 1, "VirtualOutputQueue::Dequeue: voq sram total pkts error");
+                NS_ASSERT_MSG(m_stats.nSramBufferOccupy >= item->GetPacket()->GetSramBufferOccupy(), "VirtualOutputQueue::Dequeue: voq sram buffer occupy error");
                 m_stats.nSramTotalBytes -= item->GetSize();
                 m_stats.nSramTotalPackets -= 1;
                 m_stats.nSramBufferOccupy -= item->GetPacket()->GetSramBufferOccupy();
-            } else if (item->GetPacket()->GetLocation() == Packet::Location::DRAM
-                || item->GetPacket()->GetLocation() == Packet::Location::WBUFFER) {
-                dequeue_dram = true;
+            } else {
+                // dequeue from dram
+                dequeueDram = true;
             }
-            m_tracePacketDequeued(item);
         }
-        if (dequeue_dram) {
-            // dequeue packed packets
+
+        if (dequeueDram) {
+            NS_ASSERT_MSG(m_stats.nDramBufferOccupy >= 1, 
+                    "VirtualOutputQueue::Dequeue: voq dram buffer occupy error");
             m_stats.nDramBufferOccupy -= 1;
         }
+
+        Ptr<DramBundle> bundle = GetDramBundle();
+        if (dequeueDram && bundle && bundle->GetDramBundleId() == items[0]->GetPacket()->GetDramBundleId()) {
+            SetDramBundle(nullptr);
+        }
+
+        m_tracePacketDequeued(GetId());
     }
 
     return success;
 }
 
 bool
-VirtualOutputQueue::Evict(uint64_t maxPackets, uint64_t maxBytes, std::vector<Ptr<QueueDiscItem>> &packetEvicted)
+VirtualOutputQueue::Evict(uint32_t chunckSize, uint32_t maxChunckNum, std::vector<Ptr<QueueDiscItem>>& items)
 {
     NS_LOG_FUNCTION(this);
-    bool success =  DoEvict(maxPackets, maxBytes, packetEvicted);
+    bool success = DoEvict(chunckSize, maxChunckNum, items);
+    
     if (success) {
-        // packed packets into one dram buffer
-        m_stats.nDramBufferOccupy += 1;
-        for (auto &item : packetEvicted) {
+        for (auto item : items) {
+            NS_ASSERT_MSG(
+                item->GetPacket()->GetLocation() == Packet::Location::SRAM, 
+                "VirtualOutputQueue::Evict: packet location error"
+            );
+
             // dequeue from sram voq and enqueue to dram
+            NS_ASSERT_MSG(m_stats.nSramTotalBytes >= item->GetSize(), 
+                "VirtualOutputQueue::Evict: voq sram total bytes error");
+            NS_ASSERT_MSG(m_stats.nSramTotalBytes >= 1, 
+                "VirtualOutputQueue::Evict: voq sram total pkts error");
+            NS_ASSERT_MSG(m_stats.nSramBufferOccupy >= item->GetPacket()->GetSramBufferOccupy(), 
+                "VirtualOutputQueue::Evict: voq sram buffer occupy error");
+                
             m_stats.nSramTotalBytes -= item->GetSize();
             m_stats.nSramTotalPackets -= 1;
             m_stats.nSramBufferOccupy -= item->GetPacket()->GetSramBufferOccupy();
-            m_tracePacketEvicted(item);
         }
+
+        m_stats.nDramBufferOccupy += 1;
+
+        m_tracePacketEvicted(GetId());
     }
 
     return success;
 }
 
 void
-VirtualOutputQueue::SetMaxSize(QueueSize size)
+VirtualOutputQueue::ClearNPeriodDequeuedBytes()
 {
     NS_LOG_FUNCTION(this);
-    m_maxSize = size;
-}
-
-QueueSize
-VirtualOutputQueue::GetMaxSize() const
-{
-    NS_LOG_FUNCTION(this);
-    return m_maxSize;
+    m_stats.nPeriodDequeuedBytes = 0;
 }
 
 void
-VirtualOutputQueue::ClearDequeuedBytes()
+VirtualOutputQueue::ClearNPeriodArrivalBytes()
 {
     NS_LOG_FUNCTION(this);
-    m_stats.nDequeuedBytes = 0;
+    m_stats.nPeriodArrivalBytes = 0;
 }
 
 void
-VirtualOutputQueue::ClearArrivalBytes()
-{
-    NS_LOG_FUNCTION(this);
-    m_stats.nArrivalBytes = 0;
-}
-
-void
-VirtualOutputQueue::UpdateAgerageQueueLength(double alpha)
+VirtualOutputQueue::UpdateAgerageTotalBytes()
 {
     NS_LOG_FUNCTION(this);
     uint64_t oldAvgQlen = m_stats.nAverageTotalBytes;
     uint64_t qlen = m_stats.nTotalBytes;
-    m_stats.nAverageTotalBytes = (1 - alpha) * (double)oldAvgQlen + alpha * (double)qlen;
+    double factor = GetAverageFactor();
+    m_stats.nAverageTotalBytes = (1 - factor) * (double)oldAvgQlen + factor * (double)qlen;
+}
+
+void
+VirtualOutputQueue::SetLastRank(uint64_t rank)
+{
+    NS_LOG_FUNCTION(this);
+    m_stats.lastRank = rank;
 }
 
 uint64_t
-VirtualOutputQueue::GetEvictBatchSize()
+VirtualOutputQueue::GetLastRank() const
 {
     NS_LOG_FUNCTION(this);
-    return 0; // default is 0
+    return m_stats.lastRank;
+}
+
+void
+VirtualOutputQueue::SetStep(uint32_t step)
+{
+    NS_LOG_FUNCTION(this);
+    m_stats.step = step;
+}
+
+uint32_t
+VirtualOutputQueue::GetStep() const
+{
+    NS_LOG_FUNCTION(this);
+    return m_stats.step;
+}
+
+void
+VirtualOutputQueue::SetDramBundle(Ptr<DramBundle> bundle)
+{
+    NS_LOG_FUNCTION(this);
+    m_lastDramBundle = bundle;
+}
+
+Ptr<DramBundle>
+VirtualOutputQueue::GetDramBundle() const
+{
+    NS_LOG_FUNCTION(this);
+    return m_lastDramBundle;
 }
 
 } // namespace ns3

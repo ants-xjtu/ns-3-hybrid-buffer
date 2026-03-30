@@ -49,7 +49,7 @@ StarSimHelper::SetupRouterPacketFilterDefault()
                                     0xffff,
                                     0,
                                     0xffff,
-                                    2);
+                                    7);
         rootQdisc->AddPacketFilter(rootFilter);
     }
 }
@@ -127,10 +127,11 @@ StarSimHelper::CreateTraffic()
         ApplicationContainer sourceApp;
         if (m_socketType == "tcp")
         {
-            // std::cout << "socket is tcp" << std::endl;
+            std::cout << "socket is tcp" << std::endl;
             PacketSinkHelper sinkHelper("ns3::TcpSocketFactory", sinkLocalAddress);
             sinkApp = sinkHelper.Install(m_host.Get(flow.dstId));
-            uint32_t payload = flow.pktSize ? flow.pktSize : TCPPAYLOAD_BYTES;
+            uint32_t payload = flow.pktSize ? flow.pktSize : GetPayloadSize(m_socketType);
+            std::cout << "payload size: " << payload << std::endl;
 
             BulkSendHelper tcpSendHelper("ns3::TcpSocketFactory", Address());
             tcpSendHelper.SetAttribute("Remote", recvAddress);
@@ -143,7 +144,8 @@ StarSimHelper::CreateTraffic()
             std::cout << "socket is udp" << std::endl;
             PacketSinkHelper sinkHelper("ns3::UdpSocketFactory", sinkLocalAddress);
             sinkApp = sinkHelper.Install(m_host.Get(flow.dstId));
-            int32_t payload = flow.pktSize ? flow.pktSize : UDPPAYLOAD_BYTES;
+            int32_t payload = flow.pktSize ? flow.pktSize : GetPayloadSize(m_socketType);
+            std::cout << "payload size: " << payload << std::endl;
 
             OnOffHelper udpSendHelper("ns3::UdpSocketFactory", Address());
             udpSendHelper.SetAttribute("Remote", recvAddress);

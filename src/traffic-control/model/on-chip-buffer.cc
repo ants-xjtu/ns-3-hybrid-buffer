@@ -1,14 +1,13 @@
 #include "on-chip-buffer.h"
-#include "sram-buffer-pool.h"
 
 #include "ns3/node.h"
 #include "ns3/packet.h"
 #include "ns3/object-factory.h"
 #include "ns3/pointer.h"
 #include "ns3/simulator.h"
+#include "ns3/uinteger.h"
 
 #include <cstdint>
-#include <vector>
 
 namespace ns3 
 {
@@ -25,26 +24,32 @@ OnChipBuffer::GetTypeId()
             .SetGroupName("TrafficControl")
             .AddConstructor<OnChipBuffer>()
             .AddAttribute(
-                "OffChipBufferPool",
-                "Buffer Pool for Off Chip Buffer",
-                PointerValue(),
-                MakePointerAccessor(&OnChipBuffer::SetOnChipBufferPool, &OnChipBuffer::GetOnChipBufferPool),
-                MakePointerChecker<BufferPool>())
-            .AddTraceSource("SramWrite",
-                            "Write to Sram Buffer",
-                            MakeTraceSourceAccessor(&OnChipBuffer::m_traceBufferWrite),
+                "SramBufferSize",
+                "The size of one dram buffer",
+                UintegerValue(OnChipBuffer::DEFAULT_SRAM_BUFFER_SIZE),
+                MakeUintegerAccessor(&OnChipBuffer::SetOnChipBufferSize, &OnChipBuffer::GetOnChipBufferSize),
+                MakeUintegerChecker<uint32_t>())
+            .AddAttribute(
+                "SramBufferNum",
+                "The total number of wcache slots",
+                UintegerValue(OnChipBuffer::DEFAULT_SRAM_BUFFER_NUM),
+                MakeUintegerAccessor(&OnChipBuffer::SetNTotalOnChipBuffer, &OnChipBuffer::GetNTotalOnChipBuffer),
+                MakeUintegerChecker<uint32_t>())
+            .AddTraceSource("SramBufferAlloc",
+                            "Alloc Sram Buffer",
+                            MakeTraceSourceAccessor(&OnChipBuffer::m_traceSramBufferAlloc),
                             "ns3::OnChipBuffer::TracedCallback")
-            .AddTraceSource("SramRead",
-                            "Read from Sram Buffer",
-                            MakeTraceSourceAccessor(&OnChipBuffer::m_traceBufferRead),
+            .AddTraceSource("SramBufferFree",
+                            "Free Sram Buffer",
+                            MakeTraceSourceAccessor(&OnChipBuffer::m_traceSramBufferFree),
                             "ns3::OnChipBuffer::TracedCallback")
             .AddTraceSource("SramWriteDone",
                             "Sram Buffer Write Complete",
-                            MakeTraceSourceAccessor(&OnChipBuffer::m_traceBufferWriteDone),
+                            MakeTraceSourceAccessor(&OnChipBuffer::m_traceSramBufferWriteDone),
                             "ns3::OnChipBuffer::TracedCallback")
             .AddTraceSource("SramReadDone",
                             "Sram Buffer Read Complete",
-                            MakeTraceSourceAccessor(&OnChipBuffer::m_traceBufferReadDone),
+                            MakeTraceSourceAccessor(&OnChipBuffer::m_traceSramBufferReadDone),
                             "ns3::OnChipBuffer::TracedCallback")
 
         ;
@@ -52,67 +57,59 @@ OnChipBuffer::GetTypeId()
     return tid;
 }
 
-void
-OnChipBuffer::DoInitialize()
+OnChipBuffer::Stats::Stats()
+    : nAllocatedSramBuffer(0)
 {
     NS_LOG_FUNCTION(this);
-    
-    if (!m_onChipBufferPool) {
-        // default 2MB on chip buffer
-        m_onChipBufferPool = CreateObjectWithAttributes<SramBufferPool>(
-            "BufferSize", UintegerValue(DEFAULT_SRAM_BUFFER_SIZE),
-            "TotalBufferNum", UintegerValue(DEFAULT_SRAM_BUFFER_NUM)
-        );
-    }
+}
 
-    NS_ASSERT_MSG(m_onChipBufferPool, "OnChipBuffer::DoInitialize: on chip buffer pool not set");
-    // initialize should be called
-    m_onChipBufferPool->Initialize();
-
-    Object::DoInitialize();
+const OnChipBuffer::Stats&
+OnChipBuffer::GetStats() const
+{
+    NS_LOG_FUNCTION(this);
+    return m_stats;
 }
 
 void
-OnChipBuffer::DoDispose()
+OnChipBuffer::SetOnChipBufferSize(uint32_t size)
 {
     NS_LOG_FUNCTION(this);
-    m_onChipBufferPool = nullptr;
-    Object::DoDispose();
+    m_sramBufferSize = size;
 }
 
-void
-OnChipBuffer::SetOnChipBufferPool(Ptr<BufferPool> onChipBufferPool) 
-{
-    NS_LOG_FUNCTION(this << onChipBufferPool);
-    m_onChipBufferPool = onChipBufferPool;
-}
-
-Ptr<BufferPool>
-OnChipBuffer::GetOnChipBufferPool() const
-{
-    NS_LOG_FUNCTION(this);
-    return m_onChipBufferPool;
-}
-
-uint64_t
+uint32_t
 OnChipBuffer::GetOnChipBufferSize() const
 {
     NS_LOG_FUNCTION(this);
-    return m_onChipBufferPool->GetBufferSize();
+    return m_sramBufferSize;
 }
 
-uint64_t
+uint32_t
 OnChipBuffer::GetNFreeOnChipBuffer() const
 {
     NS_LOG_FUNCTION(this);
-    return m_onChipBufferPool->GetNFreeBuffer();
+    return m_sramBufferNum - m_stats.nAllocatedSramBuffer;
 }
 
-uint64_t
+uint32_t
 OnChipBuffer::GetNAllocatedOnChipBuffer() const
 {
     NS_LOG_FUNCTION(this);
-    return m_onChipBufferPool->GetNAllocatedBuffer();
+    return m_stats.nAllocatedSramBuffer;
+}
+
+void 
+OnChipBuffer::SetNTotalOnChipBuffer(uint32_t num)
+{
+    NS_LOG_FUNCTION(this);
+    m_sramBufferNum = num;
+}
+
+uint32_t
+OnChipBuffer::GetNTotalOnChipBuffer() const
+{
+    NS_LOG_FUNCTION(this);
+    return m_sramBufferNum;
 }
 
 void
@@ -120,25 +117,20 @@ OnChipBuffer::Write(Ptr<QueueDiscItem> item)
 {
     NS_LOG_FUNCTION(this);
 
-    uint64_t buffer_id;
-    uint64_t psize = item->GetSize();
-    uint64_t buffer_occupy = (psize + GetOnChipBufferSize() - 1) / GetOnChipBufferSize();
+    uint32_t bufferSize = GetOnChipBufferSize();
+    uint32_t bufferOccupy = item->GetPacket()->GetSramBufferOccupy();
+    NS_ASSERT_MSG(bufferOccupy > 0, "OnChipBuffer::Write: buffer count error");
 
-    // std::cout << "sram write: " << buffer_occupy << std::endl;
-    NS_ASSERT_MSG(
-        m_onChipBufferPool->Alloc(item, buffer_occupy, buffer_id),
-        "OnChipBuffer: Buffer alloc failed" 
-    );
+    NS_ASSERT_MSG(m_stats.nAllocatedSramBuffer + bufferOccupy <= m_sramBufferNum, 
+        "OnChipBuffer::Write: no more buffers");
+    m_stats.nAllocatedSramBuffer += bufferOccupy;
 
-    NS_ASSERT_MSG(buffer_occupy == item->GetPacket()->GetSramBufferOccupy(), "OnChipBuffer::Write: sram buffer occupy mismatch");
+    // set location
+    item->GetPacket()->SetLocation(Packet::Location::SRAM);
 
     // trace write start
-    m_traceBufferWrite(GetObject<Node>());
-    // trace write done, sram write finished immediately
-    uint64_t buffer_size = GetOnChipBufferSize();
-    m_traceBufferWriteDone(buffer_occupy * buffer_size);
-
-    // std::cout << "trace sram write done" << std::endl;
+    m_traceSramBufferAlloc(GetObject<Node>());
+    m_traceSramBufferWriteDone(bufferOccupy * bufferSize);
 }
 
 void
@@ -146,27 +138,24 @@ OnChipBuffer::Read(Ptr<QueueDiscItem> item, bool toPort)
 {
     NS_LOG_FUNCTION(this);
 
-    int buffer_id = item->GetPacket()->GetSramBufferId();
-    std::vector<Ptr<QueueDiscItem>> items;
-    uint64_t buffer_occupy = item->GetPacket()->GetSramBufferOccupy();
+    uint32_t bufferSize = GetOnChipBufferSize();
+    uint32_t bufferOccupy = item->GetPacket()->GetSramBufferOccupy();
 
-    NS_ASSERT_MSG(
-        m_onChipBufferPool->Free(buffer_id, GetOnChipBufferSize(), items),
-        "OnChipBuffer: Buffer free failed"
-    );
+    NS_ASSERT_MSG(m_stats.nAllocatedSramBuffer >= bufferOccupy, 
+        "OnChipBuffer::Read: buffer count error");
+    m_stats.nAllocatedSramBuffer -= bufferOccupy;
 
-    // std::cout << "sram buffer occupy: " << item->GetPacket()->GetSramBufferOccupy() << ", id: " << item->GetPacket()->GetUid() << std::endl;
-    NS_ASSERT_MSG(0 == item->GetPacket()->GetSramBufferOccupy(), "OnChipBuffer::Read: sram buffer occupy mismatch");
+    item->GetPacket()->SetSramBufferOccupy(0);
+    item->GetPacket()->SetLocation(Packet::Location::NOTINBUFFER);
 
     // trace read start
-    m_traceBufferRead(GetObject<Node>());
+    m_traceSramBufferFree(GetObject<Node>());
     // trace read done, sram write finished immediately
-    uint64_t buffer_size = GetOnChipBufferSize();
-    m_traceBufferReadDone(buffer_occupy * buffer_size);
+    m_traceSramBufferReadDone(bufferOccupy * bufferSize);
 
     if (!m_readComplete.IsNull() && toPort) {
-        Simulator::ScheduleNow(&OnChipBuffer::m_readComplete, this, item);
-    } 
+        m_readComplete(item);
+    }
 }
 
 void

@@ -426,7 +426,7 @@ TrafficControlLayer::Send(Ptr<NetDevice> device, Ptr<QueueDiscItem> item)
         {
             // Buffer management from mmu before enqueue
             uint32_t port = 0;
-            uint32_t prior = 0;
+            uint32_t tc = 0;
             std::vector<std::tuple<QueueDisc::LayerId, int32_t>> cls;
             cls = qDisc->GetEnqueueClasses(item);
 
@@ -443,7 +443,7 @@ TrafficControlLayer::Send(Ptr<NetDevice> device, Ptr<QueueDiscItem> item)
                 switch (std::get<0>(cls[i]))
                 {
                     case QueueDisc::priority:
-                        prior = std::get<1>(cls[i]);
+                        tc = std::get<1>(cls[i]);
                         break;
                     default:
                         break;
@@ -451,8 +451,8 @@ TrafficControlLayer::Send(Ptr<NetDevice> device, Ptr<QueueDiscItem> item)
             }
             port = device->GetIfIndex();
             Ptr<Packet> pkt = item->GetPacket();
-            pkt->SetMmuUsedPort(port);
-            pkt->SetMmuUsedPriority(prior);
+            pkt->SetTmDstPort(port);
+            pkt->SetTmTrafficClass(tc);
 
             // check admission and it will automaticlly enqueue
             tm->CheckAdmission(item);

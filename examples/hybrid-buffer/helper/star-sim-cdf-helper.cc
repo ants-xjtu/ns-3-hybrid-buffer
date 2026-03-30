@@ -129,7 +129,7 @@ StarSimCDFHelper::CreateNormalCDFTraffic()
  
             InetSocketAddress remoteAddress(m_hostInterfaces.GetAddress(dstId), port);
             BulkSendHelper sendHelper("ns3::TcpSocketFactory", remoteAddress);
-            sendHelper.SetAttribute("SendSize", UintegerValue(TCPPAYLOAD_BYTES));
+            sendHelper.SetAttribute("SendSize", UintegerValue(GetPayloadSize("tcp")));
             sendHelper.SetAttribute("MaxBytes", UintegerValue(flowSize));
             sendHelper.SetAttribute("StartTime", TimeValue(timeFlowStart));
             sendHelper.Install(m_host.Get(srcId));
@@ -204,7 +204,7 @@ StarSimCDFHelper::CreateIncastCDFTraffic()
     
                 InetSocketAddress remoteAddress(m_hostInterfaces.GetAddress(dstId), port);
                 BulkSendHelper sendHelper("ns3::TcpSocketFactory", remoteAddress);
-                sendHelper.SetAttribute("SendSize", UintegerValue(TCPPAYLOAD_BYTES));
+                sendHelper.SetAttribute("SendSize", UintegerValue(GetPayloadSize("tcp")));
                 sendHelper.SetAttribute("MaxBytes", UintegerValue(flowSize));
                 sendHelper.SetAttribute("StartTime", TimeValue(timeFlowStart));
                 sendHelper.Install(m_host.Get(srcId));

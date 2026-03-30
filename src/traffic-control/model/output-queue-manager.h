@@ -6,6 +6,7 @@
 #include "ns3/queue-disc.h"
 #include "ns3/queue-item.h"
 #include "ns3/node.h"
+
 #include <cstdint>
 
 namespace ns3
@@ -20,10 +21,15 @@ namespace ns3
 class OutputQueueManager : public Object
 {
   public:
-    /**
-     * \brief Get the type ID.
-     * \return the object TypeId
-     */
+    struct Stats 
+    {
+        uint64_t egressBufferOccupy;
+
+        Stats();
+    };
+
+    const Stats& GetStats();
+
     static TypeId GetTypeId();
   
     OutputQueueManager();
@@ -43,26 +49,41 @@ class OutputQueueManager : public Object
     bool Enqueue(Ptr<QueueDiscItem> item);
 
     void CreditRequest();
-
     void CreditGrant();
+
+    void SetCreditSize(uint32_t size);
+    uint32_t GetCreditSize() const;
+
+    void SetEgressBufferSize(uint64_t size);
+    uint64_t GetEgressBufferSize() const;
+
+    uint64_t GetEgressBufferOccupy() const;
+    uint64_t GetEgressBufferRemain() const;
 
     void Run();
 
-    using SendCreditCallback = Callback<void, int, uint64_t>;
+    using SendCreditCallback = Callback<void, uint32_t, uint32_t, uint32_t&>;
     void SetSendCreditCallback(SendCreditCallback func);
     
+    static const inline uint64_t DEFAULT_EGRESS_BUFFER_SIZE = 32 << 10; // 32KB
+    static const inline uint32_t DEFAULT_CREDIT_SIZE = 8 << 10; // 8KB
   protected:
     void DoDispose() override;
     void DoInitialize() override;
   private:
     void PacketDequeued(Ptr<const QueueDiscItem> item);
 
-    Ptr<QueueDisc> m_queueDisc;
     uint32_t m_portId;
-    SendCreditCallback m_sendCredit;
+    uint32_t m_creditSize;
+
+    uint64_t m_egressBufferSize;
     
-    TracedCallback<Ptr<const QueueDiscItem>> m_tracePortSend;
-    TracedCallback<Ptr<const QueueDiscItem>> m_tracePacketDequeued; 
+    Stats m_stats;
+
+    Ptr<QueueDisc> m_queueDisc;
+    SendCreditCallback m_sendCredit;
+
+    TracedCallback<uint32_t> m_traceEgressBufferUsage;
 };
 
 }; // namespace ns3

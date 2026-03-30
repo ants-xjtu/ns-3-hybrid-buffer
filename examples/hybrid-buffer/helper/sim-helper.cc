@@ -33,6 +33,10 @@ SimHelper::SimHelper(std::string simName, Time start, Time stop)
     m_startTime = start;
     m_stopTime = stop;
     m_simName = simName;
+
+    m_mtu_bytes = DEFAULT_MTU_BYTES;
+    m_ip_header_bytes = DEFAULT_IPHDR_BYTES;
+    m_tcp_header_bytes = DEFAULT_TCPHDR_BYTES;
 }
 
 SimHelper::~SimHelper()
@@ -45,19 +49,8 @@ SimHelper::ConvertPhyRateToAppRate(DataRate phyRate, std::string socketType)
 {
     NS_LOG_FUNCTION(phyRate << socketType);
     double payload = 0;
-    double mtu = MTU_BYTES;
-    if (socketType == "tcp")
-    {
-        payload = TCPPAYLOAD_BYTES;
-    }
-    else if (socketType == "udp")
-    {
-        payload = UDPPAYLOAD_BYTES;
-    }
-    else
-    {
-        payload = IPPAYLOAD_BYTES;
-    }
+    double mtu = m_mtu_bytes;
+    payload = GetPayloadSize(socketType);
     DataRate appRate = phyRate * (payload / mtu);
     return appRate;
 }
@@ -67,6 +60,27 @@ SimHelper::ConvertPhyRateToAppRate(DataRate phyRate)
 {
     NS_LOG_FUNCTION(this << phyRate);
     return ConvertPhyRateToAppRate(phyRate, m_socketType);
+}
+
+void 
+SimHelper::SetMTU(uint32_t byte)
+{
+    NS_LOG_FUNCTION(this);
+    m_mtu_bytes = byte;
+}
+    
+void 
+SimHelper::SetTCPHeaderBytes(uint32_t byte)
+{
+    NS_LOG_FUNCTION(this);
+    m_tcp_header_bytes = byte;
+}
+    
+void 
+SimHelper::SetIPHeaderBytes(uint32_t byte)
+{
+    NS_LOG_FUNCTION(this);
+    m_ip_header_bytes = byte;
 }
 
 void
@@ -95,7 +109,7 @@ SimHelper::ConfigTransport(std::string socketType, std::string ccType)
     m_ccType = ccType;
 
     Config::SetDefault("ns3::TcpL4Protocol::SocketType", StringValue(ccType));
-    Config::SetDefault("ns3::TcpSocket::SegmentSize", UintegerValue(TCPPAYLOAD_BYTES));
+    Config::SetDefault("ns3::TcpSocket::SegmentSize", UintegerValue(DEFAULT_TCPPAYLOAD_BYTES));
     // Disable Delayed ACK
     Config::SetDefault("ns3::TcpSocket::DelAckCount", UintegerValue(0));
     // Disable Nagle's algorithm
@@ -125,8 +139,7 @@ SimHelper::SetupTracing()
 {
     NS_LOG_FUNCTION(this);
     Config::SetDefault("ns3::PcapFileWrapper::NanosecMode", BooleanValue(true));
-    // TraceSocket();
-    TraceMmu();
+    TraceTrafficManager();
     TraceOffChipBuffer();
     TraceOnChipBuffer();
     TracePort();
