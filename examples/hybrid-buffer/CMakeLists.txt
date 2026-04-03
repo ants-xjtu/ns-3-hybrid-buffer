@@ -77,5 +77,5 @@ build_example(
 # endforeach()
 add_subdirectory(star-sim-tests)
 add_subdirectory(star-sim-cdf-tests)
-# add_subdirectory(leaf-spine-tests)
+add_subdirectory(leaf-spine-tests)
 # add_subdirectory(helper)

@@ -146,13 +146,17 @@ main(int argc, char* argv[])
     // LogComponentEnable("PacketSink", LOG_LEVEL_ALL);
 
     std::string csvFile;
+    std::string rdmaFlowFile;
     double load = 0.9;
     uint64_t trafficDuration = 50;
+    bool enableTracing = false;
 
     CommandLine cmd(__FILE__);
     cmd.AddValue("CDFFilePath", "CDFFilePath.", csvFile);
+    cmd.AddValue("RdmaFlowFile", "Path to RDMA flow CSV.", rdmaFlowFile);
     cmd.AddValue("CDFload", "CDFload.", load);
     cmd.AddValue("TrafficDuration", "trafficDuration.", trafficDuration);
+    cmd.AddValue("EnableTracing", "Enable high-volume helper tracing.", enableTracing);
     cmd.Parse(argc, argv);
 
     uint32_t numSpines = 2;
@@ -177,24 +181,33 @@ main(int argc, char* argv[])
               << " the load is " << load 
               << " and the trafficduration is Millisecond " << trafficDuration 
               << std::endl;
+
+    if (!rdmaFlowFile.empty())
+    {
+        std::cout << "Using RDMA flow file " << rdmaFlowFile << std::endl;
+        simHelper.ConfigRdmaTraffic(rdmaFlowFile);
+    }
     
     // use the fundamental traffic set.
     // simHelper.ConfigTraffic(load, csvFile, MilliSeconds(trafficDuration));
 
-    // buffer usage
-    simHelper.EnableSramBufferUsageTracing();
-    simHelper.EnableDramBufferUsageTracing();
-    simHelper.EnableWriteBufferUsageTracing();
+    if (enableTracing)
+    {
+        // buffer usage
+        simHelper.EnableSramBufferUsageTracing();
+        simHelper.EnableDramBufferUsageTracing();
+        simHelper.EnableWriteBufferUsageTracing();
 
-    // queue status
-    simHelper.EnableVOQUsageTracing();
-    simHelper.EnableGlobalStatsTracing();
+        // queue status
+        simHelper.EnableVOQUsageTracing();
+        simHelper.EnableGlobalStatsTracing();
 
-    // throughput
-    simHelper.EnablePortThroughputTracing();
-    simHelper.EnableSramThroughputTracing();
-    simHelper.EnableWBufferThroughputTracing();
-    simHelper.EnableHbmThroughputTracing();
+        // throughput
+        simHelper.EnablePortThroughputTracing();
+        simHelper.EnableSramThroughputTracing();
+        simHelper.EnableWBufferThroughputTracing();
+        simHelper.EnableHbmThroughputTracing();
+    }
 
     simHelper.Run();
 

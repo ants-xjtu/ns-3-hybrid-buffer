@@ -19,21 +19,43 @@ build_lib(
   LIBNAME point-to-point
   SOURCE_FILES
     ${mpi_sources}
+    helper/qbb-helper.cc
     helper/point-to-point-helper.cc
     # helper/point-to-point-reorder-helper.cc
+    model/qbb-channel.cc
+    model/qbb-header.cc
+    model/qbb-net-device.cc
+    model/qbb-remote-channel.cc
+    model/pause-header.cc
+    model/pint.cc
+    model/rdma-driver.cc
+    model/rdma-hw.cc
+    model/rdma-queue-pair.cc
     model/point-to-point-channel.cc
     model/point-to-point-net-device.cc
     model/ppp-header.cc
     # model/point-to-point-reorder-net-device.cc
   HEADER_FILES
     ${mpi_headers}
+    helper/qbb-helper.h
     helper/point-to-point-helper.h
     # helper/point-to-point-reorder-helper.h
+    model/qbb-channel.h
+    model/qbb-header.h
+    model/qbb-net-device.h
+    model/qbb-remote-channel.h
+    model/pause-header.h
+    model/pint.h
     model/point-to-point-channel.h
     model/point-to-point-net-device.h
     model/ppp-header.h
+    model/rdma-driver.h
+    model/rdma-hw.h
+    model/rdma-queue-pair.h
+    model/trace-format.h
     # model/point-to-point-reorder-net-device.h
   LIBRARIES_TO_LINK ${libnetwork}
+                    ${libinternet}
                     ${mpi_libraries}
   TEST_SOURCES
   test/point-to-point-test.cc

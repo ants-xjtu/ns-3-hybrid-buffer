@@ -1,7 +1,16 @@
 #include "leaf-spine-sim-helper.h"
 
 #include "ns3/internet-stack-helper.h"
+#include "ns3/qbb-helper.h"
+#include "ns3/rdma-client-helper.h"
+#include "ns3/rdma-driver.h"
+#include "ns3/rdma-hw.h"
+
 #include <cstdint>
+#include <fstream>
+#include <limits>
+#include <sstream>
+#include <stdexcept>
 #include <vector>
 
 namespace ns3
@@ -11,6 +20,16 @@ namespace hb
 {
 
 NS_LOG_COMPONENT_DEFINE("LeafSpineSimHelper");
+
+namespace
+{
+
+using PortTxTraceFn = void (*)(uint64_t*, Ptr<const Packet>);
+using VoqUsageTraceFn = void (*)(std::vector<Ptr<OutputStreamWrapper>>, uint32_t, Ptr<const Node>);
+constexpr uint8_t RDMA_ACK_PROTOCOL = 0xFC;
+constexpr uint8_t RDMA_NACK_PROTOCOL = 0xFD;
+
+} // namespace
 
 LeafSpineSimHelper::LeafSpineSimHelper(std::string simName, Time start, Time stop)
     : MultiNodeBase(simName, start, stop)
@@ -39,6 +58,17 @@ LeafSpineSimHelper::LeafSpineSimHelper(std::string simName, Time start, Time sto
     m_normalLoad = 0;
     m_burstLoad = 0;
 
+    m_enableRdmaTraffic = false;
+    m_rdmaFlowFile.clear();
+    m_rdmaFlows.clear();
+    m_rdmaDefaultPg = 0;
+    m_rdmaDefaultBaseRtt = TimeStep(0);
+    m_rdmaDefaultStopTime = TimeStep(0);
+    m_rdmaNextPort = 20000;
+    m_rdmaFctTraceStream = nullptr;
+    m_spinePrefetchBufferSize = QueueSize("128p");
+    m_leafPrefetchBufferSize = QueueSize("128p");
+
     Initialize();
 }
 
@@ -51,16 +81,37 @@ void
 LeafSpineSimHelper::Finish()
 {
     NS_LOG_FUNCTION(this);
+    SimHelper::Finish();
+}
+
+void
+LeafSpineSimHelper::TraceRdmaFlowCompletion(Ptr<RdmaQueuePair> qp)
+{
+    NS_LOG_FUNCTION(this << qp);
+
+    if (m_rdmaFctTraceStream == nullptr || qp == nullptr)
+    {
+        return;
+    }
+
+    const uint64_t completionNs = Simulator::Now().GetNanoSeconds();
+    const uint64_t startNs = qp->startTime.GetNanoSeconds();
+    const uint64_t fctNs = completionNs >= startNs ? completionNs - startNs : 0;
+
+    *m_rdmaFctTraceStream->GetStream() << completionNs << "," << startNs << ","
+                                      << qp->sip << "," << qp->dip << "," << qp->sport << ","
+                                      << qp->dport << "," << qp->m_pg << "," << qp->m_size
+                                      << "," << fctNs << std::endl;
 }
 
 void 
-LeafSpineSimHelper::SetSpineConfig(SwitchMmu::RouterConfig& routerConfig)
+LeafSpineSimHelper::SetSpineConfig(TrafficManagerConfig& routerConfig)
 {
     NS_LOG_FUNCTION(this);
     m_spineConfig = routerConfig;
 }
 
-const SwitchMmu::RouterConfig& 
+const TrafficManagerConfig& 
 LeafSpineSimHelper::GetSpineConfig() const
 {
     return m_spineConfig;
@@ -84,14 +135,14 @@ void
 LeafSpineSimHelper::SetNPrioritySpine(uint32_t nPriority)
 {
     NS_LOG_FUNCTION(this);
-    m_spineConfig.nPriority = nPriority;
+    m_spineConfig.nTrafficClass = nPriority;
 }
 
 uint32_t 
 LeafSpineSimHelper::GetNPrioritySpine() const
 {
     NS_LOG_FUNCTION(this);
-    return m_spineConfig.nPriority;
+    return m_spineConfig.nTrafficClass;
 }
 
 void 
@@ -154,28 +205,28 @@ void
 LeafSpineSimHelper::SetWriteBufferSizeSpine(uint64_t writeBufferSize)
 {
     NS_LOG_FUNCTION(this);
-    m_spineConfig.writeBufferSize = writeBufferSize;
+    m_spineConfig.wcacheChunckSize = writeBufferSize;
 }
 
 uint64_t 
 LeafSpineSimHelper::GetWriteBufferSizeSpine() const
 {
     NS_LOG_FUNCTION(this);
-    return m_spineConfig.writeBufferSize;
+    return m_spineConfig.wcacheChunckSize;
 }
 
 void 
 LeafSpineSimHelper::SetWriteBufferNumSpine(uint64_t writeBufferNum)
 {
     NS_LOG_FUNCTION(this);
-    m_spineConfig.writeBufferNum = writeBufferNum;
+    m_spineConfig.wcacheChunckNum = writeBufferNum;
 }
 
 uint64_t 
 LeafSpineSimHelper::GetWriteBufferNumSpine() const
 {
     NS_LOG_FUNCTION(this);
-    return m_spineConfig.writeBufferNum;
+    return m_spineConfig.wcacheChunckNum;
 }
 
 void 
@@ -224,24 +275,24 @@ void
 LeafSpineSimHelper::SetPrefetchBufferSizeSpine(QueueSize size)
 {
     NS_LOG_FUNCTION(this);
-    m_spineConfig.prefetchBufferSize = size;
+    m_spinePrefetchBufferSize = size;
 }
 
 QueueSize 
 LeafSpineSimHelper::GetPrefetchBufferSizeSpine() const
 {
     NS_LOG_FUNCTION(this);
-    return m_spineConfig.prefetchBufferSize;
+    return m_spinePrefetchBufferSize;
 }
 
 void 
-LeafSpineSimHelper::SetAdmissionPolicySpine(SwitchMmu::AdmissionPolicy policy)
+LeafSpineSimHelper::SetAdmissionPolicySpine(TrafficManagerConfig::AdmissionPolicy policy)
 {
     NS_LOG_FUNCTION(this);
     m_spineConfig.admissionPolicy = policy;
 }
 
-SwitchMmu::AdmissionPolicy 
+TrafficManagerConfig::AdmissionPolicy 
 LeafSpineSimHelper::GetAdmissionPolicySpine() const
 {
     NS_LOG_FUNCTION(this);
@@ -249,27 +300,27 @@ LeafSpineSimHelper::GetAdmissionPolicySpine() const
 }
 
 void 
-LeafSpineSimHelper::SetEvictionPolicySpine(SwitchMmu::EvictionPolicy policy)
+LeafSpineSimHelper::SetEvictionPolicySpine(TrafficManagerConfig::BufferManagerPolicy policy)
 {
     NS_LOG_FUNCTION(this);
-    m_spineConfig.evictionPolicy = policy;
+    m_spineConfig.bmPolicy = policy;
 }
 
-SwitchMmu::EvictionPolicy 
+TrafficManagerConfig::BufferManagerPolicy 
 LeafSpineSimHelper::GetEvictionPolicySpine() const
 {
     NS_LOG_FUNCTION(this);
-    return m_spineConfig.evictionPolicy;
+    return m_spineConfig.bmPolicy;
 }
 
 void 
-LeafSpineSimHelper::SetLeafConfig(SwitchMmu::RouterConfig& routerConfig)
+LeafSpineSimHelper::SetLeafConfig(TrafficManagerConfig& routerConfig)
 {
     NS_LOG_FUNCTION(this);
     m_leafConfig = routerConfig;
 }
 
-const SwitchMmu::RouterConfig& 
+const TrafficManagerConfig& 
 LeafSpineSimHelper::GetLeafConfig() const
 {
     return m_leafConfig;
@@ -293,14 +344,14 @@ void
 LeafSpineSimHelper::SetNPriorityLeaf(uint32_t nPriority)
 {
     NS_LOG_FUNCTION(this);
-    m_leafConfig.nPriority = nPriority;
+    m_leafConfig.nTrafficClass = nPriority;
 }
 
 uint32_t 
 LeafSpineSimHelper::GetNPriorityLeaf() const
 {
     NS_LOG_FUNCTION(this);
-    return m_leafConfig.nPriority;
+    return m_leafConfig.nTrafficClass;
 }
 
 void 
@@ -363,28 +414,28 @@ void
 LeafSpineSimHelper::SetWriteBufferSizeLeaf(uint64_t writeBufferSize)
 {
     NS_LOG_FUNCTION(this);
-    m_leafConfig.writeBufferSize = writeBufferSize;
+    m_leafConfig.wcacheChunckSize = writeBufferSize;
 }
 
 uint64_t 
 LeafSpineSimHelper::GetWriteBufferSizeLeaf() const
 {
     NS_LOG_FUNCTION(this);
-    return m_leafConfig.writeBufferSize;
+    return m_leafConfig.wcacheChunckSize;
 }
 
 void 
 LeafSpineSimHelper::SetWriteBufferNumLeaf(uint64_t writeBufferNum)
 {
     NS_LOG_FUNCTION(this);
-    m_leafConfig.writeBufferNum = writeBufferNum;
+    m_leafConfig.wcacheChunckNum = writeBufferNum;
 }
 
 uint64_t 
 LeafSpineSimHelper::GetWriteBufferNumLeaf() const
 {
     NS_LOG_FUNCTION(this);
-    return m_leafConfig.writeBufferNum;
+    return m_leafConfig.wcacheChunckNum;
 }
 
 void 
@@ -433,24 +484,24 @@ void
 LeafSpineSimHelper::SetPrefetchBufferSizeLeaf(QueueSize size)
 {
     NS_LOG_FUNCTION(this);
-    m_leafConfig.prefetchBufferSize = size;
+    m_leafPrefetchBufferSize = size;
 }
 
 QueueSize 
 LeafSpineSimHelper::GetPrefetchBufferSizeLeaf() const
 {
     NS_LOG_FUNCTION(this);
-    return m_leafConfig.prefetchBufferSize;
+    return m_leafPrefetchBufferSize;
 }
 
 void 
-LeafSpineSimHelper::SetAdmissionPolicyLeaf(SwitchMmu::AdmissionPolicy policy)
+LeafSpineSimHelper::SetAdmissionPolicyLeaf(TrafficManagerConfig::AdmissionPolicy policy)
 {
     NS_LOG_FUNCTION(this);
     m_leafConfig.admissionPolicy = policy;
 }
 
-SwitchMmu::AdmissionPolicy 
+TrafficManagerConfig::AdmissionPolicy 
 LeafSpineSimHelper::GetAdmissionPolicyLeaf() const
 {
     NS_LOG_FUNCTION(this);
@@ -458,17 +509,17 @@ LeafSpineSimHelper::GetAdmissionPolicyLeaf() const
 }
 
 void 
-LeafSpineSimHelper::SetEvictionPolicyLeaf(SwitchMmu::EvictionPolicy policy)
+LeafSpineSimHelper::SetEvictionPolicyLeaf(TrafficManagerConfig::BufferManagerPolicy policy)
 {
     NS_LOG_FUNCTION(this);
-    m_leafConfig.evictionPolicy = policy;
+    m_leafConfig.bmPolicy = policy;
 }
 
-SwitchMmu::EvictionPolicy 
+TrafficManagerConfig::BufferManagerPolicy 
 LeafSpineSimHelper::GetEvictionPolicyLeaf() const
 {
     NS_LOG_FUNCTION(this);
-    return m_leafConfig.evictionPolicy;
+    return m_leafConfig.bmPolicy;
 }
 
 void
@@ -485,9 +536,88 @@ LeafSpineSimHelper::AttachMemorySystem()
     
     for (uint32_t i = 0; i < GetLeafCount(); i++)
     {
-        Ptr<OffChipBuffer> offChipBuffer = m_spines.Get(i)->GetObject<OffChipBuffer>();
+        Ptr<OffChipBuffer> offChipBuffer = m_leaves.Get(i)->GetObject<OffChipBuffer>();
         Ptr<MemorySystem> memorySystem = offChipBuffer->GetMemorySystem();
         m_multiNodeSim->AddMemorySystem(memorySystem);
+    }
+}
+
+void
+LeafSpineSimHelper::InstallRdmaHostStack()
+{
+    NS_LOG_FUNCTION(this);
+
+    for (uint32_t i = 0; i < GetServerCount(); ++i)
+    {
+        Ptr<Node> server = m_servers.Get(i);
+        if (server->GetObject<RdmaDriver>() != nullptr)
+        {
+            continue;
+        }
+
+        bool hasQbbNic = false;
+        for (uint32_t devIndex = 0; devIndex < server->GetNDevices(); ++devIndex)
+        {
+            if (DynamicCast<QbbNetDevice>(server->GetDevice(devIndex)) != nullptr)
+            {
+                hasQbbNic = true;
+                break;
+            }
+        }
+        NS_ABORT_MSG_IF(!hasQbbNic,
+                        "LeafSpineSimHelper::InstallRdmaHostStack: server node "
+                            << i << " has no QbbNetDevice");
+
+        Ptr<RdmaHw> rdmaHw = CreateObject<RdmaHw>();
+        rdmaHw->SetAttribute("L2AckInterval", UintegerValue(1));
+        Ptr<RdmaDriver> rdmaDriver = CreateObject<RdmaDriver>();
+        rdmaDriver->SetNode(server);
+        rdmaDriver->SetRdmaHw(rdmaHw);
+        server->AggregateObject(rdmaHw);
+        server->AggregateObject(rdmaDriver);
+        rdmaDriver->Init();
+    }
+}
+
+void
+LeafSpineSimHelper::PopulateRdmaRoutingTables()
+{
+    NS_LOG_FUNCTION(this);
+
+    for (uint32_t srcServerId = 0; srcServerId < GetServerCount(); ++srcServerId)
+    {
+        Ptr<Node> srcNode = m_servers.Get(srcServerId);
+        Ptr<RdmaHw> rdmaHw = srcNode->GetObject<RdmaHw>();
+        if (rdmaHw == nullptr)
+        {
+            continue;
+        }
+
+        int32_t rdmaNicIndex = -1;
+        for (uint32_t devIndex = 0; devIndex < srcNode->GetNDevices(); ++devIndex)
+        {
+            if (DynamicCast<QbbNetDevice>(srcNode->GetDevice(devIndex)) != nullptr)
+            {
+                rdmaNicIndex = static_cast<int32_t>(devIndex);
+                break;
+            }
+        }
+
+        NS_ABORT_MSG_IF(rdmaNicIndex < 0,
+                        "LeafSpineSimHelper::PopulateRdmaRoutingTables: server node "
+                            << srcServerId << " has no QbbNetDevice");
+
+        rdmaHw->ClearTable();
+        for (uint32_t dstServerId = 0; dstServerId < GetServerCount(); ++dstServerId)
+        {
+            if (dstServerId == srcServerId)
+            {
+                continue;
+            }
+
+            Ipv4Address dstAddress = m_serverInterfaces[dstServerId].GetAddress(0);
+            rdmaHw->AddTableEntry(dstAddress, static_cast<uint32_t>(rdmaNicIndex));
+        }
     }
 }
 
@@ -520,6 +650,11 @@ LeafSpineSimHelper::ConfigTopology(uint32_t nSpines, uint32_t nLeaves, uint32_t 
     m_edgeLinkCapacity = edgeLinkCapacity;
     m_coreLinkDelay = coreLinkDelay;
     m_edgeLinkDelay = edgeLinkDelay;
+
+    // TrafficManager must use the actual switch radix, otherwise it will
+    // walk ports that do not have queue discs installed.
+    m_spineConfig.nPort = m_nLeaves;
+    m_leafConfig.nPort = m_nServersPerLeaf + m_nSpines;
     
     m_spineDevices.resize(m_nSpines);
     m_leafDevices.resize(m_nLeaves);
@@ -544,10 +679,9 @@ LeafSpineSimHelper::CreateTopology()
     coreLinkHelper.SetChannelAttribute("Delay", TimeValue(m_coreLinkDelay));
     coreLinkHelper.SetQueue("ns3::DropTailQueue", "MaxSize", QueueSizeValue(QueueSize("2p")));
     
-    PointToPointHelper edgeLinkHelper;
+    QbbHelper edgeLinkHelper;
     edgeLinkHelper.SetDeviceAttribute("DataRate", DataRateValue(m_edgeLinkCapacity));
     edgeLinkHelper.SetChannelAttribute("Delay", TimeValue(m_edgeLinkDelay));
-    edgeLinkHelper.SetQueue("ns3::DropTailQueue", "MaxSize", QueueSizeValue(QueueSize("2p")));
 
     NS_LOG_LOGIC("Install links");
     uint32_t serverId = 0;
@@ -582,6 +716,7 @@ LeafSpineSimHelper::CreateTopology()
     stackHelper.Install(m_spines);    
     stackHelper.Install(m_leaves);
     stackHelper.Install(m_servers);
+    InstallRdmaHostStack();
 
     Ipv4Address network = Ipv4Address("10.0.0.0");
     Ipv4Mask mask = Ipv4Mask("255.255.0.0");
@@ -614,6 +749,7 @@ LeafSpineSimHelper::CreateTopology()
     }
 
     Ipv4GlobalRoutingHelper::PopulateRoutingTables();
+    PopulateRdmaRoutingTables();
 }
 
 void
@@ -621,8 +757,8 @@ LeafSpineSimHelper::SetupSwitch()
 {
     NS_LOG_FUNCTION(this);
 
-    SwitchMmuHelper leafSwitchHelper(m_leafConfig);
-    SwitchMmuHelper spineSwitchHelper(m_spineConfig);
+    TrafficManagerHelper leafSwitchHelper(m_leafConfig);
+    TrafficManagerHelper spineSwitchHelper(m_spineConfig);
     spineSwitchHelper.Install(m_spines);
     leafSwitchHelper.Install(m_leaves);
 
@@ -639,14 +775,14 @@ LeafSpineSimHelper::SetupSwitch()
 
     for (uint32_t i = 0; i < GetSpineCount(); i++) 
     {
-        Ptr<SwitchMmu> mmu = m_spines.Get(i)->GetObject<SwitchMmu>();
+        Ptr<TrafficManager> mmu = m_spines.Get(i)->GetObject<TrafficManager>();
         uint32_t nPorts = mmu->GetNPort();
         m_portSendBytes[i].resize(nPorts, 0);
     }
 
     for (uint32_t i = 0; i < GetLeafCount(); i++) 
     {
-        Ptr<SwitchMmu> mmu = m_leaves.Get(i)->GetObject<SwitchMmu>();
+        Ptr<TrafficManager> mmu = m_leaves.Get(i)->GetObject<TrafficManager>();
         uint32_t id = i + GetSpineCount();
         uint32_t nPorts = mmu->GetNPort();
         m_portSendBytes[id].resize(nPorts, 0);
@@ -709,6 +845,113 @@ LeafSpineSimHelper::ConfigTraffic()
 }
 
 void
+LeafSpineSimHelper::LoadRdmaFlowsFromCsv(const std::string& path)
+{
+    std::ifstream input(path);
+    if (!input.is_open())
+    {
+        NS_FATAL_ERROR("Failed to open RDMA flow CSV: " << path);
+    }
+
+    std::string header;
+    if (!std::getline(input, header))
+    {
+        NS_FATAL_ERROR("RDMA flow CSV is empty: " << path);
+    }
+    if (header != "src_server_id,dst_server_id,size_bytes,start_time_ns")
+    {
+        NS_FATAL_ERROR("Invalid RDMA flow CSV header in " << path << ": " << header);
+    }
+
+    m_rdmaFlows.clear();
+    std::string line;
+    uint32_t lineNo = 1;
+    while (std::getline(input, line))
+    {
+        lineNo++;
+        if (line.empty())
+        {
+            continue;
+        }
+
+        std::stringstream ss(line);
+        std::string srcText;
+        std::string dstText;
+        std::string sizeText;
+        std::string startText;
+        std::string extraText;
+        if (!std::getline(ss, srcText, ',') || !std::getline(ss, dstText, ',') ||
+            !std::getline(ss, sizeText, ',') || !std::getline(ss, startText, ',') ||
+            std::getline(ss, extraText, ','))
+        {
+            NS_FATAL_ERROR("Invalid RDMA flow CSV row format in " << path << " at line " << lineNo);
+        }
+
+        try
+        {
+            const auto src = static_cast<uint32_t>(std::stoul(srcText));
+            const auto dst = static_cast<uint32_t>(std::stoul(dstText));
+            const auto size = static_cast<uint64_t>(std::stoull(sizeText));
+            const auto start = static_cast<uint64_t>(std::stoull(startText));
+
+            if (size == 0)
+            {
+                NS_FATAL_ERROR("RDMA flow size must be > 0 in " << path << " at line " << lineNo);
+            }
+            if (src == dst)
+            {
+                NS_FATAL_ERROR("RDMA flow src and dst must differ in " << path << " at line " << lineNo);
+            }
+            if (src >= GetServerCount() || dst >= GetServerCount())
+            {
+                NS_FATAL_ERROR("RDMA flow server id out of range in " << path << " at line " << lineNo);
+            }
+
+            m_rdmaFlows.push_back({src, dst, size, start});
+        }
+        catch (const std::exception& ex)
+        {
+            NS_FATAL_ERROR("Invalid RDMA flow numeric field in " << path << " at line " << lineNo
+                           << ": " << ex.what());
+        }
+    }
+}
+
+uint32_t
+LeafSpineSimHelper::GetSafeDefaultRdmaWindow() const
+{
+    const uint64_t bdp = static_cast<uint64_t>(std::min(m_edgeLinkCapacity, m_coreLinkCapacity) *
+                                               (4 * (m_edgeLinkDelay + m_coreLinkDelay)) / 8);
+    if (bdp > std::numeric_limits<uint32_t>::max())
+    {
+        NS_FATAL_ERROR("Topology BDP exceeds RDMA window limit: " << bdp);
+    }
+    return static_cast<uint32_t>(bdp);
+}
+
+void
+LeafSpineSimHelper::ConfigRdmaTraffic(const std::string& rdmaFlowFile)
+{
+    NS_LOG_FUNCTION(this << rdmaFlowFile);
+
+    // RDMA CSV traffic is an explicit workload; disable the helper's
+    // default synthetic CDF traffic when this path is selected.
+    m_normalLoad = 0;
+    m_burstLoad = 0;
+
+    m_rdmaFlowFile = rdmaFlowFile;
+    LoadRdmaFlowsFromCsv(m_rdmaFlowFile);
+
+    m_enableRdmaTraffic = !m_rdmaFlows.empty();
+    m_rdmaDefaultPg = 0;
+    m_rdmaDefaultBaseRtt = GetRtt();
+    m_rdmaDefaultStopTime = m_stopTime;
+    m_rdmaNextPort = 20000;
+    m_rdmaFctTraceConnected.assign(GetServerCount(), false);
+    m_rdmaFctTraceStream = nullptr;
+}
+
+void
 LeafSpineSimHelper::CreateNormalTraffic()
 {
     NS_LOG_FUNCTION(this);
@@ -732,7 +975,7 @@ LeafSpineSimHelper::CreateNormalTraffic()
         {
             PacketSinkHelper sinkHelper("ns3::TcpSocketFactory", sinkLocalAddress);
             sinkApp = sinkHelper.Install(m_servers.Get(flow.dstId));
-            uint32_t payload = flow.pktSize ? flow.pktSize : TCPPAYLOAD_BYTES;
+            uint32_t payload = flow.pktSize ? flow.pktSize : DEFAULT_TCPPAYLOAD_BYTES;
 
             BulkSendHelper tcpSendHelper("ns3::TcpSocketFactory", Address());
             tcpSendHelper.SetAttribute("Remote", recvAddress);
@@ -744,7 +987,7 @@ LeafSpineSimHelper::CreateNormalTraffic()
         {
             PacketSinkHelper sinkHelper("ns3::UdpSocketFactory", sinkLocalAddress);
             sinkApp = sinkHelper.Install(m_servers.Get(flow.dstId));
-            int32_t payload = flow.pktSize ? flow.pktSize : UDPPAYLOAD_BYTES;
+            int32_t payload = flow.pktSize ? flow.pktSize : DEFAULT_UDPPAYLOAD_BYTES;
 
             OnOffHelper udpSendHelper("ns3::UdpSocketFactory", Address());
             udpSendHelper.SetAttribute("Remote", recvAddress);
@@ -802,7 +1045,7 @@ LeafSpineSimHelper::CreateNormalCDFTraffic()
  
             InetSocketAddress remoteAddress(m_serverInterfaces[dstId].GetAddress(0), port);
             BulkSendHelper sendHelper("ns3::TcpSocketFactory", remoteAddress);
-            sendHelper.SetAttribute("SendSize", UintegerValue(TCPPAYLOAD_BYTES));
+            sendHelper.SetAttribute("SendSize", UintegerValue(DEFAULT_TCPPAYLOAD_BYTES));
             sendHelper.SetAttribute("MaxBytes", UintegerValue(flowSize));
             sendHelper.SetAttribute("StartTime", TimeValue(timeFlowStart));
             sendHelper.Install(m_servers.Get(srcId));
@@ -874,7 +1117,7 @@ LeafSpineSimHelper::CreateBurstCDFTraffic()
  
                 InetSocketAddress remoteAddress(m_serverInterfaces[dstId].GetAddress(0), port);
                 BulkSendHelper sendHelper("ns3::TcpSocketFactory", remoteAddress);
-                sendHelper.SetAttribute("SendSize", UintegerValue(TCPPAYLOAD_BYTES));
+                sendHelper.SetAttribute("SendSize", UintegerValue(DEFAULT_TCPPAYLOAD_BYTES));
                 sendHelper.SetAttribute("MaxBytes", UintegerValue(flowSize));
                 sendHelper.SetAttribute("StartTime", TimeValue(timeFlowStart));
                 sendHelper.Install(m_servers.Get(srcId));
@@ -897,15 +1140,98 @@ LeafSpineSimHelper::CreateBurstCDFTraffic()
               << "KB = " << 1.0 * totalFlowSize / nFlows / 1024 / 1024 << "MB" << std::endl;
 }
 
+void
+LeafSpineSimHelper::CreateRdmaTraffic()
+{
+    NS_LOG_FUNCTION(this);
+
+    if (!m_enableRdmaTraffic || m_rdmaFlows.empty())
+    {
+        return;
+    }
+
+    const uint32_t window = GetSafeDefaultRdmaWindow();
+    if (m_rdmaFctTraceStream == nullptr)
+    {
+        AsciiTraceHelper ascii;
+        std::stringstream traceFname;
+        traceFname << "rdma-fct-" << m_simName << ".csv";
+        m_rdmaFctTraceStream = ascii.CreateFileStream(traceFname.str());
+        *m_rdmaFctTraceStream->GetStream()
+            << "completion_time_ns,start_time_ns,src_ip,dst_ip,src_port,dst_port,pg,size_bytes,fct_ns"
+            << std::endl;
+    }
+
+    for (const auto& flow : m_rdmaFlows)
+    {
+        Ptr<Node> srcNode = m_servers.Get(flow.srcServerId);
+        Ptr<RdmaDriver> rdmaDriver = srcNode->GetObject<RdmaDriver>();
+        if (rdmaDriver == nullptr)
+        {
+            NS_FATAL_ERROR("Missing RdmaDriver on source node " << flow.srcServerId);
+        }
+        if (m_rdmaNextPort > std::numeric_limits<uint16_t>::max() - 1)
+        {
+            NS_FATAL_ERROR("RDMA port space exhausted while creating traffic");
+        }
+
+        if (!m_rdmaFctTraceConnected[flow.srcServerId])
+        {
+            const bool connected =
+                rdmaDriver->TraceConnectWithoutContext("QpComplete",
+                                                       MakeCallback(&LeafSpineSimHelper::TraceRdmaFlowCompletion,
+                                                                    this));
+            if (!connected)
+            {
+                NS_FATAL_ERROR("Failed to connect RDMA QpComplete trace on source node "
+                               << flow.srcServerId);
+            }
+            m_rdmaFctTraceConnected[flow.srcServerId] = true;
+        }
+
+        const Ipv4Address sip = m_serverInterfaces[flow.srcServerId].GetAddress(0);
+        const Ipv4Address dip = m_serverInterfaces[flow.dstServerId].GetAddress(0);
+        const uint16_t sport = m_rdmaNextPort++;
+        const uint16_t dport = m_rdmaNextPort++;
+
+        RdmaClientHelper rdmaHelper(m_rdmaDefaultPg,
+                                    sip,
+                                    dip,
+                                    sport,
+                                    dport,
+                                    flow.sizeBytes,
+                                    window,
+                                    m_rdmaDefaultBaseRtt,
+                                    m_rdmaDefaultStopTime);
+        ApplicationContainer sourceApp = rdmaHelper.Install(srcNode);
+        sourceApp.Start(NanoSeconds(flow.startTimeNs));
+        sourceApp.Stop(m_rdmaDefaultStopTime);
+        m_sourceApps.push_back(sourceApp);
+    }
+}
+
 
 void 
 LeafSpineSimHelper::CreateTraffic()
 {
     NS_LOG_FUNCTION(this);
 
-    CreateNormalTraffic();
-    CreateNormalCDFTraffic();
-    CreateBurstCDFTraffic();
+    if (!m_flows.empty())
+    {
+        CreateNormalTraffic();
+    }
+    if (m_normalLoad > 0)
+    {
+        CreateNormalCDFTraffic();
+    }
+    if (m_burstLoad > 0)
+    {
+        CreateBurstCDFTraffic();
+    }
+    if (m_enableRdmaTraffic && !m_rdmaFlows.empty())
+    {
+        CreateRdmaTraffic();
+    }
 }
 
 void
@@ -931,6 +1257,26 @@ LeafSpineSimHelper::SetupRouterPacketFilterDefault()
                                         0,
                                         0xffff,
                                         2);
+            rootFilter->AddClassifyRule(RDMA_ACK_PROTOCOL,
+                                        Ipv4Address::GetAny(),
+                                        Ipv4Address::GetAny(),
+                                        Ipv4Mask::GetZero(),
+                                        Ipv4Mask::GetZero(),
+                                        0,
+                                        0xffff,
+                                        0,
+                                        0xffff,
+                                        2);
+            rootFilter->AddClassifyRule(RDMA_NACK_PROTOCOL,
+                                        Ipv4Address::GetAny(),
+                                        Ipv4Address::GetAny(),
+                                        Ipv4Mask::GetZero(),
+                                        Ipv4Mask::GetZero(),
+                                        0,
+                                        0xffff,
+                                        0,
+                                        0xffff,
+                                        2);
             rootQdisc->AddPacketFilter(rootFilter);
         }
     }
@@ -944,6 +1290,26 @@ LeafSpineSimHelper::SetupRouterPacketFilterDefault()
             // root classify rule: All flows goto hp
             Ptr<FiveTuplePacketFilter> rootFilter = CreateObject<FiveTuplePacketFilter>();
             rootFilter->AddClassifyRule(UdpL4Protocol::PROT_NUMBER,
+                                        Ipv4Address::GetAny(),
+                                        Ipv4Address::GetAny(),
+                                        Ipv4Mask::GetZero(),
+                                        Ipv4Mask::GetZero(),
+                                        0,
+                                        0xffff,
+                                        0,
+                                        0xffff,
+                                        2);
+            rootFilter->AddClassifyRule(RDMA_ACK_PROTOCOL,
+                                        Ipv4Address::GetAny(),
+                                        Ipv4Address::GetAny(),
+                                        Ipv4Mask::GetZero(),
+                                        Ipv4Mask::GetZero(),
+                                        0,
+                                        0xffff,
+                                        0,
+                                        0xffff,
+                                        2);
+            rootFilter->AddClassifyRule(RDMA_NACK_PROTOCOL,
                                         Ipv4Address::GetAny(),
                                         Ipv4Address::GetAny(),
                                         Ipv4Mask::GetZero(),
@@ -1035,7 +1401,10 @@ LeafSpineSimHelper::SetupHostQueueDisc()
         NS_LOG_LOGIC("Install traffic control on host" << i);
         Ptr<NetDevice> dev = m_serverDevices[i].Get(0);
         Ptr<TrafficControlLayer> tc = m_servers.Get(i)->GetObject<TrafficControlLayer>();
-        tc->DeleteRootQueueDiscOnDevice(dev);
+        if (tc->GetRootQueueDiscOnDevice(dev) != nullptr)
+        {
+            tc->DeleteRootQueueDiscOnDevice(dev);
+        }
 
         tcHelper.Install(dev);
     }
@@ -1053,7 +1422,10 @@ LeafSpineSimHelper::SetupRouterQueueDisc()
         for (uint32_t j = 0; j < m_spineDevices[i].GetN(); j++)
         {
             Ptr<NetDevice> dev = m_spineDevices[i].Get(j);
-            tc->DeleteRootQueueDiscOnDevice(dev);
+            if (tc->GetRootQueueDiscOnDevice(dev) != nullptr)
+            {
+                tc->DeleteRootQueueDiscOnDevice(dev);
+            }
         }
     }
 
@@ -1064,7 +1436,10 @@ LeafSpineSimHelper::SetupRouterQueueDisc()
         for (uint32_t j = 0; j < m_leafDevices[i].GetN(); j++)
         {
             Ptr<NetDevice> dev = m_leafDevices[i].Get(j);
-            tc->DeleteRootQueueDiscOnDevice(dev);
+            if (tc->GetRootQueueDiscOnDevice(dev) != nullptr)
+            {
+                tc->DeleteRootQueueDiscOnDevice(dev);
+            }
         }
     }
     
@@ -1075,20 +1450,20 @@ LeafSpineSimHelper::SetupRouterQueueDisc()
     
     for (uint32_t i = 0; i < GetSpineCount(); i++)
     {     
-        m_spineQdiscFactory.Set("MaxSize", QueueSizeValue(m_spineConfig.prefetchBufferSize));
+        m_spineQdiscFactory.Set("MaxSize", QueueSizeValue(m_spinePrefetchBufferSize));
         QueueDiscContainer rootQdiscs = tcHelper.Install(m_spineDevices[i]);
 
         // Install qdiscs for each output port
-        for (uint32_t j = 0; j < m_spineDevices[j].GetN(); j++)
+        for (uint32_t j = 0; j < m_spineDevices[i].GetN(); j++)
         {
             // layer 1: sp scheduler
             Ptr<PrioQueueDisc> rootQdisc = rootQdiscs.Get(j)->GetObject<PrioQueueDisc>();
             NS_ASSERT_MSG(rootQdisc, "LeafSpineSimHelper: can not get root qdisc");
             rootQdisc->SetLayerId(QueueDisc::priority);
-            rootQdisc->SetMaxSize(m_spineConfig.prefetchBufferSize);
+            rootQdisc->SetMaxSize(m_spinePrefetchBufferSize);
 
             // layer 2: 8 priority
-            for (uint32_t prio = 0; prio < SwitchMmu::MAX_PRIORITY_NUM; prio++) {
+            for (uint32_t prio = 0; prio < m_spineConfig.nTrafficClass; prio++) {
                 Ptr<OutputQueueDisc> leafQdisc = m_spineQdiscFactory.Create<OutputQueueDisc>();
                 leafQdisc->SetLayerId(QueueDisc::fifo);
                 NS_ASSERT_MSG(leafQdisc, "LeafSpineSimHelper: cannot create leaf qdisc");
@@ -1101,21 +1476,20 @@ LeafSpineSimHelper::SetupRouterQueueDisc()
 
     for (uint32_t i = 0; i < GetLeafCount(); i++)
     {
-        m_spineQdiscFactory.Set("MaxSize", QueueSizeValue(m_leafConfig.prefetchBufferSize));
+        m_leafQdiscFactory.Set("MaxSize", QueueSizeValue(m_leafPrefetchBufferSize));
         QueueDiscContainer rootQdiscs = tcHelper.Install(m_leafDevices[i]);
 
         // Install qdiscs for each output port
-        // Install qdiscs for each output port
-        for (uint32_t j = 0; j < m_leafDevices[j].GetN(); j++)
+        for (uint32_t j = 0; j < m_leafDevices[i].GetN(); j++)
         {
             // layer 1: sp scheduler
-            Ptr<PrioQueueDisc> rootQdisc = rootQdiscs.Get(i)->GetObject<PrioQueueDisc>();
+            Ptr<PrioQueueDisc> rootQdisc = rootQdiscs.Get(j)->GetObject<PrioQueueDisc>();
             NS_ASSERT_MSG(rootQdisc, "LeafSpineSimHelper: can not get root qdisc");
             rootQdisc->SetLayerId(QueueDisc::priority);
-            rootQdisc->SetMaxSize(m_leafConfig.prefetchBufferSize);
+            rootQdisc->SetMaxSize(m_leafPrefetchBufferSize);
 
             // layer 2: 8 priority
-            for (uint32_t prio = 0; prio < SwitchMmu::MAX_PRIORITY_NUM; prio++) {
+            for (uint32_t prio = 0; prio < m_leafConfig.nTrafficClass; prio++) {
                 Ptr<OutputQueueDisc> leafQdisc = m_leafQdiscFactory.Create<OutputQueueDisc>();
                 leafQdisc->SetLayerId(QueueDisc::fifo);
                 NS_ASSERT_MSG(leafQdisc, "LeafSpineSimHelper: cannot create leaf qdisc");
@@ -1128,7 +1502,7 @@ LeafSpineSimHelper::SetupRouterQueueDisc()
 }
 
 void
-LeafSpineSimHelper::TraceMmu()
+LeafSpineSimHelper::TraceTrafficManager()
 {
     NS_LOG_FUNCTION(this);
 
@@ -1160,7 +1534,7 @@ LeafSpineSimHelper::TraceMmu()
         }
 
         for (uint32_t i = 0; i < GetSpineCount(); i++) {
-            Ptr<SwitchMmu> mmu = m_spines.Get(i)->GetObject<SwitchMmu>();
+            Ptr<TrafficManager> mmu = m_spines.Get(i)->GetObject<TrafficManager>();
 
             mmu->TraceConnectWithoutContext(
                 "PacketDrop",
@@ -1177,7 +1551,7 @@ LeafSpineSimHelper::TraceMmu()
         }
 
         for (uint32_t i = 0; i < GetLeafCount(); i++) {
-            Ptr<SwitchMmu> mmu = m_leaves.Get(i)->GetObject<SwitchMmu>();
+            Ptr<TrafficManager> mmu = m_leaves.Get(i)->GetObject<TrafficManager>();
 
             mmu->TraceConnectWithoutContext(
                 "PacketDrop",
@@ -1223,16 +1597,16 @@ LeafSpineSimHelper::TraceMmu()
 
             voqManager->TraceConnectWithoutContext(
                 "PacketDrop",
-                MakeBoundCallback(&TraceVOQUsage, streams));
+                MakeBoundCallback(static_cast<VoqUsageTraceFn>(&TraceVOQUsage), streams));
             voqManager->TraceConnectWithoutContext(
                 "PacketEnqueue",
-                MakeBoundCallback(&TraceVOQUsage, streams));
+                MakeBoundCallback(static_cast<VoqUsageTraceFn>(&TraceVOQUsage), streams));
             voqManager->TraceConnectWithoutContext(
                 "PacketDequeue",
-                MakeBoundCallback(&TraceVOQUsage, streams));
+                MakeBoundCallback(static_cast<VoqUsageTraceFn>(&TraceVOQUsage), streams));
             voqManager->TraceConnectWithoutContext(
                 "PacketEvict",
-                MakeBoundCallback(&TraceVOQUsage, streams));
+                MakeBoundCallback(static_cast<VoqUsageTraceFn>(&TraceVOQUsage), streams));
         }
 
         for (uint32_t i = 0; i < GetLeafCount(); i++) {
@@ -1240,16 +1614,16 @@ LeafSpineSimHelper::TraceMmu()
 
             voqManager->TraceConnectWithoutContext(
                 "PacketDrop",
-                MakeBoundCallback(&TraceVOQUsage, streams));
+                MakeBoundCallback(static_cast<VoqUsageTraceFn>(&TraceVOQUsage), streams));
             voqManager->TraceConnectWithoutContext(
                 "PacketEnqueue",
-                MakeBoundCallback(&TraceVOQUsage, streams));
+                MakeBoundCallback(static_cast<VoqUsageTraceFn>(&TraceVOQUsage), streams));
             voqManager->TraceConnectWithoutContext(
                 "PacketDequeue",
-                MakeBoundCallback(&TraceVOQUsage, streams));
+                MakeBoundCallback(static_cast<VoqUsageTraceFn>(&TraceVOQUsage), streams));
             voqManager->TraceConnectWithoutContext(
                 "PacketEvict",
-                MakeBoundCallback(&TraceVOQUsage, streams));
+                MakeBoundCallback(static_cast<VoqUsageTraceFn>(&TraceVOQUsage), streams));
         }
     }
 
@@ -1278,7 +1652,7 @@ LeafSpineSimHelper::TraceMmu()
         }
 
         for (uint32_t i = 0; i < GetSpineCount(); i++) {
-            Ptr<SwitchMmu> mmu = m_spines.Get(i)->GetObject<SwitchMmu>();
+            Ptr<TrafficManager> mmu = m_spines.Get(i)->GetObject<TrafficManager>();
 
             mmu->TraceConnectWithoutContext(
                 "PacketArrive",
@@ -1286,7 +1660,7 @@ LeafSpineSimHelper::TraceMmu()
         }
 
         for (uint32_t i = 0; i < GetLeafCount(); i++) {
-            Ptr<SwitchMmu> mmu = m_leaves.Get(i)->GetObject<SwitchMmu>();
+            Ptr<TrafficManager> mmu = m_leaves.Get(i)->GetObject<TrafficManager>();
 
             mmu->TraceConnectWithoutContext(
                 "PacketArrive",
@@ -1313,7 +1687,7 @@ LeafSpineSimHelper::TraceOnChipBuffer()
             streams.emplace_back(stream);
         }
 
-        for (uint32_t i = 0; GetLeafCount(); i++) {
+        for (uint32_t i = 0; i < GetLeafCount(); i++) {
             AsciiTraceHelper ascii;
             std::stringstream traceFname;
             traceFname << "sram-buffer-usage-" << m_simName << "-leaf-" << i << ".csv";
@@ -1651,7 +2025,8 @@ LeafSpineSimHelper::TracePort()
                 Ptr<NetDevice> nd = m_spineDevices[i].Get(j);
                 nd->TraceConnectWithoutContext(
                     "PhyTxEnd", 
-                    MakeBoundCallback(&TracePortTxComplete, &m_portSendBytes[i][j])
+                    MakeBoundCallback(static_cast<PortTxTraceFn>(&TracePortTxComplete),
+                                      &m_portSendBytes[i][j])
                 );
             }
         }
@@ -1661,7 +2036,8 @@ LeafSpineSimHelper::TracePort()
                 Ptr<NetDevice> nd = m_leafDevices[i].Get(j);
                 nd->TraceConnectWithoutContext(
                     "PhyTxEnd", 
-                    MakeBoundCallback(&TracePortTxComplete, &m_portSendBytes[i+m_nSpines][j])
+                    MakeBoundCallback(static_cast<PortTxTraceFn>(&TracePortTxComplete),
+                                      &m_portSendBytes[i + m_nSpines][j])
                 );
             }
         }
@@ -1720,18 +2096,18 @@ LeafSpineSimHelper::TracePort()
         }
         
         for (uint32_t i = 0; i < GetSpineCount(); i++) {
-            Ptr<SwitchMmu> mmu = m_spines.Get(i)->GetObject<SwitchMmu>();
+            Ptr<TrafficManager> mmu = m_spines.Get(i)->GetObject<TrafficManager>();
 
             mmu->TraceConnectWithoutContext(
-                "PortSend",
+                "PacketReadLatency",
                 MakeBoundCallback(&TracePacketReadDelay, streams)); 
         }
 
         for (uint32_t i = 0; i < GetLeafCount(); i++) {
-            Ptr<SwitchMmu> mmu = m_leaves.Get(i)->GetObject<SwitchMmu>();
+            Ptr<TrafficManager> mmu = m_leaves.Get(i)->GetObject<TrafficManager>();
 
             mmu->TraceConnectWithoutContext(
-                "PortSend",
+                "PacketReadLatency",
                 MakeBoundCallback(&TracePacketReadDelay, streams)); 
         }
     }

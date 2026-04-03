@@ -211,6 +211,7 @@ set(header_files
     model/rip.h
     model/ripng-header.h
     model/ripng.h
+    model/rdma.h
     model/rtt-estimator.h
     model/tcp-bbr.h
     model/tcp-bic.h

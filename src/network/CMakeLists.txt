@@ -24,13 +24,16 @@ set(source_files
     model/socket-factory.cc
     model/socket.cc
     model/tag-buffer.cc
+    model/unsched-tag.cc
     model/tag.cc
     model/trailer.cc
     utils/address-utils.cc
     utils/bit-deserializer.cc
     utils/bit-serializer.cc
     utils/crc32.cc
+    utils/custom-header.cc
     utils/data-rate.cc
+    utils/broadcom-egress-queue.cc
     utils/drop-tail-queue.cc
     utils/dynamic-queue-limits.cc
     utils/error-channel.cc
@@ -38,8 +41,10 @@ set(source_files
     utils/ethernet-header.cc
     utils/ethernet-trailer.cc
     utils/flow-id-tag.cc
+    utils/interface-tag.cc
     utils/inet-socket-address.cc
     utils/inet6-socket-address.cc
+    utils/int-header.cc
     utils/ipv4-address.cc
     utils/ipv6-address.cc
     utils/llc-snap-header.cc
@@ -64,6 +69,7 @@ set(source_files
     utils/queue-size.cc
     utils/queue.cc
     utils/radiotap-header.cc
+    utils/rdma-header.cc
     utils/simple-channel.cc
     utils/simple-net-device.cc
     utils/sll-header.cc
@@ -96,6 +102,7 @@ set(header_files
     model/socket-factory.h
     model/socket.h
     model/tag-buffer.h
+    model/unsched-tag.h
     model/tag.h
     model/trailer.h
     test/header-serialization-test.h
@@ -103,7 +110,9 @@ set(header_files
     utils/bit-deserializer.h
     utils/bit-serializer.h
     utils/crc32.h
+    utils/custom-header.h
     utils/data-rate.h
+    utils/broadcom-egress-queue.h
     utils/drop-tail-queue.h
     utils/dynamic-queue-limits.h
     utils/error-channel.h
@@ -112,8 +121,10 @@ set(header_files
     utils/ethernet-trailer.h
     utils/flow-id-tag.h
     utils/generic-phy.h
+    utils/interface-tag.h
     utils/inet-socket-address.h 
     utils/inet6-socket-address.h
+    utils/int-header.h
     utils/ipv4-address.h
     utils/ipv6-address.h
     utils/llc-snap-header.h
@@ -141,6 +152,7 @@ set(header_files
     utils/queue-size.h
     utils/queue.h
     utils/radiotap-header.h
+    utils/rdma-header.h
     utils/sequence-number.h
     utils/simple-channel.h
     utils/simple-net-device.h

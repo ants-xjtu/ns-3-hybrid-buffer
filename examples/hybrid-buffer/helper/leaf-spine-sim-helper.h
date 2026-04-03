@@ -5,8 +5,12 @@
 #include "cdf.h"
 
 #include "ns3/core-module.h"
+#include "ns3/network-module.h"
+#include "ns3/point-to-point-module.h"
+#include "ns3/traffic-control-module.h"
 
 #include <algorithm>
+#include <vector>
 
 namespace ns3
 {
@@ -35,11 +39,14 @@ class LeafSpineSimHelper : public MultiNodeBase
     void ConfigTraffic() override;
     void ConfigNormalCDFTraffic(double load, std::string flowSizeCdfFile, Time duration);
     void ConfigBurstCDFTraffic(double load, std::string flowSizeCdfFile, Time duration, uint32_t burstSenders);
+    void ConfigRdmaTraffic(const std::string& rdmaFlowFile);
     void CreateTraffic() override;
 
     void CreateNormalTraffic();
     void CreateNormalCDFTraffic();
     void CreateBurstCDFTraffic();
+    void CreateRdmaTraffic();
+    void TraceRdmaFlowCompletion(Ptr<RdmaQueuePair> qp);
 
     void SetupSwitch() override;
     
@@ -47,7 +54,7 @@ class LeafSpineSimHelper : public MultiNodeBase
     void SetupRouterQueueDisc() override;
     
     // void TraceSocket() override;
-    void TraceMmu() override;
+    void TraceTrafficManager() override;
     void TraceOffChipBuffer() override;
     void TraceOnChipBuffer() override;
     void TracePort() override;
@@ -111,9 +118,9 @@ class LeafSpineSimHelper : public MultiNodeBase
     void SetupRouterPacketFilter8COS();
     void SetupRouterPacketFilterDefault();
 
-    void SetSpineConfig(SwitchMmu::RouterConfig& routerConfig);
+    void SetSpineConfig(TrafficManagerConfig& routerConfig);
 
-    const SwitchMmu::RouterConfig& GetSpineConfig() const;
+    const TrafficManagerConfig& GetSpineConfig() const;
 
     void SetNPortSpine(uint32_t nPort);
 
@@ -163,17 +170,17 @@ class LeafSpineSimHelper : public MultiNodeBase
 
     QueueSize GetPrefetchBufferSizeSpine() const;
 
-    void SetAdmissionPolicySpine(SwitchMmu::AdmissionPolicy policy);
+    void SetAdmissionPolicySpine(TrafficManagerConfig::AdmissionPolicy policy);
 
-    SwitchMmu::AdmissionPolicy GetAdmissionPolicySpine() const;
+    TrafficManagerConfig::AdmissionPolicy GetAdmissionPolicySpine() const;
 
-    void SetEvictionPolicySpine(SwitchMmu::EvictionPolicy policy);
+    void SetEvictionPolicySpine(TrafficManagerConfig::BufferManagerPolicy policy);
 
-    SwitchMmu::EvictionPolicy GetEvictionPolicySpine() const;
+    TrafficManagerConfig::BufferManagerPolicy GetEvictionPolicySpine() const;
 
-    void SetLeafConfig(SwitchMmu::RouterConfig& routerConfig);
+    void SetLeafConfig(TrafficManagerConfig& routerConfig);
 
-    const SwitchMmu::RouterConfig& GetLeafConfig() const;
+    const TrafficManagerConfig& GetLeafConfig() const;
 
     void SetNPortLeaf(uint32_t nPort);
 
@@ -223,15 +230,28 @@ class LeafSpineSimHelper : public MultiNodeBase
 
     QueueSize GetPrefetchBufferSizeLeaf() const;
 
-    void SetAdmissionPolicyLeaf(SwitchMmu::AdmissionPolicy policy);
+    void SetAdmissionPolicyLeaf(TrafficManagerConfig::AdmissionPolicy policy);
 
-    SwitchMmu::AdmissionPolicy GetAdmissionPolicyLeaf() const;
+    TrafficManagerConfig::AdmissionPolicy GetAdmissionPolicyLeaf() const;
 
-    void SetEvictionPolicyLeaf(SwitchMmu::EvictionPolicy policy);
+    void SetEvictionPolicyLeaf(TrafficManagerConfig::BufferManagerPolicy policy);
 
-    SwitchMmu::EvictionPolicy GetEvictionPolicyLeaf() const;
+    TrafficManagerConfig::BufferManagerPolicy GetEvictionPolicyLeaf() const;
 
   protected:
+    struct RdmaFlowSpec
+    {
+        uint32_t srcServerId;
+        uint32_t dstServerId;
+        uint64_t sizeBytes;
+        uint64_t startTimeNs;
+    };
+
+    void LoadRdmaFlowsFromCsv(const std::string& path);
+    uint32_t GetSafeDefaultRdmaWindow() const;
+    void InstallRdmaHostStack();
+    void PopulateRdmaRoutingTables();
+
     // Topology
     uint32_t m_nSpines;
     uint32_t m_nLeaves;
@@ -253,8 +273,10 @@ class LeafSpineSimHelper : public MultiNodeBase
     std::vector<Ipv4InterfaceContainer> m_leafInterfaces;  //!< IPv4 interfaces of each leaf switch
     std::vector<Ipv4InterfaceContainer> m_serverInterfaces; //!< IPv4 interfaces of each server
 
-    SwitchMmu::RouterConfig m_leafConfig; // leaf config
-    SwitchMmu::RouterConfig m_spineConfig; // spine config
+    TrafficManagerConfig m_leafConfig; // leaf config
+    TrafficManagerConfig m_spineConfig; // spine config
+    QueueSize m_leafPrefetchBufferSize;
+    QueueSize m_spinePrefetchBufferSize;
 
     // Traffic
     double m_normalLoad;
@@ -275,6 +297,16 @@ class LeafSpineSimHelper : public MultiNodeBase
     Ptr<ExponentialRandomVariable> m_rvNormalFlowInterval;
     Ptr<EmpiricalRandomVariable> m_rvBurstFlowSizeCdf;
     Ptr<ExponentialRandomVariable> m_rvBurstFlowInterval;
+
+    bool m_enableRdmaTraffic;
+    std::string m_rdmaFlowFile;
+    std::vector<RdmaFlowSpec> m_rdmaFlows;
+    uint16_t m_rdmaDefaultPg;
+    Time m_rdmaDefaultBaseRtt;
+    Time m_rdmaDefaultStopTime;
+    uint16_t m_rdmaNextPort;
+    Ptr<OutputStreamWrapper> m_rdmaFctTraceStream;
+    std::vector<bool> m_rdmaFctTraceConnected;
 
     ObjectFactory m_spineQdiscFactory;
     ObjectFactory m_leafQdiscFactory;
