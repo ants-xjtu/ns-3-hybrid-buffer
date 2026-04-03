@@ -149,7 +149,7 @@ main(int argc, char* argv[])
     std::string rdmaFlowFile;
     double load = 0.9;
     uint64_t trafficDuration = 50;
-    bool enableTracing = false;
+    bool enableTracing = true;
 
     CommandLine cmd(__FILE__);
     cmd.AddValue("CDFFilePath", "CDFFilePath.", csvFile);
