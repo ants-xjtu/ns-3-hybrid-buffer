@@ -210,7 +210,7 @@ main(int argc, char* argv[])
 
     for (uint32_t dstId = incastRecvNode; dstId < recvNode; dstId++)
     {
-        simHelper.AddFlow(srcId, dstId, MicroSeconds(0), MicroSeconds(2000), DataRate("100Gbps"));
+        simHelper.AddFlow(srcId, dstId, MicroSeconds(0), MicroSeconds(1000), DataRate("100Gbps"));
         std::cout << "add flow from server " << srcId << " to server " << dstId << std::endl;
         srcId++;
     }

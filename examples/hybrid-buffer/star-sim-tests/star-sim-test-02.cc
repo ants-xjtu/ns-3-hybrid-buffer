@@ -107,7 +107,7 @@ main(int argc, char* argv[])
     } else {
         // fallback to default router BM config
     }
-
+-
     // Add flow (4 incast, 2 stable)
     uint32_t recvNode = 3;
     uint32_t incastSendNode = 4;
