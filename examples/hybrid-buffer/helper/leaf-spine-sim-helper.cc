@@ -2,6 +2,7 @@
 
 #include "ns3/internet-stack-helper.h"
 #include "ns3/qbb-helper.h"
+#include "ns3/qbb-point-to-point-helper.h"
 #include "ns3/rdma-client-helper.h"
 #include "ns3/rdma-driver.h"
 #include "ns3/rdma-hw.h"
@@ -679,8 +680,9 @@ LeafSpineSimHelper::CreateTopology()
     coreLinkHelper.SetChannelAttribute("Delay", TimeValue(m_coreLinkDelay));
     coreLinkHelper.SetQueue("ns3::DropTailQueue", "MaxSize", QueueSizeValue(QueueSize("2p")));
     
-    QbbHelper edgeLinkHelper;
-    edgeLinkHelper.SetDeviceAttribute("DataRate", DataRateValue(m_edgeLinkCapacity));
+    QbbPointToPointHelper edgeLinkHelper;
+    edgeLinkHelper.SetQbbDeviceAttribute("DataRate", DataRateValue(m_edgeLinkCapacity));
+    edgeLinkHelper.SetPointToPointDeviceAttribute("DataRate", DataRateValue(m_edgeLinkCapacity));
     edgeLinkHelper.SetChannelAttribute("Delay", TimeValue(m_edgeLinkDelay));
 
     NS_LOG_LOGIC("Install links");
@@ -690,6 +692,10 @@ LeafSpineSimHelper::CreateTopology()
         for (uint32_t j = 0; j < m_nServersPerLeaf; j++)
         {
             NetDeviceContainer nd = edgeLinkHelper.Install(m_leaves.Get(i), m_servers.Get(serverId));
+            NS_ASSERT_MSG(DynamicCast<PointToPointNetDevice>(nd.Get(0)) != nullptr,
+                          "Leaf endpoint must be PointToPointNetDevice");
+            NS_ASSERT_MSG(DynamicCast<QbbNetDevice>(nd.Get(1)) != nullptr,
+                          "Server endpoint must be QbbNetDevice");
             m_serverDevices[serverId].Add(nd.Get(1));
             m_leafDevices[i].Add(nd.Get(0));
             serverId++;

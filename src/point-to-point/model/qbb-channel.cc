@@ -67,26 +67,9 @@ QbbChannel::QbbChannel()
 }
 
 void
-QbbChannel::Attach(Ptr<QbbNetDevice> device)
+QbbChannel::Attach(Ptr<PointToPointNetDevice> device)
 {
-    // std::cout << m_nDevices << " " << N_DEVICES << "\n";
-    // fflush(stdout);
-    NS_LOG_FUNCTION(this << device);
-    NS_ASSERT_MSG(m_nDevices < N_DEVICES, "Only two devices permitted");
-    NS_ASSERT(device != nullptr);
-
-    m_link[m_nDevices++].m_src = device;
-    //
-    // If we have both devices connected to the channel, then finish introducing
-    // the two halves and set the links to IDLE.
-    //
-    if (m_nDevices == N_DEVICES)
-    {
-        m_link[0].m_dst = m_link[1].m_src;
-        m_link[1].m_dst = m_link[0].m_src;
-        m_link[0].m_state = IDLE;
-        m_link[1].m_state = IDLE;
-    }
+    PointToPointChannel::Attach(device);
 }
 
 bool
@@ -95,56 +78,55 @@ QbbChannel::TransmitStart(Ptr<const Packet> p, Ptr<PointToPointNetDevice> pppSrc
     NS_LOG_FUNCTION(this << p << pppSrc);
     NS_LOG_LOGIC("UID is " << p->GetUid() << ")");
 
-    Ptr<QbbNetDevice> src = DynamicCast<QbbNetDevice>(pppSrc);
+    NS_ASSERT(PointToPointChannel::IsInitialized());
 
-    NS_ASSERT(m_link[0].m_state != INITIALIZING);
-    NS_ASSERT(m_link[1].m_state != INITIALIZING);
-
-    uint32_t wire = src == m_link[0].m_src ? 0 : 1;
-
-    Simulator::ScheduleWithContext(m_link[wire].m_dst->GetNode()->GetId(),
-                                   txTime + m_delay,
-                                   &QbbNetDevice::Receive,
-                                   m_link[wire].m_dst,
-                                   p->Copy());
+    uint32_t wire = pppSrc == PointToPointChannel::GetSource(0) ? 0 : 1;
+    Ptr<PointToPointNetDevice> dst = PointToPointChannel::GetDestination(wire);
+    Ptr<QbbNetDevice> qbbDst = DynamicCast<QbbNetDevice>(dst);
+    if (qbbDst != nullptr)
+    {
+        Simulator::ScheduleWithContext(dst->GetNode()->GetId(),
+                                       txTime + m_delay,
+                                       &QbbNetDevice::Receive,
+                                       qbbDst,
+                                       p->Copy());
+    }
+    else
+    {
+        Simulator::ScheduleWithContext(dst->GetNode()->GetId(),
+                                       txTime + m_delay,
+                                       &PointToPointNetDevice::Receive,
+                                       dst,
+                                       p->Copy());
+    }
 
     // Call the tx anim callback on the net device
-    m_txrxQbb(p, src, m_link[wire].m_dst, txTime, txTime + m_delay);
+    m_txrxQbb(p, pppSrc, dst, txTime, txTime + m_delay);
     return true;
 }
 
 std::size_t
 QbbChannel::GetNDevices(void) const
 {
-    NS_LOG_FUNCTION_NOARGS();
-
-    // std::cout<<m_nDevices<<"\n";
-    // std::cout.flush();
-
-    return m_nDevices;
+    return PointToPointChannel::GetNDevices();
 }
 
 Ptr<PointToPointNetDevice>
 QbbChannel::GetPointToPointDevice(std::size_t i) const
 {
-    NS_LOG_FUNCTION_NOARGS();
-    NS_ASSERT(i < 2);
-    return DynamicCast<PointToPointNetDevice>(m_link[i].m_src);
+    return PointToPointChannel::GetPointToPointDevice(i);
 }
 
 Ptr<QbbNetDevice>
 QbbChannel::GetQbbDevice(std::size_t i) const
 {
-    NS_LOG_FUNCTION_NOARGS();
-    NS_ASSERT(i < 2);
-    return m_link[i].m_src;
+    return DynamicCast<QbbNetDevice>(PointToPointChannel::GetPointToPointDevice(i));
 }
 
 Ptr<NetDevice>
 QbbChannel::GetDevice(std::size_t i) const
 {
-    NS_LOG_FUNCTION_NOARGS();
-    return GetQbbDevice(i);
+    return GetPointToPointDevice(i);
 }
 
 Time
@@ -156,21 +138,19 @@ QbbChannel::GetDelay(void) const
 Ptr<QbbNetDevice>
 QbbChannel::GetSource(uint32_t i) const
 {
-    return m_link[i].m_src;
+    return DynamicCast<QbbNetDevice>(PointToPointChannel::GetSource(i));
 }
 
 Ptr<QbbNetDevice>
 QbbChannel::GetDestination(uint32_t i) const
 {
-    return m_link[i].m_dst;
+    return DynamicCast<QbbNetDevice>(PointToPointChannel::GetDestination(i));
 }
 
 bool
 QbbChannel::IsInitialized(void) const
 {
-    NS_ASSERT(m_link[0].m_state != INITIALIZING);
-    NS_ASSERT(m_link[1].m_state != INITIALIZING);
-    return true;
+    return PointToPointChannel::IsInitialized();
 }
 
 } // namespace ns3

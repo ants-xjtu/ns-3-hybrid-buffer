@@ -20,7 +20,6 @@
 #define QBB_CHANNEL_H
 
 #include "point-to-point-channel.h"
-#include "qbb-net-device.h"
 
 #include "ns3/channel.h"
 #include "ns3/data-rate.h"
@@ -65,7 +64,7 @@ class QbbChannel : public PointToPointChannel
      * \brief Attach a given netdevice to this channel
      * \param device pointer to the netdevice to attach to the channel
      */
-    void Attach(Ptr<QbbNetDevice> device);
+    void Attach(Ptr<PointToPointNetDevice> device);
 
     /**
      * \brief Transmit a packet over this channel
@@ -170,8 +169,8 @@ class QbbChannel : public PointToPointChannel
         }
 
         WireState m_state;
-        Ptr<QbbNetDevice> m_src;
-        Ptr<QbbNetDevice> m_dst;
+        Ptr<PointToPointNetDevice> m_src;
+        Ptr<PointToPointNetDevice> m_dst;
     };
 
     Link m_link[N_DEVICES];

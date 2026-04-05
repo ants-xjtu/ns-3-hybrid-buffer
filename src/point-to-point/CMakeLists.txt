@@ -20,6 +20,7 @@ build_lib(
   SOURCE_FILES
     ${mpi_sources}
     helper/qbb-helper.cc
+    helper/qbb-point-to-point-helper.cc
     helper/point-to-point-helper.cc
     # helper/point-to-point-reorder-helper.cc
     model/qbb-channel.cc
@@ -38,6 +39,7 @@ build_lib(
   HEADER_FILES
     ${mpi_headers}
     helper/qbb-helper.h
+    helper/qbb-point-to-point-helper.h
     helper/point-to-point-helper.h
     # helper/point-to-point-reorder-helper.h
     model/qbb-channel.h
