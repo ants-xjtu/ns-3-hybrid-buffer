@@ -12,6 +12,7 @@
 #include "ns3/traffic-control-module.h"
 
 #include <cmath>
+#include <iomanip>
 #include <fstream>
 #include <limits>
 #include <sstream>
@@ -419,6 +420,39 @@ class BackboneMatrixSimHelper : public StarSimHelper
     ~BackboneMatrixSimHelper() override = default;
 };
 
+static void
+InstallMatrixTraffic(BackboneMatrixSimHelper& simHelper,
+                     const TrafficMatrixScenario& scenario,
+                     uint32_t pktSize)
+{
+    for (const auto& epoch : scenario.epochs)
+    {
+        for (uint32_t src = 0; src < scenario.numPorts; ++src)
+        {
+            for (uint32_t dst = 0; dst < scenario.numPorts; ++dst)
+            {
+                const double rateGbps = epoch.rateGbps[src][dst];
+                if (src == dst || rateGbps <= 0.0)
+                {
+                    continue;
+                }
+
+                std::ostringstream rateStream;
+                rateStream << std::fixed << std::setprecision(6) << rateGbps << "Gbps";
+                simHelper.AddFlow(src,
+                                  dst,
+                                  epoch.startTime,
+                                  epoch.stopTime,
+                                  DataRate(rateStream.str()),
+                                  0,
+                                  "ns3::ConstantRandomVariable[Constant=1000]",
+                                  "ns3::ConstantRandomVariable[Constant=0]",
+                                  pktSize);
+            }
+        }
+    }
+}
+
 } // namespace hb
 
 } // namespace ns3
@@ -432,7 +466,12 @@ main(int argc, char* argv[])
     std::string invalidDiagonalFile;
     std::string invalidFeasibleFile;
     std::string expectFailureFile;
+    double portRateGbps = 0.0;
+    uint32_t linkDelayUs = 1;
+    uint32_t pktSize = 1000;
+    bool enableTracing = false;
     bool selfTest = false;
+    bool smokeRun = false;
 
     CommandLine cmd(__FILE__);
     cmd.AddValue("MatrixFile", "Path to the valid traffic matrix file.", matrixFile);
@@ -446,6 +485,12 @@ main(int argc, char* argv[])
     cmd.AddValue("ExpectFailureFile",
                  "Path to a matrix file that must fail parser validation.",
                  expectFailureFile);
+    cmd.AddValue("PortRate", "Per-port line rate in Gbps. Defaults to the matrix file value.",
+                 portRateGbps);
+    cmd.AddValue("LinkDelayUs", "One-way link delay in microseconds.", linkDelayUs);
+    cmd.AddValue("PktSize", "MTU / packet size in bytes used for UDP sends.", pktSize);
+    cmd.AddValue("EnableTracing", "Enable high-volume switch tracing for smoke runs.", enableTracing);
+    cmd.AddValue("SmokeRun", "Run a small end-to-end backbone smoke simulation.", smokeRun);
     cmd.Parse(argc, argv);
 
     if (selfTest)
@@ -463,6 +508,33 @@ main(int argc, char* argv[])
 
     NS_ABORT_MSG_IF(matrixFile.empty(), "MatrixFile is required");
     const auto scenario = LoadTrafficMatrixScenario(matrixFile);
-    (void)scenario;
+
+    if (smokeRun)
+    {
+        const double effectivePortRateGbps =
+            portRateGbps > 0.0 ? portRateGbps : scenario.portRateGbps;
+        NS_ABORT_MSG_IF(std::abs(effectivePortRateGbps - scenario.portRateGbps) > 1e-9,
+                        "PortRate must match port_rate_gbps in the matrix file for SmokeRun");
+
+        const Time simStart = Seconds(0);
+        const Time simStop = scenario.epochs.back().stopTime + scenario.epochDuration;
+
+        ns3::hb::BackboneMatrixSimHelper simHelper("backbone-matrix-udp-smoke", simStart, simStop);
+        simHelper.ConfigTopology(scenario.numPorts,
+                                 DataRate(std::to_string(effectivePortRateGbps) + "Gbps"),
+                                 DataRate(std::to_string(effectivePortRateGbps) + "Gbps"),
+                                 MicroSeconds(linkDelayUs));
+        simHelper.SetMTU(pktSize);
+        InstallMatrixTraffic(simHelper, scenario, pktSize);
+
+        if (enableTracing)
+        {
+            simHelper.EnableAllTracing(MicroSeconds(10));
+        }
+
+        simHelper.Run();
+        return 0;
+    }
+
     return 0;
 }
