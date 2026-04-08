@@ -1,0 +1,17 @@
+num_ports 4
+port_rate_gbps 100
+num_epochs 2
+epoch_duration_ms 1
+mode feasible
+
+epoch 0
+0 10 20 0
+5 0 0 15
+0 10 0 5
+0 0 10 0
+
+epoch 1
+0 0 30 10
+10 0 0 20
+5 5 0 0
+15 0 5 0
