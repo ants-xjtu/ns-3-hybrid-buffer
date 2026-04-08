@@ -25,10 +25,16 @@ foreach(source_file ${test_sources})
     NAME ${src_name_we}
     SOURCE_FILES
         ${src_name}
+        ../applications/traffic-matrix-app-helper.cc
+        ../applications/traffic-matrix-scenario.cc
+        ../helper/matrix-star-sim-helper.cc
         ../helper/sim-helper.cc
         ../helper/star-sim-helper.cc
         ../helper/star-sim-base.cc
     HEADER_FILES
+        ../applications/traffic-matrix-app-helper.h
+        ../applications/traffic-matrix-scenario.h
+        ../helper/matrix-star-sim-helper.h
         ../helper/sim-helper.h
         ../helper/star-sim-helper.h
         ../helper/star-sim-base.h

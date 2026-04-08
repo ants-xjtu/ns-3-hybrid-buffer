@@ -18,7 +18,7 @@ def parse_args() -> argparse.Namespace:
     )
     parser.add_argument("--num-ports", type=int, required=True)
     parser.add_argument("--num-epochs", type=int, required=True)
-    parser.add_argument("--epoch-duration-ms", type=int, required=True)
+    parser.add_argument("--epoch-duration-us", type=int, required=True)
     parser.add_argument("--port-rate-gbps", type=float, required=True)
     parser.add_argument(
         "--mode",
@@ -36,8 +36,8 @@ def validate_args(args: argparse.Namespace) -> None:
         raise SystemExit("--num-ports must be positive")
     if args.num_epochs <= 0:
         raise SystemExit("--num-epochs must be positive")
-    if args.epoch_duration_ms <= 0:
-        raise SystemExit("--epoch-duration-ms must be positive")
+    if args.epoch_duration_us <= 0:
+        raise SystemExit("--epoch-duration-us must be positive")
     if args.port_rate_gbps <= 0.0:
         raise SystemExit("--port-rate-gbps must be positive")
     if not (0.0 < args.load <= 1.0):
@@ -103,7 +103,7 @@ def write_matrix_file(args: argparse.Namespace) -> None:
         fh.write(f"num_ports {args.num_ports}\n")
         fh.write(f"port_rate_gbps {format_rate(args.port_rate_gbps)}\n")
         fh.write(f"num_epochs {args.num_epochs}\n")
-        fh.write(f"epoch_duration_ms {args.epoch_duration_ms}\n")
+        fh.write(f"epoch_duration_us {args.epoch_duration_us}\n")
         fh.write(f"mode {args.mode}\n\n")
 
         for epoch in range(args.num_epochs):

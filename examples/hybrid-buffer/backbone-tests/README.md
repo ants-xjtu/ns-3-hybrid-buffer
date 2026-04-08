@@ -1,0 +1,352 @@
+# Backbone UDP Traffic Matrix
+
+## What This Adds
+
+This directory contains a file-driven backbone traffic-matrix workflow for single-switch UDP experiments.
+
+The workflow has two parts:
+
+1. An offline generator that writes a multi-epoch `N x N` traffic matrix file.
+2. An ns-3 example that reads that file and expands each non-zero `M[i][j]` entry into a UDP flow active during that epoch.
+
+This was added for backbone experiments where:
+
+- the number of ports is configurable
+- each epoch duration is configurable
+- traffic is described as a sequence of bandwidth matrices rather than handwritten per-flow entries
+
+## Files Added Or Changed
+
+The implementation introduced these files:
+
+- `examples/hybrid-buffer/CMakeLists.txt`
+  - adds the `backbone-tests` subdirectory to the example build
+- `examples/hybrid-buffer/backbone-tests/CMakeLists.txt`
+  - builds the backbone matrix example with the reusable matrix parser/helper sources
+- `examples/hybrid-buffer/applications/traffic-matrix-scenario.h`
+  - reusable matrix data model and parser API
+- `examples/hybrid-buffer/applications/traffic-matrix-scenario.cc`
+  - parser and validator for the multi-epoch matrix file format
+- `examples/hybrid-buffer/applications/traffic-matrix-app-helper.h`
+  - reusable matrix-to-UDP-flow install helper
+- `examples/hybrid-buffer/applications/traffic-matrix-app-helper.cc`
+  - expands each non-zero matrix entry into `AddFlow(...)` calls
+- `examples/hybrid-buffer/helper/matrix-star-sim-helper.h`
+  - reusable star helper that owns a traffic-matrix scenario
+- `examples/hybrid-buffer/helper/matrix-star-sim-helper.cc`
+  - loads or accepts a scenario and installs matrix traffic in `CreateTraffic()`
+- `examples/hybrid-buffer/backbone-tests/hybrid-buffer-test-backbone-matrix-udp.cc`
+  - self-test path and smoke-run path using the reusable matrix helper stack
+- `examples/hybrid-buffer/backbone-tests/matrix-sample-valid-4x4.txt`
+  - valid sample input
+- `examples/hybrid-buffer/backbone-tests/matrix-sample-invalid-diagonal.txt`
+  - invalid sample for diagonal validation
+- `examples/hybrid-buffer/backbone-tests/matrix-sample-invalid-feasible.txt`
+  - invalid sample for feasible-mode row/column capacity validation
+- `examples/hybrid-buffer/tools/generate-backbone-traffic-matrix.py`
+  - offline matrix generator
+- `examples/hybrid-buffer/tools/convert-sndlib-xml-to-backbone-matrix.py`
+  - converts SNDlib XML epochs into backbone matrix files and can scale each epoch to a target switch load
+
+## Matrix File Format
+
+The matrix file is plain text. Example:
+
+```text
+num_ports 4
+port_rate_gbps 100
+num_epochs 2
+epoch_duration_us 1000
+mode feasible
+
+epoch 0
+0 10 20 0
+5 0 0 15
+0 10 0 5
+0 0 10 0
+
+epoch 1
+0 0 30 10
+10 0 0 20
+5 5 0 0
+15 0 5 0
+```
+
+Meaning:
+
+- `num_ports`: switch port count
+- `port_rate_gbps`: per-port line rate
+- `num_epochs`: number of matrix epochs
+- `epoch_duration_us`: duration of each epoch
+- `mode`:
+  - `feasible`: every row sum and every column sum must be `<= port_rate_gbps`
+  - `oversubscribed_dst`: every row sum must be `<= port_rate_gbps`, column sums may exceed it
+
+Each `epoch k` block must contain exactly `num_ports` rows and each row must contain exactly `num_ports` values.
+
+Rules:
+
+- unit is always `Gbps`
+- diagonal entries must be `0`
+- negative values are rejected
+
+## How To Build
+
+If examples are not enabled yet:
+
+```bash
+./ns3 configure --enable-examples
+```
+
+Build the example:
+
+```bash
+./ns3 build hybrid-buffer-test-backbone-matrix-udp
+```
+
+## How To Verify Quickly
+
+Run the parser self-test:
+
+```bash
+./ns3 run "hybrid-buffer-test-backbone-matrix-udp --SelfTest=1 --MatrixFile=examples/hybrid-buffer/backbone-tests/matrix-sample-valid-4x4.txt --InvalidDiagonalFile=examples/hybrid-buffer/backbone-tests/matrix-sample-invalid-diagonal.txt --InvalidFeasibleFile=examples/hybrid-buffer/backbone-tests/matrix-sample-invalid-feasible.txt"
+```
+
+Expected result:
+
+- exit code `0`
+
+You can also verify the invalid files individually:
+
+```bash
+./ns3 run "hybrid-buffer-test-backbone-matrix-udp --ExpectFailureFile=examples/hybrid-buffer/backbone-tests/matrix-sample-invalid-diagonal.txt"
+./ns3 run "hybrid-buffer-test-backbone-matrix-udp --ExpectFailureFile=examples/hybrid-buffer/backbone-tests/matrix-sample-invalid-feasible.txt"
+```
+
+Expected result:
+
+- both commands fail by design
+
+## How To Generate A Matrix File
+
+Example:
+
+```bash
+python3 examples/hybrid-buffer/tools/generate-backbone-traffic-matrix.py \
+  --num-ports 8 \
+  --num-epochs 3 \
+  --epoch-duration-us 2000 \
+  --port-rate-gbps 100 \
+  --mode feasible \
+  --seed 11 \
+  --load 0.6 \
+  --output /tmp/backbone-matrix-8x8.txt
+```
+
+Required generator arguments:
+
+- `--num-ports`
+- `--num-epochs`
+- `--epoch-duration-us`
+- `--port-rate-gbps`
+- `--mode`
+- `--seed`
+- `--load`
+- `--output`
+
+## How To Convert SNDlib XML Datasets
+
+If you have SNDlib XML demand-matrix directories such as:
+
+- `examples/hybrid-buffer/sndlib/directed-geant-uhlig-15min-over-4months-ALL`
+- `examples/hybrid-buffer/sndlib/directed-germany50-DFN-aggregated-5min-over-1day`
+
+use:
+
+```bash
+python3 examples/hybrid-buffer/tools/convert-sndlib-xml-to-backbone-matrix.py \
+  --input-dir examples/hybrid-buffer/sndlib/directed-germany50-DFN-aggregated-5min-over-1day \
+  --output-dir /tmp/germany50-scaled \
+  --epoch-duration-us 15000 \
+  --target-switch-load 0.7
+```
+
+Behavior:
+
+- reads all XML files in sorted filename order
+- keeps the node order from the XML files
+- converts each XML file to one `N x N` epoch
+- defaults to `port_rate_gbps = 100`
+- defaults to `mode = oversubscribed_dst`
+- lets you override the emitted epoch duration with `--epoch-duration-us`
+- if `--target-switch-load` is provided, scales each epoch independently so that:
+  - `sum(M[i][j])` moves toward `target_switch_load * num_ports * port_rate_gbps`
+  - each source row remains `<= port_rate_gbps`
+  - destination columns may exceed `port_rate_gbps`
+- packs every `100` epochs into one output file
+- pads the final output file with all-zero epochs until it also has `100` epochs
+- auto-derives `epoch_duration_us` from XML `granularity`
+- prints a short conversion summary including input/output paths and emitted epoch ranges
+
+Example for GEANT:
+
+```bash
+python3 examples/hybrid-buffer/tools/convert-sndlib-xml-to-backbone-matrix.py \
+  --input-dir examples/hybrid-buffer/sndlib/directed-geant-uhlig-15min-over-4months-ALL \
+  --output-dir /tmp/geant-scaled \
+  --epoch-duration-us 15000 \
+  --target-switch-load 0.7
+```
+
+Example outputs:
+
+- `/tmp/germany50-scaled/part-000.txt`
+- `/tmp/germany50-scaled/part-001.txt`
+- `/tmp/germany50-scaled/part-002.txt`
+
+## How To Run A Backbone Experiment
+
+Example:
+
+```bash
+./ns3 run "hybrid-buffer-test-backbone-matrix-udp --SmokeRun=1 --MatrixFile=/tmp/backbone-matrix-8x8.txt --PortRate=100 --LinkDelayUs=1 --PktSize=1000 --EnableTracing=0"
+```
+
+Important runtime parameters:
+
+- `--MatrixFile`
+  - input matrix file
+- `--SmokeRun=1`
+  - enables the actual simulation path
+- `--PortRate`
+  - must match `port_rate_gbps` in the matrix file
+- `--LinkDelayUs`
+  - one-way host-to-switch link delay
+- `--PktSize`
+  - packet size / MTU used for UDP sending
+- `--EnableTracing`
+  - set to `1` if you want the normal tracing path
+
+The example writes the usual flow-monitor output:
+
+- `flow-monitor-backbone-matrix-udp-smoke.xml`
+
+## Reusable Helper
+
+If another star-topology experiment wants to consume the same matrix format directly, use `MatrixStarSimHelper`:
+
+```cpp
+MatrixStarSimHelper sim("matrix-star", Seconds(0), stopTime);
+sim.ConfigTopology(numPorts, DataRate("100Gbps"), DataRate("100Gbps"), MicroSeconds(1));
+sim.SetMTU(1000);
+sim.SetPktSize(1000);
+sim.LoadTrafficMatrixFile(matrixFile);
+sim.Run();
+```
+
+If the caller already has an in-memory scenario, it can bypass file I/O:
+
+```cpp
+TrafficMatrixScenario scenario = LoadTrafficMatrixScenario(matrixFile);
+
+MatrixStarSimHelper sim("matrix-star", Seconds(0), stopTime);
+sim.ConfigTopology(scenario.numPorts,
+                   DataRate("100Gbps"),
+                   DataRate("100Gbps"),
+                   MicroSeconds(1));
+sim.SetMTU(1000);
+sim.SetPktSize(1000);
+sim.SetTrafficMatrixScenario(scenario);
+sim.Run();
+```
+
+## How It Is Connected Internally
+
+The implementation intentionally reuses the existing star-helper flow path instead of introducing a new application type.
+
+Data flow:
+
+1. `generate-backbone-traffic-matrix.py`
+   - writes a multi-epoch matrix file
+2. `traffic-matrix-scenario.cc`
+   - parses and validates the file
+3. `MatrixStarSimHelper`
+   - owns the scenario and invokes matrix traffic installation in `CreateTraffic()`
+4. `traffic-matrix-app-helper.cc`
+   - for each epoch and each non-zero `M[i][j]`, creates one UDP flow via `AddFlow(...)`
+5. existing `StarSimHelper::CreateTraffic()`
+   - installs `PacketSinkHelper` and `OnOffHelper`
+
+That means the new feature is mostly a translation layer:
+
+- matrix file -> explicit flow list -> existing UDP helper path
+
+## If Someone Wants To Extend Or Integrate This Later
+
+The cleanest extension points are:
+
+### 1. Replace The Matrix Generator
+
+If another team already has a matrix generator, they do not need to touch the C++ example as long as they emit the same text format.
+
+Compatibility contract:
+
+- same global header keys
+- same `epoch k` block format
+- values in `Gbps`
+- diagonal zero
+
+If another team already has traffic matrices from SNDlib or another source, they can also bypass the XML converter entirely and feed those matrices directly to `hybrid-buffer-test-backbone-matrix-udp` as long as they emit the same file format.
+
+### 2. Keep The Parser, Change The Traffic Source
+
+If someone wants to drive a different transport or a different application type:
+
+- keep `LoadTrafficMatrixScenario(...)`
+- replace `InstallMatrixTraffic(...)`
+
+Right now `InstallMatrixTraffic(...)` is the single translation point from matrix epochs to ns-3 traffic objects.
+
+### 3. Reuse The Parser In Another Topology
+
+If someone later wants leaf-spine or multi-switch support, the reusable pieces are:
+
+- `TrafficMatrixEpoch`
+- `TrafficMatrixScenario`
+- `LoadTrafficMatrixScenario(...)`
+- `ValidateMatrixEpoch(...)`
+
+The topology-specific part is only:
+
+- how `src` / `dst` matrix indices are mapped to nodes
+- what application/helper is installed for each non-zero entry
+
+### 4. Add New Matrix Modes
+
+If another capacity model is needed:
+
+- extend generator mode handling in `generate-backbone-traffic-matrix.py`
+- extend validation mode handling in `ValidateMatrixEpoch(...)`
+
+Those two places are the current mode contract.
+
+## Current Limitations
+
+- only UDP is implemented in practice
+- the matrix parser currently lives inside the example source, not a standalone helper library
+- large `N` and many epochs create many explicit flows, because each non-zero matrix entry becomes one `AddFlow(...)`
+- `--PortRate` is checked against the matrix file instead of auto-derived from it during smoke runs
+
+## Recommended Handoff Advice
+
+If someone else needs to connect to this later, point them to these files first:
+
+1. `examples/hybrid-buffer/backbone-tests/hybrid-buffer-test-backbone-matrix-udp.cc`
+2. `examples/hybrid-buffer/tools/generate-backbone-traffic-matrix.py`
+3. `examples/hybrid-buffer/backbone-tests/matrix-sample-valid-4x4.txt`
+
+That is enough to understand:
+
+- the file format
+- the parser and validation rules
+- where matrix entries become UDP flows

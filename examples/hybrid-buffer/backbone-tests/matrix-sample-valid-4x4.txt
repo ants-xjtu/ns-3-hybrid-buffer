@@ -1,7 +1,7 @@
 num_ports 4
 port_rate_gbps 100
 num_epochs 2
-epoch_duration_ms 1
+epoch_duration_us 1000
 mode feasible
 
 epoch 0
