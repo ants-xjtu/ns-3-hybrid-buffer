@@ -1,5 +1,7 @@
 #include "leaf-spine-sim-helper.h"
 
+#include "../applications/ai-workload-tracker.h"
+
 #include "ns3/internet-stack-helper.h"
 #include "ns3/qbb-helper.h"
 #include "ns3/qbb-point-to-point-helper.h"
@@ -60,11 +62,13 @@ LeafSpineSimHelper::LeafSpineSimHelper(std::string simName, Time start, Time sto
     m_burstLoad = 0;
 
     m_enableRdmaTraffic = false;
+    m_enableAiWorkload = false;
     m_rdmaFlowFile.clear();
     m_rdmaFlows.clear();
     m_rdmaDefaultPg = 0;
     m_rdmaDefaultBaseRtt = TimeStep(0);
     m_rdmaDefaultStopTime = TimeStep(0);
+    m_rdmaInitialRate = DataRate("0bps");
     m_rdmaNextPort = 20000;
     m_rdmaFctTraceStream = nullptr;
     m_spinePrefetchBufferSize = QueueSize("128p");
@@ -544,6 +548,13 @@ LeafSpineSimHelper::AttachMemorySystem()
 }
 
 void
+LeafSpineSimHelper::SetRdmaInitialRate(const DataRate& initialRate)
+{
+    NS_LOG_FUNCTION(this << initialRate);
+    m_rdmaInitialRate = initialRate;
+}
+
+void
 LeafSpineSimHelper::InstallRdmaHostStack()
 {
     NS_LOG_FUNCTION(this);
@@ -571,6 +582,10 @@ LeafSpineSimHelper::InstallRdmaHostStack()
 
         Ptr<RdmaHw> rdmaHw = CreateObject<RdmaHw>();
         rdmaHw->SetAttribute("L2AckInterval", UintegerValue(1));
+        if (m_rdmaInitialRate.GetBitRate() > 0)
+        {
+            rdmaHw->SetAttribute("InitialRate", DataRateValue(m_rdmaInitialRate));
+        }
         Ptr<RdmaDriver> rdmaDriver = CreateObject<RdmaDriver>();
         rdmaDriver->SetNode(server);
         rdmaDriver->SetRdmaHw(rdmaHw);
@@ -1147,16 +1162,31 @@ LeafSpineSimHelper::CreateBurstCDFTraffic()
 }
 
 void
-LeafSpineSimHelper::CreateRdmaTraffic()
+LeafSpineSimHelper::SetAiWorkloadConfig(const AiWorkloadConfig& config)
 {
-    NS_LOG_FUNCTION(this);
+    m_aiWorkloadHelper.SetConfig(config);
+    m_enableAiWorkload = true;
+}
 
-    if (!m_enableRdmaTraffic || m_rdmaFlows.empty())
+void
+LeafSpineSimHelper::SetAiWorkloadScenario(const AiWorkloadScenario& scenario)
+{
+    m_aiWorkloadHelper.SetScenario(scenario);
+    m_enableAiWorkload = true;
+}
+
+void
+LeafSpineSimHelper::EnsureRdmaFctTracing()
+{
+    if (m_rdmaFctTraceConnected.size() != GetServerCount())
     {
-        return;
+        m_rdmaFctTraceConnected.assign(GetServerCount(), false);
+    }
+    if (m_aiWorkloadTraceConnected.size() != GetServerCount())
+    {
+        m_aiWorkloadTraceConnected.assign(GetServerCount(), false);
     }
 
-    const uint32_t window = GetSafeDefaultRdmaWindow();
     if (m_rdmaFctTraceStream == nullptr)
     {
         AsciiTraceHelper ascii;
@@ -1168,20 +1198,16 @@ LeafSpineSimHelper::CreateRdmaTraffic()
             << std::endl;
     }
 
-    for (const auto& flow : m_rdmaFlows)
+    for (uint32_t serverId = 0; serverId < GetServerCount(); ++serverId)
     {
-        Ptr<Node> srcNode = m_servers.Get(flow.srcServerId);
+        Ptr<Node> srcNode = m_servers.Get(serverId);
         Ptr<RdmaDriver> rdmaDriver = srcNode->GetObject<RdmaDriver>();
         if (rdmaDriver == nullptr)
         {
-            NS_FATAL_ERROR("Missing RdmaDriver on source node " << flow.srcServerId);
-        }
-        if (m_rdmaNextPort > std::numeric_limits<uint16_t>::max() - 1)
-        {
-            NS_FATAL_ERROR("RDMA port space exhausted while creating traffic");
+            NS_FATAL_ERROR("Missing RdmaDriver on source node " << serverId);
         }
 
-        if (!m_rdmaFctTraceConnected[flow.srcServerId])
+        if (!m_rdmaFctTraceConnected[serverId])
         {
             const bool connected =
                 rdmaDriver->TraceConnectWithoutContext("QpComplete",
@@ -1190,9 +1216,46 @@ LeafSpineSimHelper::CreateRdmaTraffic()
             if (!connected)
             {
                 NS_FATAL_ERROR("Failed to connect RDMA QpComplete trace on source node "
-                               << flow.srcServerId);
+                               << serverId);
             }
-            m_rdmaFctTraceConnected[flow.srcServerId] = true;
+            m_rdmaFctTraceConnected[serverId] = true;
+        }
+
+        if (m_enableAiWorkload && !m_aiWorkloadTraceConnected[serverId])
+        {
+            const bool connected =
+                rdmaDriver->TraceConnectWithoutContext("QpComplete",
+                                                       MakeCallback(&WorkloadTracker::OnFlowComplete,
+                                                                    &WorkloadTracker::GetInstance()));
+            if (!connected)
+            {
+                NS_FATAL_ERROR("Failed to connect AI workload QpComplete trace on source node "
+                               << serverId);
+            }
+            m_aiWorkloadTraceConnected[serverId] = true;
+        }
+    }
+}
+
+void
+LeafSpineSimHelper::CreateRdmaTraffic()
+{
+    NS_LOG_FUNCTION(this);
+
+    if (!m_enableRdmaTraffic || m_rdmaFlows.empty())
+    {
+        return;
+    }
+
+    const uint32_t window = GetSafeDefaultRdmaWindow();
+    EnsureRdmaFctTracing();
+
+    for (const auto& flow : m_rdmaFlows)
+    {
+        Ptr<Node> srcNode = m_servers.Get(flow.srcServerId);
+        if (m_rdmaNextPort > std::numeric_limits<uint16_t>::max() - 1)
+        {
+            NS_FATAL_ERROR("RDMA port space exhausted while creating traffic");
         }
 
         const Ipv4Address sip = m_serverInterfaces[flow.srcServerId].GetAddress(0);
@@ -1221,6 +1284,35 @@ void
 LeafSpineSimHelper::CreateTraffic()
 {
     NS_LOG_FUNCTION(this);
+
+    if (m_enableAiWorkload && m_aiWorkloadHelper.HasWorkload())
+    {
+        m_rdmaDefaultPg = 0;
+        m_rdmaDefaultBaseRtt = GetRtt();
+        m_rdmaDefaultStopTime = m_stopTime;
+        m_rdmaNextPort = 20000;
+        EnsureRdmaFctTracing();
+
+        AiWorkloadTopologyContext context;
+        context.allNodes = m_servers;
+        context.addresses.reserve(m_serverInterfaces.size());
+        for (const auto& iface : m_serverInterfaces)
+        {
+            context.addresses.push_back(iface.GetAddress(0));
+        }
+        for (uint32_t serverId = 0; serverId < GetServerCount(); ++serverId)
+        {
+            context.sportMap[serverId] = 20000;
+            context.dportMap[serverId] = 30000;
+        }
+        context.simName = m_simName;
+        context.pg = m_rdmaDefaultPg;
+        context.window = GetSafeDefaultRdmaWindow();
+        context.rtt = GetRtt().GetNanoSeconds();
+        context.stopTime = m_stopTime;
+        m_aiWorkloadHelper.Install(context);
+        return;
+    }
 
     if (!m_flows.empty())
     {

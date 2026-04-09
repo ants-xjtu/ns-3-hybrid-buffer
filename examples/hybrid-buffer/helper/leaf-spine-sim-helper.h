@@ -1,6 +1,8 @@
 #ifndef HYBRID_BUFFER_LEAF_SPINE_SIMULATION_HELPER_H
 #define HYBRID_BUFFER_LEAF_SPINE_SIMULATION_HELPER_H
 
+#include "../applications/ai-workload-helper.h"
+
 #include "multi-node-base.h"
 #include "cdf.h"
 
@@ -40,6 +42,9 @@ class LeafSpineSimHelper : public MultiNodeBase
     void ConfigNormalCDFTraffic(double load, std::string flowSizeCdfFile, Time duration);
     void ConfigBurstCDFTraffic(double load, std::string flowSizeCdfFile, Time duration, uint32_t burstSenders);
     void ConfigRdmaTraffic(const std::string& rdmaFlowFile);
+    void SetRdmaInitialRate(const DataRate& initialRate);
+    void SetAiWorkloadConfig(const AiWorkloadConfig& config);
+    void SetAiWorkloadScenario(const AiWorkloadScenario& scenario);
     void CreateTraffic() override;
 
     void CreateNormalTraffic();
@@ -251,6 +256,7 @@ class LeafSpineSimHelper : public MultiNodeBase
     uint32_t GetSafeDefaultRdmaWindow() const;
     void InstallRdmaHostStack();
     void PopulateRdmaRoutingTables();
+    void EnsureRdmaFctTracing();
 
     // Topology
     uint32_t m_nSpines;
@@ -299,14 +305,18 @@ class LeafSpineSimHelper : public MultiNodeBase
     Ptr<ExponentialRandomVariable> m_rvBurstFlowInterval;
 
     bool m_enableRdmaTraffic;
+    bool m_enableAiWorkload;
     std::string m_rdmaFlowFile;
     std::vector<RdmaFlowSpec> m_rdmaFlows;
     uint16_t m_rdmaDefaultPg;
     Time m_rdmaDefaultBaseRtt;
     Time m_rdmaDefaultStopTime;
+    DataRate m_rdmaInitialRate;
     uint16_t m_rdmaNextPort;
     Ptr<OutputStreamWrapper> m_rdmaFctTraceStream;
     std::vector<bool> m_rdmaFctTraceConnected;
+    std::vector<bool> m_aiWorkloadTraceConnected;
+    AiWorkloadHelper m_aiWorkloadHelper;
 
     ObjectFactory m_spineQdiscFactory;
     ObjectFactory m_leafQdiscFactory;

@@ -29,6 +29,11 @@ foreach(source_file ${test_sources})
         ../helper/cdf.cc
         ../helper/multi-node-base.cc
         ../helper/leaf-spine-sim-helper.cc
+        ../applications/ai-workload-scenario.cc
+        ../applications/ai-workload-generator.cc
+        ../applications/ai-workload-helper.cc
+        ../applications/ai-workload-scheduler.cc
+        ../applications/ai-workload-tracker.cc
         # ../applications/fullmesh-application.cc
         # ../applications/fullmesh-helper.cc
     HEADER_FILES
@@ -36,6 +41,11 @@ foreach(source_file ${test_sources})
         ../helper/cdf.h
         ../helper/multi-node-base.h
         ../helper/leaf-spine-sim-helper.h
+        ../applications/ai-workload-scenario.h
+        ../applications/ai-workload-generator.h
+        ../applications/ai-workload-helper.h
+        ../applications/ai-workload-scheduler.h
+        ../applications/ai-workload-tracker.h
         # ../applications/fullmesh-application.h
         # ../applications/fullmesh-helper.h
     LIBRARIES_TO_LINK
