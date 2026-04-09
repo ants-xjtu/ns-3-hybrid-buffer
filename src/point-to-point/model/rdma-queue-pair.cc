@@ -48,6 +48,7 @@ RdmaQueuePair::RdmaQueuePair(uint16_t pg,
     m_var_win = false;
     m_rate = 0;
     m_nextAvail = Time(0);
+    m_timeoutRetransmitCount = 0;
     mlx.m_alpha = 1;
     mlx.m_alpha_cnp_arrived = false;
     mlx.m_first_cnp = true;
@@ -109,6 +110,17 @@ void
 RdmaQueuePair::SetAppNotifyCallback(Callback<void> notifyAppFinish)
 {
     m_notifyAppFinish = notifyAppFinish;
+}
+
+Time
+RdmaQueuePair::GetRto(uint32_t mtu) const
+{
+    const uint64_t serializationGuardNs =
+        m_max_rate.GetBitRate() == 0 ? 0 : (static_cast<uint64_t>(mtu) * 8 * 1000000000ull) /
+                                           m_max_rate.GetBitRate();
+    const uint64_t baseNs = std::max<uint64_t>(m_baseRtt, 1000);
+    const uint64_t rtoNs = std::max<uint64_t>(baseNs * 4, baseNs + serializationGuardNs * 8);
+    return NanoSeconds(rtoNs);
 }
 
 uint64_t

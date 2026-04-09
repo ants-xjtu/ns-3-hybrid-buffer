@@ -34,6 +34,8 @@ class RdmaQueuePair : public Object
     uint32_t wp;         // current window of packets
     uint32_t lastPktSize;
     Callback<void> m_notifyAppFinish;
+    EventId m_retransmit;
+    uint32_t m_timeoutRetransmitCount;
 
     // vamsi
     std::map<uint32_t, double> rates;
@@ -138,6 +140,7 @@ class RdmaQueuePair : public Object
     void SetBaseRtt(uint64_t baseRtt);
     void SetVarWin(bool v);
     void SetAppNotifyCallback(Callback<void> notifyAppFinish);
+    Time GetRto(uint32_t mtu) const;
 
     uint64_t GetBytesLeft();
     uint32_t GetHash(void);

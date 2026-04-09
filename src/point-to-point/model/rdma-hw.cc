@@ -51,6 +51,11 @@ RdmaHw::GetTypeId(void)
                           DataRateValue(DataRate("100Mb/s")),
                           MakeDataRateAccessor(&RdmaHw::m_minRate),
                           MakeDataRateChecker())
+            .AddAttribute("InitialRate",
+                          "Initial per-QP sending rate. 0 means use the NIC line rate.",
+                          DataRateValue(DataRate("0bps")),
+                          MakeDataRateAccessor(&RdmaHw::m_initialRate),
+                          MakeDataRateChecker())
             .AddAttribute("Mtu",
                           "Mtu.",
                           UintegerValue(1000),
@@ -334,7 +339,9 @@ RdmaHw::AddQueuePair(uint64_t size,
     DataRate m_bps = m_nic[nic_idx].dev->GetDataRate();
     if (win)
         qp->SetWin(m_bps.GetBitRate() * 1 * baseRtt * 1e-9 / 8);
-    qp->m_rate = m_bps;
+    const DataRate initialRate =
+        (m_initialRate.GetBitRate() == 0 || m_initialRate > m_bps) ? m_bps : m_initialRate;
+    qp->m_rate = initialRate;
     qp->m_max_rate = m_bps;
     if (m_ccMode == DCQCN)
     {
@@ -365,6 +372,10 @@ RdmaHw::AddQueuePair(uint64_t size,
 void
 RdmaHw::DeleteQueuePair(Ptr<RdmaQueuePair> qp)
 {
+    if (qp->m_retransmit.IsRunning())
+    {
+        qp->m_retransmit.Cancel();
+    }
     // remove qp from the m_qpMap
     uint64_t key = GetQpKey(qp->dip.Get(), qp->sport, qp->m_pg);
     m_qpMap.erase(key);
@@ -564,6 +575,14 @@ RdmaHw::ReceiveAck(Ptr<Packet> p, CustomHeader& ch)
             QpComplete(qp);
         }
     }
+
+    if (!qp->IsFinished() && qp->GetOnTheFly() > 0)
+    {
+        if (qp->m_retransmit.IsRunning()) qp->m_retransmit.Cancel();
+        qp->m_retransmit = Simulator::Schedule(qp->GetRto(m_mtu), &RdmaHw::HandleTimeout, this, qp,
+                                               qp->GetRto(m_mtu));
+    }
+
     if (ch.l3Prot == 0xFD) // NACK
         RecoverQueue(qp);
 
@@ -658,8 +677,9 @@ RdmaHw::ReceiverCheckSeq(uint32_t seq, Ptr<RdmaRxQueuePair> q, uint32_t size)
     }
     else
     {
-        // Duplicate.
-        return 3;
+        // Duplicate packet. Re-ACK the current expected sequence so the sender can
+        // recover if the original ACK was lost.
+        return 1;
     }
 }
 
@@ -757,9 +777,34 @@ RdmaHw::RedistributeQp()
 Ptr<Packet>
 RdmaHw::GetNxtPacket(Ptr<RdmaQueuePair> qp)
 {
+    RdmaHeader rdmaHeader;
+    rdmaHeader.SetSeq(qp->snd_nxt);
+    rdmaHeader.SetPG(qp->m_pg);
+
+    UdpHeader udpHeader;
+    udpHeader.SetDestinationPort(qp->dport);
+    udpHeader.SetSourcePort(qp->sport);
+
+    Ipv4Header ipHeader;
+    ipHeader.SetSource(qp->sip);
+    ipHeader.SetDestination(qp->dip);
+    ipHeader.SetProtocol(0x11);
+    ipHeader.SetTtl(64);
+    ipHeader.SetTos(0);
+    ipHeader.SetIdentification(qp->m_ipid);
+
+    PppHeader ppp;
+    ppp.SetProtocol(0x0021); // EtherToPpp(0x800), see point-to-point-net-device.cc
+
+    const uint32_t headerBytes = rdmaHeader.GetSerializedSize() + udpHeader.GetSerializedSize() +
+                                 ipHeader.GetSerializedSize() + ppp.GetSerializedSize();
+    NS_ABORT_MSG_IF(m_mtu <= headerBytes,
+                    "RDMA MTU " << m_mtu << " is too small for protocol headers " << headerBytes);
+
+    const uint32_t maxPayloadSize = m_mtu - headerBytes;
     uint32_t payload_size = qp->GetBytesLeft();
-    if (m_mtu < payload_size)
-        payload_size = m_mtu;
+    if (maxPayloadSize < payload_size)
+        payload_size = maxPayloadSize;
     Ptr<Packet> p = Create<Packet>(payload_size);
 
     // ABM prioritizes the first-round packets
@@ -776,29 +821,10 @@ RdmaHw::GetNxtPacket(Ptr<RdmaQueuePair> qp)
     // }
     // p->AddPacketTag(unschedtag);
 
-    // add RdmaHeader
-    RdmaHeader rdmaHeader;
-    rdmaHeader.SetSeq(qp->snd_nxt);
-    rdmaHeader.SetPG(qp->m_pg);
     p->AddHeader(rdmaHeader);
-    // add udp header
-    UdpHeader udpHeader;
-    udpHeader.SetDestinationPort(qp->dport);
-    udpHeader.SetSourcePort(qp->sport);
     p->AddHeader(udpHeader);
-    // add ipv4 header
-    Ipv4Header ipHeader;
-    ipHeader.SetSource(qp->sip);
-    ipHeader.SetDestination(qp->dip);
-    ipHeader.SetProtocol(0x11);
     ipHeader.SetPayloadSize(p->GetSize());
-    ipHeader.SetTtl(64);
-    ipHeader.SetTos(0);
-    ipHeader.SetIdentification(qp->m_ipid);
     p->AddHeader(ipHeader);
-    // add ppp header
-    PppHeader ppp;
-    ppp.SetProtocol(0x0021); // EtherToPpp(0x800), see point-to-point-net-device.cc
     p->AddHeader(ppp);
 
     // update state
@@ -818,6 +844,57 @@ RdmaHw::PktSent(Ptr<RdmaQueuePair> qp, Ptr<Packet> pkt, Time interframeGap)
     // uint32_t seq = qp->snd_nxt;
     qp->rates[qp->snd_nxt] = Simulator::Now().GetNanoSeconds();
     UpdateNextAvail(qp, interframeGap, pkt->GetSize());
+
+    if (pkt)
+    {
+        CustomHeader ch(CustomHeader::L2_Header | CustomHeader::L3_Header |
+                        CustomHeader::L4_Header);
+        pkt->PeekHeader(ch);
+#if (SLB_DEBUG == true)
+        std::cout << "[RdmaHw::PktSent] Node(" << m_node->GetId() << ")," << PARSE_FIVE_TUPLE(ch)
+                  << "l3Prot:" << ch.l3Prot << ",at" << Simulator::Now() << std::endl;
+#endif
+        if (ch.l3Prot == 0x11)
+        { // UDP
+            // if(m_node->GetId() == 0 && ch.udp.dport == 3904)
+            // {
+            //     // 从 CustomHeader 中获取 ECN 位
+            //     uint8_t ecnbits = ch.GetIpv4EcnBits();
+            //     // 计算 payload 大小
+            //     uint32_t payload_size = pkt->GetSize() - ch.GetSerializedSize();
+
+            //     std::cout << Simulator::Now().GetTimeStep()
+            //                 << " [PktSent_UDP] Node: " << m_node->GetId()
+            //                 << ", Seq: " << ch.udp.seq
+            //                 << ", SrcPort: " << ch.udp.sport
+            //                 << ", DstPort: " << ch.udp.dport
+            //                 << ", ECN: " << static_cast<uint32_t>(ecnbits)
+            //                 << ", PayloadSize: " << payload_size
+            //                 << std::endl;
+            // }
+            // Update Timer
+            if (qp->m_retransmit.IsRunning()) qp->m_retransmit.Cancel();
+            qp->m_retransmit = Simulator::Schedule(qp->GetRto(m_mtu), &RdmaHw::HandleTimeout, this,
+                                                   qp, qp->GetRto(m_mtu));
+        }
+    }
+}
+
+void
+RdmaHw::HandleTimeout(Ptr<RdmaQueuePair> qp, Time rto)
+{
+    (void)rto;
+
+    if (qp->IsFinished() || qp->GetOnTheFly() == 0)
+    {
+        return;
+    }
+
+    uint32_t nic_idx = GetNicIdxOfQp(qp);
+    Ptr<QbbNetDevice> dev = m_nic[nic_idx].dev;
+    qp->m_timeoutRetransmitCount++;
+    RecoverQueue(qp);
+    dev->TriggerTransmit();
 }
 
 void

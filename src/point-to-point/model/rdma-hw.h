@@ -49,6 +49,7 @@ class RdmaHw : public Object
 
     Ptr<Node> m_node;
     DataRate m_minRate; //< Min sending rate
+    DataRate m_initialRate; //< Initial sending rate; 0 means line rate
     uint32_t m_mtu;
     CcMode m_ccMode;
     double m_nack_interval;
@@ -121,6 +122,7 @@ class RdmaHw : public Object
     void PktSent(Ptr<RdmaQueuePair> qp, Ptr<Packet> pkt, Time interframeGap);
     void UpdateNextAvail(Ptr<RdmaQueuePair> qp, Time interframeGap, uint32_t pkt_size);
     void ChangeRate(Ptr<RdmaQueuePair> qp, DataRate new_rate);
+    void HandleTimeout(Ptr<RdmaQueuePair> qp, Time rto);
     /******************************
      * Mellanox's version of DCQCN
      *****************************/
