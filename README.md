@@ -80,6 +80,38 @@ trace file and a set of `simple-global-routing-xx-xx.pcap` binary
 pcap trace files, which can be read by `tcpdump -tt -r filename.pcap`
 The program source can be found in the examples/routing directory.
 
+## Hybrid-Buffer AI Workload Smoke Tests
+
+This tree also includes a leaf-spine AI workload smoke target at
+`examples/hybrid-buffer/leaf-spine-tests/hybrid-buffer-test-leaf-spine-ai-workload.cc`.
+It supports `alltoall`, `alltoallv`, `ring`, and `tree` workloads and writes:
+
+- `rdma-fct-<SimName>.csv` for flow completion times
+- `ai-jct-<SimName>.csv` for group-level workload completion times
+
+Build and run:
+
+```shell
+./ns3 build
+./ns3 run "hybrid-buffer-test-leaf-spine-ai-workload --SelfTest=0 --Workload=alltoallv --SimName=leaf-spine-ai-workload-smoke --NumHosts=8 --NumRounds=2 --MessageSizeBytes=1000000 --StopTimeMs=200"
+```
+
+Useful options:
+
+- `--Workload=alltoall|alltoallv|ring|tree`
+- `--NumHosts=<even host count>`
+- `--NumRounds=<round count>`
+- `--MessageSizeBytes=<bytes>`
+- `--StopTimeMs=<simulation stop time in ms>`
+- `--RdmaInitialRate=<rate string>` such as `1Gbps`
+
+Examples:
+
+```shell
+./ns3 run "hybrid-buffer-test-leaf-spine-ai-workload --SelfTest=0 --Workload=alltoall --SimName=leaf-spine-ai-workload-alltoall-8host-2round-1mb-1ginit --NumHosts=8 --NumRounds=2 --MessageSizeBytes=1000000 --StopTimeMs=200 --RdmaInitialRate=1Gbps"
+./ns3 run "hybrid-buffer-test-leaf-spine-ai-workload --SelfTest=0 --Workload=tree --SimName=leaf-spine-ai-workload-tree-8host-2round-1mb-1ginit-fixround --NumHosts=8 --NumRounds=2 --MessageSizeBytes=1000000 --StopTimeMs=200 --RdmaInitialRate=1Gbps"
+```
+
 ## Getting access to the ns-3 documentation
 
 Once you have verified that your build of ns-3 works by running
