@@ -26,6 +26,7 @@ foreach(source_file ${test_sources})
     SOURCE_FILES
         ${src_name}
         ../applications/traffic-matrix-app-helper.cc
+        ../applications/matrix-udp-application.cc
         ../applications/traffic-matrix-scenario.cc
         ../helper/matrix-star-sim-helper.cc
         ../helper/sim-helper.cc
@@ -33,6 +34,7 @@ foreach(source_file ${test_sources})
         ../helper/star-sim-base.cc
     HEADER_FILES
         ../applications/traffic-matrix-app-helper.h
+        ../applications/matrix-udp-application.h
         ../applications/traffic-matrix-scenario.h
         ../helper/matrix-star-sim-helper.h
         ../helper/sim-helper.h

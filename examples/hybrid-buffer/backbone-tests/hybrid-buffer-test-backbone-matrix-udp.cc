@@ -3,6 +3,7 @@
  */
 
 #include "../applications/traffic-matrix-scenario.h"
+#include "../applications/traffic-matrix-app-helper.h"
 #include "../helper/matrix-star-sim-helper.h"
 
 #include "ns3/applications-module.h"
@@ -38,6 +39,51 @@ RunMatrixParserSelfTest(const std::string& validFile,
                     "expected epoch1[3][0] to equal 15");
 }
 
+static void
+RunMatrixPlannerSelfTest()
+{
+    ns3::hb::TrafficMatrixScenario scenario{};
+    scenario.numPorts = 3;
+    scenario.portRateGbps = 100.0;
+    scenario.numEpochs = 3;
+    scenario.epochDuration = MicroSeconds(100);
+    scenario.mode = "oversubscribed_dst";
+
+    for (uint32_t epochIndex = 0; epochIndex < 3; ++epochIndex)
+    {
+        ns3::hb::TrafficMatrixEpoch epoch{};
+        epoch.epochIndex = epochIndex;
+        epoch.startTime = MicroSeconds(epochIndex * 100);
+        epoch.stopTime = MicroSeconds((epochIndex + 1) * 100);
+        epoch.rateGbps = std::vector<std::vector<double>>(3, std::vector<double>(3, 0.0));
+        scenario.epochs.push_back(epoch);
+    }
+
+    scenario.epochs[0].rateGbps[0][1] = 10.0;
+    scenario.epochs[1].rateGbps[0][1] = 20.0;
+    scenario.epochs[2].rateGbps[0][1] = 0.0;
+    scenario.epochs[2].rateGbps[2][1] = 30.0;
+    scenario.epochs[1].rateGbps[1][2] = 0.00000031658;
+
+    const auto plans = ns3::hb::BuildUdpMatrixFlowPlans(scenario, 1000);
+    NS_ABORT_MSG_IF(plans.size() != 3,
+                    "expected plans for 0->1, 1->2, and 2->1");
+    NS_ABORT_MSG_IF(plans[0].srcId != 0 || plans[0].dstId != 1,
+                    "expected first plan to be 0->1");
+    NS_ABORT_MSG_IF(plans[0].intervals.size() != 2,
+                    "expected 0->1 to keep two scheduled intervals");
+    NS_ABORT_MSG_IF(plans[1].srcId != 1 || plans[1].dstId != 2,
+                    "expected second plan to be 1->2");
+    NS_ABORT_MSG_IF(plans[1].intervals.size() != 1,
+                    "expected 1->2 to keep one scheduled interval");
+    NS_ABORT_MSG_IF(plans[1].intervals[0].rate.GetBitRate() == 0,
+                    "expected tiny non-zero Gbps rate to remain non-zero after planning");
+    NS_ABORT_MSG_IF(plans[2].srcId != 2 || plans[2].dstId != 1,
+                    "expected third plan to be 2->1");
+    NS_ABORT_MSG_IF(plans[2].intervals.size() != 1,
+                    "expected 2->1 to keep one scheduled interval");
+}
+
 } // namespace
 
 namespace ns3
@@ -65,6 +111,7 @@ main(int argc, char* argv[])
     uint32_t pktSize = 1000;
     bool enableTracing = false;
     bool selfTest = false;
+    bool plannerSelfTest = false;
     bool smokeRun = false;
 
     CommandLine cmd(__FILE__);
@@ -76,6 +123,7 @@ main(int argc, char* argv[])
                  "Path to a traffic matrix file with a feasible-mode validation error.",
                  invalidFeasibleFile);
     cmd.AddValue("SelfTest", "Run parser self-test mode.", selfTest);
+    cmd.AddValue("PlannerSelfTest", "Run matrix flow planner self-test mode.", plannerSelfTest);
     cmd.AddValue("ExpectFailureFile",
                  "Path to a matrix file that must fail parser validation.",
                  expectFailureFile);
@@ -91,6 +139,12 @@ main(int argc, char* argv[])
     {
         NS_ABORT_MSG_IF(matrixFile.empty(), "SelfTest requires MatrixFile");
         RunMatrixParserSelfTest(matrixFile, invalidDiagonalFile, invalidFeasibleFile);
+        return 0;
+    }
+
+    if (plannerSelfTest)
+    {
+        RunMatrixPlannerSelfTest();
         return 0;
     }
 

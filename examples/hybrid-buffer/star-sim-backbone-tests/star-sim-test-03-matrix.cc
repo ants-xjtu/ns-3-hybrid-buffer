@@ -1,0 +1,162 @@
+/*
+ * Copyright (c) 2026
+ */
+
+#include "../applications/traffic-matrix-scenario.h"
+#include "../helper/matrix-star-sim-helper.h"
+
+#include "ns3/applications-module.h"
+#include "ns3/core-module.h"
+#include "ns3/internet-module.h"
+#include "ns3/network-module.h"
+#include "ns3/point-to-point-module.h"
+#include "ns3/traffic-control-module.h"
+
+#include <cmath>
+#include <cstring>
+#include <sstream>
+#include <string>
+#include <vector>
+
+using namespace ns3;
+
+namespace
+{
+
+std::string
+RateToString(double rateGbps)
+{
+    std::ostringstream stream;
+    stream << rateGbps << "Gbps";
+    return stream.str();
+}
+
+uint32_t
+ExpectedPortsForMatrixKind(const std::string& matrixKind)
+{
+    if (matrixKind == "auto")
+    {
+        return 0;
+    }
+    if (matrixKind == "geant22")
+    {
+        return 22;
+    }
+    if (matrixKind == "germany50" || matrixKind == "germany50-dfn")
+    {
+        return 50;
+    }
+
+    NS_FATAL_ERROR("Unknown MatrixKind '" << matrixKind
+                                         << "'. Use auto, geant22, germany50, or germany50-dfn.");
+    return 0;
+}
+
+void
+ConfigBufferManagement(ns3::hb::MatrixStarSimHelper& simHelper, const std::string& bm)
+{
+    if (strcasecmp(bm.c_str(), "dt-evict") == 0)
+    {
+        simHelper.SetBufferModel(TrafficManagerConfig::BufferModel::SRAM_EVICT_DRAM);
+        simHelper.SetBMPolicy(TrafficManagerConfig::BufferManagerPolicy::DT);
+        simHelper.SetAdminPolicy(TrafficManagerConfig::AdmissionPolicy::SRAM_ONLY);
+        simHelper.SetSramBufferNum(64 << 10);
+    }
+    else if (strcasecmp(bm.c_str(), "bbm") == 0)
+    {
+        simHelper.SetBufferModel(TrafficManagerConfig::BufferModel::DRAM_DIRECT);
+        simHelper.SetBMPolicy(TrafficManagerConfig::BufferManagerPolicy::BANDWIDTH_AWARE);
+        simHelper.SetAdminPolicy(TrafficManagerConfig::AdmissionPolicy::HYBRID);
+        simHelper.SetSramBufferNum(64 << 10);
+    }
+    else if (strcasecmp(bm.c_str(), "occamy") == 0)
+    {
+        simHelper.SetBufferModel(TrafficManagerConfig::BufferModel::SRAM_EVICT_DRAM);
+        simHelper.SetBMPolicy(TrafficManagerConfig::BufferManagerPolicy::OCCAMY);
+        simHelper.SetAdminPolicy(TrafficManagerConfig::AdmissionPolicy::SRAM_ONLY);
+        simHelper.SetSramBufferNum(64 << 10);
+    }
+    else if (strcasecmp(bm.c_str(), "dt-spill") == 0)
+    {
+        simHelper.SetBufferModel(TrafficManagerConfig::BufferModel::DRAM_DIRECT);
+        simHelper.SetBMPolicy(TrafficManagerConfig::BufferManagerPolicy::DT);
+        simHelper.SetAdminPolicy(TrafficManagerConfig::AdmissionPolicy::HYBRID);
+        simHelper.SetSramBufferNum(64 << 10);
+    }
+}
+
+} // namespace
+
+namespace ns3
+{
+
+namespace hb
+{
+NS_LOG_COMPONENT_DEFINE("HybridBufferStarSimMatrixTest");
+
+} // namespace hb
+} // namespace ns3
+
+int
+main(int argc, char* argv[])
+{
+    Time::SetResolution(Time::PS);
+
+    std::string matrixFile;
+    std::string matrixKind = "auto";
+    std::string bm = "DT";
+    uint32_t linkDelayUs = 1;
+    uint32_t pktSize = 1000;
+    uint32_t measureWindowUs = 1;
+    uint32_t tracePortCount = 3;
+    bool enableTracing = true;
+
+    CommandLine cmd(__FILE__);
+    cmd.AddValue("MatrixFile", "Path to the converted traffic matrix text file.", matrixFile);
+    cmd.AddValue("MatrixKind", "auto, geant22, germany50, or germany50-dfn.", matrixKind);
+    cmd.AddValue("bm", "Type of buffer management scheme.", bm);
+    cmd.AddValue("LinkDelayUs", "One-way link delay in microseconds.", linkDelayUs);
+    cmd.AddValue("PktSize", "MTU / packet size in bytes used for UDP sends.", pktSize);
+    cmd.AddValue("MeasureWindowUs", "Tracing measure window in microseconds.", measureWindowUs);
+    cmd.AddValue("TracePortCount", "Number of initial switch ports to trace.", tracePortCount);
+    cmd.AddValue("EnableTracing", "Enable the normal star-sim tracing path.", enableTracing);
+    cmd.Parse(argc, argv);
+
+    NS_ABORT_MSG_IF(matrixFile.empty(), "MatrixFile is required");
+
+    const auto scenario = ns3::hb::LoadTrafficMatrixScenario(matrixFile);
+    const uint32_t expectedPorts = ExpectedPortsForMatrixKind(matrixKind);
+    NS_ABORT_MSG_IF(expectedPorts != 0 && scenario.numPorts != expectedPorts,
+                    "MatrixKind " << matrixKind << " expects " << expectedPorts
+                                   << " ports, but MatrixFile has " << scenario.numPorts);
+    NS_ABORT_MSG_IF(scenario.epochs.empty(), "MatrixFile has no epochs");
+
+    const Time simStart = Seconds(0);
+    const Time simStop = scenario.epochs.back().stopTime + scenario.epochDuration;
+    ns3::hb::MatrixStarSimHelper simHelper("star-sim-test-03-matrix", simStart, simStop);
+
+    simHelper.ConfigTopology(scenario.numPorts,
+                             DataRate(RateToString(scenario.portRateGbps)),
+                             DataRate(RateToString(scenario.portRateGbps)),
+                             MicroSeconds(linkDelayUs));
+    simHelper.SetMTU(pktSize);
+    simHelper.SetPktSize(pktSize);
+    ConfigBufferManagement(simHelper, bm);
+    simHelper.SetTrafficMatrixScenario(scenario);
+
+    if (enableTracing)
+    {
+        std::vector<uint32_t> tracePorts;
+        const uint32_t portsToTrace = std::min(tracePortCount, scenario.numPorts);
+        for (uint32_t port = 0; port < portsToTrace; ++port)
+        {
+            tracePorts.push_back(port);
+        }
+        simHelper.SetTracePorts(tracePorts);
+        simHelper.EnableAllTracing(MicroSeconds(measureWindowUs));
+    }
+
+    simHelper.Run();
+
+    return 0;
+}
