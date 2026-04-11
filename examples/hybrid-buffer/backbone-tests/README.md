@@ -209,7 +209,7 @@ Example outputs:
 Example:
 
 ```bash
-./ns3 run "hybrid-buffer-test-backbone-matrix-udp --SmokeRun=1 --MatrixFile=/tmp/backbone-matrix-8x8.txt --PortRate=100 --LinkDelayUs=1 --PktSize=1000 --EnableTracing=0"
+./ns3 run "hybrid-buffer-test-backbone-matrix-udp --SmokeRun=1 --MatrixFile=/tmp/backbone-matrix-8x8.txt --PortRate=100 --LinkDelayUs=1 --PktSize=1000 --Mtu=1500 --EnableTracing=0"
 ```
 
 Important runtime parameters:

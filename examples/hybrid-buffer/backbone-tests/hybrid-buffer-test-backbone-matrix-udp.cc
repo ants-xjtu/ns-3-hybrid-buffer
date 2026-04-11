@@ -109,6 +109,7 @@ main(int argc, char* argv[])
     double portRateGbps = 0.0;
     uint32_t linkDelayUs = 1;
     uint32_t pktSize = 1000;
+    uint32_t mtu = 1500;
     bool enableTracing = false;
     bool selfTest = false;
     bool plannerSelfTest = false;
@@ -130,7 +131,8 @@ main(int argc, char* argv[])
     cmd.AddValue("PortRate", "Per-port line rate in Gbps. Defaults to the matrix file value.",
                  portRateGbps);
     cmd.AddValue("LinkDelayUs", "One-way link delay in microseconds.", linkDelayUs);
-    cmd.AddValue("PktSize", "MTU / packet size in bytes used for UDP sends.", pktSize);
+    cmd.AddValue("PktSize", "UDP payload size in bytes used for application sends.", pktSize);
+    cmd.AddValue("Mtu", "Link MTU in bytes.", mtu);
     cmd.AddValue("EnableTracing", "Enable high-volume switch tracing for smoke runs.", enableTracing);
     cmd.AddValue("SmokeRun", "Run a small end-to-end backbone smoke simulation.", smokeRun);
     cmd.Parse(argc, argv);
@@ -172,7 +174,7 @@ main(int argc, char* argv[])
                                  DataRate(std::to_string(effectivePortRateGbps) + "Gbps"),
                                  DataRate(std::to_string(effectivePortRateGbps) + "Gbps"),
                                  MicroSeconds(linkDelayUs));
-        simHelper.SetMTU(pktSize);
+        simHelper.SetMTU(mtu);
         simHelper.SetPktSize(pktSize);
         simHelper.SetTrafficMatrixScenario(scenario);
 
