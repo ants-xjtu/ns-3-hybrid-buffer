@@ -69,6 +69,7 @@ LeafSpineSimHelper::LeafSpineSimHelper(std::string simName, Time start, Time sto
     m_rdmaDefaultBaseRtt = TimeStep(0);
     m_rdmaDefaultStopTime = TimeStep(0);
     m_rdmaInitialRate = DataRate("0bps");
+    m_rdmaWindow = 0;
     m_rdmaNextPort = 20000;
     m_rdmaFctTraceStream = nullptr;
     m_spinePrefetchBufferSize = QueueSize("128p");
@@ -555,6 +556,20 @@ LeafSpineSimHelper::SetRdmaInitialRate(const DataRate& initialRate)
 }
 
 void
+LeafSpineSimHelper::SetRdmaWindow(uint32_t windowBytes)
+{
+    NS_LOG_FUNCTION(this << windowBytes);
+    m_rdmaWindow = windowBytes;
+}
+
+void
+LeafSpineSimHelper::SetAiWorkloadJctOutputFile(const std::string& path)
+{
+    NS_LOG_FUNCTION(this << path);
+    m_aiWorkloadHelper.SetJctOutputFile(path);
+}
+
+void
 LeafSpineSimHelper::InstallRdmaHostStack()
 {
     NS_LOG_FUNCTION(this);
@@ -861,8 +876,6 @@ void
 LeafSpineSimHelper::ConfigTraffic()
 {
     NS_LOG_FUNCTION(this);
-    ConfigNormalCDFTraffic(0.6, "examples/hybrid-buffer/flowsize-cdfs/ms_search.csv", MilliSeconds(50));
-    ConfigBurstCDFTraffic(0.3, "examples/hybrid-buffer/flowsize-cdfs/fb_hadoop.csv", MilliSeconds(50), 3);
 }
 
 void
@@ -1192,7 +1205,7 @@ LeafSpineSimHelper::EnsureRdmaFctTracing()
         AsciiTraceHelper ascii;
         std::stringstream traceFname;
         traceFname << "rdma-fct-" << m_simName << ".csv";
-        m_rdmaFctTraceStream = ascii.CreateFileStream(traceFname.str());
+        m_rdmaFctTraceStream = ascii.CreateFileStream(ResolveOutputPath(traceFname.str()));
         *m_rdmaFctTraceStream->GetStream()
             << "completion_time_ns,start_time_ns,src_ip,dst_ip,src_port,dst_port,pg,size_bytes,fct_ns"
             << std::endl;
@@ -1247,7 +1260,7 @@ LeafSpineSimHelper::CreateRdmaTraffic()
         return;
     }
 
-    const uint32_t window = GetSafeDefaultRdmaWindow();
+    const uint32_t window = m_rdmaWindow != 0 ? m_rdmaWindow : GetSafeDefaultRdmaWindow();
     EnsureRdmaFctTracing();
 
     for (const auto& flow : m_rdmaFlows)
@@ -1307,7 +1320,7 @@ LeafSpineSimHelper::CreateTraffic()
         }
         context.simName = m_simName;
         context.pg = m_rdmaDefaultPg;
-        context.window = GetSafeDefaultRdmaWindow();
+        context.window = m_rdmaWindow != 0 ? m_rdmaWindow : GetSafeDefaultRdmaWindow();
         context.rtt = GetRtt().GetNanoSeconds();
         context.stopTime = m_stopTime;
         m_aiWorkloadHelper.Install(context);
@@ -1612,7 +1625,7 @@ LeafSpineSimHelper::TraceTrafficManager()
             AsciiTraceHelper ascii;
             std::stringstream traceFname;
             traceFname << "mmu-stats-" << m_simName << "-spine-" << i << ".csv";
-            Ptr<OutputStreamWrapper> stream = ascii.CreateFileStream(traceFname.str());
+            Ptr<OutputStreamWrapper> stream = ascii.CreateFileStream(ResolveOutputPath(traceFname.str()));
             *stream->GetStream() 
                 << "time,sram_buffered_bytes,sram_buffered_pkts,dram_buffered_bytes,dram_buffered_pkts,total_buffered_bytes,total_buffered_pkts,total_dropped_bytes,total_dropped_pkts" 
                 << std::endl;
@@ -1624,7 +1637,7 @@ LeafSpineSimHelper::TraceTrafficManager()
             AsciiTraceHelper ascii;
             std::stringstream traceFname;
             traceFname << "mmu-stats-" << m_simName << "-leaf-" << i << ".csv";
-            Ptr<OutputStreamWrapper> stream = ascii.CreateFileStream(traceFname.str());
+            Ptr<OutputStreamWrapper> stream = ascii.CreateFileStream(ResolveOutputPath(traceFname.str()));
             *stream->GetStream() 
                 << "time,sram_buffered_bytes,sram_buffered_pkts,dram_buffered_bytes,dram_buffered_pkts,total_buffered_bytes,total_buffered_pkts,total_dropped_bytes,total_dropped_pkts" 
                 << std::endl;
@@ -1672,7 +1685,7 @@ LeafSpineSimHelper::TraceTrafficManager()
             AsciiTraceHelper ascii;
             std::stringstream traceFname;
             traceFname << "voq-stats-" << m_simName << "-spine-" << i << ".csv";
-            Ptr<OutputStreamWrapper> stream = ascii.CreateFileStream(traceFname.str());
+            Ptr<OutputStreamWrapper> stream = ascii.CreateFileStream(ResolveOutputPath(traceFname.str()));
             *stream->GetStream() 
                 << "time,port,priority,sram_buffered_bytes,sram_buffer_occupy,dram_buffered_bytes,dram_buffer_occupy,total_buffered_bytes,total_dropped_bytes,total_dropped_pkts,state" 
                 << std::endl;
@@ -1683,7 +1696,7 @@ LeafSpineSimHelper::TraceTrafficManager()
             AsciiTraceHelper ascii;
             std::stringstream traceFname;
             traceFname << "voq-stats-" << m_simName << "-leaf-" << i << ".csv";
-            Ptr<OutputStreamWrapper> stream = ascii.CreateFileStream(traceFname.str());
+            Ptr<OutputStreamWrapper> stream = ascii.CreateFileStream(ResolveOutputPath(traceFname.str()));
             *stream->GetStream() 
                 << "time,port,priority,sram_buffered_bytes,sram_buffer_occupy,dram_buffered_bytes,dram_buffer_occupy,total_buffered_bytes,total_dropped_bytes,total_dropped_pkts,state" 
                 << std::endl;
@@ -1731,7 +1744,7 @@ LeafSpineSimHelper::TraceTrafficManager()
             AsciiTraceHelper ascii;
             std::stringstream traceFname;
             traceFname << "packet-admin-" << m_simName << "-spine-" << i << ".csv";
-            Ptr<OutputStreamWrapper> stream = ascii.CreateFileStream(traceFname.str());
+            Ptr<OutputStreamWrapper> stream = ascii.CreateFileStream(ResolveOutputPath(traceFname.str()));
             *stream->GetStream() 
                 << "time,port,priority,bm_result,avg_voq_bytes,voq_bytes,diff,voq_dequeue_bytes,rank" 
                 << std::endl;
@@ -1742,7 +1755,7 @@ LeafSpineSimHelper::TraceTrafficManager()
             AsciiTraceHelper ascii;
             std::stringstream traceFname;
             traceFname << "packet-admin-" << m_simName << "-leaf-" << i << ".csv";
-            Ptr<OutputStreamWrapper> stream = ascii.CreateFileStream(traceFname.str());
+            Ptr<OutputStreamWrapper> stream = ascii.CreateFileStream(ResolveOutputPath(traceFname.str()));
             *stream->GetStream() 
                 << "time,port,priority,bm_result" 
                 << std::endl;
@@ -1780,7 +1793,7 @@ LeafSpineSimHelper::TraceOnChipBuffer()
             AsciiTraceHelper ascii;
             std::stringstream traceFname;
             traceFname << "sram-buffer-usage-" << m_simName << "-spine-" << i << ".csv";
-            Ptr<OutputStreamWrapper> stream = ascii.CreateFileStream(traceFname.str());
+            Ptr<OutputStreamWrapper> stream = ascii.CreateFileStream(ResolveOutputPath(traceFname.str()));
             *stream->GetStream() << "time,free_sram_buffers,free_sram_bytes,allocated_sram_buffers,allocated_sram_bytes" << std::endl;
             streams.emplace_back(stream);
         }
@@ -1789,7 +1802,7 @@ LeafSpineSimHelper::TraceOnChipBuffer()
             AsciiTraceHelper ascii;
             std::stringstream traceFname;
             traceFname << "sram-buffer-usage-" << m_simName << "-leaf-" << i << ".csv";
-            Ptr<OutputStreamWrapper> stream = ascii.CreateFileStream(traceFname.str());
+            Ptr<OutputStreamWrapper> stream = ascii.CreateFileStream(ResolveOutputPath(traceFname.str()));
             *stream->GetStream() << "time,free_sram_buffers,free_sram_bytes,allocated_sram_buffers,allocated_sram_bytes" << std::endl;
             streams.emplace_back(stream);
         }
@@ -1825,7 +1838,7 @@ LeafSpineSimHelper::TraceOnChipBuffer()
             m_sramWriteBytes[i] = 0;
             std::stringstream traceFname;
             traceFname << "sram-throughput-" << m_simName << "-spine-" << i << ".csv";
-            Ptr<OutputStreamWrapper> stream = ascii.CreateFileStream(traceFname.str());
+            Ptr<OutputStreamWrapper> stream = ascii.CreateFileStream(ResolveOutputPath(traceFname.str()));
             *stream->GetStream() << "start,end,read_rate,write_rate,total_rate" << std::endl;
             streams.emplace_back(stream);
         }
@@ -1836,7 +1849,7 @@ LeafSpineSimHelper::TraceOnChipBuffer()
             m_sramWriteBytes[i+m_nSpines] = 0;
             std::stringstream traceFname;
             traceFname << "sram-throughput-" << m_simName << "-leaf-" << i << ".csv";
-            Ptr<OutputStreamWrapper> stream = ascii.CreateFileStream(traceFname.str());
+            Ptr<OutputStreamWrapper> stream = ascii.CreateFileStream(ResolveOutputPath(traceFname.str()));
             *stream->GetStream() << "start,end,read_rate,write_rate,total_rate" << std::endl;
             streams.emplace_back(stream);
         }
@@ -1895,7 +1908,7 @@ LeafSpineSimHelper::TraceOffChipBuffer()
             AsciiTraceHelper ascii;
             std::stringstream traceFname;
             traceFname << "wbuffer-usage-" << m_simName << "-spine-" << i << ".csv";
-            Ptr<OutputStreamWrapper> stream = ascii.CreateFileStream(traceFname.str());
+            Ptr<OutputStreamWrapper> stream = ascii.CreateFileStream(ResolveOutputPath(traceFname.str()));
             *stream->GetStream() << "time,free_wbuffer_buffers,free_wbuffer_bytes,allocated_wbuffer_buffers,allocated_wbuffer_bytes" << std::endl;
             streams.emplace_back(stream);
         }
@@ -1904,7 +1917,7 @@ LeafSpineSimHelper::TraceOffChipBuffer()
             AsciiTraceHelper ascii;
             std::stringstream traceFname;
             traceFname << "wbuffer-usage-" << m_simName << "-leaf-" << i << ".csv";
-            Ptr<OutputStreamWrapper> stream = ascii.CreateFileStream(traceFname.str());
+            Ptr<OutputStreamWrapper> stream = ascii.CreateFileStream(ResolveOutputPath(traceFname.str()));
             *stream->GetStream() << "time,free_wbuffer_buffers,free_wbuffer_bytes,allocated_wbuffer_buffers,allocated_wbuffer_bytes" << std::endl;
             streams.emplace_back(stream);
         }
@@ -1939,7 +1952,7 @@ LeafSpineSimHelper::TraceOffChipBuffer()
             AsciiTraceHelper ascii;
             std::stringstream traceFname;
             traceFname << "dram-buffer-usage-" << m_simName << "-spine-" << i << ".csv";
-            Ptr<OutputStreamWrapper> stream = ascii.CreateFileStream(traceFname.str());
+            Ptr<OutputStreamWrapper> stream = ascii.CreateFileStream(ResolveOutputPath(traceFname.str()));
             *stream->GetStream() << "time,free_dram_buffers,free_dram_bytes,allocated_dram_buffers,allocated_dram_bytes" << std::endl;
             streams.emplace_back(stream);
         }
@@ -1948,7 +1961,7 @@ LeafSpineSimHelper::TraceOffChipBuffer()
             AsciiTraceHelper ascii;
             std::stringstream traceFname;
             traceFname << "dram-buffer-usage-" << m_simName << "-leaf-" << i << ".csv";
-            Ptr<OutputStreamWrapper> stream = ascii.CreateFileStream(traceFname.str());
+            Ptr<OutputStreamWrapper> stream = ascii.CreateFileStream(ResolveOutputPath(traceFname.str()));
             *stream->GetStream() << "time,free_dram_buffers,free_dram_bytes,allocated_dram_buffers,allocated_dram_bytes" << std::endl;
             streams.emplace_back(stream);
         }
@@ -1987,7 +2000,7 @@ LeafSpineSimHelper::TraceOffChipBuffer()
             AsciiTraceHelper ascii;
             std::stringstream traceFname;
             traceFname << "wbuffer-throughput-" << m_simName << "-spine-" << i << ".csv";
-            Ptr<OutputStreamWrapper> stream = ascii.CreateFileStream(traceFname.str());
+            Ptr<OutputStreamWrapper> stream = ascii.CreateFileStream(ResolveOutputPath(traceFname.str()));
             *stream->GetStream() << "start,end,read_rate,write_rate,total_rate" << std::endl;
             streams.emplace_back(stream);
             m_wbufferReadBytes[i] = 0;
@@ -2145,7 +2158,7 @@ LeafSpineSimHelper::TracePort()
                 AsciiTraceHelper ascii;
                 std::stringstream traceFname;
                 traceFname << "port-throughput-" << m_simName << "-spine-" << i << "-port-" << j << ".csv";
-                Ptr<OutputStreamWrapper> stream = ascii.CreateFileStream(traceFname.str());
+                Ptr<OutputStreamWrapper> stream = ascii.CreateFileStream(ResolveOutputPath(traceFname.str()));
                 *stream->GetStream() << "start,end,send_rate" << std::endl;
                 
                 Simulator::Schedule(m_startTime + m_portThroughputMeasureWindow,
@@ -2161,7 +2174,7 @@ LeafSpineSimHelper::TracePort()
                 AsciiTraceHelper ascii;
                 std::stringstream traceFname;
                 traceFname << "port-throughput-" << m_simName << "-leaf-" << i << "-port-" << j << ".csv";
-                Ptr<OutputStreamWrapper> stream = ascii.CreateFileStream(traceFname.str());
+                Ptr<OutputStreamWrapper> stream = ascii.CreateFileStream(ResolveOutputPath(traceFname.str()));
                 *stream->GetStream() << "start,end,send_rate" << std::endl;
                 
                 Simulator::Schedule(m_startTime + m_portThroughputMeasureWindow,
@@ -2179,7 +2192,7 @@ LeafSpineSimHelper::TracePort()
             AsciiTraceHelper ascii;
             std::stringstream traceFname;
             traceFname << "packet-read-latency-" << m_simName << "-spine-" << i << ".csv";
-            Ptr<OutputStreamWrapper> stream = ascii.CreateFileStream(traceFname.str());
+            Ptr<OutputStreamWrapper> stream = ascii.CreateFileStream(ResolveOutputPath(traceFname.str()));
             *stream->GetStream() << "time,port,priority,start,queue_end,arrive,depart,end,delay,queuing_delay,memory_delay,actual_delay" << std::endl;
             streams.emplace_back(stream);
         }
@@ -2188,7 +2201,7 @@ LeafSpineSimHelper::TracePort()
             AsciiTraceHelper ascii;
             std::stringstream traceFname;
             traceFname << "packet-read-latency-" << m_simName << "-leaf-" << i << ".csv";
-            Ptr<OutputStreamWrapper> stream = ascii.CreateFileStream(traceFname.str());
+            Ptr<OutputStreamWrapper> stream = ascii.CreateFileStream(ResolveOutputPath(traceFname.str()));
             *stream->GetStream() << "time,port,priority,start,queue_end,arrive,depart,end,delay,queuing_delay,memory_delay,actual_delay" << std::endl;
             streams.emplace_back(stream);
         }

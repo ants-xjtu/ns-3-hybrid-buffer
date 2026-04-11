@@ -85,6 +85,9 @@ class SimHelper : public Object
     void SetMTU(uint32_t byte);
     void SetTCPHeaderBytes(uint32_t byte);
     void SetIPHeaderBytes(uint32_t byte);
+    void SetEnableFlowMonitor(bool enable);
+    void SetOutputDir(const std::string& path);
+    void SetProgressInterval(Time interval);
 
     virtual void ConfigTraffic() = 0;
     virtual void CreateTopology() = 0;
@@ -171,13 +174,18 @@ class SimHelper : public Object
     std::string m_socketType;
     std::string m_ccType;
     std::string m_simName; 
+    std::string m_outputDir;
 
     // General Traffic
     uint64_t m_flowSize;
     std::vector<ApplicationContainer> m_sourceApps;
     std::vector<ApplicationContainer> m_sinkApps;
     std::vector<FlowInfo> m_flows;
+    bool m_enableFlowMonitor;
+    Time m_progressInterval;
     FlowMonitorHelper m_flowMonitorHelper;
+
+    std::string ResolveOutputPath(const std::string& filename) const;
 };
 
 inline std::ostream&

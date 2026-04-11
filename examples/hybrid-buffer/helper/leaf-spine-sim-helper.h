@@ -43,6 +43,8 @@ class LeafSpineSimHelper : public MultiNodeBase
     void ConfigBurstCDFTraffic(double load, std::string flowSizeCdfFile, Time duration, uint32_t burstSenders);
     void ConfigRdmaTraffic(const std::string& rdmaFlowFile);
     void SetRdmaInitialRate(const DataRate& initialRate);
+    void SetRdmaWindow(uint32_t windowBytes);
+    void SetAiWorkloadJctOutputFile(const std::string& path);
     void SetAiWorkloadConfig(const AiWorkloadConfig& config);
     void SetAiWorkloadScenario(const AiWorkloadScenario& scenario);
     void CreateTraffic() override;
@@ -312,6 +314,7 @@ class LeafSpineSimHelper : public MultiNodeBase
     Time m_rdmaDefaultBaseRtt;
     Time m_rdmaDefaultStopTime;
     DataRate m_rdmaInitialRate;
+    uint32_t m_rdmaWindow;
     uint16_t m_rdmaNextPort;
     Ptr<OutputStreamWrapper> m_rdmaFctTraceStream;
     std::vector<bool> m_rdmaFctTraceConnected;
