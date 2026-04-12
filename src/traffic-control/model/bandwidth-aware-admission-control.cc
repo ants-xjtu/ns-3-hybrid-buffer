@@ -76,7 +76,7 @@ BandwidthAwareAdmissionControl::DoCheckAdmission(Ptr<QueueDiscItem> item)
     uint64_t virtualTime = offChipBuffer->GetVirtualTime();
 
     uint64_t maxQueueSize = voqManager->GetMaxQueueSize(voqId);
-    uint64_t evictHighTh = voqManager->GetEvictHighTh(voqId);
+    uint64_t evictLowTh = voqManager->GetEvictLowTh(voqId);
 
     if (voqManager->GetNTotalBytes(voqId) + item->GetSize() > maxQueueSize) {
         // AQM drop
@@ -84,7 +84,7 @@ BandwidthAwareAdmissionControl::DoCheckAdmission(Ptr<QueueDiscItem> item)
     } 
     
     if ((onChipBuffer->GetNFreeOnChipBuffer() >= sramBufferRequired) 
-        && (voqManager->GetNTotalBytes(voqId) + item->GetSize() <= evictHighTh)) {
+        && (voqManager->GetNTotalBytes(voqId) + item->GetSize() <= evictLowTh)) {
         // enqueue sram
         item->GetPacket()->SetSramBufferOccupy(sramBufferRequired);
         return AdmissionCheckResult::ENQUEUE_SRAM;

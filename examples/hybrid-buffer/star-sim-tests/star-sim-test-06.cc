@@ -93,7 +93,7 @@ main(int argc, char* argv[])
     Time::SetResolution(Time::PS);
     
     // config router
-    uint32_t nHost = 22;
+    uint32_t nHost = 32;
     std::string bm = "DT";
 
     CommandLine cmd;
@@ -109,7 +109,7 @@ main(int argc, char* argv[])
     Time measureWindow = MicroSeconds(1);
 
     // config flow
-    std::string burstOnTime = "ns3::ConstantRandomVariable[Constant=0.000040]";
+    std::string burstOnTime = "ns3::ConstantRandomVariable[Constant=0.000120]";
     std::string burstOffTime = "ns3::ConstantRandomVariable[Constant=0.000120]";
 
     hb::StarSimHelperTc106 simHelper(
@@ -146,16 +146,30 @@ main(int argc, char* argv[])
         simHelper.SetBMPolicy(TrafficManagerConfig::BufferManagerPolicy::DT);
         simHelper.SetAdminPolicy(TrafficManagerConfig::AdmissionPolicy::SRAM_ONLY);
 
-        simHelper.AddProtectedQueue(1, 7);
+        simHelper.AddProtectedQueue(0, 7);
     } else {
         // fallback to default router BM config
     }
     
     // Add flow (2 incast receivers, 6 stable receivers)
     uint32_t recvNode = 8;
-    uint32_t incastRecvNode = 2;
-    uint32_t burstSendNode = 4;
+    uint32_t incastRecvNode = 3;
+    uint32_t burstSendNode = 2;
     uint32_t srcId = recvNode;
+
+    for (uint32_t i = 0; i < burstSendNode; i++)
+    {
+        simHelper.AddFlow(srcId,
+                          2,
+                          MicroSeconds(0),
+                          MicroSeconds(1000),
+                          DataRate("100Gbps"),
+                          0,
+                          burstOnTime,
+                          burstOffTime);
+        std::cout << "add flow from server " << srcId << " to server 1" << std::endl;
+        srcId++;
+    }
 
     for (uint32_t i = 0; i < burstSendNode; i++)
     {

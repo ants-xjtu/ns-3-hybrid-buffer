@@ -93,7 +93,7 @@ main(int argc, char* argv[])
     Time::SetResolution(Time::PS);
     
     // config router
-    uint32_t nHost = 22;
+    uint32_t nHost = 32;
     std::string bm = "DT";
 
     CommandLine cmd;
@@ -109,11 +109,11 @@ main(int argc, char* argv[])
     Time measureWindow = MicroSeconds(1);
 
     // config flow
-    std::string smallBurstOn = "ns3::ConstantRandomVariable[Constant=0.000050]";
+    std::string smallBurstOn = "ns3::ConstantRandomVariable[Constant=0.000100]";
     std::string smallBurstOff = "ns3::ConstantRandomVariable[Constant=0.000200]";
 
-    std::string largeBurstOn = "ns3::ConstantRandomVariable[Constant=0.000050]";
-    std::string largeBurstOff = "ns3::ConstantRandomVariable[Constant=0.000200]";
+    std::string largeBurstOn = "ns3::ConstantRandomVariable[Constant=0.000040]";
+    std::string largeBurstOff = "ns3::ConstantRandomVariable[Constant=0.000260]";
 
     hb::StarSimHelperTc105 simHelper(
         "star-sim-test-05", 
@@ -163,7 +163,7 @@ main(int argc, char* argv[])
     // Add flow (2 incast receivers, 6 stable receivers)
     uint32_t recvNode = 8;
     uint32_t incastRecvNode = 2;
-    uint32_t largeBurstSendNode = 5;
+    uint32_t largeBurstSendNode = 6;
     uint32_t smallBurstSendNode = 3;
     uint32_t srcId = recvNode;
 
