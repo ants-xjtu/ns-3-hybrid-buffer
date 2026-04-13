@@ -642,6 +642,10 @@ TrafficManager::PacketEnqueued(Ptr<QueueDiscItem> item)
     Ptr<OutputQueueManager> oq_manager = GetOQManager(port);
     NS_ASSERT_MSG(oq_manager, "SwitchMmu::PacketEnqueued: cannot get oq manager");
     // std::cout << "send credit request" << std::endl;
+    if (port == 17 && item->GetPacket()->GetTmTrafficClass() == 0 && GetObject<Node>()->GetId() == 16) {
+        std::cout << Simulator::Now().GetSeconds() << " send credit request for port: " << port 
+        << ", credit remain: " << oq_manager->GetEgressBufferRemain() << std::endl;
+    }
     oq_manager->CreditRequest();
 
     // std::cout << "try evict voq" << std::endl;
@@ -655,6 +659,9 @@ TrafficManager::CreditReceived(uint32_t port, uint32_t credit, uint32_t &creditR
     NS_LOG_FUNCTION(this);
     // std::cout << "credit received" << std::endl;
     // schedule one batch on receiving credits
+    if (port == 17 && GetObject<Node>()->GetId() == 16) {
+        std::cout << Simulator::Now().GetSeconds() << " receive credit from port: " << port << ", credit: " << credit << std::endl;
+    }
     std::vector<Ptr<QueueDiscItem>> items;
     Ptr<ScheduleNode> scheduler = GetCreditScheduler(port);
 

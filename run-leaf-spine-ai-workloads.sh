@@ -9,7 +9,8 @@ BINARY_PATH_OPTIMIZED="${ROOT_DIR}/build/examples/hybrid-buffer/ns3.37-${PROGRAM
 BINARY_PATH_DEFAULT="${ROOT_DIR}/build/examples/hybrid-buffer/ns3.37-${PROGRAM}-default"
 
 # Central experiment configuration.
-BMS=(dt-evict bbm occamy dt-spill)
+# BMS=(dt-evict bbm occamy dt-spill)
+BMS=(bbm)
 MAX_NODE_RX_BYTES=$((150 * 1024 * 1024))
 NUM_ROUNDS=1
 STOP_TIME_MS=1000
