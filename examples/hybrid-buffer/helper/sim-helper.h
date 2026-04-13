@@ -79,7 +79,8 @@ class SimHelper : public Object
 
     virtual void ConfigRoute()
     {
-        Config::SetDefault("ns3::Ipv4GlobalRouting::RandomEcmpRouting", BooleanValue(true));
+        // Config::SetDefault("ns3::Ipv4GlobalRouting::RandomEcmpRouting", BooleanValue(true));
+        Config::SetDefault("ns3::Ipv4GlobalRouting::FlowEcmpRouting", BooleanValue(true));
     }
 
     void SetMTU(uint32_t byte);

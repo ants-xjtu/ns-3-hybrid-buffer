@@ -1367,7 +1367,7 @@ LeafSpineSimHelper::SetupRouterPacketFilterDefault()
                                         0xffff,
                                         0,
                                         0xffff,
-                                        2);
+                                        7);
             rootFilter->AddClassifyRule(RDMA_ACK_PROTOCOL,
                                         Ipv4Address::GetAny(),
                                         Ipv4Address::GetAny(),
@@ -1377,7 +1377,7 @@ LeafSpineSimHelper::SetupRouterPacketFilterDefault()
                                         0xffff,
                                         0,
                                         0xffff,
-                                        2);
+                                        0);
             rootFilter->AddClassifyRule(RDMA_NACK_PROTOCOL,
                                         Ipv4Address::GetAny(),
                                         Ipv4Address::GetAny(),
@@ -1387,7 +1387,7 @@ LeafSpineSimHelper::SetupRouterPacketFilterDefault()
                                         0xffff,
                                         0,
                                         0xffff,
-                                        2);
+                                        0);
             rootQdisc->AddPacketFilter(rootFilter);
         }
     }
@@ -1409,7 +1409,7 @@ LeafSpineSimHelper::SetupRouterPacketFilterDefault()
                                         0xffff,
                                         0,
                                         0xffff,
-                                        2);
+                                        7);
             rootFilter->AddClassifyRule(RDMA_ACK_PROTOCOL,
                                         Ipv4Address::GetAny(),
                                         Ipv4Address::GetAny(),
@@ -1419,7 +1419,7 @@ LeafSpineSimHelper::SetupRouterPacketFilterDefault()
                                         0xffff,
                                         0,
                                         0xffff,
-                                        2);
+                                        0);
             rootFilter->AddClassifyRule(RDMA_NACK_PROTOCOL,
                                         Ipv4Address::GetAny(),
                                         Ipv4Address::GetAny(),
@@ -1429,7 +1429,7 @@ LeafSpineSimHelper::SetupRouterPacketFilterDefault()
                                         0xffff,
                                         0,
                                         0xffff,
-                                        2);
+                                        0);
             rootQdisc->AddPacketFilter(rootFilter);
         }
     }
@@ -1811,10 +1811,10 @@ LeafSpineSimHelper::TraceOnChipBuffer()
             Ptr<OnChipBuffer> onChipBuffer = m_spines.Get(i)->GetObject<OnChipBuffer>();
 
             onChipBuffer->TraceConnectWithoutContext(
-                "SramWrite",
+                "SramBufferAlloc",
                 MakeBoundCallback(&TraceSramBufferUsage, streams));
             onChipBuffer->TraceConnectWithoutContext(
-                "SramRead",
+                "SramBufferFree",
                 MakeBoundCallback(&TraceSramBufferUsage, streams));
         }
 
@@ -1822,10 +1822,10 @@ LeafSpineSimHelper::TraceOnChipBuffer()
             Ptr<OnChipBuffer> onChipBuffer = m_leaves.Get(i)->GetObject<OnChipBuffer>();
 
             onChipBuffer->TraceConnectWithoutContext(
-                "SramWrite",
+                "SramBufferAlloc",
                 MakeBoundCallback(&TraceSramBufferUsage, streams));
             onChipBuffer->TraceConnectWithoutContext(
-                "SramRead",
+                "SramBufferFree",
                 MakeBoundCallback(&TraceSramBufferUsage, streams));
         }
     }
@@ -1926,10 +1926,10 @@ LeafSpineSimHelper::TraceOffChipBuffer()
             Ptr<OffChipBuffer> offChipBuffer = m_spines.Get(i)->GetObject<OffChipBuffer>();
 
             offChipBuffer->TraceConnectWithoutContext(
-                "WriteBufferWrite",
+                "WcacheAlloc",
                 MakeBoundCallback(&TraceWriteBufferUsage, streams));
             offChipBuffer->TraceConnectWithoutContext(
-                "WriteBufferRead",
+                "WcacheFree",
                 MakeBoundCallback(&TraceWriteBufferUsage, streams));
         }
 
@@ -1937,10 +1937,10 @@ LeafSpineSimHelper::TraceOffChipBuffer()
             Ptr<OffChipBuffer> offChipBuffer = m_leaves.Get(i)->GetObject<OffChipBuffer>();
 
             offChipBuffer->TraceConnectWithoutContext(
-                "WriteBufferWrite",
+                "WcacheAlloc",
                 MakeBoundCallback(&TraceWriteBufferUsage, streams));
             offChipBuffer->TraceConnectWithoutContext(
-                "WriteBufferRead",
+                "WcacheFree",
                 MakeBoundCallback(&TraceWriteBufferUsage, streams));
         }
     }
@@ -1970,10 +1970,10 @@ LeafSpineSimHelper::TraceOffChipBuffer()
             Ptr<OffChipBuffer> offChipBuffer = m_spines.Get(i)->GetObject<OffChipBuffer>();
 
             offChipBuffer->TraceConnectWithoutContext(
-                "DramWrite",
+                "DramBufferAlloc",
                 MakeBoundCallback(&TraceDramBufferUsage, streams));
             offChipBuffer->TraceConnectWithoutContext(
-                "DramRead",
+                "DramBufferFree",
                 MakeBoundCallback(&TraceDramBufferUsage, streams));
         }
 
@@ -1981,10 +1981,10 @@ LeafSpineSimHelper::TraceOffChipBuffer()
             Ptr<OffChipBuffer> offChipBuffer = m_leaves.Get(i)->GetObject<OffChipBuffer>();
 
             offChipBuffer->TraceConnectWithoutContext(
-                "DramWrite",
+                "DramBufferAlloc",
                 MakeBoundCallback(&TraceDramBufferUsage, streams));
             offChipBuffer->TraceConnectWithoutContext(
-                "DramRead",
+                "DramBufferFree",
                 MakeBoundCallback(&TraceDramBufferUsage, streams));
         }
     }
@@ -2011,7 +2011,7 @@ LeafSpineSimHelper::TraceOffChipBuffer()
             AsciiTraceHelper ascii;
             std::stringstream traceFname;
             traceFname << "wbuffer-throughput-" << m_simName << "-leaf-" << i << ".csv";
-            Ptr<OutputStreamWrapper> stream = ascii.CreateFileStream(traceFname.str());
+            Ptr<OutputStreamWrapper> stream = ascii.CreateFileStream(ResolveOutputPath(traceFname.str()));
             *stream->GetStream() << "start,end,read_rate,write_rate,total_rate" << std::endl;
             streams.emplace_back(stream);
             m_wbufferReadBytes[i+m_nSpines] = 0;
@@ -2022,10 +2022,10 @@ LeafSpineSimHelper::TraceOffChipBuffer()
             Ptr<OffChipBuffer> offChipBuffer = m_spines.Get(i)->GetObject<OffChipBuffer>();
             
             offChipBuffer->TraceConnectWithoutContext(
-                "WriteBufferReadDone",
+                "WcacheReadDone",
                 MakeBoundCallback(&TraceMemoryRwComplete, &m_wbufferReadBytes[i]));
             offChipBuffer->TraceConnectWithoutContext(
-                "WriteBufferWriteDone",
+                "WcacheWriteDone",
                 MakeBoundCallback(&TraceMemoryRwComplete, &m_wbufferWriteBytes[i]));
             
             Simulator::Schedule(m_startTime + m_wbufferThroughputMeasureWindow,
@@ -2042,10 +2042,10 @@ LeafSpineSimHelper::TraceOffChipBuffer()
             Ptr<OffChipBuffer> offChipBuffer = m_leaves.Get(i)->GetObject<OffChipBuffer>();
             
             offChipBuffer->TraceConnectWithoutContext(
-                "WriteBufferReadDone",
+                "WcacheReadDone",
                 MakeBoundCallback(&TraceMemoryRwComplete, &m_wbufferReadBytes[i+m_nSpines]));
             offChipBuffer->TraceConnectWithoutContext(
-                "WriteBufferWriteDone",
+                "WcacheWriteDone",
                 MakeBoundCallback(&TraceMemoryRwComplete, &m_wbufferWriteBytes[i+m_nSpines]));
             
             Simulator::Schedule(m_startTime + m_wbufferThroughputMeasureWindow,
@@ -2066,7 +2066,7 @@ LeafSpineSimHelper::TraceOffChipBuffer()
             AsciiTraceHelper ascii;
             std::stringstream traceFname;
             traceFname << "dram-throughput-" << m_simName << "-spine-" << i << ".csv";
-            Ptr<OutputStreamWrapper> stream = ascii.CreateFileStream(traceFname.str());
+            Ptr<OutputStreamWrapper> stream = ascii.CreateFileStream(ResolveOutputPath(traceFname.str()));
             *stream->GetStream() << "start,end,read_rate,write_rate,total_rate" << std::endl;
             streams.emplace_back(stream);
             m_hbmReadBytes[i] = 0;
@@ -2077,7 +2077,7 @@ LeafSpineSimHelper::TraceOffChipBuffer()
             AsciiTraceHelper ascii;
             std::stringstream traceFname;
             traceFname << "dram-throughput-" << m_simName << "-leaf-" << i << ".csv";
-            Ptr<OutputStreamWrapper> stream = ascii.CreateFileStream(traceFname.str());
+            Ptr<OutputStreamWrapper> stream = ascii.CreateFileStream(ResolveOutputPath(traceFname.str()));
             *stream->GetStream() << "start,end,read_rate,write_rate,total_rate" << std::endl;
             streams.emplace_back(stream);
             m_hbmReadBytes[i+m_nSpines] = 0;

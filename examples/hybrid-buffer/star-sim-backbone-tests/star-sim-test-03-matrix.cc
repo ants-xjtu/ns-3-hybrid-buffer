@@ -60,28 +60,28 @@ ConfigBufferManagement(ns3::hb::MatrixStarSimHelper& simHelper, const std::strin
         simHelper.SetBufferModel(TrafficManagerConfig::BufferModel::SRAM_EVICT_DRAM);
         simHelper.SetBMPolicy(TrafficManagerConfig::BufferManagerPolicy::DT);
         simHelper.SetAdminPolicy(TrafficManagerConfig::AdmissionPolicy::SRAM_ONLY);
-        simHelper.SetSramBufferNum(64 << 10);
+        simHelper.SetSramBufferNum(16 << 10);
     }
     else if (strcasecmp(bm.c_str(), "bbm") == 0)
     {
         simHelper.SetBufferModel(TrafficManagerConfig::BufferModel::DRAM_DIRECT);
         simHelper.SetBMPolicy(TrafficManagerConfig::BufferManagerPolicy::BANDWIDTH_AWARE);
         simHelper.SetAdminPolicy(TrafficManagerConfig::AdmissionPolicy::HYBRID);
-        simHelper.SetSramBufferNum(64 << 10);
+        simHelper.SetSramBufferNum(16 << 10);
     }
     else if (strcasecmp(bm.c_str(), "occamy") == 0)
     {
         simHelper.SetBufferModel(TrafficManagerConfig::BufferModel::SRAM_EVICT_DRAM);
         simHelper.SetBMPolicy(TrafficManagerConfig::BufferManagerPolicy::OCCAMY);
         simHelper.SetAdminPolicy(TrafficManagerConfig::AdmissionPolicy::SRAM_ONLY);
-        simHelper.SetSramBufferNum(64 << 10);
+        simHelper.SetSramBufferNum(16 << 10);
     }
     else if (strcasecmp(bm.c_str(), "dt-spill") == 0)
     {
         simHelper.SetBufferModel(TrafficManagerConfig::BufferModel::DRAM_DIRECT);
         simHelper.SetBMPolicy(TrafficManagerConfig::BufferManagerPolicy::DT);
         simHelper.SetAdminPolicy(TrafficManagerConfig::AdmissionPolicy::HYBRID);
-        simHelper.SetSramBufferNum(64 << 10);
+        simHelper.SetSramBufferNum(16 << 10);
     }
 }
 
@@ -109,7 +109,11 @@ main(int argc, char* argv[])
     uint32_t pktSize = 1000;
     uint32_t measureWindowUs = 1;
     uint32_t tracePortCount = 3;
+    uint32_t meanOnTimeUs = 50;
+    uint32_t hostQueueMb = 64;
     bool enableTracing = true;
+    double matrixRateScale = 1.0;
+    double paretoHurst = 0.8;
 
     CommandLine cmd(__FILE__);
     cmd.AddValue("MatrixFile", "Path to the converted traffic matrix text file.", matrixFile);
@@ -119,6 +123,16 @@ main(int argc, char* argv[])
     cmd.AddValue("PktSize", "MTU / packet size in bytes used for UDP sends.", pktSize);
     cmd.AddValue("MeasureWindowUs", "Tracing measure window in microseconds.", measureWindowUs);
     cmd.AddValue("TracePortCount", "Number of initial switch ports to trace.", tracePortCount);
+    cmd.AddValue("MatrixRateScale",
+                 "Multiplier applied to each traffic-matrix entry before building OnOff traffic.",
+                 matrixRateScale);
+    cmd.AddValue("MeanOnTimeUs", "Mean OnTime in microseconds for Pareto On periods.", meanOnTimeUs);
+    cmd.AddValue("ParetoHurst",
+                 "Target Hurst parameter used to derive the Pareto shape for OnTime.",
+                 paretoHurst);
+    cmd.AddValue("HostQueueMb",
+                 "Per-host sender queue size in MiB to absorb source-side oversubscription.",
+                 hostQueueMb);
     cmd.AddValue("EnableTracing", "Enable the normal star-sim tracing path.", enableTracing);
     cmd.Parse(argc, argv);
 
@@ -141,6 +155,10 @@ main(int argc, char* argv[])
                              MicroSeconds(linkDelayUs));
     simHelper.SetMTU(pktSize);
     simHelper.SetPktSize(pktSize);
+    simHelper.SetMatrixRateScale(matrixRateScale);
+    simHelper.SetMeanOnTime(MicroSeconds(meanOnTimeUs));
+    simHelper.SetParetoHurst(paretoHurst);
+    simHelper.SetHostQueueDiscBytes(static_cast<uint64_t>(hostQueueMb) << 20);
     ConfigBufferManagement(simHelper, bm);
     simHelper.SetTrafficMatrixScenario(scenario);
 

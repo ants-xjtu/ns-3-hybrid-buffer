@@ -526,7 +526,7 @@ void WorkloadTracker::OnFlowComplete(ns3::Ptr<ns3::RdmaQueuePair> qp) {
 
         NodeState& src_state = src_it->second;
         NodeState& dst_state = dst_it->second;
-        
+
         // 【第1步】更新狀態標記：只做最基本的事
         src_state.sending_current_step = false;
         dst_state.need_to_send_datas ++;
@@ -615,7 +615,7 @@ void WorkloadTracker::TriggerNextStepForNode(uint32_t node_id) {
 
     // 推進到下一步
     state.current_step++;
-    
+
     // 如果本輪還有更多的步驟要走
     if (state.current_step < total_steps_in_round) {
         ScheduleRingNodeStep(node_id, state.group_id, state.current_step, state.message_size,

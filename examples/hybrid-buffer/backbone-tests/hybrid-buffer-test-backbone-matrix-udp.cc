@@ -84,6 +84,43 @@ RunMatrixPlannerSelfTest()
                     "expected 2->1 to keep one scheduled interval");
 }
 
+static void
+RunMatrixRandomizedOnOffSelfTest()
+{
+    ns3::hb::TrafficMatrixScenario scenario{};
+    scenario.numPorts = 2;
+    scenario.portRateGbps = 100.0;
+    scenario.numEpochs = 1;
+    scenario.epochDuration = MicroSeconds(100);
+    scenario.mode = "oversubscribed_dst";
+
+    ns3::hb::TrafficMatrixEpoch epoch{};
+    epoch.epochIndex = 0;
+    epoch.startTime = MicroSeconds(0);
+    epoch.stopTime = MicroSeconds(100);
+    epoch.rateGbps = std::vector<std::vector<double>>(2, std::vector<double>(2, 0.0));
+    epoch.rateGbps[0][1] = 10.0;
+    scenario.epochs.push_back(epoch);
+
+    const auto randomizedPlans =
+        ns3::hb::BuildRandomizedUdpMatrixFlowPlans(scenario, 1000, 2.0, 100.0, MicroSeconds(50), 0.8);
+
+    NS_ABORT_MSG_IF(randomizedPlans.size() != 1, "expected a single randomized plan");
+    const auto& plan = randomizedPlans[0];
+    NS_ABORT_MSG_IF(plan.srcId != 0 || plan.dstId != 1, "expected randomized plan 0->1");
+    NS_ABORT_MSG_IF(plan.intervals.size() != 1, "expected a single randomized interval");
+
+    const auto& interval = plan.intervals[0];
+    NS_ABORT_MSG_IF(interval.onRate.GetBitRate() != 100000000000ULL,
+                    "expected on-rate to use the sender line-rate before app-rate conversion");
+    NS_ABORT_MSG_IF(std::abs(interval.meanOffTimeSeconds - 0.0002) > 1e-12,
+                    "expected off-time mean to preserve 20Gbps average over 100Gbps link");
+    NS_ABORT_MSG_IF(std::abs(interval.paretoShape - 1.4) > 1e-12,
+                    "expected hurst=0.8 to map to pareto shape 1.4");
+    NS_ABORT_MSG_IF(std::abs(interval.paretoScaleSeconds - (50e-6 * (0.4 / 1.4))) > 1e-12,
+                    "expected pareto scale to match configured mean on-time");
+}
+
 } // namespace
 
 namespace ns3
@@ -113,6 +150,7 @@ main(int argc, char* argv[])
     bool enableTracing = false;
     bool selfTest = false;
     bool plannerSelfTest = false;
+    bool randomizedOnOffSelfTest = false;
     bool smokeRun = false;
 
     CommandLine cmd(__FILE__);
@@ -125,6 +163,9 @@ main(int argc, char* argv[])
                  invalidFeasibleFile);
     cmd.AddValue("SelfTest", "Run parser self-test mode.", selfTest);
     cmd.AddValue("PlannerSelfTest", "Run matrix flow planner self-test mode.", plannerSelfTest);
+    cmd.AddValue("RandomizedOnOffSelfTest",
+                 "Run randomized OnOff matrix planner self-test mode.",
+                 randomizedOnOffSelfTest);
     cmd.AddValue("ExpectFailureFile",
                  "Path to a matrix file that must fail parser validation.",
                  expectFailureFile);
@@ -147,6 +188,12 @@ main(int argc, char* argv[])
     if (plannerSelfTest)
     {
         RunMatrixPlannerSelfTest();
+        return 0;
+    }
+
+    if (randomizedOnOffSelfTest)
+    {
+        RunMatrixRandomizedOnOffSelfTest();
         return 0;
     }
 

@@ -114,6 +114,7 @@ main(int argc, char* argv[])
     uint32_t numHosts = 4;
     uint64_t messageSizeBytes = 1024;
     uint32_t stopTimeMs = 200;
+    uint32_t rdmaWindowBytes = 0;
     std::string rdmaInitialRate = "";
     CommandLine cmd(__FILE__);
     cmd.AddValue("SelfTest", "Run AI workload helper self-tests only.", selfTest);
@@ -123,6 +124,9 @@ main(int argc, char* argv[])
     cmd.AddValue("NumHosts", "Number of hosts in the single AI workload group.", numHosts);
     cmd.AddValue("MessageSizeBytes", "Message size in bytes for the selected workload.", messageSizeBytes);
     cmd.AddValue("StopTimeMs", "Simulation stop time in milliseconds.", stopTimeMs);
+    cmd.AddValue("RdmaWindowBytes",
+                 "RDMA window in bytes. Set to 0 to keep the helper default.",
+                 rdmaWindowBytes);
     cmd.AddValue("RdmaInitialRate",
                  "Optional initial RDMA per-QP rate, for example 1Gbps. Empty keeps line rate.",
                  rdmaInitialRate);
@@ -148,6 +152,7 @@ main(int argc, char* argv[])
                              DataRate("100Gbps"),
                              MicroSeconds(1),
                              MicroSeconds(1));
+    simHelper.SetRdmaWindow(rdmaWindowBytes);
     if (!rdmaInitialRate.empty())
     {
         simHelper.SetRdmaInitialRate(DataRate(rdmaInitialRate));

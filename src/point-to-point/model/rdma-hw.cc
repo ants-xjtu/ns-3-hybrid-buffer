@@ -58,7 +58,7 @@ RdmaHw::GetTypeId(void)
                           MakeDataRateChecker())
             .AddAttribute("Mtu",
                           "Mtu.",
-                          UintegerValue(1000),
+                          UintegerValue(1014),
                           MakeUintegerAccessor(&RdmaHw::m_mtu),
                           MakeUintegerChecker<uint32_t>())
             .AddAttribute("CcMode",

@@ -116,6 +116,9 @@ class StarSimBase : public SimHelper
     void SetEgressBufferSize(uint64_t size);
     uint64_t GetEgressBufferSize() const;
 
+    void SetHostQueueDiscBytes(uint64_t size);
+    uint64_t GetHostQueueDiscBytes() const;
+
     void SetBMPolicy(TrafficManagerConfig::BufferManagerPolicy policy);
     TrafficManagerConfig::BufferManagerPolicy GetBMPolicy() const;
 
@@ -151,6 +154,7 @@ class StarSimBase : public SimHelper
     ObjectFactory m_simulatorFactory;
 
     TrafficManagerConfig m_routerConfig;
+    uint64_t m_hostQueueDiscBytes;
 
     std::vector<uint16_t> m_listenPorts;
 

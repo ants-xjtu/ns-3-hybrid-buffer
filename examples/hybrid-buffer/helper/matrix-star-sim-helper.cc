@@ -1,7 +1,8 @@
 #include "matrix-star-sim-helper.h"
 
-#include "../applications/matrix-udp-application.h"
 #include "../applications/traffic-matrix-app-helper.h"
+
+#include <vector>
 
 namespace ns3
 {
@@ -12,7 +13,10 @@ namespace hb
 MatrixStarSimHelper::MatrixStarSimHelper(std::string simName, Time start, Time stop)
     : StarSimHelper(simName, start, stop),
       m_hasScenario(false),
-      m_pktSize(0)
+      m_pktSize(0),
+      m_matrixRateScale(1.0),
+      m_meanOnTime(MicroSeconds(50)),
+      m_paretoHurst(0.8)
 {
 }
 
@@ -39,40 +43,61 @@ MatrixStarSimHelper::SetPktSize(uint32_t size)
 }
 
 void
+MatrixStarSimHelper::SetMatrixRateScale(double scale)
+{
+    m_matrixRateScale = scale;
+}
+
+void
+MatrixStarSimHelper::SetMeanOnTime(Time meanOnTime)
+{
+    m_meanOnTime = meanOnTime;
+}
+
+void
+MatrixStarSimHelper::SetParetoHurst(double hurst)
+{
+    m_paretoHurst = hurst;
+}
+
+void
 MatrixStarSimHelper::CreateTraffic()
 {
     NS_ABORT_MSG_IF(!m_hasScenario, "Traffic matrix scenario must be loaded before CreateTraffic");
     NS_ABORT_MSG_IF(m_socketType != "udp", "MatrixStarSimHelper currently supports UDP traffic only");
 
-    const auto plans = BuildUdpMatrixFlowPlans(m_scenario, m_pktSize);
+    const auto plans = BuildRandomizedUdpMatrixFlowPlans(m_scenario,
+                                                         m_pktSize,
+                                                         m_matrixRateScale,
+                                                         m_routerRecvLinkCapacity.GetBitRate() / 1e9,
+                                                         m_meanOnTime,
+                                                         m_paretoHurst);
     for (const auto& plan : plans)
     {
-        uint16_t listenPort = m_listenPorts[plan.dstId];
-        m_listenPorts[plan.dstId]++;
-
-        Address sinkLocalAddress(InetSocketAddress(Ipv4Address::GetAny(), listenPort));
-        PacketSinkHelper sinkHelper("ns3::UdpSocketFactory", sinkLocalAddress);
-        ApplicationContainer sinkApp = sinkHelper.Install(m_host.Get(plan.dstId));
-        sinkApp.Start(m_startTime);
-        sinkApp.Stop(m_stopTime);
-        m_sinkApps.push_back(sinkApp);
-
-        Ptr<MatrixUdpApplication> sourceApp = CreateObject<MatrixUdpApplication>();
-        sourceApp->SetRemote(
-            InetSocketAddress(m_hostInterfaces.GetAddress(plan.dstId), listenPort));
-        sourceApp->SetPacketSize(plan.pktSize ? plan.pktSize : GetPayloadSize("udp"));
         for (const auto& interval : plan.intervals)
         {
-            sourceApp->AddInterval(interval.startTime,
-                                   interval.stopTime,
-                                   ConvertPhyRateToAppRate(interval.rate));
+            const std::string onTime =
+                "ns3::ParetoRandomVariable[Scale=" +
+                std::to_string(interval.paretoScaleSeconds) + "|Shape=" +
+                std::to_string(interval.paretoShape) + "]";
+            const std::string offTime =
+                interval.meanOffTimeSeconds <= 0.0
+                    ? "ns3::ConstantRandomVariable[Constant=0]"
+                    : "ns3::ExponentialRandomVariable[Mean=" +
+                          std::to_string(interval.meanOffTimeSeconds) + "]";
+            AddFlow(plan.srcId,
+                    plan.dstId,
+                    interval.startTime,
+                    interval.stopTime,
+                    interval.onRate,
+                    0,
+                    onTime,
+                    offTime,
+                    plan.pktSize);
         }
-
-        m_host.Get(plan.srcId)->AddApplication(sourceApp);
-        sourceApp->SetStartTime(m_startTime);
-        sourceApp->SetStopTime(m_stopTime);
-        m_sourceApps.push_back(ApplicationContainer(sourceApp));
     }
+
+    StarSimHelper::CreateTraffic();
 }
 
 } // namespace hb

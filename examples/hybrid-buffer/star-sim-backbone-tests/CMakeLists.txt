@@ -25,17 +25,29 @@ foreach(source_file ${test_sources})
     NAME ${src_name_we}
     SOURCE_FILES
         ${src_name}
+        ../applications/ai-workload-scenario.cc
+        ../applications/ai-workload-generator.cc
+        ../applications/ai-workload-helper.cc
+        ../applications/ai-workload-scheduler.cc
+        ../applications/ai-workload-tracker.cc
         ../applications/traffic-matrix-app-helper.cc
         ../applications/matrix-udp-application.cc
         ../applications/traffic-matrix-scenario.cc
+        ../helper/ai-workload-star-sim-helper.cc
         ../helper/matrix-star-sim-helper.cc
         ../helper/sim-helper.cc
         ../helper/star-sim-helper.cc
         ../helper/star-sim-base.cc
     HEADER_FILES
+        ../applications/ai-workload-scenario.h
+        ../applications/ai-workload-generator.h
+        ../applications/ai-workload-helper.h
+        ../applications/ai-workload-scheduler.h
+        ../applications/ai-workload-tracker.h
         ../applications/traffic-matrix-app-helper.h
         ../applications/matrix-udp-application.h
         ../applications/traffic-matrix-scenario.h
+        ../helper/ai-workload-star-sim-helper.h
         ../helper/matrix-star-sim-helper.h
         ../helper/sim-helper.h
         ../helper/star-sim-helper.h

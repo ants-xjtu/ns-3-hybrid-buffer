@@ -325,7 +325,7 @@ main(int argc, char* argv[])
     {
         simHelper.SetProgressInterval(MicroSeconds(progressIntervalUs));
     }
-    simHelper.SetMTU(1000);
+    simHelper.SetMTU(1500);
     ConfigureBufferModel(simHelper, bm);
     simHelper.SetRdmaWindow(static_cast<uint32_t>(ResolveRdmaWindowBytes(rdmaWindowBytes, simHelper)));
 
@@ -379,6 +379,10 @@ main(int argc, char* argv[])
     simHelper.EnableSramThroughputTracing(MicroSeconds(measureWindowUs));
     simHelper.EnableWBufferThroughputTracing(MicroSeconds(measureWindowUs));
     simHelper.EnableHbmThroughputTracing(MicroSeconds(measureWindowUs));
+    // simHelper.EnablePacketArrivalTracing();
+    // simHelper.EnableVOQUsageTracing();
+    simHelper.EnableDramBufferUsageTracing();
+    simHelper.EnableWriteBufferUsageTracing();
 
     simHelper.Run();
 

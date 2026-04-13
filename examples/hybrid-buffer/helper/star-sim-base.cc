@@ -41,6 +41,7 @@ StarSimBase::StarSimBase(std::string simName, Time start, Time stop)
     m_sramReadBytes = 0;
     m_wcacheWriteBytes = 0;
     m_wcacheReadBytes = 0;
+    m_hostQueueDiscBytes = 1500 << 10;
 }
 
 StarSimBase::~StarSimBase()
@@ -596,7 +597,7 @@ StarSimBase::SetupHostQueueDisc()
     
     tcHelper.SetRootQueueDisc("ns3::FifoQueueDisc",
                               "MaxSize",
-                              QueueSizeValue(QueueSize(QueueSizeUnit::BYTES, 1500 << 10)));
+                              QueueSizeValue(QueueSize(QueueSizeUnit::BYTES, m_hostQueueDiscBytes)));
 
     for (uint32_t i = 0; i < m_nHost; i++)
     {
@@ -611,6 +612,20 @@ StarSimBase::SetupHostQueueDisc()
 
         tcHelper.Install(dev);
     }
+}
+
+void
+StarSimBase::SetHostQueueDiscBytes(uint64_t size)
+{
+    NS_LOG_FUNCTION(this << size);
+    m_hostQueueDiscBytes = size;
+}
+
+uint64_t
+StarSimBase::GetHostQueueDiscBytes() const
+{
+    NS_LOG_FUNCTION(this);
+    return m_hostQueueDiscBytes;
 }
 
 void
