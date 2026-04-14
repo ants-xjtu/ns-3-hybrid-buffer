@@ -488,6 +488,7 @@ Ipv4FlowProbe::DropLogger(const Ipv4Header& ipHeader,
             NS_FATAL_ERROR("Unexpected drop reason code " << reason);
         }
 
+        std::cout << Simulator::Now() << " drop logger: " << reason << std::endl;
         m_flowMonitor->ReportDrop(this, flowId, packetId, size, myReason);
     }
 }
@@ -510,6 +511,7 @@ Ipv4FlowProbe::QueueDropLogger(Ptr<const Packet> ipPayload)
     NS_LOG_DEBUG("Drop (" << this << ", " << flowId << ", " << packetId << ", " << size << ", "
                           << DROP_QUEUE << "); ");
 
+    std::cout << Simulator::Now() << " queue drop logger: " << "drop queue" << std::endl;
     m_flowMonitor->ReportDrop(this, flowId, packetId, size, DROP_QUEUE);
 }
 
@@ -531,6 +533,7 @@ Ipv4FlowProbe::QueueDiscDropLogger(Ptr<const QueueDiscItem> item)
     NS_LOG_DEBUG("Drop (" << this << ", " << flowId << ", " << packetId << ", " << size << ", "
                           << DROP_QUEUE_DISC << "); ");
 
+    // std::cout << Simulator::Now() << " queue drop logger: " << "drop queue disc" << std::endl;
     m_flowMonitor->ReportDrop(this, flowId, packetId, size, DROP_QUEUE_DISC);
 }
 

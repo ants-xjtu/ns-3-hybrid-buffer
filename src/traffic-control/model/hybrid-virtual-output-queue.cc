@@ -105,9 +105,10 @@ HybridVirtualOutputQueue::DoDequeue(uint32_t &credit, std::vector<Ptr<QueueDiscI
         Ptr<const QueueDiscItem> head = queue->Peek();
         uint32_t dramBundleId = head->GetPacket()->GetDramBundleId();
         // dequeue batch packets
+        // std::cout << "dequeue bundle: " << dramBundleId << std::endl;
         while (head && head->GetPacket()->GetDramBundleId() == dramBundleId) {
             // std::cout << head->GetPacket()->GetDramBundleId() << ", " << dramBundleId << std::endl;
-            // std::cout << head->GetSize() << ", " << credit << std::endl;
+            // std::cout << "size: " << head->GetSize() << ", credit: " << credit << ", id: " << head->GetPacket()->GetUid() << std::endl;
             NS_ASSERT_MSG(credit >= head->GetSize(), "HybridVirtualOutputQueue::DoDequeue: credit overflow");
             credit -= head->GetSize();
             items.emplace_back(queue->Dequeue());
@@ -144,11 +145,17 @@ HybridVirtualOutputQueue::DoEvict(uint32_t chunckSize, uint32_t maxChunckNum, st
     uint32_t size = head->GetSize();
     uint32_t chunckOccupy = (size + chunckSize - 1) / chunckSize;
     uint32_t totalChunck = 0;
+    // std::cout << "make evict bundle" << std::endl;
     while (head && chunckOccupy + totalChunck <= maxChunckNum) {
+        // std::cout << "evict: " << chunckOccupy << ", size: " << size << ", id: " << head->GetPacket()->GetUid() << std::endl;
         head->GetPacket()->SetWcacheChunckOccupy(chunckOccupy);
         totalChunck += chunckOccupy;
         items.emplace_back(sramQueue->Dequeue());
         head = sramQueue->Peek();
+        if (head) {
+            size = head->GetSize();
+            chunckOccupy = (size + chunckSize - 1) / chunckSize;
+        }
     }
 
     for (auto &item : items) {

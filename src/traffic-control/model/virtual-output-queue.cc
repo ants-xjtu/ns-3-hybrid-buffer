@@ -430,15 +430,17 @@ VirtualOutputQueue::Dequeue(uint32_t &credit, std::vector<Ptr<QueueDiscItem>>& i
             }
         }
 
+        Ptr<DramBundle> bundle = GetDramBundle();
+        uint32_t dequeueBundleId = items[0]->GetPacket()->GetDramBundleId();
+        if (dequeueDram && bundle && bundle->GetDramBundleId() == dequeueBundleId) {
+            SetDramBundle(nullptr);
+        }
+
         if (dequeueDram) {
+            // std::cout << "dequeue bundle: " << dequeueBundleId << std::endl;
             NS_ASSERT_MSG(m_stats.nDramBufferOccupy >= 1, 
                     "VirtualOutputQueue::Dequeue: voq dram buffer occupy error");
             m_stats.nDramBufferOccupy -= 1;
-        }
-
-        Ptr<DramBundle> bundle = GetDramBundle();
-        if (dequeueDram && bundle && bundle->GetDramBundleId() == items[0]->GetPacket()->GetDramBundleId()) {
-            SetDramBundle(nullptr);
         }
 
         m_tracePacketDequeued(GetId());
@@ -532,6 +534,7 @@ VirtualOutputQueue::AttachDramBundle(Ptr<DramBundle> bundle)
     NS_ASSERT_MSG(bundle, "VirtualOutputQueue::AttachDramBundle: dram bundle should not be null");
 
     if (m_lastDramBundle != bundle) {
+        // std::cout << "alloc bundle: " << bundle->GetDramBundleId() << std::endl;
         m_stats.nDramBufferOccupy += 1;
         m_lastDramBundle = bundle;
     }

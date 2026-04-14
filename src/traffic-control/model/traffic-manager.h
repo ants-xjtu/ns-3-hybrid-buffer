@@ -236,7 +236,7 @@ class TrafficManager : public Object
     void PacketDequeued(std::vector<Ptr<QueueDiscItem>> &items);
     void PacketEvicted(std::vector<Ptr<QueueDiscItem>> &items);
     
-    void CreditReceived(uint32_t portId, uint32_t credit, uint32_t &creditRemain);
+    void CreditReceived(uint32_t portId, uint32_t& credit);
     
     void ReadComplete(Ptr<QueueDiscItem> item);
     

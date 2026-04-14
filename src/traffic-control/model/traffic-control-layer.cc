@@ -26,6 +26,7 @@
 #include "ns3/packet.h"
 #include "ns3/queue-disc.h"
 #include "ns3/socket.h"
+#include "ns3/simulator.h"
 
 #include <tuple>
 
@@ -419,7 +420,11 @@ TrafficControlLayer::Send(Ptr<NetDevice> device, Ptr<QueueDiscItem> item)
         if (tm == nullptr)
         {
             // This node may be a host and does not need buffer management
-            qDisc->Enqueue(item);
+            
+            bool ok = qDisc->Enqueue(item);
+            if (!ok) {
+                std::cout << Simulator::Now() << " node: " << m_node->GetId() << " drop qdisc" << std::endl;
+            }
             qDisc->Run();
         }
         else

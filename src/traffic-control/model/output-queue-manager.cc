@@ -102,8 +102,10 @@ OutputQueueManager::Enqueue(Ptr<QueueDiscItem> item)
     NS_LOG_FUNCTION(this);
     // std::cout << "oq enqueue" << std::endl;
     bool success = m_queueDisc->Enqueue(item);
+    // NS_ASSERT_MSG(success, "OutputQueueManager::Enqueue: oq enqueue failed");
     if (!success) {
         NS_LOG_ERROR("OutputQueueManager: enqueue failed!");
+        // std::cout << Simulator::Now() << " port: " << m_portId << " drop qdisc" << std::endl;
         return false;
     }
 
@@ -139,12 +141,20 @@ OutputQueueManager::CreditGrant()
 {
     NS_LOG_FUNCTION(this);
 
-    uint32_t creditRemain;
+    uint32_t creditRemain = m_creditSize;
     if (!m_sendCredit.IsNull() && GetEgressBufferRemain() >= m_creditSize) {
         m_stats.egressBufferOccupy += m_creditSize;
-        m_sendCredit(m_portId, m_creditSize, creditRemain);
+        m_sendCredit(m_portId, creditRemain);
         // std::cout << "credit remain: " << creditRemain << std::endl;
+        NS_ASSERT_MSG(m_stats.egressBufferOccupy >= creditRemain, "OutputQueueManager::CreditGrant: credit size error");
+        if (m_stats.egressBufferOccupy < creditRemain) {
+            std::cout << Simulator::Now() << " credit usage: " << m_stats.egressBufferOccupy << ", " << creditRemain << std::endl;
+        }
         m_stats.egressBufferOccupy -= creditRemain;
+        
+        // if (m_stats.egressBufferOccupy > m_queueDisc->GetCurrentSize().GetValue()) {
+        //     std::cout << Simulator::Now() << "credit usage: " << m_stats.egressBufferOccupy << ", " << m_queueDisc->GetCurrentSize() << std::endl;
+        // }
     }
 
     m_traceEgressBufferUsage(m_portId);

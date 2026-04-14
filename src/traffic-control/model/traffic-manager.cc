@@ -758,7 +758,7 @@ TrafficManager::PacketAdmissionChecked(Ptr<QueueDiscItem> item, AdmissionControl
                 // alloc new bundle
                 bundle = m_offChipBuffer->AllocDramBundle();
                 NS_ASSERT_MSG(bundle, "TrafficManager::PacketAdmissionChecked: can not get evict bundle");
-                m_voqManager->SetDramBundle(voqId, bundle);
+                // m_voqManager->SetDramBundle(voqId, bundle);
 
                 uint32_t dramBundleId = bundle->GetDramBundleId();
                 uint32_t offset = bundle->GetNextOffset();
@@ -852,7 +852,7 @@ TrafficManager::PacketEnqueued(Ptr<QueueDiscItem> item)
 }
 
 void
-TrafficManager::CreditReceived(uint32_t port, uint32_t credit, uint32_t &creditRemain)
+TrafficManager::CreditReceived(uint32_t port, uint32_t& credit)
 {
     NS_LOG_FUNCTION(this);
     // std::cout << "credit received" << std::endl;
@@ -864,8 +864,9 @@ TrafficManager::CreditReceived(uint32_t port, uint32_t credit, uint32_t &creditR
     Ptr<ScheduleNode> scheduler = GetCreditScheduler(port);
 
     items.clear();
+    // std::cout << "credit remain before: " << credit << std::endl;
     bool ok = scheduler->Schedule(credit, items);
-    creditRemain = credit;
+    // std::cout << "credit remain after: " << credit << std::endl;
     if (ok && !items.empty()) {
         // send to egress
         PacketDequeued(items);
@@ -953,6 +954,7 @@ TrafficManager::PacketEvicted(std::vector<Ptr<QueueDiscItem>> &items)
     // alloc dram bundle
     Ptr<DramBundle> bundle = m_offChipBuffer->AllocDramBundle();
     uint32_t dramBundleId = bundle->GetDramBundleId();
+    // std::cout << "alloc bundle: " << dramBundleId << std::endl;
     uint32_t wcacheChunckSize = m_offChipBuffer->GetWcacheChunckSize();
 
     for (auto &item : items) {
