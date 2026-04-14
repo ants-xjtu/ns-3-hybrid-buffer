@@ -120,6 +120,9 @@ class VirtualOutputQueue : public Object
     bool Enqueue(Ptr<QueueDiscItem> item);
     bool Dequeue(uint32_t &credit, std::vector<Ptr<QueueDiscItem>>& items);
     bool Evict(uint32_t chunkSize, uint32_t maxChunckNum, std::vector<Ptr<QueueDiscItem>>& items);
+    void MoveItemToDram(Ptr<QueueDiscItem> item, bool newDramBuffer);
+    void MoveItemToSram(Ptr<QueueDiscItem> item, bool removeDramBuffer);
+    void AttachDramBundle(Ptr<DramBundle> bundle);
 
     using InternalQueue = Queue<QueueDiscItem>;
     void SetPrimaryQueue(Ptr<InternalQueue> queue);

@@ -39,7 +39,9 @@
 
 #include <array>
 #include <cstdint>
+#include <set>
 #include <sys/stat.h>
+#include <unordered_map>
 #include <vector>
 
 namespace ns3
@@ -180,6 +182,10 @@ class TrafficManager : public Object
     uint64_t GetNTotalDramBufferedBytes() const;
     uint64_t GetNTotalDroppedPackets() const;
     uint64_t GetNTotalDroppedBytes() const;
+    uint64_t GetThemisHbmMinRank() const;
+    Ptr<DramBundle> GetThemisOpenDramBundle() const;
+    bool ShouldStartThemisSwapOut() const;
+    bool ShouldStartThemisSwapIn() const;
 
     void CheckAdmission(Ptr<QueueDiscItem> item);
 
@@ -198,6 +204,32 @@ class TrafficManager : public Object
     void DoDispose() override;
     void DoInitialize() override;
   private:
+    enum class ThemisReadReason
+    {
+        HEAD_DEQUEUE_READBACK,
+        LOW_WATERMARK_SWAP_IN,
+    };
+
+    struct ThemisReadbackContext
+    {
+        ThemisReadReason reason;
+        std::set<uint32_t> waitingPorts;
+        uint32_t reservedSramBuffers;
+    };
+
+    struct ThemisSramRankComp
+    {
+        bool operator()(const Ptr<QueueDiscItem>& a, const Ptr<QueueDiscItem>& b) const;
+    };
+
+    struct ThemisHbmRankComp
+    {
+        bool operator()(const Ptr<DramBundle>& a, const Ptr<DramBundle>& b) const;
+    };
+
+    using ThemisSramIndex = std::multiset<Ptr<QueueDiscItem>, ThemisSramRankComp>;
+    using ThemisHbmIndex = std::multiset<Ptr<DramBundle>, ThemisHbmRankComp>;
+
     void PacketAdmissionChecked(Ptr<QueueDiscItem> item, AdmissionControl::AdmissionCheckResult res);
     void PacketDropped(Ptr<QueueDiscItem> item);
     void PacketEnqueued(Ptr<QueueDiscItem> item);
@@ -210,6 +242,19 @@ class TrafficManager : public Object
     
     void CheckEviction();
     void DoEvict();
+    void StartThemisSwapOut();
+    void StartThemisSwapIn();
+    void InsertThemisSramItem(Ptr<QueueDiscItem> item);
+    bool RemoveThemisSramItem(Ptr<QueueDiscItem> item);
+    bool RemoveThemisHbmBundle(Ptr<DramBundle> bundle);
+    void SetThemisOpenDramBundle(Ptr<DramBundle> bundle);
+    void RequestThemisHeadBundleRead(Ptr<QueueDiscItem> head);
+    bool StartThemisBundleReadback(Ptr<DramBundle> bundle,
+                                   ThemisReadReason reason,
+                                   const std::set<uint32_t>& waitingPorts);
+    void OnThemisBundleReadComplete(Ptr<DramBundle> bundle,
+                                    std::vector<Ptr<QueueDiscItem>> items);
+    uint32_t GetThemisBundleSramBufferOccupy(Ptr<DramBundle> bundle) const;
 
     void EgressBufferUsage(uint32_t port);
 
@@ -232,6 +277,12 @@ class TrafficManager : public Object
 
     DTAlphaPriorityGroup m_dropAlphaPerPriority;
     DTAlphaPriorityGroup m_evictAlphaPerPriority;
+
+    ThemisSramIndex m_themisSramIndex;
+    ThemisHbmIndex m_themisHbmIndex;
+    Ptr<DramBundle> m_themisOpenDramBundle;
+    std::unordered_map<uint32_t, ThemisReadbackContext> m_themisReadbackBundles;
+    uint32_t m_themisReservedSramBuffers;
 
     // trace global status
     TracedCallback<Ptr<const QueueDiscItem>, AdmissionControl::AdmissionCheckResult, Ptr<const Node>> m_tracePacketArrival;

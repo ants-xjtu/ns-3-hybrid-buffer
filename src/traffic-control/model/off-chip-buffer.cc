@@ -518,21 +518,30 @@ OffChipBuffer::RequestDone(FinishedRequest req)
 
         if (bundle->GetCurrentSize() == 0) {
             auto items = bundle->GetItems();
-            // free this bundle
-            FreeDramBundle(bundle);
 
-            // callback
-            for (auto &item : items) {
-                // update time
-                item->GetPacket()->SetArrive(req.startTime);
-                item->GetPacket()->SetDepart(req.finishTime);
-                // update location
-                item->GetPacket()->SetLocation(Packet::Location::NOTINBUFFER);
-                // update stats
-                item->GetPacket()->SetDramBundleId(0);
-                item->GetPacket()->SetDramBundleOffset(0);
-                item->GetPacket()->SetWcacheChunckOccupy(0);
-                m_readComplete(item);
+            if (m_themisReadbackBundles.count(id)) {
+                m_themisReadbackBundles.erase(id);
+                if (!m_themisReadbackComplete.IsNull()) {
+                    m_themisReadbackComplete(bundle, items);
+                }
+                FreeDramBundle(bundle);
+            } else {
+                // free this bundle
+                FreeDramBundle(bundle);
+
+                // callback
+                for (auto &item : items) {
+                    // update time
+                    item->GetPacket()->SetArrive(req.startTime);
+                    item->GetPacket()->SetDepart(req.finishTime);
+                    // update location
+                    item->GetPacket()->SetLocation(Packet::Location::NOTINBUFFER);
+                    // update stats
+                    item->GetPacket()->SetDramBundleId(0);
+                    item->GetPacket()->SetDramBundleOffset(0);
+                    item->GetPacket()->SetWcacheChunckOccupy(0);
+                    m_readComplete(item);
+                }
             }
         }
     } else if (req.type == DramRequest::WRITE) {
@@ -585,6 +594,20 @@ OffChipBuffer::SetReadCompleteCallback(ReadCompleteCallback readCompleteCallback
 {
     NS_LOG_FUNCTION(this);
     m_readComplete = readCompleteCallback;
+}
+
+void
+OffChipBuffer::RegisterThemisReadbackBundle(uint32_t bundleId)
+{
+    NS_LOG_FUNCTION(this);
+    m_themisReadbackBundles.insert(bundleId);
+}
+
+void
+OffChipBuffer::SetThemisReadbackCompleteCallback(ThemisReadbackCompleteCallback cb)
+{
+    NS_LOG_FUNCTION(this);
+    m_themisReadbackComplete = cb;
 }
 
 void

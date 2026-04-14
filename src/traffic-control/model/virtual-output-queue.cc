@@ -381,13 +381,6 @@ VirtualOutputQueue::Enqueue(Ptr<QueueDiscItem> item)
             m_stats.nSramBufferOccupy += item->GetPacket()->GetSramBufferOccupy();
         }
 
-        if (item->GetPacket()->GetLocation() == Packet::Location::DRAM) {
-            if (item->GetPacket()->GetDramBundleOffset() == 0) {
-                // first packet in this dram bundle
-                m_stats.nDramBufferOccupy += 1;
-            }
-        }
-
         m_stats.nTotalEnqueuedBytes += item->GetSize();
         m_stats.nTotalEnqueuedPackets += 1;
 
@@ -406,6 +399,11 @@ VirtualOutputQueue::Dequeue(uint32_t &credit, std::vector<Ptr<QueueDiscItem>>& i
     NS_LOG_FUNCTION(this);
     bool success = DoDequeue(credit, items);
     if (success) {
+        // Themis uses `true + empty items` as a dequeue-block sentinel.
+        if (items.empty()) {
+            return true;
+        }
+
         bool dequeueDram = false;
         for (auto item : items) {
             NS_ASSERT_MSG(m_stats.nTotalBytes >= item->GetSize(), "VirtualOutputQueue::Dequeue: voq total bytes error");
@@ -481,6 +479,62 @@ VirtualOutputQueue::Evict(uint32_t chunckSize, uint32_t maxChunckNum, std::vecto
     }
 
     return success;
+}
+
+void
+VirtualOutputQueue::MoveItemToDram(Ptr<QueueDiscItem> item, bool newDramBuffer)
+{
+    NS_LOG_FUNCTION(this);
+
+    NS_ASSERT_MSG(item->GetPacket()->GetLocation() == Packet::Location::SRAM,
+                  "VirtualOutputQueue::MoveItemToDram: packet location error");
+    NS_ASSERT_MSG(m_stats.nSramTotalBytes >= item->GetSize(),
+                  "VirtualOutputQueue::MoveItemToDram: voq sram total bytes error");
+    NS_ASSERT_MSG(m_stats.nSramTotalPackets >= 1,
+                  "VirtualOutputQueue::MoveItemToDram: voq sram total pkts error");
+    NS_ASSERT_MSG(m_stats.nSramBufferOccupy >= item->GetPacket()->GetSramBufferOccupy(),
+                  "VirtualOutputQueue::MoveItemToDram: voq sram buffer occupy error");
+
+    m_stats.nSramTotalBytes -= item->GetSize();
+    m_stats.nSramTotalPackets -= 1;
+    m_stats.nSramBufferOccupy -= item->GetPacket()->GetSramBufferOccupy();
+
+    if (newDramBuffer) {
+        m_stats.nDramBufferOccupy += 1;
+        m_tracePacketEvicted(GetId());
+    }
+}
+
+void
+VirtualOutputQueue::MoveItemToSram(Ptr<QueueDiscItem> item, bool removeDramBuffer)
+{
+    NS_LOG_FUNCTION(this);
+
+    NS_ASSERT_MSG(item->GetPacket()->GetLocation() == Packet::Location::DRAM,
+                  "VirtualOutputQueue::MoveItemToSram: packet location error");
+
+    m_stats.nSramTotalBytes += item->GetSize();
+    m_stats.nSramTotalPackets += 1;
+    m_stats.nSramBufferOccupy += item->GetPacket()->GetSramBufferOccupy();
+
+    if (removeDramBuffer) {
+        NS_ASSERT_MSG(m_stats.nDramBufferOccupy >= 1,
+                      "VirtualOutputQueue::MoveItemToSram: voq dram buffer occupy error");
+        m_stats.nDramBufferOccupy -= 1;
+    }
+}
+
+void
+VirtualOutputQueue::AttachDramBundle(Ptr<DramBundle> bundle)
+{
+    NS_LOG_FUNCTION(this);
+
+    NS_ASSERT_MSG(bundle, "VirtualOutputQueue::AttachDramBundle: dram bundle should not be null");
+
+    if (m_lastDramBundle != bundle) {
+        m_stats.nDramBufferOccupy += 1;
+        m_lastDramBundle = bundle;
+    }
 }
 
 void

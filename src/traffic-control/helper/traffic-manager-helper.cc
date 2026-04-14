@@ -20,9 +20,13 @@
 #include "traffic-manager-helper.h"
 
 #include "ns3/hybrid-virtual-output-queue.h"
+#include "ns3/themis-virtual-output-queue.h"
 #include "ns3/unified-virtual-output-queue.h"
 #include "ns3/DT-admission-control.h"
 #include "ns3/DT-eviction-control.h"
+#include "ns3/themis-admission-control.h"
+#include "ns3/themis-eviction-control.h"
+#include "ns3/bandwidth-aware-eviction-control.h"
 #include "ns3/string.h"
 
 #include "ns3/log.h"
@@ -88,6 +92,11 @@ TrafficManagerHelper::Setup()
         case (TrafficManagerConfig::BufferManagerPolicy::OCCAMY): {
             m_admissionControlFactory.SetTypeId("ns3::DTAdmissionControl");              
             m_evictionControlFactory.SetTypeId("ns3::OccamyEvictionControl");
+            break;
+        }
+        case (TrafficManagerConfig::BufferManagerPolicy::THEMIS): {
+            m_admissionControlFactory.SetTypeId("ns3::ThemisAdmissionControl");
+            m_evictionControlFactory.SetTypeId("ns3::ThemisEvictionControl");
             break;
         }
         default: {
@@ -166,7 +175,9 @@ TrafficManagerHelper::Install(Ptr<Node> node)
     for (uint32_t i = 0; i < voqManager->GetNVOQ(); i++) {
         // only support one queue per priority now
         Ptr<VirtualOutputQueue> queue;
-        if (m_tmConfig.bufferModel == TrafficManagerConfig::BufferModel::SRAM_EVICT_DRAM) {
+        if (m_tmConfig.bmPolicy == TrafficManagerConfig::BufferManagerPolicy::THEMIS) {
+            queue = CreateObject<ThemisVirtualOutputQueue>();
+        } else if (m_tmConfig.bufferModel == TrafficManagerConfig::BufferModel::SRAM_EVICT_DRAM) {
             queue = CreateObject<HybridVirtualOutputQueue>();
         } else if ((m_tmConfig.bufferModel == TrafficManagerConfig::BufferModel::SRAM_ONLY)
             || (m_tmConfig.bufferModel == TrafficManagerConfig::BufferModel::DRAM_DIRECT)) {

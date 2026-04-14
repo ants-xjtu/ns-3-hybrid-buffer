@@ -20,6 +20,7 @@ struct TrafficManagerConfig
         DT,
         BANDWIDTH_AWARE,
         OCCAMY,
+        THEMIS,
         NONE
     };
 

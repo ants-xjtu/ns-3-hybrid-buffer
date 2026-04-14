@@ -377,12 +377,16 @@ main(int argc, char* argv[])
     simHelper.EnableGlobalStatsTracing();
     // simHelper.EnablePortThroughputTracing(MicroSeconds(measureWindowUs));
     simHelper.EnableSramThroughputTracing(MicroSeconds(measureWindowUs));
+    simHelper.EnableSramBufferUsageTracing();
+    
     simHelper.EnableWBufferThroughputTracing(MicroSeconds(measureWindowUs));
-    simHelper.EnableHbmThroughputTracing(MicroSeconds(measureWindowUs));
-    // simHelper.EnablePacketArrivalTracing();
-    // simHelper.EnableVOQUsageTracing();
-    simHelper.EnableDramBufferUsageTracing();
     simHelper.EnableWriteBufferUsageTracing();
+    
+    simHelper.EnableHbmThroughputTracing(MicroSeconds(measureWindowUs));
+    simHelper.EnableDramBufferUsageTracing();
+    
+    simHelper.EnablePacketArrivalTracing();
+    simHelper.EnableVOQUsageTracing();
 
     simHelper.Run();
 

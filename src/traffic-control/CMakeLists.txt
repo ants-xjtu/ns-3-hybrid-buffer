@@ -35,16 +35,19 @@ build_lib(
     model/virtual-output-queue-manager.cc
     model/virtual-output-queue.cc
     model/hybrid-virtual-output-queue.cc
+    model/themis-virtual-output-queue.cc
     model/unified-virtual-output-queue.cc
     ### eviction control
     model/eviction-control.cc
     model/bandwidth-aware-eviction-control.cc
     model/DT-eviction-control.cc
     model/occamy-eviction-control.cc
+    model/themis-eviction-control.cc
     ### admission control
     model/admission-control.cc
     model/DT-admission-control.cc
     model/bandwidth-aware-admission-control.cc
+    model/themis-admission-control.cc
     ### scheduler
     model/credit-scheduler.cc
     model/dram-scheduler.cc
@@ -87,16 +90,19 @@ build_lib(
     model/virtual-output-queue-manager.h
     model/virtual-output-queue.h
     model/hybrid-virtual-output-queue.h
+    model/themis-virtual-output-queue.h
     model/unified-virtual-output-queue.h
     ### eviction control
     model/eviction-control.h
     model/bandwidth-aware-eviction-control.h
     model/DT-eviction-control.h
     model/occamy-eviction-control.h
+    model/themis-eviction-control.h
     ### admission control
     model/admission-control.h
     model/DT-admission-control.h
     model/bandwidth-aware-admission-control.h
+    model/themis-admission-control.h
     ### scheduler
     model/credit-scheduler.h
     model/dram-scheduler.h
