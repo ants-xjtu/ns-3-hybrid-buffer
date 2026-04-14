@@ -412,7 +412,7 @@ VirtualOutputQueue::Dequeue(uint32_t &credit, std::vector<Ptr<QueueDiscItem>>& i
             m_stats.nTotalPackets -= 1;
 
             m_stats.nTotalDequeuedBytes += item->GetSize();
-            m_stats.nTotalDequeuedPackets += item->GetSize();
+            m_stats.nTotalDequeuedPackets += 1;
             m_stats.nPeriodDequeuedBytes += item->GetSize();
 
             if (item->GetPacket()->GetLocation() == Packet::Location::SRAM) {
