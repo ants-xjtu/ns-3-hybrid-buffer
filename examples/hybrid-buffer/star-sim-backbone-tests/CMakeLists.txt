@@ -32,9 +32,12 @@ foreach(source_file ${test_sources})
         ../applications/ai-workload-tracker.cc
         ../applications/traffic-matrix-app-helper.cc
         ../applications/matrix-udp-application.cc
+        ../applications/incremental-udp-application.cc
+        ../applications/relative-port-traffic-loader.cc
         ../applications/traffic-matrix-scenario.cc
         ../helper/ai-workload-star-sim-helper.cc
         ../helper/matrix-star-sim-helper.cc
+        ../helper/relative-port-udp-star-sim-helper.cc
         ../helper/sim-helper.cc
         ../helper/star-sim-helper.cc
         ../helper/star-sim-base.cc
@@ -46,9 +49,12 @@ foreach(source_file ${test_sources})
         ../applications/ai-workload-tracker.h
         ../applications/traffic-matrix-app-helper.h
         ../applications/matrix-udp-application.h
+        ../applications/incremental-udp-application.h
+        ../applications/relative-port-traffic-loader.h
         ../applications/traffic-matrix-scenario.h
         ../helper/ai-workload-star-sim-helper.h
         ../helper/matrix-star-sim-helper.h
+        ../helper/relative-port-udp-star-sim-helper.h
         ../helper/sim-helper.h
         ../helper/star-sim-helper.h
         ../helper/star-sim-base.h

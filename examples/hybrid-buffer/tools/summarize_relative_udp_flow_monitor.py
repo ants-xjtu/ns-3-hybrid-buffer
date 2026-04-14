@@ -1,0 +1,123 @@
+#!/usr/bin/env python3
+
+import argparse
+import csv
+import xml.etree.ElementTree as ET
+from pathlib import Path
+
+
+REPO_ROOT = Path(__file__).resolve().parents[3]
+DEFAULT_RESULTS_ROOT = REPO_ROOT / "results" / "star-sim-test-04-relative-udp"
+DEFAULT_OUTPUT_CSV = DEFAULT_RESULTS_ROOT / "summary" / "relative-udp-flow-monitor-summary.csv"
+TEST_NAME = "star-sim-test-04-relative-udp"
+BMS = ["dt-evict", "bbm", "occamy", "dt-spill"]
+
+
+def parse_args() -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        description="Summarize per-run flow-monitor XML totals for relative UDP star-sim results."
+    )
+    parser.add_argument(
+        "--results-root",
+        type=Path,
+        default=DEFAULT_RESULTS_ROOT,
+        help="Root directory containing <bm>/<gbps>g-1ms/flow-monitor/flow-monitor-*.xml",
+    )
+    parser.add_argument(
+        "--output",
+        type=Path,
+        default=DEFAULT_OUTPUT_CSV,
+        help="Output summary CSV path",
+    )
+    parser.add_argument(
+        "--segment-ms",
+        type=int,
+        default=1,
+        help="Segment length encoded in result directory names, e.g. 1 for <gbps>g-1ms",
+    )
+    return parser.parse_args()
+
+
+def summarize_flow_monitor(xml_path: Path) -> dict[str, int]:
+    root = ET.parse(xml_path).getroot()
+    flow_stats = root.find("FlowStats")
+    if flow_stats is None:
+        raise ValueError(f"FlowStats section missing in {xml_path}")
+
+    totals = {
+        "tx_packets": 0,
+        "rx_packets": 0,
+        "lost_packets": 0,
+        "tx_bytes": 0,
+        "rx_bytes": 0,
+    }
+    for flow in flow_stats:
+        totals["tx_packets"] += int(flow.attrib.get("txPackets", 0))
+        totals["rx_packets"] += int(flow.attrib.get("rxPackets", 0))
+        totals["lost_packets"] += int(flow.attrib.get("lostPackets", 0))
+        totals["tx_bytes"] += int(flow.attrib.get("txBytes", 0))
+        totals["rx_bytes"] += int(flow.attrib.get("rxBytes", 0))
+    return totals
+
+
+def collect_rows(results_root: Path, segment_ms: int) -> list[dict[str, object]]:
+    rows: list[dict[str, object]] = []
+    for bm in BMS:
+        bm_dir = results_root / bm
+        if not bm_dir.is_dir():
+            continue
+
+        for run_dir in sorted(bm_dir.glob(f"*g-{segment_ms}ms")):
+            gbps = int(run_dir.name.split("g-", 1)[0])
+            xml_path = run_dir / "flow-monitor" / f"flow-monitor-{TEST_NAME}.xml"
+            if not xml_path.is_file():
+                continue
+
+            totals = summarize_flow_monitor(xml_path)
+            tx_packets = totals["tx_packets"]
+            rx_packets = totals["rx_packets"]
+            rows.append(
+                {
+                    "bm": bm,
+                    "gbps": gbps,
+                    **totals,
+                    "delivery_ratio": (rx_packets / tx_packets) if tx_packets else 0.0,
+                }
+            )
+
+    rows.sort(key=lambda row: (row["bm"], row["gbps"]))
+    return rows
+
+
+def write_rows(rows: list[dict[str, object]], output_csv: Path) -> None:
+    output_csv.parent.mkdir(parents=True, exist_ok=True)
+    with output_csv.open("w", newline="", encoding="ascii") as handle:
+        writer = csv.DictWriter(
+            handle,
+            fieldnames=[
+                "bm",
+                "gbps",
+                "tx_packets",
+                "rx_packets",
+                "lost_packets",
+                "tx_bytes",
+                "rx_bytes",
+                "delivery_ratio",
+            ],
+        )
+        writer.writeheader()
+        writer.writerows(rows)
+
+
+def main() -> int:
+    args = parse_args()
+    rows = collect_rows(args.results_root, args.segment_ms)
+    if not rows:
+        raise ValueError(f"no matching flow-monitor XML files found under {args.results_root}")
+    write_rows(rows, args.output)
+    print(f"Wrote {len(rows)} rows to {args.output}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

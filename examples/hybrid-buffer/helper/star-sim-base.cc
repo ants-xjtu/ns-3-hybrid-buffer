@@ -683,7 +683,7 @@ StarSimBase::TraceTrafficManager()
         AsciiTraceHelper ascii;
         std::stringstream traceFname;
         traceFname << "tm-stats-" << m_simName << ".csv";
-        Ptr<OutputStreamWrapper> stream = ascii.CreateFileStream(traceFname.str());
+        Ptr<OutputStreamWrapper> stream = ascii.CreateFileStream(ResolveOutputPath(traceFname.str()));
         *stream->GetStream() 
             << "time,sram_buffered_bytes,sram_buffered_pkts,dram_buffered_bytes,dram_buffered_pkts,total_buffered_bytes,total_buffered_pkts,total_dropped_bytes,total_dropped_pkts" 
             << std::endl;
@@ -706,7 +706,7 @@ StarSimBase::TraceTrafficManager()
         AsciiTraceHelper ascii;
         std::stringstream traceFname;
         traceFname << "voq-stats-" << m_simName  << ".csv";
-        Ptr<OutputStreamWrapper> stream = ascii.CreateFileStream(traceFname.str());
+        Ptr<OutputStreamWrapper> stream = ascii.CreateFileStream(ResolveOutputPath(traceFname.str()));
         *stream->GetStream() 
             << "time,port,priority,vod_id,sram_buffered_bytes,sram_buffered_pkts,sram_buffer_occupy,dram_buffered_bytes,dram_buffered_pkts,dram_buffer_occupy,total_buffered_bytes,total_buffered_pkts,total_dropped_bytes,total_dropped_pkts,state" 
             << std::endl;
@@ -729,7 +729,7 @@ StarSimBase::TraceTrafficManager()
         AsciiTraceHelper ascii;
         std::stringstream traceFname;
         traceFname << "packet-admin-" << m_simName  << ".csv";
-        Ptr<OutputStreamWrapper> stream = ascii.CreateFileStream(traceFname.str());
+        Ptr<OutputStreamWrapper> stream = ascii.CreateFileStream(ResolveOutputPath(traceFname.str()));
         *stream->GetStream() 
             << "time,port,priority,bm_result,rank,uid" 
             << std::endl;
@@ -743,7 +743,7 @@ StarSimBase::TraceTrafficManager()
         AsciiTraceHelper ascii;
         std::stringstream traceFname;
         traceFname << "packet-read-latency-" << m_simName << ".csv";
-        Ptr<OutputStreamWrapper> stream = ascii.CreateFileStream(traceFname.str());
+        Ptr<OutputStreamWrapper> stream = ascii.CreateFileStream(ResolveOutputPath(traceFname.str()));
         *stream->GetStream() << "time,port,priority,start,queue_end,arrive,depart,end,delay,queuing_delay,memory_delay,actual_delay" << std::endl;
 
         tm->TraceConnectWithoutContext(
@@ -765,7 +765,7 @@ StarSimBase::TraceOnChipBuffer()
         AsciiTraceHelper ascii;
         std::stringstream traceFname;
         traceFname << "sram-buffer-usage-" << m_simName << ".csv";
-        Ptr<OutputStreamWrapper> stream = ascii.CreateFileStream(traceFname.str());
+        Ptr<OutputStreamWrapper> stream = ascii.CreateFileStream(ResolveOutputPath(traceFname.str()));
         *stream->GetStream() << "time,free_sram_buffers,free_sram_bytes,allocated_sram_buffers,allocated_sram_bytes" << std::endl;
 
         onChipBuffer->TraceConnectWithoutContext(
@@ -782,7 +782,7 @@ StarSimBase::TraceOnChipBuffer()
         m_sramWriteBytes = 0;
         std::stringstream traceFname;
         traceFname << "sram-throughput-" << m_simName << ".csv";
-        Ptr<OutputStreamWrapper> stream = ascii.CreateFileStream(traceFname.str());
+        Ptr<OutputStreamWrapper> stream = ascii.CreateFileStream(ResolveOutputPath(traceFname.str()));
         *stream->GetStream() << "start,end,read_rate,write_rate,total_rate" << std::endl;
 
         onChipBuffer->TraceConnectWithoutContext(
@@ -815,7 +815,7 @@ StarSimBase::TraceOffChipBuffer()
         AsciiTraceHelper ascii;
         std::stringstream traceFname;
         traceFname << "wcache-usage-" << m_simName << ".csv";
-        Ptr<OutputStreamWrapper> stream = ascii.CreateFileStream(traceFname.str());
+        Ptr<OutputStreamWrapper> stream = ascii.CreateFileStream(ResolveOutputPath(traceFname.str()));
         *stream->GetStream() << "time,free_wbuffer_buffers,free_wbuffer_bytes,allocated_wbuffer_buffers,allocated_wbuffer_bytes" << std::endl;
 
         offChipBuffer->TraceConnectWithoutContext(
@@ -831,7 +831,7 @@ StarSimBase::TraceOffChipBuffer()
         AsciiTraceHelper ascii;
         std::stringstream traceFname;
         traceFname << "dram-buffer-usage-" << m_simName << ".csv";
-        Ptr<OutputStreamWrapper> stream = ascii.CreateFileStream(traceFname.str());
+        Ptr<OutputStreamWrapper> stream = ascii.CreateFileStream(ResolveOutputPath(traceFname.str()));
         *stream->GetStream() << "time,free_dram_buffers,free_dram_bytes,allocated_dram_buffers,allocated_dram_bytes" << std::endl;
 
         offChipBuffer->TraceConnectWithoutContext(
@@ -851,7 +851,7 @@ StarSimBase::TraceOffChipBuffer()
         AsciiTraceHelper ascii;
         std::stringstream traceFname;
         traceFname << "wcache-throughput-" << m_simName << ".csv";
-        Ptr<OutputStreamWrapper> stream = ascii.CreateFileStream(traceFname.str());
+        Ptr<OutputStreamWrapper> stream = ascii.CreateFileStream(ResolveOutputPath(traceFname.str()));
         *stream->GetStream() << "start,end,read_rate,write_rate,total_rate" << std::endl;
         
         offChipBuffer->TraceConnectWithoutContext(
@@ -878,7 +878,7 @@ StarSimBase::TraceOffChipBuffer()
         m_dramWriteBytes = 0;
         std::stringstream traceFname;
         traceFname << "dram-throughput-" << m_simName << ".csv";
-        Ptr<OutputStreamWrapper> stream = ascii.CreateFileStream(traceFname.str());
+        Ptr<OutputStreamWrapper> stream = ascii.CreateFileStream(ResolveOutputPath(traceFname.str()));
         *stream->GetStream() << "start,end,read_rate,write_rate,total_rate" << std::endl;
         
         offChipBuffer->TraceConnectWithoutContext(
@@ -901,7 +901,7 @@ StarSimBase::TraceOffChipBuffer()
         AsciiTraceHelper ascii;
         std::stringstream traceFname;
         traceFname << "dram-scheduler-stats-" << m_simName << ".csv";
-        Ptr<OutputStreamWrapper> stream = ascii.CreateFileStream(traceFname.str());
+        Ptr<OutputStreamWrapper> stream = ascii.CreateFileStream(ResolveOutputPath(traceFname.str()));
         *stream->GetStream() << "time,recv_write_bytes,recv_write_pkts,issue_write_bytes,issue_write_pkts,cancel_write_bytes,cancel_write_pkts,recv_read_bytes,recv_read_pkts,issue_read_bytes,issue_read_pkts,forward_read_bytes,forward_read_pkts" << std::endl;
 
         offChipBuffer->TraceConnectWithoutContext(
@@ -936,7 +936,7 @@ StarSimBase::TracePort()
         AsciiTraceHelper ascii;
         std::stringstream traceFname;
         traceFname << "port-tx-complete-" << m_simName << ".csv";
-        Ptr<OutputStreamWrapper> stream = ascii.CreateFileStream(traceFname.str());
+        Ptr<OutputStreamWrapper> stream = ascii.CreateFileStream(ResolveOutputPath(traceFname.str()));
         *stream->GetStream() << "time,port,size,uid" << std::endl;
 
         for (uint32_t i : tracePorts) {
@@ -944,7 +944,7 @@ StarSimBase::TracePort()
             AsciiTraceHelper ascii;
             std::stringstream traceFname;
             traceFname << "port-tx-complete-" << m_simName << "-port-" << i << ".csv";
-            Ptr<OutputStreamWrapper> perPortStream = ascii.CreateFileStream(traceFname.str());
+            Ptr<OutputStreamWrapper> perPortStream = ascii.CreateFileStream(ResolveOutputPath(traceFname.str()));
             *perPortStream->GetStream() << "time,size,uid" << std::endl;
 
             AsciiTraceHelper throughputAscii;
@@ -975,7 +975,7 @@ StarSimBase::TracePort()
         AsciiTraceHelper ascii;
         std::stringstream traceFname;
         traceFname << "egress-buffer-usage-" << m_simName << ".csv";
-        Ptr<OutputStreamWrapper> stream = ascii.CreateFileStream(traceFname.str());
+        Ptr<OutputStreamWrapper> stream = ascii.CreateFileStream(ResolveOutputPath(traceFname.str()));
         *stream->GetStream() << "time,port,egress_buffer_usage" << std::endl;
         
         tm->TraceConnectWithoutContext(
