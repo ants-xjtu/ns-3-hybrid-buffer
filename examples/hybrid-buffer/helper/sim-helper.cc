@@ -3,6 +3,7 @@
 #include "ns3/system-path.h"
 
 #include <ctime>
+#include <sstream>
 
 namespace ns3
 {
@@ -51,6 +52,10 @@ ResolveTraceSubdir(const std::string& filename)
     {
         return "rdma";
     }
+    if (StartsWith(filename, "drop-"))
+    {
+        return "drop";
+    }
     if (StartsWith(filename, "flow-monitor-"))
     {
         return "flow-monitor";
@@ -87,6 +92,57 @@ SimHelper::TraceFlows()
     }
     std::cout << "Enable Flow Monitor." << std::endl;
     m_flowMonitorHelper.InstallAll();
+}
+
+void
+SimHelper::TraceDrops()
+{
+    NS_LOG_FUNCTION(this);
+
+    AsciiTraceHelper ascii;
+    std::stringstream traceFname;
+    traceFname << "drop-events-" << m_simName << ".csv";
+    m_dropEventTraceStream = ascii.CreateFileStream(ResolveOutputPath(traceFname.str()));
+    *m_dropEventTraceStream->GetStream() << "time_us,source,context,bytes,uid,extra" << std::endl;
+
+    for (uint32_t nodeId = 0; nodeId < NodeList::GetNNodes(); ++nodeId)
+    {
+        Ptr<Node> node = NodeList::GetNode(nodeId);
+        for (uint32_t deviceId = 0; deviceId < node->GetNDevices(); ++deviceId)
+        {
+            Ptr<NetDevice> device = node->GetDevice(deviceId);
+            std::ostringstream ctx;
+            ctx << "node=" << nodeId << " device=" << deviceId;
+            const std::string context = ctx.str();
+
+            if (Ptr<PointToPointNetDevice> p2p = DynamicCast<PointToPointNetDevice>(device))
+            {
+                p2p->TraceConnect("MacTxDrop", context, MakeCallback(&SimHelper::TraceMacTxDrop, this));
+                p2p->TraceConnect("MacRxDrop", context, MakeCallback(&SimHelper::TraceMacRxDrop, this));
+                p2p->TraceConnect("PhyTxDrop", context, MakeCallback(&SimHelper::TracePhyTxDrop, this));
+                p2p->TraceConnect("PhyRxDrop", context, MakeCallback(&SimHelper::TracePhyRxDrop, this));
+            }
+
+            if (Ptr<QbbNetDevice> qbb = DynamicCast<QbbNetDevice>(device))
+            {
+                qbb->TraceConnect("QbbDrop", context, MakeCallback(&SimHelper::TraceQbbDrop, this));
+            }
+
+            Ptr<TrafficControlLayer> tc = node->GetObject<TrafficControlLayer>();
+            if (tc == nullptr)
+            {
+                continue;
+            }
+
+            Ptr<QueueDisc> rootQdisc = tc->GetRootQueueDiscOnDevice(device);
+            if (rootQdisc != nullptr)
+            {
+                rootQdisc->TraceConnect("Drop",
+                                        context,
+                                        MakeCallback(&SimHelper::TraceQueueDiscDrop, this));
+            }
+        }
+    }
 }
 
 SimHelper::SimHelper(std::string simName, Time start, Time stop)
@@ -246,6 +302,7 @@ SimHelper::SetupTracing()
 {
     NS_LOG_FUNCTION(this);
     Config::SetDefault("ns3::PcapFileWrapper::NanosecMode", BooleanValue(true));
+    TraceDrops();
     TraceTrafficManager();
     TraceOffChipBuffer();
     TraceOnChipBuffer();
@@ -295,6 +352,7 @@ void
 SimHelper::Finish()
 {
     NS_LOG_FUNCTION(this);
+    WriteDropSummary();
     if (!m_enableFlowMonitor)
     {
         return;
@@ -306,6 +364,99 @@ SimHelper::Finish()
     m_flowMonitorHelper.GetMonitor()->SerializeToXmlFile(ResolveOutputPath(flowMonitorFname.str()),
                                                          false,
                                                          false);
+}
+
+void
+SimHelper::RecordDropEvent(const std::string& source,
+                           const std::string& context,
+                           uint64_t bytes,
+                           uint64_t uid,
+                           const std::string& extra)
+{
+    auto& stats = m_dropStats[std::make_pair(source, context)];
+    stats.first += 1;
+    stats.second += bytes;
+
+    const uint64_t nowUs = Simulator::Now().GetMicroSeconds();
+    std::cout << "[drop]"
+              << " time_us=" << nowUs
+              << " source=" << source
+              << " context=\"" << context << "\""
+              << " bytes=" << bytes
+              << " uid=" << uid;
+    if (!extra.empty())
+    {
+        std::cout << " " << extra;
+    }
+    std::cout << std::endl;
+
+    if (m_dropEventTraceStream != nullptr)
+    {
+        *m_dropEventTraceStream->GetStream() << nowUs << "," << source << ",\"" << context << "\","
+                                             << bytes << "," << uid << ",\"" << extra << "\""
+                                             << std::endl;
+    }
+}
+
+void
+SimHelper::WriteDropSummary()
+{
+    AsciiTraceHelper ascii;
+    std::stringstream traceFname;
+    traceFname << "drop-stats-" << m_simName << ".csv";
+    Ptr<OutputStreamWrapper> stream = ascii.CreateFileStream(ResolveOutputPath(traceFname.str()));
+    *stream->GetStream() << "source,context,packets,bytes" << std::endl;
+    for (const auto& [key, stats] : m_dropStats)
+    {
+        *stream->GetStream() << key.first << ",\"" << key.second << "\"," << stats.first << ","
+                             << stats.second << std::endl;
+    }
+}
+
+void
+SimHelper::TraceMacTxDrop(std::string context, Ptr<const Packet> packet)
+{
+    RecordDropEvent("mac-tx-drop", context, packet ? packet->GetSize() : 0, packet ? packet->GetUid() : 0);
+}
+
+void
+SimHelper::TraceMacRxDrop(std::string context, Ptr<const Packet> packet)
+{
+    RecordDropEvent("mac-rx-drop", context, packet ? packet->GetSize() : 0, packet ? packet->GetUid() : 0);
+}
+
+void
+SimHelper::TracePhyTxDrop(std::string context, Ptr<const Packet> packet)
+{
+    RecordDropEvent("phy-tx-drop", context, packet ? packet->GetSize() : 0, packet ? packet->GetUid() : 0);
+}
+
+void
+SimHelper::TracePhyRxDrop(std::string context, Ptr<const Packet> packet)
+{
+    RecordDropEvent("phy-rx-drop", context, packet ? packet->GetSize() : 0, packet ? packet->GetUid() : 0);
+}
+
+void
+SimHelper::TraceQbbDrop(std::string context, Ptr<const Packet> packet, uint32_t queueIndex)
+{
+    std::ostringstream extra;
+    extra << "queue=" << queueIndex;
+    RecordDropEvent("qbb-drop",
+                    context,
+                    packet ? packet->GetSize() : 0,
+                    packet ? packet->GetUid() : 0,
+                    extra.str());
+}
+
+void
+SimHelper::TraceQueueDiscDrop(std::string context, Ptr<const QueueDiscItem> item)
+{
+    Ptr<const Packet> packet = item ? item->GetPacket() : nullptr;
+    RecordDropEvent("qdisc-drop",
+                    context,
+                    item ? item->GetSize() : 0,
+                    packet ? packet->GetUid() : 0);
 }
 
 } // namespace hb

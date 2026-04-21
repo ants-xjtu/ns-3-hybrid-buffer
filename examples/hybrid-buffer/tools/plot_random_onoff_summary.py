@@ -26,13 +26,13 @@ DEFAULT_RESULTS_ROOT = (
 DEFAULT_OUTPUT_DIR = DEFAULT_RESULTS_ROOT / "summary"
 TEST_NAME = "star-sim-test-03-matrix"
 TOPOLOGY_KINDS = ("geant22", "germany50")
-BMS = ["dt-evict", "bbm", "occamy", "pushout", "dt-spill"]
+BMS = ["dt-evict", "bbm", "occamy", "pushout", "themis"]
 BM_DIR_NAMES = {
     "dt-evict": "DT-EVICT",
     "bbm": "BBM",
     "occamy": "OCCAMY",
     "pushout": "PUSHOUT",
-    "dt-spill": "DT-SPILL",
+    "themis": "THEMIS",
 }
 markers = ("o", "x", ">", "+", "*")
 mstyles = []
@@ -412,6 +412,63 @@ def read_sampled_epochs(run_dir: Path) -> list[str]:
     return [line.strip() for line in epochs_path.read_text(encoding="ascii").splitlines() if line.strip()]
 
 
+def read_selected_epochs_manifest(load_dir: Path) -> list[str]:
+    selected_path = load_dir / "selected-epochs.txt"
+    if not selected_path.is_file():
+        return []
+    return [line.strip() for line in selected_path.read_text(encoding="ascii").splitlines() if line.strip()]
+
+
+def read_input_matrix_source(run_dir: Path) -> str:
+    source_path = run_dir / "input-matrix-source.txt"
+    if not source_path.is_file():
+        return ""
+    source_value = source_path.read_text(encoding="ascii").strip()
+    if not source_value:
+        return ""
+    return Path(source_value).name
+
+
+def epoch_label_for_run(run_dir: Path) -> str:
+    source_name = read_input_matrix_source(run_dir)
+    if source_name:
+        return Path(source_name).stem
+    return run_dir.name
+
+
+def discover_run_dirs(load_dir: Path) -> list[Path]:
+    direct_status = read_case_status(load_dir)
+    if direct_status:
+        return [load_dir]
+    return sorted(
+        [
+            path
+            for path in load_dir.iterdir()
+            if path.is_dir() and read_case_status(path)
+        ],
+        key=lambda path: path.name,
+    )
+
+
+def aggregate_usage_series(
+    series_list: list[list[tuple[float, int]]],
+) -> list[tuple[float, float]]:
+    if not series_list:
+        return []
+    if len(series_list) == 1:
+        return list(series_list[0])
+
+    values_by_time: dict[float, list[int]] = defaultdict(list)
+    for series in series_list:
+        for time_value, value in series:
+            values_by_time[time_value].append(value)
+
+    return [
+        (time_value, sum(values) / len(values))
+        for time_value, values in sorted(values_by_time.items())
+    ]
+
+
 def kind_scenario_usage_factory():
     return {
         usage_key: {}
@@ -419,15 +476,171 @@ def kind_scenario_usage_factory():
     }
 
 
+def summarize_single_run(
+    kind: str,
+    bm: str,
+    load_label: str,
+    run_dir: Path,
+    test_name: str | None,
+) -> tuple[dict[str, object], dict[str, list[tuple[float, int]]]] | None:
+    run_test_name = infer_test_name(run_dir, test_name)
+    sampled_epochs = read_sampled_epochs(run_dir)
+
+    tm_stats_rows: list[dict[str, str]] = []
+    tm_stats_path = run_dir / f"tm-stats-{run_test_name}.csv"
+    if tm_stats_path.is_file():
+        tm_stats_rows = read_csv_rows(tm_stats_path)
+
+    flow_monitor_path = build_flow_monitor_path(run_dir, run_test_name)
+    if flow_monitor_path.is_file():
+        flow_totals = summarize_flow_monitor(flow_monitor_path)
+    else:
+        if not tm_stats_rows:
+            LOGGER.warning(
+                "Skipping %s: missing both flow-monitor XML and tm-stats CSV",
+                run_dir,
+            )
+            return None
+        LOGGER.warning(
+            "Flow-monitor XML missing for %s; falling back to tm-stats drop counters",
+            run_dir,
+        )
+        flow_totals = {
+            "tx_packets": 0,
+            "rx_packets": 0,
+            "tx_bytes": 0,
+            "rx_bytes": 0,
+            "xml_lost_packets": 0,
+            "total_dropped_pkts": read_last_counter(tm_stats_rows, "total_dropped_pkts"),
+            "total_dropped_bytes": read_last_counter(tm_stats_rows, "total_dropped_bytes"),
+            "delivery_ratio": 0.0,
+            "drop_rate": 0.0,
+        }
+
+    row: dict[str, object] = {
+        "kind": kind,
+        "bm": bm,
+        "load": float(load_label),
+        "load_label": load_label,
+        "epoch_label": epoch_label_for_run(run_dir),
+        "sampled_epoch_count": len(sampled_epochs),
+        "sampled_epochs": " ".join(sampled_epochs),
+        "input_matrix_source": read_input_matrix_source(run_dir),
+        **flow_totals,
+        "sram_dropped_pkts": 0,
+        "dram_dropped_pkts": 0,
+        "peak_wcache_bytes": 0,
+        "peak_sram_buffered_bytes": 0,
+        "peak_dram_buffered_bytes": 0,
+        "avg_sram_buffered_bytes": 0.0,
+        "avg_dram_buffered_bytes": 0.0,
+        "avg_total_buffered_bytes": 0.0,
+        "avg_wcache_usage_bytes": 0.0,
+    }
+    if tm_stats_rows:
+        row["sram_dropped_pkts"] = read_last_counter(tm_stats_rows, "sram_dropped_pkts")
+        row["dram_dropped_pkts"] = read_last_counter(tm_stats_rows, "dram_dropped_pkts")
+        row["avg_total_buffered_bytes"] = compute_average_from_rows(
+            tm_stats_rows,
+            "total_buffered_bytes",
+        )
+
+    usage_series: dict[str, list[tuple[float, int]]] = {}
+    for usage_key, spec in USAGE_SPECS.items():
+        usage_path = build_usage_path(run_dir, run_test_name, usage_key)
+        if not usage_path.is_file():
+            continue
+        source_rows = tm_stats_rows if spec["file_prefix"] == "tm-stats" else read_csv_rows(usage_path)
+        series = read_time_series_from_rows(source_rows, spec["column"])
+        if not series:
+            continue
+        usage_series[usage_key] = series
+        if "peak_field" in spec:
+            row[spec["peak_field"]] = max(value for _, value in series)
+        if "avg_field" in spec:
+            row[spec["avg_field"]] = compute_average(series)
+
+    return row, usage_series
+
+
+def aggregate_run_group(
+    kind: str,
+    bm: str,
+    load_label: str,
+    load_dir: Path,
+    run_rows: list[dict[str, object]],
+    run_usage: list[dict[str, list[tuple[float, int]]]],
+) -> tuple[dict[str, object], dict[str, list[tuple[float, float]]]]:
+    selected_epochs = read_selected_epochs_manifest(load_dir)
+    if not selected_epochs:
+        seen_epochs: set[str] = set()
+        for run_row in run_rows:
+            source_name = str(run_row.get("input_matrix_source", "")).strip()
+            if source_name:
+                seen_epochs.add(source_name)
+                continue
+            for epoch_name in str(run_row.get("sampled_epochs", "")).split():
+                if epoch_name:
+                    seen_epochs.add(epoch_name)
+        selected_epochs = sorted(seen_epochs)
+
+    average_fields = (
+        "tx_packets",
+        "rx_packets",
+        "tx_bytes",
+        "rx_bytes",
+        "xml_lost_packets",
+        "total_dropped_pkts",
+        "total_dropped_bytes",
+        "sram_dropped_pkts",
+        "dram_dropped_pkts",
+        "drop_rate",
+        "delivery_ratio",
+        "avg_sram_buffered_bytes",
+        "avg_dram_buffered_bytes",
+        "avg_total_buffered_bytes",
+        "avg_wcache_usage_bytes",
+        "peak_sram_buffered_bytes",
+        "peak_dram_buffered_bytes",
+        "peak_wcache_bytes",
+    )
+
+    row: dict[str, object] = {
+        "kind": kind,
+        "bm": bm,
+        "load": float(load_label),
+        "load_label": load_label,
+        "epoch_label": "",
+        "sampled_epoch_count": len(selected_epochs) if selected_epochs else len(run_rows),
+        "sampled_epochs": " ".join(selected_epochs),
+    }
+    for field in average_fields:
+        row[field] = sum(float(run_row[field]) for run_row in run_rows) / len(run_rows)
+
+    aggregated_usage = {
+        usage_key: aggregate_usage_series(
+            [
+                usage_map[usage_key]
+                for usage_map in run_usage
+                if usage_key in usage_map
+            ]
+        )
+        for usage_key in USAGE_SPECS
+    }
+    return row, aggregated_usage
+
+
 def collect_rows(
     results_root: Path,
     test_name: str | None,
 ) -> tuple[
     list[dict[str, object]],
-    dict[str, dict[str, dict[str, dict[str, list[tuple[float, int]]]]]],
+    list[dict[str, object]],
+    dict[str, dict[str, dict[str, dict[str, list[tuple[float, float]]]]]],
 ]:
     rows: list[dict[str, object]] = []
-    scenario_usage: dict[str, dict[str, dict[str, dict[str, list[tuple[float, int]]]]]] = defaultdict(
+    epoch_rows: list[dict[str, object]] = []
+    scenario_usage: dict[str, dict[str, dict[str, dict[str, list[tuple[float, float]]]]]] = defaultdict(
         lambda: defaultdict(kind_scenario_usage_factory)
     )
 
@@ -448,103 +661,68 @@ def collect_rows(
                 [path for path in bm_dir.iterdir() if path.is_dir() and path.name.startswith("load-")],
                 key=lambda path: float(path.name.removeprefix("load-")),
             )
-            LOGGER.info("Found %d run(s) for %s/%s", len(run_dirs), kind, bm)
-            for run_index, run_dir in enumerate(run_dirs, start=1):
-                load_label = run_dir.name.removeprefix("load-")
-                load_value = float(load_label)
-                status = read_case_status(run_dir)
-                if status != "OK":
-                    LOGGER.warning(
-                        "Skipping %s: case.status=%r (expected 'OK')",
-                        run_dir,
-                        status,
-                    )
+            LOGGER.info("Found %d load directory(s) for %s/%s", len(run_dirs), kind, bm)
+            for load_index, load_dir in enumerate(run_dirs, start=1):
+                load_label = load_dir.name.removeprefix("load-")
+                epoch_run_dirs = discover_run_dirs(load_dir)
+                if not epoch_run_dirs:
+                    LOGGER.warning("Skipping %s: no completed epoch runs found", load_dir)
                     continue
 
                 LOGGER.info(
-                    "Processing %s %s run %d/%d: %s (load=%s)",
+                    "Processing %s %s load %d/%d: %s with %d epoch run(s)",
                     kind,
                     bm,
-                    run_index,
+                    load_index,
                     len(run_dirs),
-                    run_dir,
-                    load_label,
+                    load_dir,
+                    len(epoch_run_dirs),
                 )
-                run_test_name = infer_test_name(run_dir, test_name)
-                sampled_epochs = read_sampled_epochs(run_dir)
 
-                tm_stats_rows: list[dict[str, str]] = []
-                tm_stats_path = run_dir / f"tm-stats-{run_test_name}.csv"
-                if tm_stats_path.is_file():
-                    tm_stats_rows = read_csv_rows(tm_stats_path)
-
-                flow_monitor_path = build_flow_monitor_path(run_dir, run_test_name)
-                if flow_monitor_path.is_file():
-                    flow_totals = summarize_flow_monitor(flow_monitor_path)
-                else:
-                    if not tm_stats_rows:
+                load_rows: list[dict[str, object]] = []
+                load_usage_maps: list[dict[str, list[tuple[float, int]]]] = []
+                for epoch_index, run_dir in enumerate(epoch_run_dirs, start=1):
+                    status = read_case_status(run_dir)
+                    if status != "OK":
                         LOGGER.warning(
-                            "Skipping %s: missing both flow-monitor XML and tm-stats CSV",
+                            "Skipping %s: case.status=%r (expected 'OK')",
                             run_dir,
+                            status,
                         )
                         continue
-                    LOGGER.warning(
-                        "Flow-monitor XML missing for %s; falling back to tm-stats drop counters",
+
+                    LOGGER.info(
+                        "Processing %s %s epoch %d/%d: %s",
+                        kind,
+                        bm,
+                        epoch_index,
+                        len(epoch_run_dirs),
                         run_dir,
                     )
-                    flow_totals = {
-                        "tx_packets": 0,
-                        "rx_packets": 0,
-                        "tx_bytes": 0,
-                        "rx_bytes": 0,
-                        "xml_lost_packets": 0,
-                        "total_dropped_pkts": read_last_counter(tm_stats_rows, "total_dropped_pkts"),
-                        "total_dropped_bytes": read_last_counter(tm_stats_rows, "total_dropped_bytes"),
-                        "delivery_ratio": 0.0,
-                        "drop_rate": 0.0,
-                    }
-
-                row: dict[str, object] = {
-                    "kind": kind,
-                    "bm": bm,
-                    "load": load_value,
-                    "load_label": load_label,
-                    "sampled_epoch_count": len(sampled_epochs),
-                    "sampled_epochs": " ".join(sampled_epochs),
-                    **flow_totals,
-                    "sram_dropped_pkts": 0,
-                    "dram_dropped_pkts": 0,
-                    "peak_wcache_bytes": 0,
-                    "peak_sram_buffered_bytes": 0,
-                    "peak_dram_buffered_bytes": 0,
-                    "avg_sram_buffered_bytes": 0.0,
-                    "avg_dram_buffered_bytes": 0.0,
-                    "avg_total_buffered_bytes": 0.0,
-                    "avg_wcache_usage_bytes": 0.0,
-                }
-                if tm_stats_rows:
-                    row["sram_dropped_pkts"] = read_last_counter(tm_stats_rows, "sram_dropped_pkts")
-                    row["dram_dropped_pkts"] = read_last_counter(tm_stats_rows, "dram_dropped_pkts")
-                    row["avg_total_buffered_bytes"] = compute_average_from_rows(
-                        tm_stats_rows,
-                        "total_buffered_bytes",
-                    )
-
-                for usage_key, spec in USAGE_SPECS.items():
-                    usage_path = build_usage_path(run_dir, run_test_name, usage_key)
-                    if not usage_path.is_file():
+                    run_summary = summarize_single_run(kind, bm, load_label, run_dir, test_name)
+                    if run_summary is None:
                         continue
-                    source_rows = tm_stats_rows if spec["file_prefix"] == "tm-stats" else read_csv_rows(usage_path)
-                    series = read_time_series_from_rows(source_rows, spec["column"])
-                    if not series:
-                        continue
-                    scenario_usage[kind][load_label][usage_key][bm] = series
-                    if "peak_field" in spec:
-                        row[spec["peak_field"]] = max(value for _, value in series)
-                    if "avg_field" in spec:
-                        row[spec["avg_field"]] = compute_average(series)
+                    run_row, usage_map = run_summary
+                    epoch_rows.append(run_row)
+                    load_rows.append(run_row)
+                    load_usage_maps.append(usage_map)
 
+                if not load_rows:
+                    LOGGER.warning("Skipping %s: no usable epoch runs found", load_dir)
+                    continue
+
+                row, aggregated_usage = aggregate_run_group(
+                    kind,
+                    bm,
+                    load_label,
+                    load_dir,
+                    load_rows,
+                    load_usage_maps,
+                )
                 rows.append(row)
+                for usage_key, series in aggregated_usage.items():
+                    if series:
+                        scenario_usage[kind][load_label][usage_key][bm] = series
                 LOGGER.info(
                     "Finished %s %s load=%s: total_drop_pkts=%s sram_drop_pkts=%s dram_drop_pkts=%s",
                     kind,
@@ -556,8 +734,17 @@ def collect_rows(
                 )
 
     rows.sort(key=lambda row: (str(row["kind"]), str(row["bm"]), float(row["load"])))
+    epoch_rows.sort(
+        key=lambda row: (
+            str(row["kind"]),
+            str(row["bm"]),
+            float(row["load"]),
+            str(row.get("epoch_label", "")),
+        )
+    )
     LOGGER.info("Collected %d random-onoff summary row(s)", len(rows))
-    return rows, {
+    LOGGER.info("Collected %d random-onoff epoch summary row(s)", len(epoch_rows))
+    return rows, epoch_rows, {
         kind: dict(load_map)
         for kind, load_map in sorted(scenario_usage.items())
     }
@@ -573,6 +760,7 @@ def write_summary_csv(rows: list[dict[str, object]], output_csv: Path, include_k
         [
             "bm",
             "load",
+            "epoch_label",
             "sampled_epoch_count",
             "sampled_epochs",
             "tx_packets",
@@ -727,12 +915,15 @@ def write_scenario_usage_outputs(
 def write_kind_outputs(
     kind: str,
     rows: list[dict[str, object]],
+    epoch_rows: list[dict[str, object]],
     scenario_usage: dict[str, dict[str, dict[str, list[tuple[float, int]]]]],
     kind_output_dir: Path,
 ) -> None:
     kind_output_dir.mkdir(parents=True, exist_ok=True)
     output_csv = kind_output_dir / "random-onoff-summary.csv"
+    epoch_output_csv = kind_output_dir / "random-onoff-epoch-summary.csv"
     write_summary_csv(rows, output_csv, include_kind=False)
+    write_summary_csv(epoch_rows, epoch_output_csv, include_kind=False)
     write_scenario_usage_outputs(kind, scenario_usage, kind_output_dir)
 
     for spec in SUMMARY_PLOTS:
@@ -754,20 +945,24 @@ def main() -> int:
         args.output_dir,
         args.test_name,
     )
-    rows, scenario_usage = collect_rows(args.results_root, args.test_name)
+    rows, epoch_rows, scenario_usage = collect_rows(args.results_root, args.test_name)
     if not rows:
         raise ValueError(f"no matching random-onoff run directories found under {args.results_root}")
 
     output_csv = args.output_dir / "random-onoff-summary.csv"
+    epoch_output_csv = args.output_dir / "random-onoff-epoch-summary.csv"
     write_summary_csv(rows, output_csv, include_kind=True)
+    write_summary_csv(epoch_rows, epoch_output_csv, include_kind=True)
 
     for kind in TOPOLOGY_KINDS:
         kind_rows = [row for row in rows if row["kind"] == kind]
+        kind_epoch_rows = [row for row in epoch_rows if row["kind"] == kind]
         if not kind_rows:
             continue
         write_kind_outputs(
             kind,
             kind_rows,
+            kind_epoch_rows,
             scenario_usage.get(kind, {}),
             args.output_dir / kind,
         )

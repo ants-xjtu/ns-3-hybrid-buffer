@@ -13,6 +13,8 @@
 #include <ns3/simulator.h>
 #include <ns3/udp-header.h>
 
+#include <iostream>
+
 // #include "ns3/unsched-tag.h"
 
 namespace ns3
@@ -102,6 +104,12 @@ RdmaHw::GetTypeId(void)
                           TimeValue(MicroSeconds(40000)),
                           MakeTimeAccessor(&RdmaHw::m_rto),
                           MakeTimeChecker())
+            .AddAttribute("LogRetransmissionEvents",
+                          "Print a log line whenever a QP retransmits, including whether the "
+                          "retransmission was triggered by timeout or NACK.",
+                          BooleanValue(true),
+                          MakeBooleanAccessor(&RdmaHw::m_logRetransmissionEvents),
+                          MakeBooleanChecker())
             .AddAttribute("EwmaGain",
                           "Control gain parameter which determines the level of rate decrease",
                           DoubleValue(1.0 / 16),
@@ -590,7 +598,10 @@ RdmaHw::ReceiveAck(Ptr<Packet> p, CustomHeader& ch)
     }
 
     if (ch.l3Prot == 0xFD) // NACK
+    {
+        LogRetransmissionEvent(qp, "nack");
         RecoverQueue(qp);
+    }
 
     // handle cnp
     if (cnp)
@@ -899,8 +910,35 @@ RdmaHw::HandleTimeout(Ptr<RdmaQueuePair> qp, Time rto)
     uint32_t nic_idx = GetNicIdxOfQp(qp);
     Ptr<QbbNetDevice> dev = m_nic[nic_idx].dev;
     qp->m_timeoutRetransmitCount++;
+    LogRetransmissionEvent(qp, "timeout");
     RecoverQueue(qp);
     dev->TriggerTransmit();
+}
+
+void
+RdmaHw::LogRetransmissionEvent(Ptr<RdmaQueuePair> qp, const char* reason)
+{
+    if (!m_logRetransmissionEvents || qp == nullptr)
+    {
+        return;
+    }
+
+    std::cout << "[rdma-retransmit]"
+              << " time_us=" << Simulator::Now().GetMicroSeconds()
+              << " reason=" << reason
+              << " node=" << (m_node ? static_cast<int64_t>(m_node->GetId()) : -1)
+              << " sip=" << qp->sip
+              << " sport=" << qp->sport
+              << " dip=" << qp->dip
+              << " dport=" << qp->dport
+              << " pg=" << qp->m_pg
+              << " snd_una=" << qp->snd_una
+              << " snd_nxt=" << qp->snd_nxt
+              << " on_the_fly=" << qp->GetOnTheFly()
+              << " bytes_left=" << qp->GetBytesLeft()
+              << " timeout_count=" << qp->m_timeoutRetransmitCount
+              << " rto_us=" << qp->GetRto(m_mtu).GetMicroSeconds()
+              << std::endl;
 }
 
 void

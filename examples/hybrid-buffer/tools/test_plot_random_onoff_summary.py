@@ -149,7 +149,7 @@ class PlotRandomOnOffSummaryTest(unittest.TestCase):
                 [(0.1, 64), (0.2, 256)],
             )
 
-            rows, scenario_usage = module.collect_rows(root, module.TEST_NAME)
+            rows, epoch_rows, scenario_usage = module.collect_rows(root, module.TEST_NAME)
             self.assertEqual(
                 rows,
                 [
@@ -158,8 +158,42 @@ class PlotRandomOnOffSummaryTest(unittest.TestCase):
                         "bm": "bbm",
                         "load": 0.3,
                         "load_label": "0.3",
+                        "epoch_label": "",
                         "sampled_epoch_count": 2,
                         "sampled_epochs": "part-001.txt part-002.txt",
+                        "tx_packets": 15.0,
+                        "rx_packets": 12.0,
+                        "tx_bytes": 1500.0,
+                        "rx_bytes": 1200.0,
+                        "xml_lost_packets": 0.0,
+                        "total_dropped_pkts": 3.0,
+                        "sram_dropped_pkts": 4.0,
+                        "dram_dropped_pkts": 3.0,
+                        "total_dropped_bytes": 300.0,
+                        "delivery_ratio": 12 / 15,
+                        "drop_rate": 3 / 15,
+                        "avg_sram_buffered_bytes": 320.0,
+                        "avg_dram_buffered_bytes": 3072.0,
+                        "avg_total_buffered_bytes": 3392.0,
+                        "avg_wcache_usage_bytes": 160.0,
+                        "peak_sram_buffered_bytes": 512.0,
+                        "peak_dram_buffered_bytes": 4096.0,
+                        "peak_wcache_bytes": 256.0,
+                    }
+                ],
+            )
+            self.assertEqual(
+                epoch_rows,
+                [
+                    {
+                        "kind": "germany50",
+                        "bm": "bbm",
+                        "load": 0.3,
+                        "load_label": "0.3",
+                        "epoch_label": "load-0.3",
+                        "sampled_epoch_count": 2,
+                        "sampled_epochs": "part-001.txt part-002.txt",
+                        "input_matrix_source": "",
                         "tx_packets": 15,
                         "rx_packets": 12,
                         "tx_bytes": 1500,
@@ -189,6 +223,189 @@ class PlotRandomOnOffSummaryTest(unittest.TestCase):
                             "sram": {"bbm": [(0.1, 128), (0.2, 512)]},
                             "dram": {"bbm": [(0.1, 4096), (0.2, 2048)]},
                             "wcache": {"bbm": [(0.1, 64), (0.2, 256)]},
+                        }
+                    }
+                },
+            )
+
+    def test_collect_rows_aggregates_epoch_runs_under_one_load(self):
+        module = load_script_module()
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            load_dir = root / "germany50" / "THEMIS" / "load-0.3"
+            epoch_one = load_dir / "part-010"
+            epoch_two = load_dir / "part-020"
+            epoch_one.mkdir(parents=True)
+            epoch_two.mkdir(parents=True)
+            (load_dir / "selected-epochs.txt").write_text(
+                "part-010.txt\npart-020.txt\n",
+                encoding="ascii",
+            )
+
+            for run_dir, tx_packets, rx_packets, tx_bytes, rx_bytes, sram_series, dram_series, wcache_series, sram_drop, dram_drop, source_name in [
+                (
+                    epoch_one,
+                    10,
+                    9,
+                    1000,
+                    900,
+                    [(0.1, 100), (0.2, 300)],
+                    [(0.1, 1000), (0.2, 2000)],
+                    [(0.1, 40), (0.2, 60)],
+                    [0, 2],
+                    [0, 1],
+                    "part-010.txt",
+                ),
+                (
+                    epoch_two,
+                    20,
+                    18,
+                    2000,
+                    1800,
+                    [(0.1, 200), (0.2, 500)],
+                    [(0.1, 500), (0.2, 1500)],
+                    [(0.1, 30), (0.2, 70)],
+                    [1, 4],
+                    [2, 3],
+                    "part-020.txt",
+                ),
+            ]:
+                (run_dir / "case.status").write_text("OK\n", encoding="ascii")
+                (run_dir / "input-matrix-source.txt").write_text(
+                    f"/tmp/{source_name}\n",
+                    encoding="ascii",
+                )
+
+                flow_monitor = run_dir / f"flow-monitor-{module.TEST_NAME}.xml"
+                root_node = ET.Element("FlowMonitor")
+                flow_stats = ET.SubElement(root_node, "FlowStats")
+                ET.SubElement(
+                    flow_stats,
+                    "Flow",
+                    flowId="1",
+                    txBytes=str(tx_bytes),
+                    rxBytes=str(rx_bytes),
+                    txPackets=str(tx_packets),
+                    rxPackets=str(rx_packets),
+                    lostPackets="0",
+                )
+                ET.ElementTree(root_node).write(flow_monitor, encoding="ascii")
+
+                self.write_tm_stats_csv(
+                    run_dir / f"tm-stats-{module.TEST_NAME}.csv",
+                    sram_series,
+                    dram_series,
+                    sram_dropped_pkts=sram_drop,
+                    dram_dropped_pkts=dram_drop,
+                )
+                self.write_usage_csv(
+                    run_dir / f"wcache-usage-{module.TEST_NAME}.csv",
+                    "allocated_wbuffer_bytes",
+                    wcache_series,
+                )
+
+            rows, epoch_rows, scenario_usage = module.collect_rows(root, module.TEST_NAME)
+            self.assertEqual(
+                rows,
+                [
+                    {
+                        "kind": "germany50",
+                        "bm": "themis",
+                        "load": 0.3,
+                        "load_label": "0.3",
+                        "epoch_label": "",
+                        "sampled_epoch_count": 2,
+                        "sampled_epochs": "part-010.txt part-020.txt",
+                        "tx_packets": 15.0,
+                        "rx_packets": 13.5,
+                        "tx_bytes": 1500.0,
+                        "rx_bytes": 1350.0,
+                        "xml_lost_packets": 0.0,
+                        "total_dropped_pkts": 1.5,
+                        "sram_dropped_pkts": 3.0,
+                        "dram_dropped_pkts": 2.0,
+                        "total_dropped_bytes": 150.0,
+                        "delivery_ratio": 0.9,
+                        "drop_rate": 0.1,
+                        "avg_sram_buffered_bytes": 275.0,
+                        "avg_dram_buffered_bytes": 1250.0,
+                        "avg_total_buffered_bytes": 1525.0,
+                        "avg_wcache_usage_bytes": 50.0,
+                        "peak_sram_buffered_bytes": 400.0,
+                        "peak_dram_buffered_bytes": 1750.0,
+                        "peak_wcache_bytes": 65.0,
+                    }
+                ],
+            )
+            self.assertEqual(
+                epoch_rows,
+                [
+                    {
+                        "kind": "germany50",
+                        "bm": "themis",
+                        "load": 0.3,
+                        "load_label": "0.3",
+                        "epoch_label": "part-010",
+                        "sampled_epoch_count": 0,
+                        "sampled_epochs": "",
+                        "input_matrix_source": "part-010.txt",
+                        "tx_packets": 10,
+                        "rx_packets": 9,
+                        "tx_bytes": 1000,
+                        "rx_bytes": 900,
+                        "xml_lost_packets": 0,
+                        "total_dropped_pkts": 1,
+                        "sram_dropped_pkts": 2,
+                        "dram_dropped_pkts": 1,
+                        "total_dropped_bytes": 100,
+                        "delivery_ratio": 0.9,
+                        "drop_rate": 0.1,
+                        "avg_sram_buffered_bytes": 200.0,
+                        "avg_dram_buffered_bytes": 1500.0,
+                        "avg_total_buffered_bytes": 1700.0,
+                        "avg_wcache_usage_bytes": 50.0,
+                        "peak_sram_buffered_bytes": 300,
+                        "peak_dram_buffered_bytes": 2000,
+                        "peak_wcache_bytes": 60,
+                    },
+                    {
+                        "kind": "germany50",
+                        "bm": "themis",
+                        "load": 0.3,
+                        "load_label": "0.3",
+                        "epoch_label": "part-020",
+                        "sampled_epoch_count": 0,
+                        "sampled_epochs": "",
+                        "input_matrix_source": "part-020.txt",
+                        "tx_packets": 20,
+                        "rx_packets": 18,
+                        "tx_bytes": 2000,
+                        "rx_bytes": 1800,
+                        "xml_lost_packets": 0,
+                        "total_dropped_pkts": 2,
+                        "sram_dropped_pkts": 4,
+                        "dram_dropped_pkts": 3,
+                        "total_dropped_bytes": 200,
+                        "delivery_ratio": 0.9,
+                        "drop_rate": 0.1,
+                        "avg_sram_buffered_bytes": 350.0,
+                        "avg_dram_buffered_bytes": 1000.0,
+                        "avg_total_buffered_bytes": 1350.0,
+                        "avg_wcache_usage_bytes": 50.0,
+                        "peak_sram_buffered_bytes": 500,
+                        "peak_dram_buffered_bytes": 1500,
+                        "peak_wcache_bytes": 70,
+                    },
+                ],
+            )
+            self.assertEqual(
+                scenario_usage,
+                {
+                    "germany50": {
+                        "0.3": {
+                            "sram": {"themis": [(0.1, 150.0), (0.2, 400.0)]},
+                            "dram": {"themis": [(0.1, 750.0), (0.2, 1750.0)]},
+                            "wcache": {"themis": [(0.1, 35.0), (0.2, 65.0)]},
                         }
                     }
                 },
@@ -232,9 +449,10 @@ class PlotRandomOnOffSummaryTest(unittest.TestCase):
                 }
             }
 
-            module.write_kind_outputs("germany50", rows, scenario_usage, output_dir)
+            module.write_kind_outputs("germany50", rows, [], scenario_usage, output_dir)
 
             self.assertTrue((output_dir / "random-onoff-summary.csv").is_file())
+            self.assertTrue((output_dir / "random-onoff-epoch-summary.csv").is_file())
             self.assertTrue((output_dir / "drop-pkts-vs-load.png").is_file())
             self.assertTrue((output_dir / "drop-pkts-vs-load.pdf").is_file())
             self.assertTrue(

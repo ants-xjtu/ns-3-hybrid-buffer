@@ -59,6 +59,7 @@ class RdmaHw : public Object
     bool m_backto0;
     bool m_var_win, m_fast_react;
     Time m_rto;
+    bool m_logRetransmissionEvents;
     bool m_rateBound;
     std::vector<RdmaInterfaceMgr> m_nic; // list of running nic controlled by this RdmaHw
     std::unordered_map<uint64_t, Ptr<RdmaQueuePair>> m_qpMap;     // mapping from uint64_t to qp
@@ -125,6 +126,7 @@ class RdmaHw : public Object
     void UpdateNextAvail(Ptr<RdmaQueuePair> qp, Time interframeGap, uint32_t pkt_size);
     void ChangeRate(Ptr<RdmaQueuePair> qp, DataRate new_rate);
     void HandleTimeout(Ptr<RdmaQueuePair> qp, Time rto);
+    void LogRetransmissionEvent(Ptr<RdmaQueuePair> qp, const char* reason);
     /******************************
      * Mellanox's version of DCQCN
      *****************************/

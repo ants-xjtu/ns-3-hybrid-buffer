@@ -102,12 +102,12 @@ OutputQueueManager::Enqueue(Ptr<QueueDiscItem> item)
     NS_LOG_FUNCTION(this);
     // std::cout << "oq enqueue" << std::endl;
     bool success = m_queueDisc->Enqueue(item);
-    // NS_ASSERT_MSG(success, "OutputQueueManager::Enqueue: oq enqueue failed");
-    if (!success) {
-        NS_LOG_ERROR("OutputQueueManager: enqueue failed!");
-        // std::cout << Simulator::Now() << " port: " << m_portId << " drop qdisc" << std::endl;
-        return false;
-    }
+    NS_ASSERT_MSG(success, "OutputQueueManager::Enqueue: oq enqueue failed");
+    // if (!success) {
+    //     NS_LOG_ERROR("OutputQueueManager: enqueue failed!");
+    //     // std::cout << Simulator::Now() << " port: " << m_portId << " drop qdisc" << std::endl;
+    //     return false;
+    // }
 
     // dequeue batch to net device
     m_queueDisc->Run();

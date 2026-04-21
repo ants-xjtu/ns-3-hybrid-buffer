@@ -2,6 +2,7 @@
 
 #include "ns3/broadcom-egress-queue.h"
 #include "ns3/mac48-address.h"
+#include "ns3/net-device-queue-interface.h"
 #include "ns3/point-to-point-net-device.h"
 #include "ns3/qbb-channel.h"
 #include "ns3/qbb-net-device.h"
@@ -74,7 +75,13 @@ QbbPointToPointHelper::Install(Ptr<Node> switchNode, Ptr<Node> hostNode)
     Ptr<PointToPointNetDevice> switchDev = m_p2pDeviceFactory.Create<PointToPointNetDevice>();
     switchDev->SetAddress(Mac48Address::Allocate());
     switchNode->AddDevice(switchDev);
-    switchDev->SetQueue(m_queueFactory.Create<Queue<Packet>>());
+    Ptr<Queue<Packet>> switchQueue = m_queueFactory.Create<Queue<Packet>>();
+    switchDev->SetQueue(switchQueue);
+    // The switch-facing edge port uses a standard PointToPointNetDevice queue,
+    // so wire it into NDQI to let qdisc observe stop/wake events.
+    Ptr<NetDeviceQueueInterface> switchNdqi = CreateObject<NetDeviceQueueInterface>();
+    switchNdqi->GetTxQueue(0)->ConnectQueueTraces(switchQueue);
+    switchDev->AggregateObject(switchNdqi);
 
     Ptr<QbbNetDevice> hostDev = m_qbbDeviceFactory.Create<QbbNetDevice>();
     hostDev->SetAddress(Mac48Address::Allocate());

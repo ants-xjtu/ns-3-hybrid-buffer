@@ -23,7 +23,7 @@ constexpr uint32_t kNumLeafs = 8;
 constexpr uint32_t kNumServersPerLeaf = 16;
 constexpr uint32_t kNumHosts = kNumLeafs * kNumServersPerLeaf;
 constexpr uint64_t kDefaultMaxNodeRxBytes = 150ull * 1024ull * 1024ull;
-constexpr uint32_t kHybridSramBufferNum = 128u << 10;
+constexpr uint32_t kHybridSramBufferNum = 64u << 10;
 constexpr uint32_t kHbmBufferSizeBytes = 16u << 10;
 constexpr uint32_t kHbmBufferNum = 256u << 10;
 constexpr uint32_t kHbmChannelNum = 16;
@@ -33,7 +33,7 @@ constexpr uint64_t kLeafDownlinkEgressBufferSizeBytes = 32ull * 1024ull;
 constexpr uint64_t kFabricEgressBufferSizeBytes = 128ull * 1024ull;
 constexpr uint64_t kLeafDownlinkVoqMaxQueueSizeBytes = 50ull * 1000ull * 1000ull;
 constexpr uint64_t kFabricVoqMaxQueueSizeBytes = 200ull * 1000ull * 1000ull;
-const Time kDefaultRdmaRto = MilliSeconds(5);
+const Time kDefaultRdmaRto = MilliSeconds(100);
 
 std::vector<std::vector<uint32_t>>
 BuildStride16Groups()
@@ -227,12 +227,12 @@ RunSelfTest()
                     "Expected explicit RDMA window overrides to be preserved");
     simHelper.SetRdmaRto(kDefaultRdmaRto);
     NS_ABORT_MSG_IF(simHelper.GetRdmaRto() != kDefaultRdmaRto,
-                    "Expected the scenario default RDMA RTO to be 5ms");
+                    "Expected the scenario default RDMA RTO to be 100ms");
 
     const auto verifyCommonHybridCapacity = [](const TrafficManagerConfig& config,
                                                const std::string& role) {
         NS_ABORT_MSG_IF(config.sramBufferNum != kHybridSramBufferNum,
-                        "Expected " << role << " switches to use 32MiB of SRAM");
+                        "Expected " << role << " switches to use 16MiB of SRAM");
         NS_ABORT_MSG_IF(config.dramBufferSize != kHbmBufferSizeBytes,
                         "Expected " << role << " switches to use 16KiB HBM buffers");
         NS_ABORT_MSG_IF(config.dramBufferNum != kHbmBufferNum,

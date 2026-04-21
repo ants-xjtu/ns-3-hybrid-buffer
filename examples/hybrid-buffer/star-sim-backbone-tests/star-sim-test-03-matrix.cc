@@ -90,6 +90,13 @@ ConfigBufferManagement(ns3::hb::MatrixStarSimHelper& simHelper, const std::strin
         simHelper.SetAdminPolicy(TrafficManagerConfig::AdmissionPolicy::HYBRID);
         simHelper.SetSramBufferNum(16 << 10);
     }
+    else if (strcasecmp(bm.c_str(), "themis") == 0)
+    {
+        simHelper.SetBufferModel(TrafficManagerConfig::BufferModel::DRAM_DIRECT);
+        simHelper.SetBMPolicy(TrafficManagerConfig::BufferManagerPolicy::THEMIS);
+        simHelper.SetAdminPolicy(TrafficManagerConfig::AdmissionPolicy::HYBRID);
+        simHelper.SetSramBufferNum(16 << 10);
+    }
 }
 
 } // namespace

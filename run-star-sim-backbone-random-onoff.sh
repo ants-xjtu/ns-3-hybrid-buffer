@@ -9,10 +9,10 @@ RESULT_BASE="results/star-sim-backbone-random-onoff"
 MATRIX_BASE=""
 OUTPUT_DIR=""
 KIND="all"
-TEST_BMS="dt-evict bbm occamy pushout dt-spill"
+TEST_BMS="dt-evict bbm occamy pushout themis"
 LOADS="0.3 0.4 0.5 0.6 0.7 0.8 0.9"
 PORT_RATE_GBPS="100"
-EPOCH_DURATION_US="100"
+EPOCH_DURATION_US="1000"
 EPOCHS_PER_OUTPUT="1"
 EPOCH_SAMPLE_COUNT="10"
 MATRIX_MODE="oversubscribed_dst"
@@ -22,7 +22,7 @@ MEASURE_WINDOW_US="1"
 TRACE_PORT_COUNT="auto"
 ENABLE_TRACING="1"
 PREPARE_ONLY="0"
-PARALLEL="1"
+PARALLEL="all"
 MEAN_ON_TIME_US="50"
 PARETO_HURST="0.8"
 HOST_QUEUE_MB="64"
@@ -44,7 +44,7 @@ Options:
   --port-rate-gbps RATE     Matrix port rate. Default: $PORT_RATE_GBPS
   --epoch-duration-us US    Matrix epoch duration. Default: $EPOCH_DURATION_US
   --epochs-per-output N     XML epochs per converted matrix file. Default: $EPOCHS_PER_OUTPUT
-  --epoch-sample-count N    Random epoch files sampled per load. Default: $EPOCH_SAMPLE_COUNT
+  --epoch-sample-count N    Top-incast epoch files selected per load. Default: $EPOCH_SAMPLE_COUNT
   --matrix-mode MODE        feasible or oversubscribed_dst. Default: $MATRIX_MODE
   --pkt-size BYTES          Packet size / MTU. Default: $PKT_SIZE
   --link-delay-us US        One-way link delay. Default: $LINK_DELAY_US
@@ -52,7 +52,7 @@ Options:
   --trace-port-count N|auto Number of initial switch ports to trace. Default: $TRACE_PORT_COUNT
   --enable-tracing 0|1      Enable trace generation and plotting. Default: $ENABLE_TRACING
   --prepare-only 0|1        Generate missing matrix files without running ns-3. Default: $PREPARE_ONLY
-  --parallel N              Number of experiments to run at once. Default: $PARALLEL
+  --parallel N|all          Number of kind/load groups to run at once. Each epoch runs all BMs in parallel. Default: $PARALLEL
   --mean-on-time-us US      Mean Pareto OnTime in microseconds. Default: $MEAN_ON_TIME_US
   --pareto-hurst H          Pareto Hurst parameter for OnTime. Default: $PARETO_HURST
   --host-queue-mb MB        Sender host queue size in MiB. Default: $HOST_QUEUE_MB
@@ -182,8 +182,8 @@ case "$PREPARE_ONLY" in
     ;;
 esac
 
-if ! [[ "$PARALLEL" =~ ^[0-9]+$ ]] || [[ "$PARALLEL" -lt 1 ]]; then
-  echo "--parallel must be a positive integer" >&2
+if [[ "$PARALLEL" != "all" ]] && { ! [[ "$PARALLEL" =~ ^[0-9]+$ ]] || [[ "$PARALLEL" -lt 1 ]]; }; then
+  echo "--parallel must be 'all' or a positive integer" >&2
   exit 1
 fi
 
@@ -198,7 +198,7 @@ if ! [[ "$EPOCH_SAMPLE_COUNT" =~ ^[0-9]+$ ]] || [[ "$EPOCH_SAMPLE_COUNT" -lt 1 ]
 fi
 
 if [[ "$EPOCHS_PER_OUTPUT" -ne 1 ]]; then
-  echo "--epochs-per-output must be 1 for per-epoch random sampling" >&2
+  echo "--epochs-per-output must be 1 for per-epoch incast ranking" >&2
   exit 1
 fi
 
@@ -216,6 +216,13 @@ if [[ "$KIND" == "all" ]]; then
   kinds_to_run=(geant22 germany50)
 else
   kinds_to_run=("$KIND")
+fi
+
+LOAD_GROUP_COUNT=$(( ${#kinds_to_run[@]} * $(wc -w <<< "$LOADS") ))
+if [[ "$PARALLEL" == "all" ]]; then
+  PARALLEL_GROUP_LIMIT="$LOAD_GROUP_COUNT"
+else
+  PARALLEL_GROUP_LIMIT="$PARALLEL"
 fi
 
 input_dir_for_kind() {
@@ -291,6 +298,7 @@ matrix_cache_matches_config() {
 
   [[ -f "$config_file" ]] || return 1
   [[ -f "$matrix_dir/matrix.txt" ]] || return 1
+  [[ -f "$matrix_dir/incast-eval.log" ]] || return 1
   [[ "${#part_files[@]}" -gt 0 ]] || return 1
   [[ "$(< "$config_file")" == "$(matrix_cache_config_text "$input_dir" "$load")" ]]
 }
@@ -505,11 +513,19 @@ prepare_matrix_files() {
 sample_epoch_files() {
   local matrix_dir="$1"
   local selection_file="$matrix_dir/sampled-parts.txt"
+  local incast_log="$matrix_dir/incast-eval.log"
   local part_files=("$matrix_dir"/part-*.txt)
   local sample_count="$EPOCH_SAMPLE_COUNT"
+  local selected_part_names=()
+  local part_name
 
   if [[ "${#part_files[@]}" -eq 0 ]]; then
     echo "no part files found in $matrix_dir" >&2
+    exit 1
+  fi
+
+  if [[ ! -f "$incast_log" ]]; then
+    echo "missing incast evaluation log in $matrix_dir" >&2
     exit 1
   fi
 
@@ -518,14 +534,48 @@ sample_epoch_files() {
     sample_count="${#part_files[@]}"
   fi
 
-  if [[ "$sample_count" -eq "${#part_files[@]}" ]]; then
-    mapfile -t SAMPLED_MATRIX_FILES < <(printf "%s\n" "${part_files[@]}" | sort)
-  else
-    mapfile -t SAMPLED_MATRIX_FILES < <(printf "%s\n" "${part_files[@]}" | shuf -n "$sample_count" | sort)
+  mapfile -t selected_part_names < <(
+    awk '
+      /^epoch [0-9]+ oversubscribed_receivers=[0-9]+ topk_oversubscribed=[0-9]+$/ {
+        epoch = $2 + 0
+        split($3, metric, "=")
+        oversubscribed[epoch] = metric[2] + 0
+        split($4, metric, "=")
+        topk[epoch] = metric[2] + 0
+        next
+      }
+      /part-[0-9]+\.txt kept_input_epochs=[0-9]+-[0-9]+$/ {
+        part = $1
+        sub(/^.*\//, "", part)
+        split($2, mapping, "=")
+        split(mapping[2], epoch_range, "-")
+        if ((epoch_range[1] + 0) == (epoch_range[2] + 0)) {
+          epoch_to_part[epoch_range[1] + 0] = part
+        }
+      }
+      END {
+        for (epoch in epoch_to_part) {
+          printf "%09d %09d %09d %s\n", oversubscribed[epoch], topk[epoch], epoch, epoch_to_part[epoch]
+        }
+      }
+    ' "$incast_log" \
+      | sort -k1,1nr -k2,2nr -k3,3n \
+      | head -n "$sample_count" \
+      | awk '{ print $4 }'
+  )
+
+  if [[ "${#selected_part_names[@]}" -eq 0 ]]; then
+    echo "failed to rank epochs by incast severity in $matrix_dir" >&2
+    exit 1
   fi
 
+  SAMPLED_MATRIX_FILES=()
+  for part_name in "${selected_part_names[@]}"; do
+    SAMPLED_MATRIX_FILES+=("$matrix_dir/$part_name")
+  done
+
   printf "%s\n" "${SAMPLED_MATRIX_FILES[@]##*/}" > "$selection_file"
-  echo "selected $sample_count epoch file(s) for $matrix_dir"
+  echo "selected top $sample_count incast epoch file(s) for $matrix_dir"
   sed 's#^#  #' "$selection_file"
 }
 
@@ -575,6 +625,140 @@ build_sampled_matrix() {
   SAMPLED_MATRIX_FILE="$output_file"
 }
 
+target_root_dir() {
+  local kind="$1"
+  local bm="$2"
+  local load="$3"
+
+  if [[ -n "$OUTPUT_DIR" ]]; then
+    echo "$OUTPUT_DIR"
+  else
+    echo "$RESULT_BASE/$TEST_NAME/$kind/${bm^^}/load-${load}"
+  fi
+}
+
+prepare_group_output_dirs() {
+  local kind="$1"
+  local load="$2"
+  local selection_file="$3"
+  local target_root
+  local bm
+
+  for bm in $TEST_BMS; do
+    target_root=$(target_root_dir "$kind" "$bm" "$load")
+    rm -rf "$target_root"
+    mkdir -p "$target_root"
+    cp "$selection_file" "$target_root/selected-epochs.txt"
+  done
+}
+
+run_epoch_for_group() {
+  local kind="$1"
+  local load="$2"
+  local matrix_kind="$3"
+  local trace_port_count="$4"
+  local matrix_file="$5"
+  local selection_file="$6"
+  local epoch_label="$7"
+  local target_root
+  local target_dir
+  local bm
+  local pids=()
+  local pids_bm=()
+  local pids_target=()
+  local failed=0
+  local index
+
+  for bm in $TEST_BMS; do
+    target_root=$(target_root_dir "$kind" "$bm" "$load")
+    target_dir="$target_root/$epoch_label"
+    mkdir -p "$target_dir"
+    echo "started kind=$kind load=$load epoch=$epoch_label bm=${bm^^} output=$target_dir log=$target_dir/run.log"
+    (
+      run_case "$target_dir" "$matrix_file" "$matrix_kind" "$bm" "$trace_port_count" "$selection_file"
+      echo "saved results to $target_dir"
+    ) > "$target_dir/run.log" 2>&1 &
+    pids+=("$!")
+    pids_bm+=("$bm")
+    pids_target+=("$target_dir")
+  done
+
+  for index in "${!pids[@]}"; do
+    if ! wait "${pids[$index]}"; then
+      echo "failed $kind bm=${pids_bm[$index]^^} load=$load epoch=$epoch_label. Check ${pids_target[$index]}/run.log" >&2
+      failed=1
+    fi
+  done
+
+  return "$failed"
+}
+
+run_kind_load_group() {
+  local kind="$1"
+  local load="$2"
+  local input_dir="$3"
+  local matrix_kind="$4"
+  local trace_port_count="$5"
+  local matrix_dir
+  local selection_file
+  local epoch_count
+  local epoch_index=0
+  local epoch_file
+  local epoch_label
+  local matrix_file
+
+  prepare_matrix_files "$kind" "$load" "$input_dir"
+  matrix_dir="$PREPARED_MATRIX_DIR"
+  sample_epoch_files "$matrix_dir"
+
+  if [[ "$PREPARE_ONLY" == "1" ]]; then
+    return 0
+  fi
+
+  selection_file="$matrix_dir/sampled-parts.txt"
+  prepare_group_output_dirs "$kind" "$load" "$selection_file"
+  epoch_count="${#SAMPLED_MATRIX_FILES[@]}"
+
+  for epoch_file in "${SAMPLED_MATRIX_FILES[@]}"; do
+    epoch_index=$((epoch_index + 1))
+    epoch_label="$(basename "$epoch_file" .txt)"
+    matrix_file=$(cd "$(dirname "$epoch_file")" && pwd)/$(basename "$epoch_file")
+
+    echo "------------------------------------------"
+    echo "running kind=$kind load=$load epoch=$epoch_index/$epoch_count source=$epoch_label"
+    echo "  algorithms: $TEST_BMS"
+    echo "  matrix file: $matrix_file"
+    echo "------------------------------------------"
+
+    if ! run_epoch_for_group \
+      "$kind" \
+      "$load" \
+      "$matrix_kind" \
+      "$trace_port_count" \
+      "$matrix_file" \
+      "$selection_file" \
+      "$epoch_label"; then
+      return 1
+    fi
+  done
+}
+
+run_summary() {
+  local results_root="$RESULT_BASE/$TEST_NAME"
+  local summary_dir="$results_root/summary"
+
+  echo "------------------------------------------"
+  echo "generating summary"
+  echo "  results root: $results_root"
+  echo "  summary dir: $summary_dir"
+  echo "------------------------------------------"
+
+  python3 "$REPO_ROOT/examples/hybrid-buffer/tools/plot_random_onoff_summary.py" \
+    --results-root "$results_root" \
+    --output-dir "$summary_dir" \
+    --log-level INFO
+}
+
 echo "------------------------------------------"
 echo "configuration:"
 echo "  test: $TEST_NAME"
@@ -591,7 +775,8 @@ echo "  pareto hurst: $PARETO_HURST"
 echo "  host queue mb: $HOST_QUEUE_MB"
 echo "  trace port count: $TRACE_PORT_COUNT"
 echo "  prepare only: $PREPARE_ONLY"
-echo "  parallel: $PARALLEL"
+echo "  parallel kind/load groups requested: $PARALLEL"
+echo "  parallel kind/load groups active: $PARALLEL_GROUP_LIMIT"
 echo "------------------------------------------"
 
 if [[ "$PREPARE_ONLY" == "0" ]]; then
@@ -619,59 +804,25 @@ for kind in "${kinds_to_run[@]}"; do
   fi
 
   for load in $LOADS; do
-    prepare_matrix_files "$kind" "$load" "$input_dir"
-    matrix_dir="$PREPARED_MATRIX_DIR"
-    sample_epoch_files "$matrix_dir"
-    build_sampled_matrix "$matrix_dir"
-    matrix_file=$(cd "$(dirname "$SAMPLED_MATRIX_FILE")" && pwd)/$(basename "$SAMPLED_MATRIX_FILE")
-
-    if [[ "$PREPARE_ONLY" == "1" ]]; then
+    if [[ "$PARALLEL_GROUP_LIMIT" -eq 1 ]]; then
+      if ! run_kind_load_group "$kind" "$load" "$input_dir" "$matrix_kind" "$trace_port_count"; then
+        exit 1
+      fi
       continue
     fi
 
-    for bm in $TEST_BMS; do
-      target_dir="$RESULT_BASE/$TEST_NAME/$kind/${bm^^}/load-${load}"
-      if [[ -n "$OUTPUT_DIR" ]]; then
-        target_dir="$OUTPUT_DIR"
+    (
+      run_kind_load_group "$kind" "$load" "$input_dir" "$matrix_kind" "$trace_port_count"
+    ) &
+    echo "started group kind=$kind load=$load pid=$!"
+    running_jobs=$((running_jobs + 1))
+
+    if [[ "$running_jobs" -ge "$PARALLEL_GROUP_LIMIT" ]]; then
+      if ! wait -n; then
+        failed=1
       fi
-
-      echo "------------------------------------------"
-      echo "running kind=$kind load=$load bm=${bm^^}"
-      echo "  sampled epochs: ${#SAMPLED_MATRIX_FILES[@]}"
-      echo "  matrix file: $matrix_file"
-      echo "  output dir: $target_dir"
-      echo "------------------------------------------"
-
-      rm -rf "$target_dir"
-      mkdir -p "$target_dir"
-
-      if [[ "$PARALLEL" -eq 1 ]]; then
-        echo "running foreground $kind bm=${bm^^} load=$load output=$target_dir log=$target_dir/run.log"
-        if (
-          run_case "$target_dir" "$matrix_file" "$matrix_kind" "$bm" "$trace_port_count" "$matrix_dir/sampled-parts.txt"
-        ) > "$target_dir/run.log" 2>&1; then
-          echo "saved results to $target_dir"
-          echo "saved results to $target_dir" >> "$target_dir/run.log"
-        else
-          echo "failed $kind bm=${bm^^} load=$load. Check $target_dir/run.log" >&2
-          exit 1
-        fi
-      else
-        (
-          run_case "$target_dir" "$matrix_file" "$matrix_kind" "$bm" "$trace_port_count" "$matrix_dir/sampled-parts.txt"
-          echo "saved results to $target_dir"
-        ) > "$target_dir/run.log" 2>&1 &
-        echo "started $kind bm=${bm^^} load=$load pid=$! output=$target_dir log=$target_dir/run.log"
-        running_jobs=$((running_jobs + 1))
-
-        if [[ "$running_jobs" -ge "$PARALLEL" ]]; then
-          if ! wait -n; then
-            failed=1
-          fi
-          running_jobs=$((running_jobs - 1))
-        fi
-      fi
-    done
+      running_jobs=$((running_jobs - 1))
+    fi
   done
 done
 
@@ -686,3 +837,15 @@ if [[ "$failed" -ne 0 ]]; then
   echo "one or more background runs failed" >&2
   exit 1
 fi
+
+if [[ "$PREPARE_ONLY" == "1" ]]; then
+  echo "prepare-only requested; skipping summary generation"
+  exit 0
+fi
+
+if [[ -n "$OUTPUT_DIR" ]]; then
+  echo "custom --output-dir requested; skipping summary generation"
+  exit 0
+fi
+
+run_summary
