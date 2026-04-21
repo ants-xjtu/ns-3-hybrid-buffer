@@ -2,7 +2,7 @@
 
 # 定义需要遍历的列表
 TESTS=("star-sim-test-01" "star-sim-test-02" "star-sim-test-03")
-BMS=("DT-EVICT" "DT-SPILL" "OCCAMY" "BBM" )
+BMS=("DT-EVICT" "DT-SPILL" "OCCAMY" "PUSHOUT" "BBM" )
 
 # 基础目录名（作为 -b 参数传递）
 BASE_DIR="star-sim-test"

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 
 import argparse
+import re
 import subprocess
 import sys
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
@@ -12,6 +13,7 @@ DEFAULT_INPUT = REPO_ROOT / "202604111400.single-node-backbone-10us.csv"
 DEFAULT_RESULTS_ROOT = REPO_ROOT / "results"
 DEFAULT_SIM_OUTPUT_ROOT = DEFAULT_RESULTS_ROOT / "star-sim-test-04-relative-udp"
 TRACE_BATCH_SCRIPT = REPO_ROOT / "examples/hybrid-buffer/tools/batch_sample_single_node_backbone_segments.py"
+SUMMARY_PLOT_SCRIPT = REPO_ROOT / "examples/hybrid-buffer/tools/plot_relative_udp_drop_summary.py"
 DEFAULT_BINARY = REPO_ROOT / "build" / "examples" / "hybrid-buffer" / "ns3.37-star-sim-test-04-relative-udp-optimized"
 PLOT_SCRIPT = REPO_ROOT / "scripts" / "plot-stats.py"
 SPLIT_SCRIPT = REPO_ROOT / "scripts" / "split-stats.py"
@@ -19,7 +21,14 @@ TEST_NAME = "star-sim-test-04-relative-udp"
 
 # Must stay in sync with ConfigBufferManagement() in
 # examples/hybrid-buffer/star-sim-backbone-tests/star-sim-test-04-relative-udp.cc
-VALID_BMS = ("dt-evict", "bbm", "occamy", "dt-spill")
+VALID_BMS = ("dt-evict", "bbm", "occamy", "pushout", "themis")
+
+
+def infer_test_name(binary: Path) -> str:
+    match = re.match(r"ns3\.[^-]+-(.+)-(default|optimized)$", binary.name)
+    if match:
+        return match.group(1)
+    return TEST_NAME
 
 
 def parse_bm_list(value: str) -> list[str]:
@@ -61,17 +70,17 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--jobs", type=int, default=2, help="Maximum number of concurrent simulations")
     parser.add_argument("--port-count", type=int, default=32, help="Number of ports / hosts")
     parser.add_argument("--link-delay-us", type=int, default=1, help="One-way link delay in microseconds")
-    parser.add_argument("--mtu", type=int, default=1500, help="Link MTU in bytes")
-    parser.add_argument("--pkt-size", type=int, default=1000, help="UDP payload size in bytes")
+    parser.add_argument("--mtu", type=int, default=1000, help="Link MTU in bytes")
+    parser.add_argument("--pkt-size", type=int, default=972, help="UDP payload size in bytes")
     parser.add_argument("--host-queue-mb", type=int, default=64, help="Per-host queue size in MiB")
-    parser.add_argument("--drain-guard-us", type=int, default=500, help="Extra drain time after last event")
+    parser.add_argument("--drain-guard-us", type=int, default=10000, help="Extra drain time after last event")
     parser.add_argument(
         "--bm",
         type=parse_bm_list,
         default=parse_bm_list(",".join(VALID_BMS)),
         help=(
             "Comma-separated list of buffer management modes. Valid values: "
-            f"{', '.join(VALID_BMS)}. Default runs all four."
+            f"{', '.join(VALID_BMS)}. Default runs all listed modes."
         ),
     )
     parser.add_argument("--enable-tracing", action="store_true", help="Enable star-sim tracing")
@@ -139,6 +148,10 @@ def build_run_dir(args: argparse.Namespace, target_gbps: int, bm: str) -> Path:
     return args.sim_output_root / bm / f"{target_gbps}g-{args.segment_us // 1000}ms"
 
 
+def build_run_grid(args: argparse.Namespace) -> list[tuple[str, int]]:
+    return [(bm, target) for bm in args.bm for target in iter_targets(args)]
+
+
 def build_sim_command(args: argparse.Namespace, target_gbps: int, bm: str) -> list[str]:
     return [
         str(args.binary),
@@ -153,6 +166,21 @@ def build_sim_command(args: argparse.Namespace, target_gbps: int, bm: str) -> li
         f"--DrainGuardUs={args.drain_guard_us}",
         f"--bm={bm}",
         f"--EnableTracing={1 if args.enable_tracing else 0}",
+    ]
+
+
+def build_summary_command(args: argparse.Namespace, test_name: str) -> list[str]:
+    return [
+        sys.executable,
+        str(SUMMARY_PLOT_SCRIPT),
+        "--results-root",
+        str(args.sim_output_root),
+        "--output-dir",
+        str(args.sim_output_root / "summary"),
+        "--segment-ms",
+        str(args.segment_us // 1000),
+        "--test-name",
+        test_name,
     ]
 
 
@@ -197,8 +225,8 @@ def plot_if_exists(input_file: Path, output_file: Path, x_axis: str, y_axes: lis
     )
 
 
-def split_stats_if_exists(stats_dir: Path, stats_name: str, keys: list[str]) -> None:
-    input_file = stats_dir / f"{stats_name}-{TEST_NAME}.csv"
+def split_stats_if_exists(stats_dir: Path, stats_name: str, keys: list[str], test_name: str) -> None:
+    input_file = stats_dir / f"{stats_name}-{test_name}.csv"
     if not input_file.is_file():
         return
     subprocess.run(
@@ -206,7 +234,7 @@ def split_stats_if_exists(stats_dir: Path, stats_name: str, keys: list[str]) -> 
             sys.executable,
             str(SPLIT_SCRIPT),
             "-t",
-            TEST_NAME,
+            test_name,
             "-s",
             stats_name,
             "-k",
@@ -218,7 +246,7 @@ def split_stats_if_exists(stats_dir: Path, stats_name: str, keys: list[str]) -> 
     )
 
 
-def postprocess_run(run_dir: Path) -> None:
+def postprocess_run(run_dir: Path, test_name: str) -> None:
     plots_dir = run_dir / "plots"
     stats_dir = run_dir / "stats"
     port_dir = run_dir / "port"
@@ -226,12 +254,12 @@ def postprocess_run(run_dir: Path) -> None:
     dram_dir = run_dir / "dram"
     wbuffer_dir = run_dir / "wbuffer"
 
-    split_stats_if_exists(stats_dir, "voq-stats", ["port", "priority"])
-    split_stats_if_exists(stats_dir, "packet-read-latency", ["port"])
-    split_stats_if_exists(run_dir, "egress-buffer-usage", ["port"])
+    split_stats_if_exists(stats_dir, "voq-stats", ["port", "priority"], test_name)
+    split_stats_if_exists(stats_dir, "packet-read-latency", ["port"], test_name)
+    split_stats_if_exists(run_dir, "egress-buffer-usage", ["port"], test_name)
 
-    for file in stats_dir.glob(f"voq-stats-{TEST_NAME}-port-*-priority-*.csv"):
-        suffix = file.stem.removeprefix(f"voq-stats-{TEST_NAME}-")
+    for file in stats_dir.glob(f"voq-stats-{test_name}-port-*-priority-*.csv"):
+        suffix = file.stem.removeprefix(f"voq-stats-{test_name}-")
         plot_if_exists(
             file,
             plots_dir / f"voq-buffered-pkts-{suffix}.png",
@@ -262,28 +290,28 @@ def postprocess_run(run_dir: Path) -> None:
         )
 
     plot_if_exists(
-        run_dir / f"tm-stats-{TEST_NAME}.csv",
+        run_dir / f"tm-stats-{test_name}.csv",
         plots_dir / "tm-buffer-bytes.png",
         "time",
         ["sram_buffered_bytes", "dram_buffered_bytes", "total_buffered_bytes"],
         "tm-buffer-bytes",
     )
     plot_if_exists(
-        run_dir / f"tm-stats-{TEST_NAME}.csv",
+        run_dir / f"tm-stats-{test_name}.csv",
         plots_dir / "tm-buffer-pkts.png",
         "time",
         ["sram_buffered_pkts", "dram_buffered_pkts", "total_buffered_pkts"],
         "tm-buffer-pkts",
     )
     plot_if_exists(
-        run_dir / f"tm-stats-{TEST_NAME}.csv",
+        run_dir / f"tm-stats-{test_name}.csv",
         plots_dir / "tm-drop-bytes.png",
         "time",
         ["total_dropped_bytes"],
         "tm-drop-bytes",
     )
     plot_if_exists(
-        run_dir / f"tm-stats-{TEST_NAME}.csv",
+        run_dir / f"tm-stats-{test_name}.csv",
         plots_dir / "tm-drop-pkts.png",
         "time",
         ["total_dropped_pkts"],
@@ -291,49 +319,49 @@ def postprocess_run(run_dir: Path) -> None:
     )
 
     plot_if_exists(
-        sram_dir / f"sram-buffer-usage-{TEST_NAME}.csv",
+        sram_dir / f"sram-buffer-usage-{test_name}.csv",
         plots_dir / "sram-usage.png",
         "time",
         ["allocated_sram_bytes"],
         "sram-usage",
     )
     plot_if_exists(
-        sram_dir / f"sram-throughput-{TEST_NAME}.csv",
+        sram_dir / f"sram-throughput-{test_name}.csv",
         plots_dir / "sram-throughput.png",
         "end",
         ["read_rate", "write_rate", "total_rate"],
         "sram-throughput",
     )
     plot_if_exists(
-        dram_dir / f"dram-buffer-usage-{TEST_NAME}.csv",
+        dram_dir / f"dram-buffer-usage-{test_name}.csv",
         plots_dir / "dram-usage.png",
         "time",
         ["allocated_dram_bytes"],
         "dram-usage",
     )
     plot_if_exists(
-        dram_dir / f"dram-throughput-{TEST_NAME}.csv",
+        dram_dir / f"dram-throughput-{test_name}.csv",
         plots_dir / "dram-throughput.png",
         "end",
         ["read_rate", "write_rate", "total_rate"],
         "dram-throughput",
     )
     plot_if_exists(
-        wbuffer_dir / f"wcache-usage-{TEST_NAME}.csv",
+        wbuffer_dir / f"wcache-usage-{test_name}.csv",
         plots_dir / "wcache-usage.png",
         "time",
         ["allocated_wbuffer_bytes"],
         "wcache-usage",
     )
     plot_if_exists(
-        wbuffer_dir / f"wcache-throughput-{TEST_NAME}.csv",
+        wbuffer_dir / f"wcache-throughput-{test_name}.csv",
         plots_dir / "wcache-throughput.png",
         "end",
         ["read_rate", "write_rate", "total_rate"],
         "wcache-throughput",
     )
 
-    for file in port_dir.glob(f"port-throughput-{TEST_NAME}-port-*.csv"):
+    for file in port_dir.glob(f"port-throughput-{test_name}-port-*.csv"):
         port = file.stem.rsplit("-port-", 1)[-1]
         plot_if_exists(
             file,
@@ -343,7 +371,7 @@ def postprocess_run(run_dir: Path) -> None:
             f"port-{port}-throughput",
         )
 
-    for file in stats_dir.glob(f"packet-read-latency-{TEST_NAME}-port-*.csv"):
+    for file in stats_dir.glob(f"packet-read-latency-{test_name}-port-*.csv"):
         port = file.stem.rsplit("-port-", 1)[-1]
         plot_if_exists(
             file,
@@ -354,7 +382,7 @@ def postprocess_run(run_dir: Path) -> None:
         )
 
     plot_if_exists(
-        stats_dir / f"dram-scheduler-stats-{TEST_NAME}.csv",
+        stats_dir / f"dram-scheduler-stats-{test_name}.csv",
         plots_dir / "dram-scheduler-stats.png",
         "time",
         [
@@ -374,7 +402,7 @@ def postprocess_run(run_dir: Path) -> None:
         "dram-scheduler-stats",
     )
 
-    for file in run_dir.glob(f"egress-buffer-usage-{TEST_NAME}-port-*.csv"):
+    for file in run_dir.glob(f"egress-buffer-usage-{test_name}-port-*.csv"):
         port = file.stem.rsplit("-port-", 1)[-1]
         plot_if_exists(
             file,
@@ -385,26 +413,71 @@ def postprocess_run(run_dir: Path) -> None:
         )
 
 
-def run_one_target(cmd: list[str], log_path: Path, run_dir: Path, enable_tracing: bool) -> None:
+def run_one_target(cmd: list[str], log_path: Path) -> None:
     run_command(cmd, log_path)
-    if enable_tracing:
-        append_log(log_path, "[postprocess] splitting and plotting traces")
-        postprocess_run(run_dir)
 
 
-def run_simulations(args: argparse.Namespace) -> None:
+def postprocess_one_run(run_dir: Path, test_name: str) -> None:
+    append_log(run_dir / "run.log", "[postprocess] splitting and plotting traces")
+    postprocess_run(run_dir, test_name)
+
+
+def postprocess_all_runs(args: argparse.Namespace, grid: list[tuple[str, int]], test_name: str) -> None:
+    if not args.enable_tracing:
+        return
+
+    summary_cmd = build_summary_command(args, test_name)
+    print("[summary]", flush=True)
+    print(" ".join(summary_cmd), flush=True)
+    run_command(summary_cmd, args.sim_output_root / "summary" / "summary.log")
+
+    failures: list[tuple[str, int]] = []
+    with ThreadPoolExecutor(max_workers=args.jobs) as executor:
+        in_flight: dict = {}
+        grid_iter = iter(grid)
+
+        while True:
+            while len(in_flight) < args.jobs:
+                try:
+                    bm, target_gbps = next(grid_iter)
+                except StopIteration:
+                    break
+                run_dir = build_run_dir(args, target_gbps, bm)
+                print(f"[postprocess] bm={bm} {target_gbps}Gbps", flush=True)
+                future = executor.submit(postprocess_one_run, run_dir, test_name)
+                in_flight[future] = (bm, target_gbps)
+
+            if not in_flight:
+                break
+
+            done, _ = wait(in_flight.keys(), return_when=FIRST_COMPLETED)
+            for future in done:
+                bm, target_gbps = in_flight.pop(future)
+                try:
+                    future.result()
+                    print(f"[postprocess-done] bm={bm} {target_gbps}Gbps", flush=True)
+                except Exception:
+                    failures.append((bm, target_gbps))
+                    print(f"[postprocess-failed] bm={bm} {target_gbps}Gbps", file=sys.stderr, flush=True)
+
+    if failures:
+        formatted = ", ".join(f"{bm}@{gbps}Gbps" for bm, gbps in sorted(failures))
+        raise RuntimeError(f"postprocess failed for: {formatted}")
+
+
+def run_simulations(args: argparse.Namespace, grid: list[tuple[str, int]], test_name: str) -> None:
     args.sim_output_root.mkdir(parents=True, exist_ok=True)
-
-    # All (bm, gbps) pairs are independent; share the --jobs concurrency budget
-    # across the whole grid so a multi-BM sweep doesn't serialize at the BM
-    # boundary.
-    grid = [(bm, target) for bm in args.bm for target in iter_targets(args)]
 
     if args.dry_run:
         for bm, target_gbps in grid:
             cmd = build_sim_command(args, target_gbps, bm)
-            print(f"[run] bm={bm} {target_gbps}Gbps")
-            print(" ".join(cmd))
+            print(f"[run] bm={bm} {target_gbps}Gbps", flush=True)
+            print(" ".join(cmd), flush=True)
+        if args.enable_tracing:
+            print("[summary]", flush=True)
+            print(" ".join(build_summary_command(args, test_name)), flush=True)
+            for bm, target_gbps in grid:
+                print(f"[postprocess] bm={bm} {target_gbps}Gbps", flush=True)
         return
 
     failures: list[tuple[str, int]] = []
@@ -420,14 +493,12 @@ def run_simulations(args: argparse.Namespace) -> None:
                     break
                 run_dir = build_run_dir(args, target_gbps, bm)
                 cmd = build_sim_command(args, target_gbps, bm)
-                print(f"[run] bm={bm} {target_gbps}Gbps")
-                print(" ".join(cmd))
+                print(f"[run] bm={bm} {target_gbps}Gbps", flush=True)
+                print(" ".join(cmd), flush=True)
                 future = executor.submit(
                     run_one_target,
                     cmd,
                     run_dir / "run.log",
-                    run_dir,
-                    args.enable_tracing,
                 )
                 in_flight[future] = (bm, target_gbps)
 
@@ -439,10 +510,10 @@ def run_simulations(args: argparse.Namespace) -> None:
                 bm, target_gbps = in_flight.pop(future)
                 try:
                     future.result()
-                    print(f"[done] bm={bm} {target_gbps}Gbps")
+                    print(f"[done] bm={bm} {target_gbps}Gbps", flush=True)
                 except Exception:
                     failures.append((bm, target_gbps))
-                    print(f"[failed] bm={bm} {target_gbps}Gbps", file=sys.stderr)
+                    print(f"[failed] bm={bm} {target_gbps}Gbps", file=sys.stderr, flush=True)
 
     if failures:
         formatted = ", ".join(f"{bm}@{gbps}Gbps" for bm, gbps in sorted(failures))
@@ -452,15 +523,19 @@ def run_simulations(args: argparse.Namespace) -> None:
 def main() -> int:
     args = parse_args()
     validate_args(args)
+    test_name = infer_test_name(args.binary)
+    grid = build_run_grid(args)
 
     if not args.skip_generate:
         generate_cmd = build_trace_generate_command(args)
-        print("[generate]")
-        print(" ".join(generate_cmd))
+        print("[generate]", flush=True)
+        print(" ".join(generate_cmd), flush=True)
         if not args.dry_run:
             run_command(generate_cmd)
 
-    run_simulations(args)
+    run_simulations(args, grid, test_name)
+    if not args.dry_run:
+        postprocess_all_runs(args, grid, test_name)
     return 0
 
 

@@ -70,6 +70,17 @@ ConfigureBufferModel(LeafSpineSimHelper& simHelper, const std::string& bm)
         leafConfig.sramBufferNum = 64 << 10;
         spineConfig.sramBufferNum = 64 << 10;
     }
+    else if (strcasecmp(bm.c_str(), "pushout") == 0)
+    {
+        leafConfig.bufferModel = TrafficManagerConfig::BufferModel::SRAM_EVICT_DRAM;
+        spineConfig.bufferModel = TrafficManagerConfig::BufferModel::SRAM_EVICT_DRAM;
+        leafConfig.bmPolicy = TrafficManagerConfig::BufferManagerPolicy::PUSHOUT;
+        spineConfig.bmPolicy = TrafficManagerConfig::BufferManagerPolicy::PUSHOUT;
+        leafConfig.admissionPolicy = TrafficManagerConfig::AdmissionPolicy::SRAM_ONLY;
+        spineConfig.admissionPolicy = TrafficManagerConfig::AdmissionPolicy::SRAM_ONLY;
+        leafConfig.sramBufferNum = 64 << 10;
+        spineConfig.sramBufferNum = 64 << 10;
+    }
     else if (strcasecmp(bm.c_str(), "dt-spill") == 0)
     {
         leafConfig.bufferModel = TrafficManagerConfig::BufferModel::DRAM_DIRECT;

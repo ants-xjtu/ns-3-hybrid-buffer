@@ -24,7 +24,7 @@ class SummarizeRelativeUdpFlowMonitorTest(unittest.TestCase):
         module = load_script_module()
         with tempfile.TemporaryDirectory() as tmpdir:
             root = Path(tmpdir)
-            flow_dir = root / "bbm" / "40g-1ms" / "flow-monitor"
+            flow_dir = root / "pushout" / "40g-1ms" / "flow-monitor"
             flow_dir.mkdir(parents=True)
             xml_path = flow_dir / f"flow-monitor-{module.TEST_NAME}.xml"
             xml_path.write_text(
@@ -43,14 +43,17 @@ class SummarizeRelativeUdpFlowMonitorTest(unittest.TestCase):
                 rows,
                 [
                     {
-                        "bm": "bbm",
+                        "bm": "pushout",
                         "gbps": 40,
                         "tx_packets": 30,
                         "rx_packets": 23,
                         "lost_packets": 3,
+                        "total_dropped_packets": 7,
                         "tx_bytes": 300,
                         "rx_bytes": 230,
+                        "total_dropped_bytes": 70,
                         "delivery_ratio": 23 / 30,
+                        "drop_rate": 7 / 30,
                     }
                 ],
             )

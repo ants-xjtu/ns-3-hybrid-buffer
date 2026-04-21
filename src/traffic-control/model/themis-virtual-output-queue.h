@@ -11,7 +11,7 @@ namespace ns3
 class ThemisVirtualOutputQueue : public VirtualOutputQueue
 {
   public:
-    using HeadBundleReadRequestCallback = Callback<void, Ptr<QueueDiscItem>>;
+    using HeadBundleReadRequestCallback = Callback<bool, Ptr<QueueDiscItem>>;
 
     static TypeId GetTypeId();
 

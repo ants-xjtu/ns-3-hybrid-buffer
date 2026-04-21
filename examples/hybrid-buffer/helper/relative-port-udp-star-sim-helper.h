@@ -22,6 +22,8 @@ class RelativePortUdpStarSimHelper : public StarSimHelper
     void SetPktSize(uint32_t size);
     void CreateTraffic() override;
 
+    void SetupRouterPacketFilter() override;
+
   private:
     RelativePortTrafficScenario m_scenario;
     bool m_hasScenario;

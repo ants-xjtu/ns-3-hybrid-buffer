@@ -179,11 +179,11 @@ StarSimBase::EnableAllTracing(Time measureWindow)
     EnableWCacheUsageTracing();
     EnableVOQStatsTracing();
     EnableTrafficManagerStatsTracing();
-    EnablePortThroughputTracing(measureWindow);
-    EnablePacketReadLatencyTracing();
+    // EnablePortThroughputTracing(measureWindow);
+    // EnablePacketReadLatencyTracing();
     EnablePacketArrivalTracing();
-    EnableDramSchedulerTracing();
-    EnableEgressPortTracing();
+    // EnableDramSchedulerTracing();
+    // EnableEgressPortTracing();
 }
 
 void
@@ -685,7 +685,7 @@ StarSimBase::TraceTrafficManager()
         traceFname << "tm-stats-" << m_simName << ".csv";
         Ptr<OutputStreamWrapper> stream = ascii.CreateFileStream(ResolveOutputPath(traceFname.str()));
         *stream->GetStream() 
-            << "time,sram_buffered_bytes,sram_buffered_pkts,dram_buffered_bytes,dram_buffered_pkts,total_buffered_bytes,total_buffered_pkts,total_dropped_bytes,total_dropped_pkts" 
+            << "time,sram_buffered_bytes,sram_buffered_pkts,dram_buffered_bytes,dram_buffered_pkts,total_buffered_bytes,total_buffered_pkts,total_dropped_bytes,total_dropped_pkts,sram_dropped_pkts,sram_dropped_bytes,dram_dropped_pkts,dram_dropped_bytes,aqm_dropped_pkts,aqm_dropped_bytes" 
             << std::endl;
 
         tm->TraceConnectWithoutContext(
@@ -708,7 +708,7 @@ StarSimBase::TraceTrafficManager()
         traceFname << "voq-stats-" << m_simName  << ".csv";
         Ptr<OutputStreamWrapper> stream = ascii.CreateFileStream(ResolveOutputPath(traceFname.str()));
         *stream->GetStream() 
-            << "time,port,priority,vod_id,sram_buffered_bytes,sram_buffered_pkts,sram_buffer_occupy,dram_buffered_bytes,dram_buffered_pkts,dram_buffer_occupy,total_buffered_bytes,total_buffered_pkts,total_dropped_bytes,total_dropped_pkts,state" 
+            << "time,port,priority,vod_id,sram_buffered_bytes,sram_buffered_pkts,sram_buffer_occupy,dram_buffered_bytes,dram_buffered_pkts,dram_buffer_occupy,total_buffered_bytes,total_buffered_pkts,total_dropped_bytes,total_dropped_pkts,state,sram_unique_dequeue_pkts,dram_unique_dequeue_pkts,sram_unique_dequeue_prob" 
             << std::endl;
 
         voqManager->TraceConnectWithoutContext(

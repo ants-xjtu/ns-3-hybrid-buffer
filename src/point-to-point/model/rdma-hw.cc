@@ -97,6 +97,11 @@ RdmaHw::GetTypeId(void)
                           BooleanValue(false),
                           MakeBooleanAccessor(&RdmaHw::m_backto0),
                           MakeBooleanChecker())
+            .AddAttribute("Rto",
+                          "Default retransmission timeout for newly created QPs.",
+                          TimeValue(MicroSeconds(40000)),
+                          MakeTimeAccessor(&RdmaHw::m_rto),
+                          MakeTimeChecker())
             .AddAttribute("EwmaGain",
                           "Control gain parameter which determines the level of rate decrease",
                           DoubleValue(1.0 / 16),
@@ -310,6 +315,7 @@ RdmaHw::AddQueuePair(uint64_t size,
     qp->SetWin(win);
     qp->SetBaseRtt(baseRtt);
     qp->SetVarWin(m_var_win);
+    qp->SetRto(m_rto);
     qp->SetAppNotifyCallback(notifyAppFinish);
     qp->stopTime = stopTime;
 

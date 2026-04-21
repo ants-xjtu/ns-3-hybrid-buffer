@@ -30,6 +30,7 @@ class RdmaQueuePair : public Object
     uint64_t m_baseRtt;  // base RTT of this qp
     DataRate m_max_rate; // max rate
     bool m_var_win;      // variable window size
+    Time m_rto;          // retransmission timeout
     Time m_nextAvail;    //< Soonest time of next send
     uint32_t wp;         // current window of packets
     uint32_t lastPktSize;
@@ -139,6 +140,7 @@ class RdmaQueuePair : public Object
     void SetWin(uint32_t win);
     void SetBaseRtt(uint64_t baseRtt);
     void SetVarWin(bool v);
+    void SetRto(Time rto);
     void SetAppNotifyCallback(Callback<void> notifyAppFinish);
     Time GetRto(uint32_t mtu) const;
 

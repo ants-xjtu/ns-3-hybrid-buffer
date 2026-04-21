@@ -79,6 +79,32 @@ RelativePortUdpStarSimHelper::CreateTraffic()
     }
 }
 
+void
+RelativePortUdpStarSimHelper::SetupRouterPacketFilter()
+{
+    Ptr<TrafficControlLayer> tc = m_router->GetObject<TrafficControlLayer>();
+    // Install packet filters for each output port
+    for (uint32_t i = 0; i < m_nHost; i++)
+    {
+        Ptr<QueueDisc> rootQdisc = tc->GetRootQueueDiscOnDevice(m_routerDevices.Get(i));
+        // root classify rule: one flow goto hp, another goto lp
+        Ptr<FiveTuplePacketFilter> rootFilter = CreateObject<FiveTuplePacketFilter>();
+        for (uint32_t dport = 0; dport <= 65535; dport++) {
+            rootFilter->AddClassifyRule(UdpL4Protocol::PROT_NUMBER,
+                                        Ipv4Address::GetZero(),
+                                        Ipv4Address::GetZero(),
+                                        Ipv4Mask::GetZero(),
+                                        Ipv4Mask::GetZero(),
+                                        0,
+                                        0xffff,
+                                        dport,
+                                        dport,
+                                        dport % 8);
+        }
+        rootQdisc->AddPacketFilter(rootFilter);
+    }
+}
+
 } // namespace hb
 
 } // namespace ns3

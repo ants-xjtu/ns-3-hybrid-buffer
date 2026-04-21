@@ -36,33 +36,47 @@ RateToString(double rateGbps)
 void
 ConfigBufferManagement(ns3::hb::RelativePortUdpStarSimHelper& simHelper, const std::string& bm)
 {
+    simHelper.SetSramBufferNum(64 << 10); // 16MB sram
+    simHelper.SetNDramChannel(16); // 4GB HBM with 2Tbps throughput
+    simHelper.SetDramBufferSize(16 << 10); // 16KB dram buffer
+    simHelper.SetDramBufferNum(256 << 10); // 256K buffers
+    simHelper.SetEgressBufferSize(64 << 10); // 32KB
+    simHelper.SetWCacheChunckNum(512); // 128KB wcache
+    simHelper.SetWCacheChunckSize(1024);
     if (strcasecmp(bm.c_str(), "dt-evict") == 0)
     {
         simHelper.SetBufferModel(TrafficManagerConfig::BufferModel::SRAM_EVICT_DRAM);
         simHelper.SetBMPolicy(TrafficManagerConfig::BufferManagerPolicy::DT);
         simHelper.SetAdminPolicy(TrafficManagerConfig::AdmissionPolicy::SRAM_ONLY);
-        simHelper.SetSramBufferNum(16 << 10);
     }
     else if (strcasecmp(bm.c_str(), "bbm") == 0)
     {
         simHelper.SetBufferModel(TrafficManagerConfig::BufferModel::DRAM_DIRECT);
         simHelper.SetBMPolicy(TrafficManagerConfig::BufferManagerPolicy::BANDWIDTH_AWARE);
         simHelper.SetAdminPolicy(TrafficManagerConfig::AdmissionPolicy::HYBRID);
-        simHelper.SetSramBufferNum(16 << 10);
     }
     else if (strcasecmp(bm.c_str(), "occamy") == 0)
     {
         simHelper.SetBufferModel(TrafficManagerConfig::BufferModel::SRAM_EVICT_DRAM);
         simHelper.SetBMPolicy(TrafficManagerConfig::BufferManagerPolicy::OCCAMY);
         simHelper.SetAdminPolicy(TrafficManagerConfig::AdmissionPolicy::SRAM_ONLY);
-        simHelper.SetSramBufferNum(16 << 10);
+    }
+    else if (strcasecmp(bm.c_str(), "pushout") == 0)
+    {
+        simHelper.SetBufferModel(TrafficManagerConfig::BufferModel::SRAM_EVICT_DRAM);
+        simHelper.SetBMPolicy(TrafficManagerConfig::BufferManagerPolicy::PUSHOUT);
+        simHelper.SetAdminPolicy(TrafficManagerConfig::AdmissionPolicy::SRAM_ONLY);
     }
     else if (strcasecmp(bm.c_str(), "dt-spill") == 0)
     {
         simHelper.SetBufferModel(TrafficManagerConfig::BufferModel::DRAM_DIRECT);
         simHelper.SetBMPolicy(TrafficManagerConfig::BufferManagerPolicy::DT);
         simHelper.SetAdminPolicy(TrafficManagerConfig::AdmissionPolicy::HYBRID);
-        simHelper.SetSramBufferNum(16 << 10);
+    }
+    else if (strcasecmp(bm.c_str(), "themis") == 0) {
+        simHelper.SetBufferModel(TrafficManagerConfig::BufferModel::DRAM_DIRECT);
+        simHelper.SetBMPolicy(TrafficManagerConfig::BufferManagerPolicy::THEMIS);
+        simHelper.SetAdminPolicy(TrafficManagerConfig::AdmissionPolicy::HYBRID);
     }
 }
 
@@ -133,7 +147,7 @@ main(int argc, char* argv[])
     uint32_t portCount = 32;
     uint32_t linkDelayUs = 1;
     uint32_t mtu = 1500;
-    uint32_t pktSize = 1000;
+    uint32_t pktSize = 1472;
     uint32_t measureWindowUs = 1;
     uint32_t tracePortCount = 3;
     uint32_t hostQueueMb = 64;

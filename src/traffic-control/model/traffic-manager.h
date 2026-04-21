@@ -108,6 +108,15 @@ class TrafficManager : public Object
         uint64_t nTotalDroppedPackets;
         uint64_t nTotalDroppedBytes;
 
+        uint64_t nTotalSramDroppedPackets;
+        uint64_t nTotalSramDroppedBytes;
+
+        uint64_t nTotalDramDroppedPackets;
+        uint64_t nTotalDramDroppedBytes;
+
+        uint64_t nTotalAqmDroppedPackets;
+        uint64_t nTotalAqmDroppedBytes;
+
         Stats();
     };
 
@@ -182,6 +191,12 @@ class TrafficManager : public Object
     uint64_t GetNTotalDramBufferedBytes() const;
     uint64_t GetNTotalDroppedPackets() const;
     uint64_t GetNTotalDroppedBytes() const;
+    uint64_t GetNTotalSramDroppedPackets() const;
+    uint64_t GetNTotalSramDroppedBytes() const;
+    uint64_t GetNTotalDramDroppedPackets() const;
+    uint64_t GetNTotalDramDroppedBytes() const;
+    uint64_t GetNTotalAqmDroppedPackets() const;
+    uint64_t GetNTotalAqmDroppedBytes() const;
     uint64_t GetThemisHbmMinRank() const;
     Ptr<DramBundle> GetThemisOpenDramBundle() const;
     bool ShouldStartThemisSwapOut() const;
@@ -214,7 +229,18 @@ class TrafficManager : public Object
     {
         ThemisReadReason reason;
         std::set<uint32_t> waitingPorts;
-        uint32_t reservedSramBuffers;
+    };
+
+    struct ThemisPortBlockState
+    {
+        bool blocked = false;
+        uint32_t bundleId = 0;
+    };
+
+    struct ThemisOverflowSelection
+    {
+        std::vector<Ptr<QueueDiscItem>> residentVictims;
+        std::vector<Ptr<QueueDiscItem>> incomingDrops;
     };
 
     struct ThemisSramRankComp
@@ -230,8 +256,8 @@ class TrafficManager : public Object
     using ThemisSramIndex = std::multiset<Ptr<QueueDiscItem>, ThemisSramRankComp>;
     using ThemisHbmIndex = std::multiset<Ptr<DramBundle>, ThemisHbmRankComp>;
 
-    void PacketAdmissionChecked(Ptr<QueueDiscItem> item, AdmissionControl::AdmissionCheckResult res);
-    void PacketDropped(Ptr<QueueDiscItem> item);
+    void PacketAdmissionChecked(Ptr<QueueDiscItem> item, AdmissionControl::AdmissionDecision decision);
+    void PacketDropped(Ptr<QueueDiscItem> item, AdmissionControl::DropClass dropClass);
     void PacketEnqueued(Ptr<QueueDiscItem> item);
     void PacketDequeued(std::vector<Ptr<QueueDiscItem>> &items);
     void PacketEvicted(std::vector<Ptr<QueueDiscItem>> &items);
@@ -244,17 +270,27 @@ class TrafficManager : public Object
     void DoEvict();
     void StartThemisSwapOut();
     void StartThemisSwapIn();
+    ThemisOverflowSelection SelectThemisOverflowVictims(
+        const std::vector<Ptr<QueueDiscItem>>& incoming) const;
+    void DropThemisBufferedSramItem(Ptr<QueueDiscItem> item);
+    void DropThemisBufferedDramItem(Ptr<QueueDiscItem> item,
+                                    Ptr<DramBundle> bundle,
+                                    bool removeDramBuffer);
     void InsertThemisSramItem(Ptr<QueueDiscItem> item);
     bool RemoveThemisSramItem(Ptr<QueueDiscItem> item);
     bool RemoveThemisHbmBundle(Ptr<DramBundle> bundle);
+    Ptr<DramBundle> SealThemisOpenDramBundle();
     void SetThemisOpenDramBundle(Ptr<DramBundle> bundle);
-    void RequestThemisHeadBundleRead(Ptr<QueueDiscItem> head);
+    bool RequestThemisHeadBundleRead(Ptr<QueueDiscItem> head);
     bool StartThemisBundleReadback(Ptr<DramBundle> bundle,
                                    ThemisReadReason reason,
                                    const std::set<uint32_t>& waitingPorts);
     void OnThemisBundleReadComplete(Ptr<DramBundle> bundle,
                                     std::vector<Ptr<QueueDiscItem>> items);
     uint32_t GetThemisBundleSramBufferOccupy(Ptr<DramBundle> bundle) const;
+    bool IsThemisPortBlocked(uint32_t port) const;
+    void BlockThemisPort(uint32_t port, uint32_t bundleId);
+    void UnblockThemisPort(uint32_t port, uint32_t bundleId);
 
     void EgressBufferUsage(uint32_t port);
 
@@ -282,7 +318,7 @@ class TrafficManager : public Object
     ThemisHbmIndex m_themisHbmIndex;
     Ptr<DramBundle> m_themisOpenDramBundle;
     std::unordered_map<uint32_t, ThemisReadbackContext> m_themisReadbackBundles;
-    uint32_t m_themisReservedSramBuffers;
+    std::vector<ThemisPortBlockState> m_themisPortBlocks;
 
     // trace global status
     TracedCallback<Ptr<const QueueDiscItem>, AdmissionControl::AdmissionCheckResult, Ptr<const Node>> m_tracePacketArrival;

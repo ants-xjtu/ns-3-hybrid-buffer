@@ -8,6 +8,7 @@
 
 #include <ns3/custom-header.h>
 #include <ns3/node.h>
+#include <ns3/nstime.h>
 
 #include <unordered_map>
 
@@ -57,6 +58,7 @@ class RdmaHw : public Object
     uint32_t m_ack_interval;
     bool m_backto0;
     bool m_var_win, m_fast_react;
+    Time m_rto;
     bool m_rateBound;
     std::vector<RdmaInterfaceMgr> m_nic; // list of running nic controlled by this RdmaHw
     std::unordered_map<uint64_t, Ptr<RdmaQueuePair>> m_qpMap;     // mapping from uint64_t to qp

@@ -23,6 +23,7 @@ constexpr uint32_t kNumLeafs = 16;
 constexpr uint32_t kNumServersPerLeaf = 16;
 constexpr uint32_t kNumHosts = kNumLeafs * kNumServersPerLeaf;
 constexpr uint64_t kDefaultMaxNodeRxBytes = 150ull * 1024ull * 1024ull;
+constexpr uint32_t kPureSramBufferNum = 1u << 20;
 
 std::vector<std::vector<uint32_t>>
 BuildStride16Groups()
@@ -151,6 +152,25 @@ ResolveRingMessageSizeBytes(uint32_t groupSize, uint64_t maxNodeRxBytes)
 }
 
 void
+ConfigurePureSramDt(LeafSpineSimHelper& simHelper)
+{
+    TrafficManagerConfig leafConfig = simHelper.GetLeafConfig();
+    TrafficManagerConfig spineConfig = simHelper.GetSpineConfig();
+
+    leafConfig.bufferModel = TrafficManagerConfig::BufferModel::SRAM_ONLY;
+    spineConfig.bufferModel = TrafficManagerConfig::BufferModel::SRAM_ONLY;
+    leafConfig.bmPolicy = TrafficManagerConfig::BufferManagerPolicy::DT;
+    spineConfig.bmPolicy = TrafficManagerConfig::BufferManagerPolicy::DT;
+    leafConfig.admissionPolicy = TrafficManagerConfig::AdmissionPolicy::SRAM_ONLY;
+    spineConfig.admissionPolicy = TrafficManagerConfig::AdmissionPolicy::SRAM_ONLY;
+    leafConfig.sramBufferNum = kPureSramBufferNum;
+    spineConfig.sramBufferNum = kPureSramBufferNum;
+
+    simHelper.SetLeafConfig(leafConfig);
+    simHelper.SetSpineConfig(spineConfig);
+}
+
+void
 ConfigureBufferModel(LeafSpineSimHelper& simHelper, const std::string& bm)
 {
     TrafficManagerConfig leafConfig = simHelper.GetLeafConfig();
@@ -184,6 +204,17 @@ ConfigureBufferModel(LeafSpineSimHelper& simHelper, const std::string& bm)
         spineConfig.bufferModel = TrafficManagerConfig::BufferModel::SRAM_EVICT_DRAM;
         leafConfig.bmPolicy = TrafficManagerConfig::BufferManagerPolicy::OCCAMY;
         spineConfig.bmPolicy = TrafficManagerConfig::BufferManagerPolicy::OCCAMY;
+        leafConfig.admissionPolicy = TrafficManagerConfig::AdmissionPolicy::SRAM_ONLY;
+        spineConfig.admissionPolicy = TrafficManagerConfig::AdmissionPolicy::SRAM_ONLY;
+        leafConfig.sramBufferNum = 64 << 10;
+        spineConfig.sramBufferNum = 64 << 10;
+    }
+    else if (strcasecmp(bm.c_str(), "pushout") == 0)
+    {
+        leafConfig.bufferModel = TrafficManagerConfig::BufferModel::SRAM_EVICT_DRAM;
+        spineConfig.bufferModel = TrafficManagerConfig::BufferModel::SRAM_EVICT_DRAM;
+        leafConfig.bmPolicy = TrafficManagerConfig::BufferManagerPolicy::PUSHOUT;
+        spineConfig.bmPolicy = TrafficManagerConfig::BufferManagerPolicy::PUSHOUT;
         leafConfig.admissionPolicy = TrafficManagerConfig::AdmissionPolicy::SRAM_ONLY;
         spineConfig.admissionPolicy = TrafficManagerConfig::AdmissionPolicy::SRAM_ONLY;
         leafConfig.sramBufferNum = 64 << 10;
@@ -246,6 +277,29 @@ RunSelfTest()
     NS_ABORT_MSG_IF(ResolveRingMessageSizeBytes(16, kDefaultMaxNodeRxBytes) * 30 !=
                         kDefaultMaxNodeRxBytes,
                     "Expected ring message sizing to preserve the per-node receive target");
+
+    ConfigurePureSramDt(simHelper);
+    const TrafficManagerConfig& pureLeafConfig = simHelper.GetLeafConfig();
+    NS_ABORT_MSG_IF(pureLeafConfig.bufferModel != TrafficManagerConfig::BufferModel::SRAM_ONLY,
+                    "Expected ConfigurePureSramDt to use SRAM_ONLY at leafs");
+    NS_ABORT_MSG_IF(pureLeafConfig.bmPolicy != TrafficManagerConfig::BufferManagerPolicy::DT,
+                    "Expected ConfigurePureSramDt to use DT at leafs");
+    NS_ABORT_MSG_IF(pureLeafConfig.admissionPolicy !=
+                        TrafficManagerConfig::AdmissionPolicy::SRAM_ONLY,
+                    "Expected ConfigurePureSramDt to use SRAM_ONLY admission at leafs");
+    NS_ABORT_MSG_IF(pureLeafConfig.sramBufferNum != kPureSramBufferNum,
+                    "Expected ConfigurePureSramDt to use 256MiB of SRAM at leafs");
+
+    const TrafficManagerConfig& pureSpineConfig = simHelper.GetSpineConfig();
+    NS_ABORT_MSG_IF(pureSpineConfig.bufferModel != TrafficManagerConfig::BufferModel::SRAM_ONLY,
+                    "Expected ConfigurePureSramDt to use SRAM_ONLY at spines");
+    NS_ABORT_MSG_IF(pureSpineConfig.bmPolicy != TrafficManagerConfig::BufferManagerPolicy::DT,
+                    "Expected ConfigurePureSramDt to use DT at spines");
+    NS_ABORT_MSG_IF(pureSpineConfig.admissionPolicy !=
+                        TrafficManagerConfig::AdmissionPolicy::SRAM_ONLY,
+                    "Expected ConfigurePureSramDt to use SRAM_ONLY admission at spines");
+    NS_ABORT_MSG_IF(pureSpineConfig.sramBufferNum != kPureSramBufferNum,
+                    "Expected ConfigurePureSramDt to use 256MiB of SRAM at spines");
 }
 
 } // namespace
@@ -265,6 +319,8 @@ main(int argc, char* argv[])
     uint32_t numRounds = 1;
     uint64_t maxNodeRxBytes = kDefaultMaxNodeRxBytes;
     uint32_t stopTimeMs = 1000;
+    uint32_t linkDelayUs = 10;
+    bool pureSramDt = true;
     uint32_t measureWindowUs = 1;
     uint32_t progressIntervalUs = 0;
     uint64_t rdmaWindowBytes = 0;
@@ -282,6 +338,12 @@ main(int argc, char* argv[])
     cmd.AddValue("NumRounds", "Number of AI workload rounds.", numRounds);
     cmd.AddValue("MaxNodeRxBytes", "Target receive volume per node per round.", maxNodeRxBytes);
     cmd.AddValue("StopTimeMs", "Simulation stop time in milliseconds.", stopTimeMs);
+    cmd.AddValue("LinkDelayUs",
+                 "Leaf-spine link delay in microseconds. Use 10 for the pure-SRAM 10us setup.",
+                 linkDelayUs);
+    cmd.AddValue("PureSramDt",
+                 "Enable the dedicated pure-SRAM DT configuration while keeping bm parsing unchanged.",
+                 pureSramDt);
     cmd.AddValue("MeasureWindowUs", "Tracing measure window in microseconds.", measureWindowUs);
     cmd.AddValue("ProgressIntervalUs",
                  "Print simulation progress every N microseconds. Set to 0 to disable.",
@@ -304,7 +366,7 @@ main(int argc, char* argv[])
     const auto groups = BuildGroups(groupMode);
     const Time startTime = MilliSeconds(0);
     const Time stopTime = MilliSeconds(stopTimeMs);
-    const Time linkDelay = MicroSeconds(1);
+    const Time linkDelay = MicroSeconds(linkDelayUs);
     const DataRate coreLinkCapacity("100Gbps");
     const DataRate edgeLinkCapacity("100Gbps");
 
@@ -326,7 +388,16 @@ main(int argc, char* argv[])
         simHelper.SetProgressInterval(MicroSeconds(progressIntervalUs));
     }
     simHelper.SetMTU(1500);
-    ConfigureBufferModel(simHelper, bm);
+    if (pureSramDt)
+    {
+        NS_ABORT_MSG_IF(strcasecmp(bm.c_str(), "dt-evict") != 0,
+                        "PureSramDt expects bm=dt-evict");
+        ConfigurePureSramDt(simHelper);
+    }
+    else
+    {
+        ConfigureBufferModel(simHelper, bm);
+    }
     simHelper.SetRdmaWindow(static_cast<uint32_t>(ResolveRdmaWindowBytes(rdmaWindowBytes, simHelper)));
 
     if (!jctOutputFile.empty())
@@ -376,17 +447,17 @@ main(int argc, char* argv[])
 
     simHelper.EnableGlobalStatsTracing();
     // simHelper.EnablePortThroughputTracing(MicroSeconds(measureWindowUs));
-    simHelper.EnableSramThroughputTracing(MicroSeconds(measureWindowUs));
-    simHelper.EnableSramBufferUsageTracing();
+    // simHelper.EnableSramThroughputTracing(MicroSeconds(measureWindowUs));
+    // simHelper.EnableSramBufferUsageTracing();
     
-    simHelper.EnableWBufferThroughputTracing(MicroSeconds(measureWindowUs));
-    simHelper.EnableWriteBufferUsageTracing();
+    // simHelper.EnableWBufferThroughputTracing(MicroSeconds(measureWindowUs));
+    // simHelper.EnableWriteBufferUsageTracing();
     
-    simHelper.EnableHbmThroughputTracing(MicroSeconds(measureWindowUs));
-    simHelper.EnableDramBufferUsageTracing();
+    // simHelper.EnableHbmThroughputTracing(MicroSeconds(measureWindowUs));
+    // simHelper.EnableDramBufferUsageTracing();
     
-    simHelper.EnablePacketArrivalTracing();
-    simHelper.EnableVOQUsageTracing();
+    // simHelper.EnablePacketArrivalTracing();
+    // simHelper.EnableVOQUsageTracing();
 
     simHelper.Run();
 

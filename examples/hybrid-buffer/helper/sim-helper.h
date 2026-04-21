@@ -201,7 +201,8 @@ operator<<(std::ostream& os, const SimHelper::FlowInfo& flow)
 inline void
 PrintProgress(Time interval)
 {
-    std::cout << Simulator::Now().GetSeconds() << "s" << std::endl;
+    std::cout << "[progress] sim time: " << Simulator::Now().GetMicroSeconds() << " ms"
+              << std::endl;
     Simulator::Schedule(interval, &PrintProgress, interval);
 }
 

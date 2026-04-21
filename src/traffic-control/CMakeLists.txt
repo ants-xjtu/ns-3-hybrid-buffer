@@ -36,16 +36,20 @@ build_lib(
     model/virtual-output-queue.cc
     model/hybrid-virtual-output-queue.cc
     model/themis-virtual-output-queue.cc
+    model/themis-fifo-queue.cc
     model/unified-virtual-output-queue.cc
     ### eviction control
     model/eviction-control.cc
     model/bandwidth-aware-eviction-control.cc
     model/DT-eviction-control.cc
     model/occamy-eviction-control.cc
+    model/pushout-eviction-control.cc
     model/themis-eviction-control.cc
     ### admission control
     model/admission-control.cc
     model/DT-admission-control.cc
+    model/occamy-admission-control.cc
+    model/pushout-admission-control.cc
     model/bandwidth-aware-admission-control.cc
     model/themis-admission-control.cc
     ### scheduler
@@ -91,16 +95,20 @@ build_lib(
     model/virtual-output-queue.h
     model/hybrid-virtual-output-queue.h
     model/themis-virtual-output-queue.h
+    model/themis-fifo-queue.h
     model/unified-virtual-output-queue.h
     ### eviction control
     model/eviction-control.h
     model/bandwidth-aware-eviction-control.h
     model/DT-eviction-control.h
     model/occamy-eviction-control.h
+    model/pushout-eviction-control.h
     model/themis-eviction-control.h
     ### admission control
     model/admission-control.h
     model/DT-admission-control.h
+    model/occamy-admission-control.h
+    model/pushout-admission-control.h
     model/bandwidth-aware-admission-control.h
     model/themis-admission-control.h
     ### scheduler
@@ -124,5 +132,10 @@ build_lib(
     test/tbf-queue-disc-test-suite.cc
     test/drr-queue-disc-test-suite.cc
     test/htbf-queue-disc-test-suite.cc
+    test/bandwidth-aware-control-test-suite.cc
+    test/dt-control-test-suite.cc
+    test/occamy-admission-control-test-suite.cc
+    test/pushout-control-test-suite.cc
+    test/themis-control-test-suite.cc
     test/tc-flow-control-test-suite.cc
 )

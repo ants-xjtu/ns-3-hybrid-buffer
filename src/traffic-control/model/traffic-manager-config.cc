@@ -108,6 +108,8 @@ TrafficManagerConfig::ToString(TrafficManagerConfig::BufferManagerPolicy policy)
             return "BBM";
         case (TrafficManagerConfig::BufferManagerPolicy::OCCAMY):
             return "Occamy";
+        case (TrafficManagerConfig::BufferManagerPolicy::PUSHOUT):
+            return "Pushout";
         case (TrafficManagerConfig::BufferManagerPolicy::THEMIS):
             return "Themis";
         default:

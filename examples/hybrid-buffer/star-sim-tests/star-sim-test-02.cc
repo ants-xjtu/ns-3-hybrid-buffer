@@ -100,6 +100,10 @@ main(int argc, char* argv[])
         simHelper.SetBufferModel(TrafficManagerConfig::BufferModel::SRAM_EVICT_DRAM);
         simHelper.SetBMPolicy(TrafficManagerConfig::BufferManagerPolicy::OCCAMY);
         simHelper.SetAdminPolicy(TrafficManagerConfig::AdmissionPolicy::SRAM_ONLY);
+    } else if (strcasecmp(bm.c_str(), "pushout") == 0) {
+        simHelper.SetBufferModel(TrafficManagerConfig::BufferModel::SRAM_EVICT_DRAM);
+        simHelper.SetBMPolicy(TrafficManagerConfig::BufferManagerPolicy::PUSHOUT);
+        simHelper.SetAdminPolicy(TrafficManagerConfig::AdmissionPolicy::SRAM_ONLY);
     } else if (strcasecmp(bm.c_str(), "dt-spill") == 0) {
         simHelper.SetBufferModel(TrafficManagerConfig::BufferModel::DRAM_DIRECT);
         simHelper.SetBMPolicy(TrafficManagerConfig::BufferManagerPolicy::DT);

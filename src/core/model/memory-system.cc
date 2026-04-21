@@ -237,7 +237,7 @@ TxnQueueInterface::GetTypeId()
                 "Number of txn queues",
                 UintegerValue(MemorySystem::DEFAULT_CHANNEL_NUM), // 8 channels
                 MakeUintegerAccessor(&TxnQueueInterface::SetNTxnQueues, &TxnQueueInterface::GetNTxnQueues),
-                MakeUintegerChecker<uint64_t>(1, MemorySystem::DEFAULT_CHANNEL_NUM))
+                MakeUintegerChecker<uint64_t>())
     ;
     return tid;
 }
@@ -352,13 +352,6 @@ MemorySystem::DoInitialize()
 {
     NS_LOG_FUNCTION(this);
     YAML::Node config = Ramulator::Config::parse_config_file(m_config, {});
-    
-    if (GetTxnQueueInterface() == nullptr) {
-        Ptr<TxnQueueInterface> txnQueueInterface = CreateObjectWithAttributes<TxnQueueInterface>(
-            "TxnQueueNum", UintegerValue(MemorySystem::DEFAULT_CHANNEL_NUM)
-        );
-        SetTxnQueueInterface(txnQueueInterface);
-    }
 
     NS_ASSERT_MSG(m_txnQueueInterface, "MemorySystem::DoInitialize: txnQueueInterface not set");
     m_txnQueueInterface->Initialize();

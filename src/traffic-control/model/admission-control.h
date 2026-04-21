@@ -19,13 +19,27 @@ class AdmissionControl : public Object
         ENQUEUE_DRAM,
     };
 
+    enum class DropClass
+    {
+        NONE,
+        SRAM,
+        DRAM,
+        AQM,
+    };
+
+    struct AdmissionDecision
+    {
+        AdmissionCheckResult result = DROP;
+        DropClass dropClass = DropClass::NONE;
+    };
+
     static std::string ToString(AdmissionCheckResult result);
   public:
     static TypeId GetTypeId();
 
-    AdmissionCheckResult CheckAdmission(Ptr<QueueDiscItem> item);
+    AdmissionDecision CheckAdmission(Ptr<QueueDiscItem> item);
   private:
-    virtual AdmissionCheckResult DoCheckAdmission(Ptr<QueueDiscItem> item) = 0;
+    virtual AdmissionDecision DoCheckAdmission(Ptr<QueueDiscItem> item) = 0;
 };
 
 } // namespace ns3

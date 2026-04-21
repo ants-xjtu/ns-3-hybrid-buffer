@@ -1,6 +1,7 @@
 #include "themis-virtual-output-queue.h"
 
-#include "ns3/drop-tail-queue.h"
+#include "themis-fifo-queue.h"
+
 #include "ns3/log.h"
 #include "ns3/object-factory.h"
 #include "ns3/packet.h"
@@ -90,8 +91,8 @@ ThemisVirtualOutputQueue::DoDequeue(uint32_t& credit, std::vector<Ptr<QueueDiscI
     if (head->GetPacket()->GetLocation() == Packet::Location::DRAM) {
         NS_ASSERT_MSG(!m_headBundleReadRequest.IsNull(),
                       "ThemisVirtualOutputQueue::DoDequeue: head read request callback not set");
-        m_headBundleReadRequest(ConstCast<QueueDiscItem>(head));
-        return true;
+        bool blocked = m_headBundleReadRequest(ConstCast<QueueDiscItem>(head));
+        return blocked;
     }
 
     NS_ASSERT_MSG(false, "ThemisVirtualOutputQueue::DoDequeue: location error");
@@ -113,7 +114,7 @@ ThemisVirtualOutputQueue::CheckConfig()
     NS_LOG_FUNCTION(this);
 
     if (GetPrimaryQueue() == nullptr) {
-        SetPrimaryQueue(CreateObjectWithAttributes<DropTailQueue<QueueDiscItem>>(
+        SetPrimaryQueue(CreateObjectWithAttributes<ThemisFifoQueue>(
             "MaxSize",
             QueueSizeValue(QueueSize(QueueSizeUnit::BYTES, m_maxQueueSize))));
     }

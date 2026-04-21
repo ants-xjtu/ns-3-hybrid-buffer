@@ -43,6 +43,8 @@ class LeafSpineSimHelper : public MultiNodeBase
     void ConfigBurstCDFTraffic(double load, std::string flowSizeCdfFile, Time duration, uint32_t burstSenders);
     void ConfigRdmaTraffic(const std::string& rdmaFlowFile);
     void SetRdmaInitialRate(const DataRate& initialRate);
+    void SetRdmaRto(Time rto);
+    Time GetRdmaRto() const;
     void SetRdmaWindow(uint32_t windowBytes);
     void SetAiWorkloadJctOutputFile(const std::string& path);
     void SetAiWorkloadConfig(const AiWorkloadConfig& config);
@@ -177,6 +179,10 @@ class LeafSpineSimHelper : public MultiNodeBase
 
     QueueSize GetPrefetchBufferSizeSpine() const;
 
+    void SetSpineEgressBufferSize(uint64_t sizeBytes);
+
+    void SetSpineVoqMaxQueueSize(uint64_t sizeBytes);
+
     void SetAdmissionPolicySpine(TrafficManagerConfig::AdmissionPolicy policy);
 
     TrafficManagerConfig::AdmissionPolicy GetAdmissionPolicySpine() const;
@@ -237,6 +243,14 @@ class LeafSpineSimHelper : public MultiNodeBase
 
     QueueSize GetPrefetchBufferSizeLeaf() const;
 
+    void SetLeafDownlinkEgressBufferSize(uint64_t sizeBytes);
+
+    void SetLeafUplinkEgressBufferSize(uint64_t sizeBytes);
+
+    void SetLeafDownlinkVoqMaxQueueSize(uint64_t sizeBytes);
+
+    void SetLeafUplinkVoqMaxQueueSize(uint64_t sizeBytes);
+
     void SetAdmissionPolicyLeaf(TrafficManagerConfig::AdmissionPolicy policy);
 
     TrafficManagerConfig::AdmissionPolicy GetAdmissionPolicyLeaf() const;
@@ -259,6 +273,12 @@ class LeafSpineSimHelper : public MultiNodeBase
     void InstallRdmaHostStack();
     void PopulateRdmaRoutingTables();
     void EnsureRdmaFctTracing();
+    uint64_t ResolveSpinePortEgressBufferSizeBytes(uint32_t portId) const;
+    uint64_t ResolveLeafPortEgressBufferSizeBytes(uint32_t portId) const;
+    uint64_t ResolveSpinePortVoqMaxQueueSizeBytes(uint32_t portId) const;
+    uint64_t ResolveLeafPortVoqMaxQueueSizeBytes(uint32_t portId) const;
+    QueueSize ResolveSpinePortQueueSize(uint32_t portId) const;
+    QueueSize ResolveLeafPortQueueSize(uint32_t portId) const;
 
     // Topology
     uint32_t m_nSpines;
@@ -285,6 +305,12 @@ class LeafSpineSimHelper : public MultiNodeBase
     TrafficManagerConfig m_spineConfig; // spine config
     QueueSize m_leafPrefetchBufferSize;
     QueueSize m_spinePrefetchBufferSize;
+    uint64_t m_leafDownlinkEgressBufferSizeBytes;
+    uint64_t m_leafUplinkEgressBufferSizeBytes;
+    uint64_t m_spineEgressBufferSizeBytes;
+    uint64_t m_leafDownlinkVoqMaxQueueSizeBytes;
+    uint64_t m_leafUplinkVoqMaxQueueSizeBytes;
+    uint64_t m_spineVoqMaxQueueSizeBytes;
 
     // Traffic
     double m_normalLoad;
@@ -314,6 +340,7 @@ class LeafSpineSimHelper : public MultiNodeBase
     Time m_rdmaDefaultBaseRtt;
     Time m_rdmaDefaultStopTime;
     DataRate m_rdmaInitialRate;
+    Time m_rdmaRto;
     uint32_t m_rdmaWindow;
     uint16_t m_rdmaNextPort;
     Ptr<OutputStreamWrapper> m_rdmaFctTraceStream;

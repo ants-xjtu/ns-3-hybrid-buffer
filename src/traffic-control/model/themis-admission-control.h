@@ -20,7 +20,7 @@ class ThemisAdmissionControl : public AdmissionControl
     ~ThemisAdmissionControl();
 
   private:
-    AdmissionCheckResult DoCheckAdmission(Ptr<QueueDiscItem> item) override;
+    AdmissionDecision DoCheckAdmission(Ptr<QueueDiscItem> item) override;
 };
 
 } // namespace ns3

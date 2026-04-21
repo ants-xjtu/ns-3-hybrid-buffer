@@ -46,6 +46,7 @@ RdmaQueuePair::RdmaQueuePair(uint16_t pg,
     m_baseRtt = 0;
     m_max_rate = 0;
     m_var_win = false;
+    m_rto = MicroSeconds(40000);
     m_rate = 0;
     m_nextAvail = Time(0);
     m_timeoutRetransmitCount = 0;
@@ -107,6 +108,12 @@ RdmaQueuePair::SetVarWin(bool v)
 }
 
 void
+RdmaQueuePair::SetRto(Time rto)
+{
+    m_rto = rto;
+}
+
+void
 RdmaQueuePair::SetAppNotifyCallback(Callback<void> notifyAppFinish)
 {
     m_notifyAppFinish = notifyAppFinish;
@@ -115,7 +122,7 @@ RdmaQueuePair::SetAppNotifyCallback(Callback<void> notifyAppFinish)
 Time
 RdmaQueuePair::GetRto(uint32_t mtu) const
 {
-    return MicroSeconds(40000);
+    return m_rto;
 }
 
 uint64_t

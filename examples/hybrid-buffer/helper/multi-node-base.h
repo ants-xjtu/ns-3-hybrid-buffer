@@ -159,6 +159,12 @@ TraceGlobalStats(std::vector<Ptr<OutputStreamWrapper>> streams, Ptr<const Node> 
     uint64_t nTotalBufferedPackets = mmu->GetNTotalBufferedPackets();
     uint64_t nTotalDroppedBytes = mmu->GetNTotalDroppedBytes();
     uint64_t nTotalDroppedPackets = mmu->GetNTotalDroppedPackets();
+    uint64_t nSramDroppedPackets = mmu->GetNTotalSramDroppedPackets();
+    uint64_t nSramDroppedBytes = mmu->GetNTotalSramDroppedBytes();
+    uint64_t nDramDroppedPackets = mmu->GetNTotalDramDroppedPackets();
+    uint64_t nDramDroppedBytes = mmu->GetNTotalDramDroppedBytes();
+    uint64_t nAqmDroppedPackets = mmu->GetNTotalAqmDroppedPackets();
+    uint64_t nAqmDroppedBytes = mmu->GetNTotalAqmDroppedBytes();
 
     *(streams[id])->GetStream() 
         << now.GetSeconds() << "," 
@@ -169,7 +175,13 @@ TraceGlobalStats(std::vector<Ptr<OutputStreamWrapper>> streams, Ptr<const Node> 
         << nTotalBufferedBytes << ","
         << nTotalBufferedPackets << ","
         << nTotalDroppedBytes << ","
-        << nTotalDroppedPackets
+        << nTotalDroppedPackets << ","
+        << nSramDroppedPackets << ","
+        << nSramDroppedBytes << ","
+        << nDramDroppedPackets << ","
+        << nDramDroppedBytes << ","
+        << nAqmDroppedPackets << ","
+        << nAqmDroppedBytes
         << std::endl;
 }
 
@@ -189,6 +201,14 @@ TraceVOQUsage(std::vector<Ptr<OutputStreamWrapper>> streams, uint32_t port, uint
     uint64_t nDramBufferOccupy = voqManager->GetNDramBufferOccupy(voqId);
     uint64_t nTotalDroppedBytes = voqManager->GetNTotalDroppedBytes(voqId);
     uint64_t nTotalDroppedPackets = voqManager->GetNTotalDroppedPackets(voqId);
+    uint64_t nSramUniqueDequeuedPackets = voqManager->GetNSramUniqueDequeuedPackets(voqId);
+    uint64_t nDramUniqueDequeuedPackets = voqManager->GetNDramUniqueDequeuedPackets(voqId);
+    uint64_t nUniqueDequeuedPackets =
+        nSramUniqueDequeuedPackets + nDramUniqueDequeuedPackets;
+    double sramUniqueDequeueProb =
+        nUniqueDequeuedPackets > 0
+            ? static_cast<double>(nSramUniqueDequeuedPackets) / nUniqueDequeuedPackets
+            : 0.0;
     int state = static_cast<int>(voqManager->GetState(voqId));
 
     *(streams[id])->GetStream() 
@@ -202,7 +222,10 @@ TraceVOQUsage(std::vector<Ptr<OutputStreamWrapper>> streams, uint32_t port, uint
         << nTotalBytes << ","
         << nTotalDroppedBytes << ","
         << nTotalDroppedPackets << ","
-        << state
+        << state << ","
+        << nSramUniqueDequeuedPackets << ","
+        << nDramUniqueDequeuedPackets << ","
+        << sramUniqueDequeueProb
         << std::endl;
 }
 

@@ -32,6 +32,12 @@ using VoqUsageTraceFn = void (*)(std::vector<Ptr<OutputStreamWrapper>>, uint32_t
 constexpr uint8_t RDMA_ACK_PROTOCOL = 0xFC;
 constexpr uint8_t RDMA_NACK_PROTOCOL = 0xFD;
 
+QueueSize
+MakeByteQueueSize(uint64_t sizeBytes)
+{
+    return QueueSize(QueueSizeUnit::BYTES, sizeBytes);
+}
+
 } // namespace
 
 LeafSpineSimHelper::LeafSpineSimHelper(std::string simName, Time start, Time stop)
@@ -69,11 +75,18 @@ LeafSpineSimHelper::LeafSpineSimHelper(std::string simName, Time start, Time sto
     m_rdmaDefaultBaseRtt = TimeStep(0);
     m_rdmaDefaultStopTime = TimeStep(0);
     m_rdmaInitialRate = DataRate("0bps");
+    m_rdmaRto = MicroSeconds(40000);
     m_rdmaWindow = 0;
     m_rdmaNextPort = 20000;
     m_rdmaFctTraceStream = nullptr;
     m_spinePrefetchBufferSize = QueueSize("128p");
     m_leafPrefetchBufferSize = QueueSize("128p");
+    m_leafDownlinkEgressBufferSizeBytes = 0;
+    m_leafUplinkEgressBufferSizeBytes = 0;
+    m_spineEgressBufferSizeBytes = 0;
+    m_leafDownlinkVoqMaxQueueSizeBytes = 0;
+    m_leafUplinkVoqMaxQueueSizeBytes = 0;
+    m_spineVoqMaxQueueSizeBytes = 0;
 
     Initialize();
 }
@@ -291,6 +304,20 @@ LeafSpineSimHelper::GetPrefetchBufferSizeSpine() const
     return m_spinePrefetchBufferSize;
 }
 
+void
+LeafSpineSimHelper::SetSpineEgressBufferSize(uint64_t sizeBytes)
+{
+    NS_LOG_FUNCTION(this << sizeBytes);
+    m_spineEgressBufferSizeBytes = sizeBytes;
+}
+
+void
+LeafSpineSimHelper::SetSpineVoqMaxQueueSize(uint64_t sizeBytes)
+{
+    NS_LOG_FUNCTION(this << sizeBytes);
+    m_spineVoqMaxQueueSizeBytes = sizeBytes;
+}
+
 void 
 LeafSpineSimHelper::SetAdmissionPolicySpine(TrafficManagerConfig::AdmissionPolicy policy)
 {
@@ -500,6 +527,34 @@ LeafSpineSimHelper::GetPrefetchBufferSizeLeaf() const
     return m_leafPrefetchBufferSize;
 }
 
+void
+LeafSpineSimHelper::SetLeafDownlinkEgressBufferSize(uint64_t sizeBytes)
+{
+    NS_LOG_FUNCTION(this << sizeBytes);
+    m_leafDownlinkEgressBufferSizeBytes = sizeBytes;
+}
+
+void
+LeafSpineSimHelper::SetLeafUplinkEgressBufferSize(uint64_t sizeBytes)
+{
+    NS_LOG_FUNCTION(this << sizeBytes);
+    m_leafUplinkEgressBufferSizeBytes = sizeBytes;
+}
+
+void
+LeafSpineSimHelper::SetLeafDownlinkVoqMaxQueueSize(uint64_t sizeBytes)
+{
+    NS_LOG_FUNCTION(this << sizeBytes);
+    m_leafDownlinkVoqMaxQueueSizeBytes = sizeBytes;
+}
+
+void
+LeafSpineSimHelper::SetLeafUplinkVoqMaxQueueSize(uint64_t sizeBytes)
+{
+    NS_LOG_FUNCTION(this << sizeBytes);
+    m_leafUplinkVoqMaxQueueSizeBytes = sizeBytes;
+}
+
 void 
 LeafSpineSimHelper::SetAdmissionPolicyLeaf(TrafficManagerConfig::AdmissionPolicy policy)
 {
@@ -528,6 +583,64 @@ LeafSpineSimHelper::GetEvictionPolicyLeaf() const
     return m_leafConfig.bmPolicy;
 }
 
+uint64_t
+LeafSpineSimHelper::ResolveSpinePortEgressBufferSizeBytes(uint32_t portId) const
+{
+    NS_LOG_FUNCTION(this << portId);
+    return m_spineEgressBufferSizeBytes;
+}
+
+uint64_t
+LeafSpineSimHelper::ResolveLeafPortEgressBufferSizeBytes(uint32_t portId) const
+{
+    NS_LOG_FUNCTION(this << portId);
+    if (portId < m_nServersPerLeaf)
+    {
+        return m_leafDownlinkEgressBufferSizeBytes;
+    }
+    return m_leafUplinkEgressBufferSizeBytes;
+}
+
+QueueSize
+LeafSpineSimHelper::ResolveSpinePortQueueSize(uint32_t portId) const
+{
+    const uint64_t sizeBytes = ResolveSpinePortEgressBufferSizeBytes(portId);
+    if (sizeBytes > 0)
+    {
+        return MakeByteQueueSize(sizeBytes);
+    }
+    return m_spinePrefetchBufferSize;
+}
+
+QueueSize
+LeafSpineSimHelper::ResolveLeafPortQueueSize(uint32_t portId) const
+{
+    const uint64_t sizeBytes = ResolveLeafPortEgressBufferSizeBytes(portId);
+    if (sizeBytes > 0)
+    {
+        return MakeByteQueueSize(sizeBytes);
+    }
+    return m_leafPrefetchBufferSize;
+}
+
+uint64_t
+LeafSpineSimHelper::ResolveSpinePortVoqMaxQueueSizeBytes(uint32_t portId) const
+{
+    NS_LOG_FUNCTION(this << portId);
+    return m_spineVoqMaxQueueSizeBytes;
+}
+
+uint64_t
+LeafSpineSimHelper::ResolveLeafPortVoqMaxQueueSizeBytes(uint32_t portId) const
+{
+    NS_LOG_FUNCTION(this << portId);
+    if (portId < m_nServersPerLeaf)
+    {
+        return m_leafDownlinkVoqMaxQueueSizeBytes;
+    }
+    return m_leafUplinkVoqMaxQueueSizeBytes;
+}
+
 void
 LeafSpineSimHelper::AttachMemorySystem()
 {
@@ -553,6 +666,20 @@ LeafSpineSimHelper::SetRdmaInitialRate(const DataRate& initialRate)
 {
     NS_LOG_FUNCTION(this << initialRate);
     m_rdmaInitialRate = initialRate;
+}
+
+void
+LeafSpineSimHelper::SetRdmaRto(Time rto)
+{
+    NS_LOG_FUNCTION(this << rto);
+    m_rdmaRto = rto;
+}
+
+Time
+LeafSpineSimHelper::GetRdmaRto() const
+{
+    NS_LOG_FUNCTION(this);
+    return m_rdmaRto;
 }
 
 void
@@ -597,6 +724,7 @@ LeafSpineSimHelper::InstallRdmaHostStack()
 
         Ptr<RdmaHw> rdmaHw = CreateObject<RdmaHw>();
         rdmaHw->SetAttribute("L2AckInterval", UintegerValue(1));
+        rdmaHw->SetAttribute("Rto", TimeValue(m_rdmaRto));
         if (m_rdmaInitialRate.GetBitRate() > 0)
         {
             rdmaHw->SetAttribute("InitialRate", DataRateValue(m_rdmaInitialRate));
@@ -812,16 +940,58 @@ LeafSpineSimHelper::SetupSwitch()
     for (uint32_t i = 0; i < GetSpineCount(); i++) 
     {
         Ptr<TrafficManager> mmu = m_spines.Get(i)->GetObject<TrafficManager>();
+        Ptr<VirtualOutputQueueManager> voqManager = mmu->GetVOQManager();
+        NS_ASSERT_MSG(voqManager, "LeafSpineSimHelper: missing spine VOQ manager");
         uint32_t nPorts = mmu->GetNPort();
         m_portSendBytes[i].resize(nPorts, 0);
+        for (uint32_t port = 0; port < nPorts; ++port)
+        {
+            const uint64_t egressBufferSizeBytes = ResolveSpinePortEgressBufferSizeBytes(port);
+            if (egressBufferSizeBytes > 0)
+            {
+                Ptr<OutputQueueManager> oqManager = mmu->GetOQManager(port);
+                NS_ASSERT_MSG(oqManager, "LeafSpineSimHelper: missing spine output queue manager");
+                oqManager->SetEgressBufferSize(egressBufferSizeBytes);
+            }
+
+            const uint64_t voqMaxQueueSizeBytes = ResolveSpinePortVoqMaxQueueSizeBytes(port);
+            if (voqMaxQueueSizeBytes > 0)
+            {
+                for (uint32_t tc = 0; tc < mmu->GetNTrafficClass(); ++tc)
+                {
+                    voqManager->SetMaxQueueSize(mmu->MapVOQId(port, tc), voqMaxQueueSizeBytes);
+                }
+            }
+        }
     }
 
     for (uint32_t i = 0; i < GetLeafCount(); i++) 
     {
         Ptr<TrafficManager> mmu = m_leaves.Get(i)->GetObject<TrafficManager>();
+        Ptr<VirtualOutputQueueManager> voqManager = mmu->GetVOQManager();
+        NS_ASSERT_MSG(voqManager, "LeafSpineSimHelper: missing leaf VOQ manager");
         uint32_t id = i + GetSpineCount();
         uint32_t nPorts = mmu->GetNPort();
         m_portSendBytes[id].resize(nPorts, 0);
+        for (uint32_t port = 0; port < nPorts; ++port)
+        {
+            const uint64_t egressBufferSizeBytes = ResolveLeafPortEgressBufferSizeBytes(port);
+            if (egressBufferSizeBytes > 0)
+            {
+                Ptr<OutputQueueManager> oqManager = mmu->GetOQManager(port);
+                NS_ASSERT_MSG(oqManager, "LeafSpineSimHelper: missing leaf output queue manager");
+                oqManager->SetEgressBufferSize(egressBufferSizeBytes);
+            }
+
+            const uint64_t voqMaxQueueSizeBytes = ResolveLeafPortVoqMaxQueueSizeBytes(port);
+            if (voqMaxQueueSizeBytes > 0)
+            {
+                for (uint32_t tc = 0; tc < mmu->GetNTrafficClass(); ++tc)
+                {
+                    voqManager->SetMaxQueueSize(mmu->MapVOQId(port, tc), voqMaxQueueSizeBytes);
+                }
+            }
+        }
     }    
 }
 
@@ -1561,17 +1731,19 @@ LeafSpineSimHelper::SetupRouterQueueDisc()
     
     for (uint32_t i = 0; i < GetSpineCount(); i++)
     {     
-        m_spineQdiscFactory.Set("MaxSize", QueueSizeValue(m_spinePrefetchBufferSize));
         QueueDiscContainer rootQdiscs = tcHelper.Install(m_spineDevices[i]);
 
         // Install qdiscs for each output port
         for (uint32_t j = 0; j < m_spineDevices[i].GetN(); j++)
         {
+            const QueueSize portQueueSize = ResolveSpinePortQueueSize(j);
+            m_spineQdiscFactory.Set("MaxSize", QueueSizeValue(portQueueSize));
+
             // layer 1: sp scheduler
             Ptr<PrioQueueDisc> rootQdisc = rootQdiscs.Get(j)->GetObject<PrioQueueDisc>();
             NS_ASSERT_MSG(rootQdisc, "LeafSpineSimHelper: can not get root qdisc");
             rootQdisc->SetLayerId(QueueDisc::priority);
-            rootQdisc->SetMaxSize(m_spinePrefetchBufferSize);
+            rootQdisc->SetMaxSize(portQueueSize);
 
             // layer 2: 8 priority
             for (uint32_t prio = 0; prio < m_spineConfig.nTrafficClass; prio++) {
@@ -1587,17 +1759,19 @@ LeafSpineSimHelper::SetupRouterQueueDisc()
 
     for (uint32_t i = 0; i < GetLeafCount(); i++)
     {
-        m_leafQdiscFactory.Set("MaxSize", QueueSizeValue(m_leafPrefetchBufferSize));
         QueueDiscContainer rootQdiscs = tcHelper.Install(m_leafDevices[i]);
 
         // Install qdiscs for each output port
         for (uint32_t j = 0; j < m_leafDevices[i].GetN(); j++)
         {
+            const QueueSize portQueueSize = ResolveLeafPortQueueSize(j);
+            m_leafQdiscFactory.Set("MaxSize", QueueSizeValue(portQueueSize));
+
             // layer 1: sp scheduler
             Ptr<PrioQueueDisc> rootQdisc = rootQdiscs.Get(j)->GetObject<PrioQueueDisc>();
             NS_ASSERT_MSG(rootQdisc, "LeafSpineSimHelper: can not get root qdisc");
             rootQdisc->SetLayerId(QueueDisc::priority);
-            rootQdisc->SetMaxSize(m_leafPrefetchBufferSize);
+            rootQdisc->SetMaxSize(portQueueSize);
 
             // layer 2: 8 priority
             for (uint32_t prio = 0; prio < m_leafConfig.nTrafficClass; prio++) {
@@ -1627,7 +1801,7 @@ LeafSpineSimHelper::TraceTrafficManager()
             traceFname << "mmu-stats-" << m_simName << "-spine-" << i << ".csv";
             Ptr<OutputStreamWrapper> stream = ascii.CreateFileStream(ResolveOutputPath(traceFname.str()));
             *stream->GetStream() 
-                << "time,sram_buffered_bytes,sram_buffered_pkts,dram_buffered_bytes,dram_buffered_pkts,total_buffered_bytes,total_buffered_pkts,total_dropped_bytes,total_dropped_pkts" 
+                << "time,sram_buffered_bytes,sram_buffered_pkts,dram_buffered_bytes,dram_buffered_pkts,total_buffered_bytes,total_buffered_pkts,total_dropped_bytes,total_dropped_pkts,sram_dropped_pkts,sram_dropped_bytes,dram_dropped_pkts,dram_dropped_bytes,aqm_dropped_pkts,aqm_dropped_bytes" 
                 << std::endl;
 
             streams.emplace_back(stream);
@@ -1639,7 +1813,7 @@ LeafSpineSimHelper::TraceTrafficManager()
             traceFname << "mmu-stats-" << m_simName << "-leaf-" << i << ".csv";
             Ptr<OutputStreamWrapper> stream = ascii.CreateFileStream(ResolveOutputPath(traceFname.str()));
             *stream->GetStream() 
-                << "time,sram_buffered_bytes,sram_buffered_pkts,dram_buffered_bytes,dram_buffered_pkts,total_buffered_bytes,total_buffered_pkts,total_dropped_bytes,total_dropped_pkts" 
+                << "time,sram_buffered_bytes,sram_buffered_pkts,dram_buffered_bytes,dram_buffered_pkts,total_buffered_bytes,total_buffered_pkts,total_dropped_bytes,total_dropped_pkts,sram_dropped_pkts,sram_dropped_bytes,dram_dropped_pkts,dram_dropped_bytes,aqm_dropped_pkts,aqm_dropped_bytes" 
                 << std::endl;
             streams.emplace_back(stream);
         }
@@ -1687,7 +1861,7 @@ LeafSpineSimHelper::TraceTrafficManager()
             traceFname << "voq-stats-" << m_simName << "-spine-" << i << ".csv";
             Ptr<OutputStreamWrapper> stream = ascii.CreateFileStream(ResolveOutputPath(traceFname.str()));
             *stream->GetStream() 
-                << "time,port,priority,sram_buffered_bytes,sram_buffer_occupy,dram_buffered_bytes,dram_buffer_occupy,total_buffered_bytes,total_dropped_bytes,total_dropped_pkts,state" 
+                << "time,port,priority,sram_buffered_bytes,sram_buffer_occupy,dram_buffered_bytes,dram_buffer_occupy,total_buffered_bytes,total_dropped_bytes,total_dropped_pkts,state,sram_unique_dequeue_pkts,dram_unique_dequeue_pkts,sram_unique_dequeue_prob" 
                 << std::endl;
             streams.emplace_back(stream);
         }
@@ -1698,7 +1872,7 @@ LeafSpineSimHelper::TraceTrafficManager()
             traceFname << "voq-stats-" << m_simName << "-leaf-" << i << ".csv";
             Ptr<OutputStreamWrapper> stream = ascii.CreateFileStream(ResolveOutputPath(traceFname.str()));
             *stream->GetStream() 
-                << "time,port,priority,sram_buffered_bytes,sram_buffer_occupy,dram_buffered_bytes,dram_buffer_occupy,total_buffered_bytes,total_dropped_bytes,total_dropped_pkts,state" 
+                << "time,port,priority,sram_buffered_bytes,sram_buffer_occupy,dram_buffered_bytes,dram_buffer_occupy,total_buffered_bytes,total_dropped_bytes,total_dropped_pkts,state,sram_unique_dequeue_pkts,dram_unique_dequeue_pkts,sram_unique_dequeue_prob" 
                 << std::endl;
             streams.emplace_back(stream);
         }

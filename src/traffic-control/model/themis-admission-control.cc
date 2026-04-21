@@ -38,7 +38,7 @@ ThemisAdmissionControl::~ThemisAdmissionControl()
     NS_LOG_FUNCTION(this);
 }
 
-AdmissionControl::AdmissionCheckResult
+AdmissionControl::AdmissionDecision
 ThemisAdmissionControl::DoCheckAdmission(Ptr<QueueDiscItem> item)
 {
     NS_LOG_FUNCTION(this);
@@ -70,41 +70,40 @@ ThemisAdmissionControl::DoCheckAdmission(Ptr<QueueDiscItem> item)
     uint32_t wcacheChunkRequired = (size + wcacheChunkSize - 1) / wcacheChunkSize;
 
     if (voqManager->GetNTotalBytes(voqId) + item->GetSize() > voqManager->GetMaxQueueSize(voqId)) {
-        return AdmissionCheckResult::DROP;
+        return {AdmissionCheckResult::DROP, DropClass::AQM};
     }
 
     bool sramOnly = voqManager->GetSramOnlyFlag(voqId);
-    uint32_t freeSram = onChipBuffer->GetNFreeOnChipBuffer();
     if (sramOnly) {
-        if (freeSram >= sramBufferRequired) {
-            item->GetPacket()->SetSramBufferOccupy(sramBufferRequired);
-            return AdmissionCheckResult::ENQUEUE_SRAM;
-        }
-        return AdmissionCheckResult::DROP;
+        item->GetPacket()->SetSramBufferOccupy(sramBufferRequired);
+        return {AdmissionCheckResult::ENQUEUE_SRAM, DropClass::NONE};
     }
 
     uint64_t minRank = tm->GetThemisHbmMinRank();
     if (rank < minRank) {
-        if (freeSram >= sramBufferRequired) {
-            item->GetPacket()->SetSramBufferOccupy(sramBufferRequired);
-            return AdmissionCheckResult::ENQUEUE_SRAM;
-        }
-        return AdmissionCheckResult::DROP;
+        item->GetPacket()->SetSramBufferOccupy(sramBufferRequired);
+        return {AdmissionCheckResult::ENQUEUE_SRAM, DropClass::NONE};
     }
 
     uint32_t freeWcache = offChipBuffer->GetNFreeWcacheCunck();
     uint32_t freeDramBundle = offChipBuffer->GetNFreeOffChipBuffer();
+    uint32_t maxChunkNum = offChipBuffer->GetOffChipBufferSize() / wcacheChunkSize;
+    Ptr<DramBundle> openBundle = tm->GetThemisOpenDramBundle();
+    // Keep admission aligned with PacketAdmissionChecked()'s Themis DRAM enqueue path.
+    bool needNewBundle =
+        (openBundle == nullptr) ||
+        (wcacheChunkRequired + openBundle->GetWcacheChunckOccupy() > maxChunkNum);
 
     if (freeWcache < wcacheChunkRequired) {
-        return AdmissionCheckResult::DROP;
+        return {AdmissionCheckResult::DROP, DropClass::DRAM};
     }
 
-    if (tm->GetThemisOpenDramBundle() == nullptr && freeDramBundle < 1) {
-        return AdmissionCheckResult::DROP;
+    if (needNewBundle && freeDramBundle < 1) {
+        return {AdmissionCheckResult::DROP, DropClass::DRAM};
     }
 
     item->GetPacket()->SetWcacheChunckOccupy(wcacheChunkRequired);
-    return AdmissionCheckResult::ENQUEUE_DRAM;
+    return {AdmissionCheckResult::ENQUEUE_DRAM, DropClass::NONE};
 }
 
 } // namespace ns3

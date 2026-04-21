@@ -10,7 +10,7 @@ REPO_ROOT = Path(__file__).resolve().parents[3]
 DEFAULT_RESULTS_ROOT = REPO_ROOT / "results" / "star-sim-test-04-relative-udp"
 DEFAULT_OUTPUT_CSV = DEFAULT_RESULTS_ROOT / "summary" / "relative-udp-flow-monitor-summary.csv"
 TEST_NAME = "star-sim-test-04-relative-udp"
-BMS = ["dt-evict", "bbm", "occamy", "dt-spill"]
+BMS = ["dt-evict", "bbm", "occamy", "pushout", "dt-spill"]
 
 
 def parse_args() -> argparse.Namespace:
@@ -60,6 +60,14 @@ def summarize_flow_monitor(xml_path: Path) -> dict[str, int]:
     return totals
 
 
+def derive_drop_totals(totals: dict[str, int]) -> tuple[int, int]:
+    dropped_packets = totals["tx_packets"] - totals["rx_packets"]
+    dropped_bytes = totals["tx_bytes"] - totals["rx_bytes"]
+    if dropped_packets < 0 or dropped_bytes < 0:
+        raise ValueError(f"flow-monitor totals are inconsistent: {totals}")
+    return dropped_packets, dropped_bytes
+
+
 def collect_rows(results_root: Path, segment_ms: int) -> list[dict[str, object]]:
     rows: list[dict[str, object]] = []
     for bm in BMS:
@@ -76,12 +84,16 @@ def collect_rows(results_root: Path, segment_ms: int) -> list[dict[str, object]]
             totals = summarize_flow_monitor(xml_path)
             tx_packets = totals["tx_packets"]
             rx_packets = totals["rx_packets"]
+            dropped_packets, dropped_bytes = derive_drop_totals(totals)
             rows.append(
                 {
                     "bm": bm,
                     "gbps": gbps,
                     **totals,
+                    "total_dropped_packets": dropped_packets,
+                    "total_dropped_bytes": dropped_bytes,
                     "delivery_ratio": (rx_packets / tx_packets) if tx_packets else 0.0,
+                    "drop_rate": (dropped_packets / tx_packets) if tx_packets else 0.0,
                 }
             )
 
@@ -100,9 +112,12 @@ def write_rows(rows: list[dict[str, object]], output_csv: Path) -> None:
                 "tx_packets",
                 "rx_packets",
                 "lost_packets",
+                "total_dropped_packets",
                 "tx_bytes",
                 "rx_bytes",
+                "total_dropped_bytes",
                 "delivery_ratio",
+                "drop_rate",
             ],
         )
         writer.writeheader()

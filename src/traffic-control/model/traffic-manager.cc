@@ -25,6 +25,7 @@
 #include "off-chip-buffer.h"
 #include "on-chip-buffer.h"
 #include "output-queue-manager.h"
+#include "themis-fifo-queue.h"
 #include "themis-virtual-output-queue.h"
 #include "traffic-manager-config.h"
 #include "virtual-output-queue-manager.h"
@@ -64,7 +65,13 @@ TrafficManager::Stats::Stats()
       nTotalDramBufferedPackets(0),
       nTotalDramBufferedBytes(0),
       nTotalDroppedPackets(0),
-      nTotalDroppedBytes(0)
+      nTotalDroppedBytes(0),
+      nTotalSramDroppedPackets(0),
+      nTotalSramDroppedBytes(0),
+      nTotalDramDroppedPackets(0),
+      nTotalDramDroppedBytes(0),
+      nTotalAqmDroppedPackets(0),
+      nTotalAqmDroppedBytes(0)
 {
     NS_LOG_FUNCTION(this);
 }
@@ -123,7 +130,6 @@ TrafficManager::GetTypeId()
 }
 
 TrafficManager::TrafficManager()
-    : m_themisReservedSramBuffers(0)
 {
     NS_LOG_FUNCTION(this);
 }
@@ -162,7 +168,6 @@ TrafficManager::DoDispose()
     m_themisHbmIndex.clear();
     m_themisOpenDramBundle = nullptr;
     m_themisReadbackBundles.clear();
-    m_themisReservedSramBuffers = 0;
     m_offChipBuffer = nullptr;
     m_onChipBuffer = nullptr;
     m_admissionControl = nullptr;
@@ -180,7 +185,7 @@ TrafficManager::DoInitialize()
     NS_LOG_FUNCTION(this);
 
     m_dropAlphaPerPriority = {8, 8,  4, 4, 4, 2, 2, 2};
-    m_evictAlphaPerPriority = {4, 4, 2, 2, 2, 1, 1, 1.0 / 2};
+    m_evictAlphaPerPriority = {4, 4, 2, 2, 2, 1, 1, 1};
 
     Ptr<OnChipBuffer> onChipBuffer = GetOnChipBuffer();
     NS_ASSERT_MSG(onChipBuffer, "TrafficManager::DoInitialize: on chip buffer not set");
@@ -212,6 +217,9 @@ TrafficManager::DoInitialize()
         Ptr<OutputQueueManager> oqManager = GetOQManager(port);
         NS_ASSERT_MSG(oqManager, "TrafficManager::DoInitialize: oq manager not set");
         oqManager->Initialize();
+        NS_ASSERT_MSG(oqManager->GetCreditSize() >= offChipBuffer->GetOffChipBufferSize(), 
+            "TrafficManager::DoInitialize: credit size should bigger than dram buffer size"
+        );
     }
 
     for (uint32_t port = 0; port < GetNPort(); port++) {
@@ -275,6 +283,7 @@ TrafficManager::SetNPort(uint32_t nPort)
 {
     NS_LOG_FUNCTION(this << nPort);
     m_nPort = nPort;
+    m_themisPortBlocks.assign(nPort, ThemisPortBlockState{});
 }
 
 uint32_t
@@ -282,6 +291,50 @@ TrafficManager::GetNPort() const
 {
     NS_LOG_FUNCTION(this);
     return m_nPort;
+}
+
+bool
+TrafficManager::IsThemisPortBlocked(uint32_t port) const
+{
+    NS_LOG_FUNCTION(this << port);
+    NS_ASSERT_MSG(port < m_themisPortBlocks.size(),
+                  "TrafficManager::IsThemisPortBlocked: port index overflow");
+    return m_themisPortBlocks[port].blocked;
+}
+
+void
+TrafficManager::BlockThemisPort(uint32_t port, uint32_t bundleId)
+{
+    NS_LOG_FUNCTION(this << port << bundleId);
+    NS_ASSERT_MSG(port < m_themisPortBlocks.size(),
+                  "TrafficManager::BlockThemisPort: port index overflow");
+
+    ThemisPortBlockState& state = m_themisPortBlocks[port];
+    if (state.blocked) {
+        NS_ASSERT_MSG(state.bundleId == bundleId,
+                      "TrafficManager::BlockThemisPort: port already blocked by another bundle");
+        return;
+    }
+
+    state.blocked = true;
+    state.bundleId = bundleId;
+}
+
+void
+TrafficManager::UnblockThemisPort(uint32_t port, uint32_t bundleId)
+{
+    NS_LOG_FUNCTION(this << port << bundleId);
+    NS_ASSERT_MSG(port < m_themisPortBlocks.size(),
+                  "TrafficManager::UnblockThemisPort: port index overflow");
+
+    ThemisPortBlockState& state = m_themisPortBlocks[port];
+    NS_ASSERT_MSG(state.blocked,
+                  "TrafficManager::UnblockThemisPort: port is not blocked");
+    NS_ASSERT_MSG(state.bundleId == bundleId,
+                  "TrafficManager::UnblockThemisPort: port blocked by another bundle");
+
+    state.blocked = false;
+    state.bundleId = 0;
 }
 
 void
@@ -556,6 +609,48 @@ TrafficManager::GetNTotalDroppedBytes() const
 }
 
 uint64_t
+TrafficManager::GetNTotalSramDroppedPackets() const
+{
+    NS_LOG_FUNCTION(this);
+    return m_stats.nTotalSramDroppedPackets;
+}
+
+uint64_t
+TrafficManager::GetNTotalSramDroppedBytes() const
+{
+    NS_LOG_FUNCTION(this);
+    return m_stats.nTotalSramDroppedBytes;
+}
+
+uint64_t
+TrafficManager::GetNTotalDramDroppedPackets() const
+{
+    NS_LOG_FUNCTION(this);
+    return m_stats.nTotalDramDroppedPackets;
+}
+
+uint64_t
+TrafficManager::GetNTotalDramDroppedBytes() const
+{
+    NS_LOG_FUNCTION(this);
+    return m_stats.nTotalDramDroppedBytes;
+}
+
+uint64_t
+TrafficManager::GetNTotalAqmDroppedPackets() const
+{
+    NS_LOG_FUNCTION(this);
+    return m_stats.nTotalAqmDroppedPackets;
+}
+
+uint64_t
+TrafficManager::GetNTotalAqmDroppedBytes() const
+{
+    NS_LOG_FUNCTION(this);
+    return m_stats.nTotalAqmDroppedBytes;
+}
+
+uint64_t
 TrafficManager::GetThemisHbmMinRank() const
 {
     NS_LOG_FUNCTION(this);
@@ -625,14 +720,9 @@ TrafficManager::ShouldStartThemisSwapIn() const
         return false;
     }
 
-    uint32_t freeSramBuffers = GetNFreeOnChipBuffer();
-    if (freeSramBuffers <= m_themisReservedSramBuffers) {
-        return false;
-    }
-
-    uint32_t availableSramBuffers = freeSramBuffers - m_themisReservedSramBuffers;
+    bool openCandidate = false;
     for (const auto& bundle : m_themisHbmIndex) {
-        if (bundle == nullptr || bundle == m_themisOpenDramBundle) {
+        if (bundle == nullptr) {
             continue;
         }
 
@@ -641,12 +731,15 @@ TrafficManager::ShouldStartThemisSwapIn() const
             continue;
         }
 
-        if (GetThemisBundleSramBufferOccupy(bundle) <= availableSramBuffers) {
-            return true;
+        if (bundle == m_themisOpenDramBundle) {
+            openCandidate = true;
+            continue;
         }
+
+        return true;
     }
 
-    return false;
+    return openCandidate;
 }
 
 void
@@ -655,17 +748,19 @@ TrafficManager::CheckAdmission(Ptr<QueueDiscItem> item)
     NS_LOG_FUNCTION(this);
 
     // do admission control
-    AdmissionControl::AdmissionCheckResult res = 
-        m_admissionControl->CheckAdmission(item);
+    AdmissionControl::AdmissionDecision decision = m_admissionControl->CheckAdmission(item);
 
-    PacketAdmissionChecked(item, res);
+    PacketAdmissionChecked(item, decision);
 }
 
 void
-TrafficManager::PacketAdmissionChecked(Ptr<QueueDiscItem> item, AdmissionControl::AdmissionCheckResult res)
+TrafficManager::PacketAdmissionChecked(Ptr<QueueDiscItem> item,
+                                       AdmissionControl::AdmissionDecision decision)
 {
     NS_LOG_FUNCTION(this);
 
+    AdmissionControl::AdmissionCheckResult res = decision.result;
+    AdmissionControl::DropClass dropClass = decision.dropClass;
     uint32_t port = item->GetPacket()->GetTmDstPort();
     uint32_t tc = item->GetPacket()->GetTmTrafficClass();
     uint32_t voqId = MapVOQId(port, tc);
@@ -685,7 +780,32 @@ TrafficManager::PacketAdmissionChecked(Ptr<QueueDiscItem> item, AdmissionControl
         if (GetNFreeWcacheCunck() < wcacheChunckOccupy ||
             (needNewBundle && GetNFreeOffChipBuffer() < 1)) {
             res = AdmissionControl::AdmissionCheckResult::DROP;
+            dropClass = AdmissionControl::DropClass::DRAM;
         }
+    }
+
+    if (m_config.bmPolicy == TrafficManagerConfig::BufferManagerPolicy::THEMIS &&
+        res == AdmissionControl::AdmissionCheckResult::ENQUEUE_SRAM) {
+        ThemisOverflowSelection selection = SelectThemisOverflowVictims({item});
+        AdmissionControl::AdmissionCheckResult finalRes =
+            selection.incomingDrops.empty() ? AdmissionControl::AdmissionCheckResult::ENQUEUE_SRAM
+                                            : AdmissionControl::AdmissionCheckResult::DROP;
+        m_tracePacketArrival(item, finalRes, GetObject<Node>());
+
+        for (const auto& victim : selection.residentVictims) {
+            DropThemisBufferedSramItem(victim);
+        }
+
+        if (!selection.incomingDrops.empty()) {
+            m_voqManager->DropBeforeEnqueue(item, voqId);
+            PacketDropped(item, AdmissionControl::DropClass::SRAM);
+            return;
+        }
+
+        m_onChipBuffer->Write(item);
+        m_voqManager->Enqueue(item, voqId);
+        PacketEnqueued(item);
+        return;
     }
 
     // trace arrival
@@ -788,19 +908,49 @@ TrafficManager::PacketAdmissionChecked(Ptr<QueueDiscItem> item, AdmissionControl
         }
     } else {
         // drop this packet
+        NS_ASSERT_MSG(dropClass != AdmissionControl::DropClass::NONE,
+                      "TrafficManager::PacketAdmissionChecked: drop class must be explicit");
         m_voqManager->DropBeforeEnqueue(item, voqId);
-        PacketDropped(item);
+        PacketDropped(item, dropClass);
     }
 }
 
 void
-TrafficManager::PacketDropped(Ptr<QueueDiscItem> item)
+TrafficManager::PacketDropped(Ptr<QueueDiscItem> item, AdmissionControl::DropClass dropClass)
 {
     NS_LOG_FUNCTION(this);
 
     // update statistic
     m_stats.nTotalDroppedBytes += item->GetSize();
     m_stats.nTotalDroppedPackets += 1;
+
+    switch (dropClass) {
+        case AdmissionControl::DropClass::SRAM:
+            m_stats.nTotalSramDroppedBytes += item->GetSize();
+            m_stats.nTotalSramDroppedPackets += 1;
+            break;
+        case AdmissionControl::DropClass::DRAM:
+            m_stats.nTotalDramDroppedBytes += item->GetSize();
+            m_stats.nTotalDramDroppedPackets += 1;
+            break;
+        case AdmissionControl::DropClass::AQM:
+            m_stats.nTotalAqmDroppedBytes += item->GetSize();
+            m_stats.nTotalAqmDroppedPackets += 1;
+            break;
+        case AdmissionControl::DropClass::NONE:
+        default:
+            NS_ASSERT_MSG(false, "TrafficManager::PacketDropped: drop class must be explicit");
+            break;
+    }
+
+    NS_ASSERT_MSG(m_stats.nTotalDroppedBytes ==
+                      m_stats.nTotalSramDroppedBytes + m_stats.nTotalDramDroppedBytes +
+                          m_stats.nTotalAqmDroppedBytes,
+                  "TrafficManager::PacketDropped: dropped bytes stats error");
+    NS_ASSERT_MSG(m_stats.nTotalDroppedPackets ==
+                      m_stats.nTotalSramDroppedPackets + m_stats.nTotalDramDroppedPackets +
+                          m_stats.nTotalAqmDroppedPackets,
+                  "TrafficManager::PacketDropped: dropped packets stats error");
     
     m_tracePacketDropped(GetObject<Node>());
 }
@@ -840,10 +990,10 @@ TrafficManager::PacketEnqueued(Ptr<QueueDiscItem> item)
     Ptr<OutputQueueManager> oq_manager = GetOQManager(port);
     NS_ASSERT_MSG(oq_manager, "SwitchMmu::PacketEnqueued: cannot get oq manager");
     // std::cout << "send credit request" << std::endl;
-    if (port == 17 && item->GetPacket()->GetTmTrafficClass() == 0 && GetObject<Node>()->GetId() == 16) {
-        std::cout << Simulator::Now().GetSeconds() << " send credit request for port: " << port 
-        << ", credit remain: " << oq_manager->GetEgressBufferRemain() << std::endl;
-    }
+    // if (port == 17 && item->GetPacket()->GetTmTrafficClass() == 0 && GetObject<Node>()->GetId() == 16) {
+    //     std::cout << Simulator::Now().GetSeconds() << " send credit request for port: " << port 
+    //     << ", credit remain: " << oq_manager->GetEgressBufferRemain() << std::endl;
+    // }
     oq_manager->CreditRequest();
 
     // std::cout << "try evict voq" << std::endl;
@@ -857,9 +1007,14 @@ TrafficManager::CreditReceived(uint32_t port, uint32_t& credit)
     NS_LOG_FUNCTION(this);
     // std::cout << "credit received" << std::endl;
     // schedule one batch on receiving credits
-    if (port == 17 && GetObject<Node>()->GetId() == 16) {
-        std::cout << Simulator::Now().GetSeconds() << " receive credit from port: " << port << ", credit: " << credit << std::endl;
+    // if (port == 17 && GetObject<Node>()->GetId() == 16) {
+    //     std::cout << Simulator::Now().GetSeconds() << " receive credit from port: " << port << ", credit: " << credit << std::endl;
+    // }
+    if (m_config.bmPolicy == TrafficManagerConfig::BufferManagerPolicy::THEMIS &&
+        IsThemisPortBlocked(port)) {
+        return;
     }
+
     std::vector<Ptr<QueueDiscItem>> items;
     Ptr<ScheduleNode> scheduler = GetCreditScheduler(port);
 
@@ -1167,14 +1322,9 @@ TrafficManager::StartThemisSwapIn()
 {
     NS_LOG_FUNCTION(this);
 
-    uint32_t freeSramBuffers = GetNFreeOnChipBuffer();
-    if (freeSramBuffers <= m_themisReservedSramBuffers) {
-        return;
-    }
-
-    uint32_t availableSramBuffers = freeSramBuffers - m_themisReservedSramBuffers;
+    bool openCandidate = false;
     for (const auto& bundle : m_themisHbmIndex) {
-        if (bundle == nullptr || bundle == m_themisOpenDramBundle) {
+        if (bundle == nullptr) {
             continue;
         }
 
@@ -1183,14 +1333,26 @@ TrafficManager::StartThemisSwapIn()
             continue;
         }
 
-        if (GetThemisBundleSramBufferOccupy(bundle) <= availableSramBuffers) {
-            StartThemisBundleReadback(bundle, ThemisReadReason::LOW_WATERMARK_SWAP_IN, {});
-            return;
+        if (bundle == m_themisOpenDramBundle) {
+            openCandidate = true;
+            continue;
         }
+
+        StartThemisBundleReadback(bundle, ThemisReadReason::LOW_WATERMARK_SWAP_IN, {});
+        return;
+    }
+
+    if (!openCandidate) {
+        return;
+    }
+
+    Ptr<DramBundle> bundle = SealThemisOpenDramBundle();
+    if (bundle != nullptr) {
+        StartThemisBundleReadback(bundle, ThemisReadReason::LOW_WATERMARK_SWAP_IN, {});
     }
 }
 
-void
+bool
 TrafficManager::RequestThemisHeadBundleRead(Ptr<QueueDiscItem> head)
 {
     NS_LOG_FUNCTION(this);
@@ -1199,29 +1361,31 @@ TrafficManager::RequestThemisHeadBundleRead(Ptr<QueueDiscItem> head)
 
     uint32_t bundleId = head->GetPacket()->GetDramBundleId();
     Ptr<DramBundle> bundle = m_offChipBuffer->GetDramBundle(bundleId);
-    if (bundle == nullptr || bundle == m_themisOpenDramBundle) {
-        return;
+    if (bundle == nullptr) {
+        return false;
     }
 
     uint32_t port = head->GetPacket()->GetTmDstPort();
     auto inflight = m_themisReadbackBundles.find(bundleId);
     if (inflight != m_themisReadbackBundles.end()) {
         inflight->second.waitingPorts.insert(port);
-        return;
+        BlockThemisPort(port, bundleId);
+        return true;
     }
 
-    uint32_t freeSramBuffers = GetNFreeOnChipBuffer();
-    if (freeSramBuffers <= m_themisReservedSramBuffers) {
-        return;
+    if (bundle == m_themisOpenDramBundle) {
+        bundle = SealThemisOpenDramBundle();
+        if (bundle == nullptr) {
+            return false;
+        }
+        bundleId = bundle->GetDramBundleId();
     }
 
-    uint32_t reserved = GetThemisBundleSramBufferOccupy(bundle);
-    uint32_t availableSramBuffers = freeSramBuffers - m_themisReservedSramBuffers;
-    if (reserved > availableSramBuffers) {
-        return;
+    bool started = StartThemisBundleReadback(bundle, ThemisReadReason::HEAD_DEQUEUE_READBACK, {port});
+    if (started) {
+        BlockThemisPort(port, bundleId);
     }
-
-    StartThemisBundleReadback(bundle, ThemisReadReason::HEAD_DEQUEUE_READBACK, {port});
+    return started;
 }
 
 bool
@@ -1238,18 +1402,10 @@ TrafficManager::StartThemisBundleReadback(Ptr<DramBundle> bundle,
         return false;
     }
 
-    uint32_t reservedSramBuffers = GetThemisBundleSramBufferOccupy(bundle);
-    uint32_t freeSramBuffers = GetNFreeOnChipBuffer();
-    if (freeSramBuffers < m_themisReservedSramBuffers ||
-        reservedSramBuffers > freeSramBuffers - m_themisReservedSramBuffers) {
-        return false;
-    }
-
     RemoveThemisHbmBundle(bundle);
 
-    ThemisReadbackContext ctx{reason, waitingPorts, reservedSramBuffers};
+    ThemisReadbackContext ctx{reason, waitingPorts};
     m_themisReadbackBundles[bundleId] = ctx;
-    m_themisReservedSramBuffers += reservedSramBuffers;
 
     m_offChipBuffer->RegisterThemisReadbackBundle(bundleId);
     for (const auto& item : bundle->GetItems()) {
@@ -1274,10 +1430,20 @@ TrafficManager::OnThemisBundleReadComplete(Ptr<DramBundle> bundle,
 
     ThemisReadbackContext ctx = ctxIt->second;
     m_themisReadbackBundles.erase(ctxIt);
-    NS_ASSERT_MSG(m_themisReservedSramBuffers >= ctx.reservedSramBuffers,
-                  "TrafficManager::OnThemisBundleReadComplete: reserved sram underflow");
-    m_themisReservedSramBuffers -= ctx.reservedSramBuffers;
 
+    for (auto& item : items) {
+        uint32_t sramBufferOccupy =
+            (item->GetSize() + GetOnChipBufferSize() - 1) / GetOnChipBufferSize();
+        item->GetPacket()->SetSramBufferOccupy(sramBufferOccupy);
+    }
+
+    ThemisOverflowSelection selection = SelectThemisOverflowVictims(items);
+    for (const auto& victim : selection.residentVictims) {
+        DropThemisBufferedSramItem(victim);
+    }
+
+    std::set<Ptr<QueueDiscItem>> incomingDrops(selection.incomingDrops.begin(),
+                                               selection.incomingDrops.end());
     std::set<uint32_t> touchedVoqs;
     for (auto& item : items) {
         uint32_t voqId = MapVOQId(item->GetPacket()->GetTmDstPort(),
@@ -1285,11 +1451,12 @@ TrafficManager::OnThemisBundleReadComplete(Ptr<DramBundle> bundle,
         Ptr<VirtualOutputQueue> voq = m_voqManager->GetInternalQueue(voqId);
         NS_ASSERT_MSG(voq, "TrafficManager::OnThemisBundleReadComplete: can not get voq");
 
-        uint32_t sramBufferOccupy =
-            (item->GetSize() + GetOnChipBufferSize() - 1) / GetOnChipBufferSize();
-        item->GetPacket()->SetSramBufferOccupy(sramBufferOccupy);
-
         bool removeDramBuffer = touchedVoqs.insert(voqId).second;
+        if (incomingDrops.count(item)) {
+            DropThemisBufferedDramItem(item, bundle, removeDramBuffer);
+            continue;
+        }
+
         voq->MoveItemToSram(item, removeDramBuffer);
         if (voq->GetDramBundle() == bundle) {
             voq->SetDramBundle(nullptr);
@@ -1320,13 +1487,194 @@ TrafficManager::OnThemisBundleReadComplete(Ptr<DramBundle> bundle,
                   "TrafficManager::OnThemisBundleReadComplete: buffered pkts stats error");
 
     for (uint32_t port : ctx.waitingPorts) {
+        // A low-watermark swap-in can later become a head-dequeue dependency.
+        // waitingPorts is the authoritative list of ports that must be unblocked
+        // once this bundle finishes readback, regardless of the original reason.
+        UnblockThemisPort(port, bundleId);
+    }
+
+    for (uint32_t port : ctx.waitingPorts) {
         Ptr<OutputQueueManager> oqManager = GetOQManager(port);
         if (oqManager) {
             oqManager->CreditRequest();
         }
     }
+}
 
-    CheckEviction();
+TrafficManager::ThemisOverflowSelection
+TrafficManager::SelectThemisOverflowVictims(const std::vector<Ptr<QueueDiscItem>>& incoming) const
+{
+    NS_LOG_FUNCTION(this);
+
+    ThemisOverflowSelection selection;
+    if (incoming.empty()) {
+        return selection;
+    }
+
+    auto worseRank = [](const Ptr<QueueDiscItem>& lhs, const Ptr<QueueDiscItem>& rhs) {
+        if (lhs->GetPacket()->GetRank() != rhs->GetPacket()->GetRank()) {
+            return lhs->GetPacket()->GetRank() > rhs->GetPacket()->GetRank();
+        }
+        return lhs < rhs;
+    };
+
+    std::vector<Ptr<QueueDiscItem>> incomingSorted = incoming;
+    std::sort(incomingSorted.begin(), incomingSorted.end(), worseRank);
+
+    uint32_t projectedBuffers = GetNAllocatedOnChipBuffer();
+    for (const auto& item : incomingSorted) {
+        projectedBuffers += item->GetPacket()->GetSramBufferOccupy();
+    }
+
+    uint32_t totalBuffers = GetNTotalOnChipBuffer();
+    auto residentIt = m_themisSramIndex.begin();
+    std::size_t incomingIndex = 0;
+
+    while (projectedBuffers > totalBuffers) {
+        while (residentIt != m_themisSramIndex.end() &&
+               (*residentIt)->GetPacket()->GetLocation() != Packet::Location::SRAM) {
+            ++residentIt;
+        }
+
+        Ptr<QueueDiscItem> residentVictim =
+            (residentIt != m_themisSramIndex.end()) ? *residentIt : nullptr;
+        Ptr<QueueDiscItem> incomingVictim =
+            (incomingIndex < incomingSorted.size()) ? incomingSorted[incomingIndex] : nullptr;
+
+        NS_ASSERT_MSG(residentVictim || incomingVictim,
+                      "TrafficManager::SelectThemisOverflowVictims: no victim available");
+
+        bool dropIncoming = false;
+        if (residentVictim == nullptr) {
+            dropIncoming = true;
+        } else if (incomingVictim == nullptr) {
+            dropIncoming = false;
+        } else {
+            uint64_t incomingRank = incomingVictim->GetPacket()->GetRank();
+            uint64_t residentRank = residentVictim->GetPacket()->GetRank();
+            dropIncoming = incomingRank >= residentRank;
+        }
+
+        Ptr<QueueDiscItem> victim = dropIncoming ? incomingVictim : residentVictim;
+        uint32_t victimBuffers = victim->GetPacket()->GetSramBufferOccupy();
+        NS_ASSERT_MSG(projectedBuffers >= victimBuffers,
+                      "TrafficManager::SelectThemisOverflowVictims: projected buffers underflow");
+        projectedBuffers -= victimBuffers;
+
+        if (dropIncoming) {
+            selection.incomingDrops.push_back(incomingVictim);
+            ++incomingIndex;
+        } else {
+            selection.residentVictims.push_back(residentVictim);
+            ++residentIt;
+        }
+    }
+
+    return selection;
+}
+
+void
+TrafficManager::DropThemisBufferedSramItem(Ptr<QueueDiscItem> item)
+{
+    NS_LOG_FUNCTION(this);
+
+    NS_ASSERT_MSG(item, "TrafficManager::DropThemisBufferedSramItem: item should not be null");
+    NS_ASSERT_MSG(item->GetPacket()->GetLocation() == Packet::Location::SRAM,
+                  "TrafficManager::DropThemisBufferedSramItem: packet location error");
+
+    uint32_t voqId = MapVOQId(item->GetPacket()->GetTmDstPort(),
+                              item->GetPacket()->GetTmTrafficClass());
+    Ptr<VirtualOutputQueue> voq = m_voqManager->GetInternalQueue(voqId);
+    NS_ASSERT_MSG(voq, "TrafficManager::DropThemisBufferedSramItem: can not get voq");
+
+    Ptr<ThemisFifoQueue> queue = DynamicCast<ThemisFifoQueue>(voq->GetPrimaryQueue());
+    NS_ASSERT_MSG(queue,
+                  "TrafficManager::DropThemisBufferedSramItem: themis fifo queue not found");
+    NS_ASSERT_MSG(RemoveThemisSramItem(item),
+                  "TrafficManager::DropThemisBufferedSramItem: sram index remove failed");
+    NS_ASSERT_MSG(queue->RemoveItem(item) == item,
+                  "TrafficManager::DropThemisBufferedSramItem: voq remove failed");
+
+    voq->DropBufferedSramItem(item);
+    m_onChipBuffer->Read(item, false);
+
+    NS_ASSERT_MSG(m_stats.nTotalSramBufferedBytes >= item->GetSize(),
+                  "TrafficManager::DropThemisBufferedSramItem: sram bytes underflow");
+    NS_ASSERT_MSG(m_stats.nTotalSramBufferedPackets >= 1,
+                  "TrafficManager::DropThemisBufferedSramItem: sram packets underflow");
+    NS_ASSERT_MSG(m_stats.nTotalBufferedBytes >= item->GetSize(),
+                  "TrafficManager::DropThemisBufferedSramItem: total bytes underflow");
+    NS_ASSERT_MSG(m_stats.nTotalBufferedPackets >= 1,
+                  "TrafficManager::DropThemisBufferedSramItem: total packets underflow");
+    m_stats.nTotalSramBufferedBytes -= item->GetSize();
+    m_stats.nTotalSramBufferedPackets -= 1;
+    m_stats.nTotalBufferedBytes -= item->GetSize();
+    m_stats.nTotalBufferedPackets -= 1;
+
+    PacketDropped(item, AdmissionControl::DropClass::SRAM);
+
+    NS_ASSERT_MSG(m_stats.nTotalSramBufferedBytes + m_stats.nTotalDramBufferedBytes ==
+                      m_stats.nTotalBufferedBytes,
+                  "TrafficManager::DropThemisBufferedSramItem: buffered bytes stats error");
+    NS_ASSERT_MSG(m_stats.nTotalSramBufferedPackets + m_stats.nTotalDramBufferedPackets ==
+                      m_stats.nTotalBufferedPackets,
+                  "TrafficManager::DropThemisBufferedSramItem: buffered pkts stats error");
+}
+
+void
+TrafficManager::DropThemisBufferedDramItem(Ptr<QueueDiscItem> item,
+                                           Ptr<DramBundle> bundle,
+                                           bool removeDramBuffer)
+{
+    NS_LOG_FUNCTION(this);
+
+    NS_ASSERT_MSG(item, "TrafficManager::DropThemisBufferedDramItem: item should not be null");
+    NS_ASSERT_MSG(item->GetPacket()->GetLocation() == Packet::Location::DRAM,
+                  "TrafficManager::DropThemisBufferedDramItem: packet location error");
+
+    uint32_t voqId = MapVOQId(item->GetPacket()->GetTmDstPort(),
+                              item->GetPacket()->GetTmTrafficClass());
+    Ptr<VirtualOutputQueue> voq = m_voqManager->GetInternalQueue(voqId);
+    NS_ASSERT_MSG(voq, "TrafficManager::DropThemisBufferedDramItem: can not get voq");
+
+    Ptr<ThemisFifoQueue> queue = DynamicCast<ThemisFifoQueue>(voq->GetPrimaryQueue());
+    NS_ASSERT_MSG(queue,
+                  "TrafficManager::DropThemisBufferedDramItem: themis fifo queue not found");
+    NS_ASSERT_MSG(queue->RemoveItem(item) == item,
+                  "TrafficManager::DropThemisBufferedDramItem: voq remove failed");
+
+    voq->DropBufferedDramItem(item, removeDramBuffer);
+    if (voq->GetDramBundle() == bundle) {
+        voq->SetDramBundle(nullptr);
+    }
+
+    item->GetPacket()->SetLocation(Packet::Location::NOTINBUFFER);
+    item->GetPacket()->SetDramBundleId(0);
+    item->GetPacket()->SetDramBundleOffset(0);
+    item->GetPacket()->SetWcacheChunckOccupy(0);
+    item->GetPacket()->SetSramBufferOccupy(0);
+
+    NS_ASSERT_MSG(m_stats.nTotalDramBufferedBytes >= item->GetSize(),
+                  "TrafficManager::DropThemisBufferedDramItem: dram bytes underflow");
+    NS_ASSERT_MSG(m_stats.nTotalDramBufferedPackets >= 1,
+                  "TrafficManager::DropThemisBufferedDramItem: dram packets underflow");
+    NS_ASSERT_MSG(m_stats.nTotalBufferedBytes >= item->GetSize(),
+                  "TrafficManager::DropThemisBufferedDramItem: total bytes underflow");
+    NS_ASSERT_MSG(m_stats.nTotalBufferedPackets >= 1,
+                  "TrafficManager::DropThemisBufferedDramItem: total packets underflow");
+    m_stats.nTotalDramBufferedBytes -= item->GetSize();
+    m_stats.nTotalDramBufferedPackets -= 1;
+    m_stats.nTotalBufferedBytes -= item->GetSize();
+    m_stats.nTotalBufferedPackets -= 1;
+
+    PacketDropped(item, AdmissionControl::DropClass::DRAM);
+
+    NS_ASSERT_MSG(m_stats.nTotalSramBufferedBytes + m_stats.nTotalDramBufferedBytes ==
+                      m_stats.nTotalBufferedBytes,
+                  "TrafficManager::DropThemisBufferedDramItem: buffered bytes stats error");
+    NS_ASSERT_MSG(m_stats.nTotalSramBufferedPackets + m_stats.nTotalDramBufferedPackets ==
+                      m_stats.nTotalBufferedPackets,
+                  "TrafficManager::DropThemisBufferedDramItem: buffered pkts stats error");
 }
 
 uint32_t
@@ -1376,6 +1724,26 @@ TrafficManager::RemoveThemisHbmBundle(Ptr<DramBundle> bundle)
         }
     }
     return false;
+}
+
+Ptr<DramBundle>
+TrafficManager::SealThemisOpenDramBundle()
+{
+    NS_LOG_FUNCTION(this);
+
+    Ptr<DramBundle> bundle = m_themisOpenDramBundle;
+    m_themisOpenDramBundle = nullptr;
+
+    if (bundle == nullptr) {
+        return nullptr;
+    }
+
+    if (bundle->GetItems().empty()) {
+        RemoveThemisHbmBundle(bundle);
+        return nullptr;
+    }
+
+    return bundle;
 }
 
 void

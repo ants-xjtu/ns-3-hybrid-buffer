@@ -80,6 +80,7 @@ class TrafficManagerHelper : public Object
     ObjectFactory m_evictionControlFactory;
     ObjectFactory m_memorySystemFactory;
     ObjectFactory m_dramSchedulerFactory;
+    ObjectFactory m_dramTxnQueueInfcFatory;
 
     TrafficManagerConfig m_tmConfig;
 };
