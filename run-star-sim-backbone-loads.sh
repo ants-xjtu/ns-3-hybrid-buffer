@@ -4,8 +4,9 @@ set -euo pipefail
 shopt -s nullglob
 
 REPO_ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
-TEST_NAME="star-sim-test-03-matrix"
-RESULT_BASE="/home/jcma/test/ns-3-hybrid-buffer/results/star-sim-backbone-tests"
+GEANT22_TEST_NAME="star-sim-test-03-matrix-4MB"
+GERMANY50_TEST_NAME="star-sim-test-03-matrix-8MB"
+RESULT_BASE="results/star-sim-backbone-tests"
 MATRIX_BASE=""
 OUTPUT_DIR=""
 KIND="all"
@@ -179,6 +180,21 @@ else
   kinds_to_run=("$KIND")
 fi
 
+test_name_for_kind() {
+  case "$1" in
+    geant22)
+      echo "$GEANT22_TEST_NAME"
+      ;;
+    germany50)
+      echo "$GERMANY50_TEST_NAME"
+      ;;
+    *)
+      echo "unsupported kind: $1" >&2
+      exit 1
+      ;;
+  esac
+}
+
 input_dir_for_kind() {
   case "$1" in
     geant22)
@@ -339,19 +355,20 @@ archive_new_results() {
 }
 
 run_case() {
-  local target_dir="$1"
-  local matrix_file="$2"
-  local matrix_kind="$3"
-  local bm="$4"
-  local trace_port_count="$5"
+  local test_name="$1"
+  local target_dir="$2"
+  local matrix_file="$3"
+  local matrix_kind="$4"
+  local bm="$5"
+  local trace_port_count="$6"
 
   mkdir -p "$target_dir"
   echo "RUNNING" > "$target_dir/case.status"
   cp "$REPO_ROOT/switch_HBM_config.yaml" "$target_dir/switch_HBM_config.yaml"
 
-  "$REPO_ROOT/ns3" run --cwd="$target_dir" "$TEST_NAME --MatrixFile=$matrix_file --MatrixKind=$matrix_kind --bm=${bm^^} --PktSize=$PKT_SIZE --LinkDelayUs=$LINK_DELAY_US --MeasureWindowUs=$MEASURE_WINDOW_US --TracePortCount=$trace_port_count --EnableTracing=$ENABLE_TRACING"
+  "$REPO_ROOT/ns3" run --cwd="$target_dir" "$test_name --MatrixFile=$matrix_file --MatrixKind=$matrix_kind --bm=${bm^^} --PktSize=$PKT_SIZE --LinkDelayUs=$LINK_DELAY_US --MeasureWindowUs=$MEASURE_WINDOW_US --TracePortCount=$trace_port_count --EnableTracing=$ENABLE_TRACING"
 
-  local flow_monitor="$target_dir/flow-monitor-${TEST_NAME}.xml"
+  local flow_monitor="$target_dir/flow-monitor-${test_name}.xml"
   if [[ ! -s "$flow_monitor" ]]; then
     echo "missing or empty flow monitor output: $flow_monitor" >&2
     echo "FAILED" > "$target_dir/case.status"
@@ -365,7 +382,7 @@ run_case() {
 
   if [[ "$ENABLE_TRACING" == "1" ]]; then
     local has_trace_data=0
-    for trace_file in "$target_dir"/*-"$TEST_NAME".csv; do
+    for trace_file in "$target_dir"/*-"$test_name".csv; do
       if [[ -f "$trace_file" && "$(wc -l < "$trace_file")" -gt 1 ]]; then
         has_trace_data=1
         break
@@ -379,8 +396,8 @@ run_case() {
 
     (
       cd "$target_dir"
-      split_trace_files "$TEST_NAME"
-      plot_trace_files "$TEST_NAME"
+      split_trace_files "$test_name"
+      plot_trace_files "$test_name"
     )
   fi
 
@@ -429,7 +446,8 @@ prepare_matrix_file() {
 
 echo "------------------------------------------"
 echo "configuration:"
-echo "  test: $TEST_NAME"
+echo "  test geant22: $GEANT22_TEST_NAME"
+echo "  test germany50: $GERMANY50_TEST_NAME"
 echo "  kind: $KIND"
 echo "  bm: $TEST_BMS"
 echo "  loads: $LOADS"
@@ -442,7 +460,12 @@ echo "  parallel: $PARALLEL"
 echo "------------------------------------------"
 
 if [[ "$PREPARE_ONLY" == "0" ]]; then
-  (cd "$REPO_ROOT" && ./ns3 build "$TEST_NAME")
+  if [[ " ${kinds_to_run[*]} " == *" geant22 "* ]]; then
+    (cd "$REPO_ROOT" && ./ns3 build "$GEANT22_TEST_NAME")
+  fi
+  if [[ " ${kinds_to_run[*]} " == *" germany50 "* ]]; then
+    (cd "$REPO_ROOT" && ./ns3 build "$GERMANY50_TEST_NAME")
+  fi
 fi
 
 running_jobs=0
@@ -450,6 +473,7 @@ failed=0
 
 for kind in "${kinds_to_run[@]}"; do
   input_dir=$(input_dir_for_kind "$kind")
+  test_name=$(test_name_for_kind "$kind")
   matrix_kind=$(matrix_kind_arg_for_kind "$kind")
   trace_port_count=$(trace_port_count_for_kind "$kind")
 
@@ -460,7 +484,7 @@ for kind in "${kinds_to_run[@]}"; do
 
   for bm in $TEST_BMS; do
     for load in $LOADS; do
-      target_dir="$RESULT_BASE/$TEST_NAME/$kind/${bm^^}/load-${load}"
+      target_dir="$RESULT_BASE/$test_name/$kind/${bm^^}/load-${load}"
       if [[ -n "$OUTPUT_DIR" ]]; then
         if [[ "${#kinds_to_run[@]}" -ne 1 || "$(wc -w <<< "$TEST_BMS")" -ne 1 || "$(wc -w <<< "$LOADS")" -ne 1 ]]; then
           echo "--output-dir can only be used with one --kind, one --bm, and one --loads value" >&2
@@ -487,7 +511,7 @@ for kind in "${kinds_to_run[@]}"; do
       if [[ "$PARALLEL" -eq 1 ]]; then
         echo "running foreground $kind bm=${bm^^} load=$load output=$target_dir log=$target_dir/run.log"
         if (
-          run_case "$target_dir" "$matrix_file" "$matrix_kind" "$bm" "$trace_port_count"
+          run_case "$test_name" "$target_dir" "$matrix_file" "$matrix_kind" "$bm" "$trace_port_count"
         ) > "$target_dir/run.log" 2>&1; then
           echo "saved results to $target_dir"
           echo "saved results to $target_dir" >> "$target_dir/run.log"
@@ -497,7 +521,7 @@ for kind in "${kinds_to_run[@]}"; do
         fi
       else
         (
-          run_case "$target_dir" "$matrix_file" "$matrix_kind" "$bm" "$trace_port_count"
+          run_case "$test_name" "$target_dir" "$matrix_file" "$matrix_kind" "$bm" "$trace_port_count"
           echo "saved results to $target_dir"
         ) > "$target_dir/run.log" 2>&1 &
         echo "started $kind bm=${bm^^} load=$load pid=$! output=$target_dir log=$target_dir/run.log"
