@@ -6,13 +6,8 @@ ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 RESULTS_ROOT="${ROOT_DIR}/results/leaf-spine-ai-workload/leaf-spine-ai-workload-8x8x16-pure-sram-dt-rx-sweep"
 
 PROGRAMS=(
-  "hybrid-buffer-test-leaf-spine-ai-workload-8x8x16-pure-sram-dt-128mb"
-  "hybrid-buffer-test-leaf-spine-ai-workload-8x8x16-pure-sram-dt-64mb"
-  "hybrid-buffer-test-leaf-spine-ai-workload-8x8x16-pure-sram-dt-32mb"
-  "hybrid-buffer-test-leaf-spine-ai-workload-8x8x16-pure-sram-dt-16mb"
-  "hybrid-buffer-test-leaf-spine-ai-workload-8x8x16-pure-sram-dt-8mb"
-  "hybrid-buffer-test-leaf-spine-ai-workload-8x8x16-pure-sram-dt-4mb"
-  "hybrid-buffer-test-leaf-spine-ai-workload-8x8x16-pure-sram-dt-1mb"
+  "hybrid-buffer-test-leaf-spine-ai-workload-8x8x16-pure-sram-dt-2mb"
+  "hybrid-buffer-test-leaf-spine-ai-workload-8x8x16-pure-sram-dt-256mb"
 )
 
 NUM_ROUNDS="${NUM_ROUNDS:-1}"
@@ -22,7 +17,7 @@ PROGRESS_INTERVAL_US="${PROGRESS_INTERVAL_US:-0}"
 RDMA_WINDOW_BYTES="${RDMA_WINDOW_BYTES:-0}"
 ALLTOALLV_SKEW="${ALLTOALLV_SKEW:-0.8}"
 RDMA_INITIAL_RATE="${RDMA_INITIAL_RATE:-}"
-MAX_PARALLEL="${MAX_PARALLEL:-7}"
+MAX_PARALLEL="${MAX_PARALLEL:-2}"
 
 mkdir -p "${RESULTS_ROOT}"
 

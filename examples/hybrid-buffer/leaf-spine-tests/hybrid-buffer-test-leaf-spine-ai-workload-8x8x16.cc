@@ -31,9 +31,9 @@ constexpr uint32_t kWriteCacheChunkSizeBytes = 1024;
 constexpr uint32_t kWriteCacheChunkNum = 512;
 constexpr uint64_t kLeafDownlinkEgressBufferSizeBytes = 32ull * 1024ull;
 constexpr uint64_t kFabricEgressBufferSizeBytes = 128ull * 1024ull;
-constexpr uint64_t kLeafDownlinkVoqMaxQueueSizeBytes = 50ull * 1000ull * 1000ull;
-constexpr uint64_t kFabricVoqMaxQueueSizeBytes = 200ull * 1000ull * 1000ull;
-const Time kDefaultRdmaRto = MilliSeconds(100);
+constexpr uint64_t kLeafDownlinkVoqMaxQueueSizeBytes = 75L << 20; // 75MB
+constexpr uint64_t kFabricVoqMaxQueueSizeBytes = 300L << 20; // 300MB
+const Time kDefaultRdmaRto = MilliSeconds(50);
 
 std::vector<std::vector<uint32_t>>
 BuildStride16Groups()

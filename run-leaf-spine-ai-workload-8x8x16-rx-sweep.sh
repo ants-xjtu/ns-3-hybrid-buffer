@@ -8,7 +8,7 @@ PROGRAM="hybrid-buffer-test-leaf-spine-ai-workload-8x8x16"
 BINARY_PATH_OPTIMIZED="${ROOT_DIR}/build/examples/hybrid-buffer/ns3.37-${PROGRAM}-optimized"
 BINARY_PATH_DEFAULT="${ROOT_DIR}/build/examples/hybrid-buffer/ns3.37-${PROGRAM}-default"
 
-RX_MB_VALUES_STR="${RX_MB_VALUES:-128 64 32 16 8 4 1}"
+RX_MB_VALUES_STR="${RX_MB_VALUES:-256 128 64 32 16 8 4 2}"
 read -r -a RX_MB_VALUES <<< "${RX_MB_VALUES_STR}"
 BMS_STR="${BMS:-dt-evict bbm occamy pushout themis}"
 read -r -a BMS <<< "${BMS_STR}"
@@ -19,7 +19,7 @@ PROGRESS_INTERVAL_US="${PROGRESS_INTERVAL_US:-0}"
 RDMA_WINDOW_BYTES="${RDMA_WINDOW_BYTES:-0}"
 ALLTOALLV_SKEW="${ALLTOALLV_SKEW:-0.8}"
 RDMA_INITIAL_RATE="${RDMA_INITIAL_RATE:-}"
-MAX_PARALLEL="${MAX_PARALLEL:-35}"
+MAX_PARALLEL="${MAX_PARALLEL:-40}"
 
 mkdir -p "${RESULTS_ROOT}"
 

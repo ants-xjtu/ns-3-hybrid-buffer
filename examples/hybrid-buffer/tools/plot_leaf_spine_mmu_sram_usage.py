@@ -40,8 +40,9 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         description="Plot per-MMU SRAM usage over time for hybrid-buffer leaf-spine results."
     )
     parser.add_argument(
-        "results_dir",
+        "--results-dir",
         type=Path,
+        default="results/leaf-spine-ai-workload",
         help="Result directory to scan recursively for sram-buffer-usage CSV files.",
     )
     parser.add_argument(

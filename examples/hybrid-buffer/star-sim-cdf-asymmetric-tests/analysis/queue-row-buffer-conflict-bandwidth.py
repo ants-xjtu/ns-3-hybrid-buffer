@@ -197,7 +197,7 @@ def process_packet_delay(root_dir, prefix, interval, mode):
                 average_delay = df['read_latency'].mean()
                 delay_median = df['read_latency'].median()
                 delay_90th = df['read_latency'].quantile(0.9)
-                delay_99th = df['read_latency'].quantile(0.99)
+                delay_99th = df['read_latency'].quantile(0.99, interpolation='lower')
                 
                 average_delays[suffix_value] = average_delay
                 delays_median[suffix_value] = delay_median

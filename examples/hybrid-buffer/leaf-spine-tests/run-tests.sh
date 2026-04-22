@@ -32,7 +32,7 @@ cd $NS3
 echohelp()
 {
     echo "help: echo some help info for this script."
-    echo "runall: run all the test file."
+    echo "runall: run the temporary 8x8x16 pure-SRAM 2MB and 256MB scenarios."
     echo "clean: clean all the file in the output dir."
     echo "kill: kill all hybrid-buffer-test process."
 }
@@ -59,28 +59,32 @@ cleanFile()
 
 MULTICAST_PKTSIZE=(1500 9600)
 FULLMESHTESTCASE=()
+RUNALL_TESTCASES=(
+    "hybrid-buffer-test-leaf-spine-ai-workload-8x8x16-pure-sram-dt-2mb"
+    "hybrid-buffer-test-leaf-spine-ai-workload-8x8x16-pure-sram-dt-256mb"
+)
 
 # run all test cases under this directory
 runall()
 {
-    # move ramulator to outputdir.
-    SRC_PRE="hybrid-buffer-test-cdf-star-"
-    for src in "$CUR_DIR"/*; do
-        if [[ "$src" == *"$SRC_PRE"*".cc" ]]; then
-            src_name_ext=$(basename $src)
-            src_name="${src_name_ext%.*}"
-            # run this program only when no same program is running
-            if [[ $(ps aux | grep ${src_name_ext} | grep -v grep | wc -l) -eq 0 ]]; then
-                if [ ! -d "${OUTPUT_DIR}/${src_name}" ]; then
-                    mkdir -p "${OUTPUT_DIR}/${src_name}"
-                    echo "Created directory: $1"
-                fi 
-                cp "${NS3}/switch_HBM_config.yaml" "${OUTPUT_DIR}/${src_name}/switch_HBM_config.yaml"
-                output_file="${OUTPUT_DIR}/${src_name}/${src_name}.txt"
-                (./ns3 run --cwd="${OUTPUT_DIR}/${src_name}" "${src_name} --CDFFilePath=${CUR_DIR}/../flowsize-cdfs/${CDF_FILENAME}") > ${output_file} 2>&1 &
-                echo "run ${src_name} test."
-                sleep 1
+    for src_name in "${RUNALL_TESTCASES[@]}"; do
+        src="${CUR_DIR}/${src_name}.cc"
+        if [ ! -f "${src}" ]; then
+            echo "Skip missing testcase source: ${src}"
+            continue
+        fi
+
+        # run this program only when no same program is running
+        if [[ $(ps aux | grep "${src_name}" | grep -v grep | wc -l) -eq 0 ]]; then
+            if [ ! -d "${OUTPUT_DIR}/${src_name}" ]; then
+                mkdir -p "${OUTPUT_DIR}/${src_name}"
+                echo "Created directory: ${OUTPUT_DIR}/${src_name}"
             fi
+            cp "${NS3}/switch_HBM_config.yaml" "${OUTPUT_DIR}/${src_name}/switch_HBM_config.yaml"
+            output_file="${OUTPUT_DIR}/${src_name}/${src_name}.txt"
+            (./ns3 run --cwd="${OUTPUT_DIR}/${src_name}" "${src_name} --SelfTest=0") > ${output_file} 2>&1 &
+            echo "run ${src_name} test."
+            sleep 1
         fi
     done
 }
