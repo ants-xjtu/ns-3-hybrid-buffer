@@ -22,8 +22,8 @@ constexpr uint32_t kNumSpines = 4;
 constexpr uint32_t kNumLeafs = 8;
 constexpr uint32_t kNumServersPerLeaf = 16;
 constexpr uint32_t kNumHosts = kNumLeafs * kNumServersPerLeaf;
-constexpr uint64_t kDefaultMaxNodeRxBytes = 150ull * 1024ull * 1024ull;
-constexpr uint32_t kHybridSramBufferNum = 64u << 10;
+constexpr uint64_t kDefaultMaxNodeRxBytes = 128ull * 1024ull * 1024ull;
+constexpr uint32_t kHybridSramBufferNum = 64u << 10; // 16MB
 constexpr uint32_t kHbmBufferSizeBytes = 16u << 10;
 constexpr uint32_t kHbmBufferNum = 256u << 10;
 constexpr uint32_t kHbmChannelNum = 16;
@@ -33,7 +33,7 @@ constexpr uint64_t kLeafDownlinkEgressBufferSizeBytes = 32ull * 1024ull;
 constexpr uint64_t kFabricEgressBufferSizeBytes = 128ull * 1024ull;
 constexpr uint64_t kLeafDownlinkVoqMaxQueueSizeBytes = 75L << 20; // 75MB
 constexpr uint64_t kFabricVoqMaxQueueSizeBytes = 300L << 20; // 300MB
-const Time kDefaultRdmaRto = MilliSeconds(50);
+const Time kDefaultRdmaRto = MilliSeconds(100);
 
 std::vector<std::vector<uint32_t>>
 BuildStride16Groups()
