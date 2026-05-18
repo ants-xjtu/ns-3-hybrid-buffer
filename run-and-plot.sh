@@ -3,6 +3,7 @@
 TEST_NAME="star-sim-test-01"
 TEST_BASE="star-sim-test"
 TEST_BM="DT-EVICT"
+TOPOLOGY_YAML=""
 
 while [[ $# -gt 0 ]]; do
   case $1 in
@@ -18,6 +19,10 @@ while [[ $# -gt 0 ]]; do
       TEST_BM="$2"
       shift 2
       ;;
+    --topology-yaml)
+      TOPOLOGY_YAML="$2"
+      shift 2
+      ;;
     *)
       echo "unknown parameter: $1"
       echo "usage: $0 [-t|--test testcase] [-b|--base test base dir]"
@@ -26,6 +31,20 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
+if [ -z "$TOPOLOGY_YAML" ]; then
+  case "$TEST_NAME" in
+    star-sim-test-01)
+      TOPOLOGY_YAML="examples/hybrid-buffer/star-sim-basic-tests/scenarios/topologyStar6Host.yaml"
+      ;;
+    star-sim-test-02)
+      TOPOLOGY_YAML="examples/hybrid-buffer/star-sim-basic-tests/scenarios/topologyStar9Host.yaml"
+      ;;
+    star-sim-test-03)
+      TOPOLOGY_YAML="examples/hybrid-buffer/star-sim-basic-tests/scenarios/topologyStar8Host.yaml"
+      ;;
+  esac
+fi
+
 RESULT_BASE="res"
 TARGET_DIR="$RESULT_BASE/$TEST_BASE/$TEST_NAME/${TEST_BM^^}"
 
@@ -33,11 +52,16 @@ echo "------------------------------------------"
 echo "configuration: "
 echo "  testcase: $TEST_NAME"
 echo "  bm: ${TEST_BM^^}"
+echo "  topology yaml: ${TOPOLOGY_YAML:-<none>}"
 echo "  output dir: $TARGET_DIR"
 echo "------------------------------------------"
 
 echo "start running NS3 : $TEST_NAME ..."
-./ns3 run "$TEST_NAME" -- --bm="${TEST_BM^^}"
+if [ -n "$TOPOLOGY_YAML" ]; then
+  ./ns3 run "$TEST_NAME" -- --bm="${TEST_BM^^}" --TopologyYaml="$TOPOLOGY_YAML"
+else
+  ./ns3 run "$TEST_NAME" -- --bm="${TEST_BM^^}"
+fi
 
 if [ $? -ne 0 ]; then
     echo "NS3 failed, please check your script and parameters."

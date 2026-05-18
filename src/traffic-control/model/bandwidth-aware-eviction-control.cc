@@ -1,12 +1,10 @@
 #include "bandwidth-aware-eviction-control.h"
 #include "eviction-control.h"
-#include "off-chip-buffer.h"
 #include "on-chip-buffer.h"
 #include "traffic-manager.h"
 #include "virtual-output-queue-manager.h"
 
 #include "ns3/uinteger.h"
-#include "ns3/simulator.h"
 
 #include <cstdint>
 
@@ -69,13 +67,15 @@ BandwidthAwareEvictionControl::DoCheckEviction()
 {
     NS_LOG_FUNCTION(this);
     Ptr<VirtualOutputQueueManager> voqManager = GetObject<VirtualOutputQueueManager>();
-    Ptr<OffChipBuffer> offChipBuffer = GetObject<OffChipBuffer>();
-    Ptr<DramRequestScheduler> scheduler = offChipBuffer->GetDramScheduler();
     Ptr<OnChipBuffer> onChipBuffer = GetObject<OnChipBuffer>();
+    Ptr<TrafficManager> tm = GetObject<TrafficManager>();
+
+    uint32_t sramBufferRemain = onChipBuffer->GetNFreeOnChipBuffer();
 
     // update weight
     for (uint32_t id = 0; id < voqManager->GetNVOQ(); id++) {
-        if (voqManager->GetNTotalBytes(id) == 0) {
+        uint64_t totalBytes = voqManager->GetNTotalBytes(id);
+        if (totalBytes == 0) {
             // reset rank
             // std::cout << "reset rank: " << id << std::endl;
             voqManager->SetLastRank(id, 0);
@@ -90,6 +90,36 @@ BandwidthAwareEvictionControl::DoCheckEviction()
             voqManager->SetStep(id, step);
             voqManager->ClearNPeriodArrivalBytes(id);
             voqManager->ClearNPeriodDequeuedBytes(id);
+        }
+
+        if (voqManager->GetSramOnlyFlag(id)) {
+            continue;
+        }
+
+        uint32_t tc = tm->MapVOQTC(id);
+        uint64_t sramBufferOccupy = voqManager->GetNSramBufferOccupy(id);
+        uint64_t evictLowTh = voqManager->GetEvictLowTh(id);
+        uint64_t evictHighTh = voqManager->GetEvictHighTh(id);
+        double congestionAlpha = tm->GetPriorityDTEvictAlpha(tc);
+        VirtualOutputQueue::State state = voqManager->GetState(id);
+
+        if (state == VirtualOutputQueue::State::STABLE) {
+            // dt th
+            // if (sramBufferOccupy > congestionAlpha * sramBufferRemain) {
+            //     voqManager->SetState(id, VirtualOutputQueue::State::CONGEST);
+            // }
+            // low evict th
+            if (totalBytes >= evictLowTh) {
+                voqManager->SetState(id, VirtualOutputQueue::State::CONGEST);
+            }
+            // high evict th
+            // if (totalBytes >= evictHighTh) {
+            //     voqManager->SetState(id, VirtualOutputQueue::State::CONGEST);
+            // }
+        } else if (state == VirtualOutputQueue::State::CONGEST) {
+            if (totalBytes < evictLowTh) {
+                voqManager->SetState(id, VirtualOutputQueue::State::STABLE);
+            }
         }
     }
     

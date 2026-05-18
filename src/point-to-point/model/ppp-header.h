@@ -76,6 +76,7 @@ class PppHeader : public Header
     void Serialize(Buffer::Iterator start) const override;
     uint32_t Deserialize(Buffer::Iterator start) override;
     uint32_t GetSerializedSize() const override;
+    static uint32_t GetStaticSize();
 
     /**
      * \brief Set the protocol type carried by this PPP packet
@@ -93,7 +94,7 @@ class PppHeader : public Header
      *
      * \return the protocol type being carried
      */
-    uint16_t GetProtocol();
+    uint16_t GetProtocol() const;
 
   private:
     /**

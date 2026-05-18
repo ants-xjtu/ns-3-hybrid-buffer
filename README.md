@@ -80,6 +80,49 @@ trace file and a set of `simple-global-routing-xx-xx.pcap` binary
 pcap trace files, which can be read by `tcpdump -tt -r filename.pcap`
 The program source can be found in the examples/routing directory.
 
+## Hybrid-Buffer AI Workload Smoke Tests
+
+This tree also includes a leaf-spine AI workload target at
+`examples/hybrid-buffer/leaf-spine-ai-workload/hybrid-buffer-test-leaf-spine-ai-workload.cc`.
+It supports `alltoall`, `alltoallv`, and `ring` workloads and writes:
+
+- `rdma-fct-<SimName>.csv` for flow completion times
+- `ai-jct-<SimName>.csv` for group-level workload completion times
+
+Build and run:
+
+```shell
+./ns3 build
+./ns3 run "hybrid-buffer-test-leaf-spine-ai-workload --SelfTest=0 --Workload=alltoallv --bm=dt-sram --NumRounds=1 --StopTimeMs=1000"
+```
+
+Useful options:
+
+- `--TopologyYaml=<path>` defaults to `examples/hybrid-buffer/leaf-spine-ai-workload/scenarios/topology100GLeafSpine16x16x16.yaml`
+- `--Workload=alltoall|alltoallv|ring`
+- `--GroupMode=stride|stride16|contiguous<N>|leaf-balanced<N>` where `leaf-balanced<N>` creates groups of size `N` with the same number of servers from every leaf
+- `--bm=dt-sram|dt-evict|bbm|occamy|pushout|dt-spill|themis`
+- `--NumRounds=<round count>`
+- `--MaxNodeRxBytes=<bytes>`
+- `--StopTimeMs=<simulation stop time in ms>`
+- `--RdmaInitialRate=<rate string>` such as `1Gbps`
+- `--RdmaRtoUs=<microseconds>` defaults to `40000`
+
+Examples:
+
+```shell
+./run-leaf-spine-ai-workload-16x16x16-100g.sh
+WORKLOADS=alltoallv BMS=dt-sram GROUP_MODE_LIST="leaf-balanced16 leaf-balanced32 leaf-balanced64" RX_MB="2 4" ./run-leaf-spine-ai-workload-16x16x16-400g.sh
+WORKLOADS=ring BMS=dt-sram RX_MB="256" ./run-leaf-spine-ai-workload-4x8x16.sh
+```
+
+The root leaf-spine AI workload scripts sweep every
+`WORKLOADS x BMS x GROUP_MODE_LIST x RX_MB` combination. By default,
+`GROUP_MODE_LIST` uses topology-appropriate `leaf-balanced<N>` modes. `RX_MB`
+is the power-of-two sequence from 2 MiB to 512 MiB, stored as MB values for
+readability. Set `GROUP_MODE` to run one explicit legacy group mode instead of
+the `GROUP_MODE_LIST` sweep.
+
 ## Getting access to the ns-3 documentation
 
 Once you have verified that your build of ns-3 works by running

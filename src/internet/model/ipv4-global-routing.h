@@ -28,6 +28,7 @@
 
 #include <list>
 #include <stdint.h>
+#include <vector>
 
 namespace ns3
 {
@@ -235,14 +236,31 @@ class Ipv4GlobalRouting : public Ipv4RoutingProtocol
     void DoDispose() override;
 
   private:
+    typedef std::vector<Ipv4RoutingTableEntry*> RouteVec_t;
+
     /// Set to true if packets are randomly routed among ECMP; set to false for using only one route
     /// consistently
     bool m_randomEcmpRouting;
+    /// Set to true if packets are routed by a stable per-flow hash across ECMP next hops
+    bool m_flowEcmpRouting;
     /// Set to true if this interface should respond to interface events by globallly recomputing
     /// routes
     bool m_respondToInterfaceEvents;
     /// A uniform random number generator for randomly routing packets among ECMP
     Ptr<UniformRandomVariable> m_rand;
+
+    Ptr<Ipv4Route> LookupGlobal(Ipv4Address dest, Ptr<NetDevice> oif = nullptr) const;
+    Ptr<Ipv4Route> LookupGlobal(Ipv4Address dest,
+                                Ptr<const Packet> p,
+                                const Ipv4Header* header,
+                                Ptr<NetDevice> oif) const;
+    Ptr<Ipv4Route> LookupGlobal(Ptr<const Packet> p,
+                                const Ipv4Header& header,
+                                Ptr<NetDevice> oif = nullptr) const;
+    uint32_t SelectRouteIndex(const RouteVec_t& allRoutes,
+                              Ptr<const Packet> p,
+                              const Ipv4Header& header) const;
+    uint32_t ComputeFlowHash(Ptr<const Packet> p, const Ipv4Header& header) const;
 
     /// container of Ipv4RoutingTableEntry (routes to hosts)
     typedef std::list<Ipv4RoutingTableEntry*> HostRoutes;

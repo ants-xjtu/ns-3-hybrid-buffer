@@ -1,0 +1,132 @@
+#!/usr/bin/env bash
+
+set -euo pipefail
+
+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+TOPOLOGY_NAME="16x16x16-100g"
+TOPOLOGY_YAML="${ROOT_DIR}/examples/hybrid-buffer/leaf-spine-ai-workload/scenarios/topology100GLeafSpine16x16x16.yaml"
+RESULTS_ROOT="${ROOT_DIR}/results/leaf-spine-ai-workload/${TOPOLOGY_NAME}"
+PROGRAM="hybrid-buffer-test-leaf-spine-ai-workload"
+BINARY_PATH_OPTIMIZED="${ROOT_DIR}/build/examples/hybrid-buffer/ns3.37-${PROGRAM}-optimized"
+BINARY_PATH_DEFAULT="${ROOT_DIR}/build/examples/hybrid-buffer/ns3.37-${PROGRAM}-default"
+DEFAULT_GROUP_MODE_LIST="leaf-balanced16 leaf-balanced32 leaf-balanced64 leaf-balanced128 leaf-balanced256"
+
+WORKLOADS_STR="${WORKLOADS:-alltoall alltoallv ring}"
+BMS_STR="${BMS:-dt-sram}"
+RX_MB_STR="${RX_MB:-2 4 8 16 32 64 128 256 512}"
+read -r -a WORKLOADS <<< "${WORKLOADS_STR}"
+read -r -a BMS <<< "${BMS_STR}"
+read -r -a RX_MB <<< "${RX_MB_STR}"
+
+GROUP_MODES=()
+GROUP_LABELS=()
+if [[ -n "${GROUP_MODE:-}" ]]; then
+  GROUP_MODES=("${GROUP_MODE}")
+  GROUP_LABELS=("${GROUP_MODE}")
+else
+  GROUP_MODE_LIST_STR="${GROUP_MODE_LIST:-${DEFAULT_GROUP_MODE_LIST}}"
+  read -r -a GROUP_MODES <<< "${GROUP_MODE_LIST_STR}"
+  for group_mode in "${GROUP_MODES[@]}"; do
+    if [[ -z "${group_mode}" ]]; then
+      echo "Invalid GROUP_MODE_LIST entry: empty value" >&2
+      exit 1
+    fi
+    GROUP_LABELS+=("${group_mode}")
+  done
+fi
+
+NUM_ROUNDS="${NUM_ROUNDS:-1}"
+STOP_TIME_MS="${STOP_TIME_MS:-1000}"
+MEASURE_WINDOW_US="${MEASURE_WINDOW_US:-1}"
+PROGRESS_INTERVAL_US="${PROGRESS_INTERVAL_US:-0}"
+RDMA_WINDOW_BYTES="${RDMA_WINDOW_BYTES:-0}"
+ALLTOALLV_SKEW="${ALLTOALLV_SKEW:-0.8}"
+RDMA_INITIAL_RATE="${RDMA_INITIAL_RATE:-}"
+MAX_PARALLEL="${MAX_PARALLEL:-20}"
+
+mkdir -p "${RESULTS_ROOT}"
+
+cd "${ROOT_DIR}"
+
+./ns3 build "${PROGRAM}"
+
+if [[ -x "${BINARY_PATH_OPTIMIZED}" ]]; then
+  BINARY_PATH="${BINARY_PATH_OPTIMIZED}"
+elif [[ -x "${BINARY_PATH_DEFAULT}" ]]; then
+  BINARY_PATH="${BINARY_PATH_DEFAULT}"
+else
+  echo "Expected built binary not found: ${BINARY_PATH_OPTIMIZED} or ${BINARY_PATH_DEFAULT}" >&2
+  exit 1
+fi
+
+run_case() {
+  local workload="$1"
+  local bm="$2"
+  local rx_mb="$3"
+  local group_mode="$4"
+  local group_label="$5"
+  local max_node_rx_bytes=$((rx_mb * 1024 * 1024))
+  local tag="${workload}-${group_label}-rx${rx_mb}mb"
+  if [[ "${workload}" == "alltoallv" ]]; then
+    tag="${workload}-${group_label}-skew${ALLTOALLV_SKEW/./}-rx${rx_mb}mb"
+  fi
+
+  local sim_name="leaf-spine-ai-${TOPOLOGY_NAME}-${tag}-${bm}"
+  local case_dir="${RESULTS_ROOT}/${tag}/${bm}"
+  local jct_file="${case_dir}/ai-jct-${sim_name}.csv"
+  local run_log="${case_dir}/run.log"
+
+  echo "Running ${sim_name}"
+  mkdir -p "${case_dir}"
+
+  local cmd=(
+    "${BINARY_PATH}"
+    "--SelfTest=0"
+    "--SimName=${sim_name}"
+    "--Workload=${workload}"
+    "--GroupMode=${group_mode}"
+    "--bm=${bm}"
+    "--TopologyYaml=${TOPOLOGY_YAML}"
+    "--OutputDir=${case_dir}"
+    "--JctOutputFile=${jct_file}"
+    "--NumRounds=${NUM_ROUNDS}"
+    "--MaxNodeRxBytes=${max_node_rx_bytes}"
+    "--StopTimeMs=${STOP_TIME_MS}"
+    "--MeasureWindowUs=${MEASURE_WINDOW_US}"
+    "--ProgressIntervalUs=${PROGRESS_INTERVAL_US}"
+    "--RdmaWindowBytes=${RDMA_WINDOW_BYTES}"
+    "--AllToAllVSkew=${ALLTOALLV_SKEW}"
+  )
+
+  if [[ -n "${RDMA_INITIAL_RATE}" ]]; then
+    cmd+=("--RdmaInitialRate=${RDMA_INITIAL_RATE}")
+  fi
+
+  "${cmd[@]}" >"${run_log}" 2>&1
+}
+
+wait_for_slot() {
+  while (( $(jobs -pr | wc -l) >= MAX_PARALLEL )); do
+    wait -n
+  done
+}
+
+launch_case() {
+  wait_for_slot
+  run_case "$@" &
+}
+
+for workload in "${WORKLOADS[@]}"; do
+  for bm in "${BMS[@]}"; do
+    for group_index in "${!GROUP_MODES[@]}"; do
+      for rx_mb in "${RX_MB[@]}"; do
+        launch_case "${workload}" "${bm}" "${rx_mb}" \
+          "${GROUP_MODES[group_index]}" "${GROUP_LABELS[group_index]}"
+      done
+    done
+  done
+done
+
+wait
+
+echo "results root: ${RESULTS_ROOT}"

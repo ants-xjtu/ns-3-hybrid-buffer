@@ -3,6 +3,7 @@
 #include "ns3/drop-tail-queue.h"
 #include "ns3/log.h"
 #include "ns3/object-factory.h"
+#include "ns3/simulator.h"
 
 namespace ns3
 {
@@ -45,6 +46,7 @@ OutputQueueDisc::DoEnqueue(Ptr<QueueDiscItem> item)
 
     if (GetCurrentSize() + item > GetMaxSize())
     {
+        // std::cout << Simulator::Now() << " queue disc drop: " << GetCurrentSize() << ", " << item->GetSize() << ", " << GetMaxSize() << std::endl;
         NS_LOG_LOGIC("Queue full -- dropping pkt");
         DropBeforeEnqueue(item, LIMIT_EXCEEDED_DROP);
         return false;

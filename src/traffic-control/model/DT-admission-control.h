@@ -19,7 +19,7 @@ class DTAdmissionControl : public AdmissionControl
     DTAdmissionControl();
     ~DTAdmissionControl();
   private:
-    AdmissionCheckResult DoCheckAdmission(Ptr<QueueDiscItem> item) override;
+    AdmissionDecision DoCheckAdmission(Ptr<QueueDiscItem> item) override;
 };
 
 } // namespace ns3

@@ -201,17 +201,23 @@ LeafNode::DoSchedule(uint32_t &credit, std::vector<Ptr<QueueDiscItem>>& items)
             
             Ptr<VirtualOutputQueue> voq = m_children[current];
             bool ok = voq->Dequeue(credit, items);
-            if (ok) {
+            if (ok && !items.empty()) {
                 m_rrIndex = (current + 1) % m_children.size();
                 return true;
+            }
+            if (ok) {
+                return false;
             }
         }
     } else if (m_policy == Policy::SP) {
         for (uint32_t i = 0; i < m_children.size(); ++i) {           
             Ptr<VirtualOutputQueue> voq = m_children[i];
             bool ok = voq->Dequeue(credit, items);
-            if (ok) {
+            if (ok && !items.empty()) {
                 return true;
+            }
+            if (ok) {
+                return false;
             }
         }
     } else {

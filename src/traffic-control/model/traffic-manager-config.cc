@@ -81,6 +81,13 @@ TrafficManagerConfig::Print(std::ostream& os) const
 void
 TrafficManagerConfig::CheckValid()
 {
+    if (bmPolicy == BufferManagerPolicy::THEMIS) {
+        NS_ASSERT_MSG(bufferModel == BufferModel::DRAM_DIRECT,
+                      "TrafficManagerConfig::CheckValid: THEMIS currently requires DRAM_DIRECT");
+        NS_ASSERT_MSG(admissionPolicy == AdmissionPolicy::HYBRID,
+                      "TrafficManagerConfig::CheckValid: THEMIS currently requires HYBRID admission");
+    }
+
     if (bufferModel == BufferModel::SRAM_EVICT_DRAM 
         || bufferModel == BufferModel::SRAM_ONLY) {
         NS_ASSERT_MSG(admissionPolicy == AdmissionPolicy::SRAM_ONLY, 
@@ -89,6 +96,12 @@ TrafficManagerConfig::CheckValid()
 
     NS_ASSERT_MSG(dramChannelNum * wcacheChunckSize == dramBufferSize, 
         "TrafficManagerConfig::CheckValid: wcache slots mismatch dram buffer");
+}
+
+bool
+TrafficManagerConfig::UsesOffChipBuffer() const
+{
+    return bufferModel != BufferModel::SRAM_ONLY;
 }
 
 std::string
@@ -101,6 +114,10 @@ TrafficManagerConfig::ToString(TrafficManagerConfig::BufferManagerPolicy policy)
             return "BBM";
         case (TrafficManagerConfig::BufferManagerPolicy::OCCAMY):
             return "Occamy";
+        case (TrafficManagerConfig::BufferManagerPolicy::PUSHOUT):
+            return "Pushout";
+        case (TrafficManagerConfig::BufferManagerPolicy::THEMIS):
+            return "Themis";
         default:
             return "Unknown";
     }

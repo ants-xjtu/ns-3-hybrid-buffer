@@ -18,12 +18,11 @@ AdmissionControl::GetTypeId()
     return tid;
 }
 
-AdmissionControl::AdmissionCheckResult
+AdmissionControl::AdmissionDecision
 AdmissionControl::CheckAdmission(Ptr<QueueDiscItem> item)
 {
     NS_LOG_FUNCTION(this);
-    AdmissionCheckResult res =  DoCheckAdmission(item);
-    return res;
+    return DoCheckAdmission(item);
 }
 
 std::string

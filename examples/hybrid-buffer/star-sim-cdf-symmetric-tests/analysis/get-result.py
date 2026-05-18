@@ -55,6 +55,10 @@ alpha_array = ["1.0","2.0", "4.0", "8.0"]
 FCTpair = namedtuple('FCTpair', ['FlowSize', 'FCT'])
 QCTpair = namedtuple('QCTpair', ['Senders', 'TotalFlowSize', 'FCT'])
 
+
+def percentile_index_lower(count, fraction):
+    return max(0, math.floor(count * fraction) - 1)
+
 def parse_one_xml(file_name, id):
     print()
     print(file_name)
@@ -146,7 +150,7 @@ def parse_one_xml(file_name, id):
             QCT_list.append(value)
 
         QCT_list.sort()
-        QCT_99th_index =  math.ceil(len(QCT_list)/100*99) - 1
+        QCT_99th_index = percentile_index_lower(len(QCT_list), 0.99)
         ans["query_QCT_ave"] = np.mean(QCT_list)
         ans["query_QCT_99th"] = QCT_list[QCT_99th_index]
 
@@ -167,7 +171,7 @@ def parse_one_xml(file_name, id):
             ans["query_pkt_loss_rate"] = 0
         #============================================================
         FCT.sort()
-        FCT_99th_index =  math.ceil(len(FCT)/100*99) - 1
+        FCT_99th_index = percentile_index_lower(len(FCT), 0.99)
         # print(FCT_99th_index)
         ans["query_FCT_ave"] = np.mean(FCT)
         ans["query_FCT_99th"] = FCT[FCT_99th_index]
@@ -200,7 +204,7 @@ def parse_one_xml(file_name, id):
     sorted_pairs_by_FlowSize = sorted(FlowStats, key=lambda x: x.FlowSize) 
     fctPlot(sorted_pairs_by_FlowSize, id)
     FCT.sort()
-    FCT_99th_index =  math.ceil(len(FCT)/100*99) - 1
+    FCT_99th_index = percentile_index_lower(len(FCT), 0.99)
     ans["web_FCT_ave"] = np.mean(FCT)
     ans["web_FCT_99th"] = FCT[FCT_99th_index]
 
@@ -225,7 +229,7 @@ def parse_one_xml(file_name, id):
     except:
         ans["small_web_pkt_loss_rate"] = 0
     FCT.sort()
-    FCT_99th_index =  math.ceil(len(FCT)/100*99) - 1
+    FCT_99th_index = percentile_index_lower(len(FCT), 0.99)
     ans["small_web_FCT_ave"] = np.mean(FCT)
     ans["small_web_FCT_99th"] = FCT[FCT_99th_index]
     
@@ -249,7 +253,7 @@ def parse_one_xml(file_name, id):
     except:
         ans["medium_web_pkt_loss_rate"] = 0
     FCT.sort()
-    FCT_99th_index =  math.ceil(len(FCT)/100*99) - 1
+    FCT_99th_index = percentile_index_lower(len(FCT), 0.99)
     ans["medium_web_FCT_ave"] = np.mean(FCT)
     ans["medium_web_FCT_99th"] = FCT[FCT_99th_index]
 
@@ -272,7 +276,7 @@ def parse_one_xml(file_name, id):
     except:
         ans["large_web_pkt_loss_rate"] = 0
     FCT.sort()
-    FCT_99th_index =  math.ceil(len(FCT)/100*99) - 1
+    FCT_99th_index = percentile_index_lower(len(FCT), 0.99)
     ans["large_web_FCT_ave"] = np.mean(FCT)
     ans["large_web_FCT_99th"] = FCT[FCT_99th_index]
 

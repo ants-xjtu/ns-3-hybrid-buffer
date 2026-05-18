@@ -69,6 +69,10 @@ FiveTuplePacketFilter::DoClassify(Ptr<QueueDiscItem> item) const
     // extract the five tuple
     Ptr<Packet> copy = item->GetPacket()->Copy();
     Ptr<Ipv4QueueDiscItem> ipv4Item = DynamicCast<Ipv4QueueDiscItem>(item);
+    if (ipv4Item == nullptr)
+    {
+        return PacketFilter::PF_NO_MATCH;
+    }
     Ipv4Header iph = ipv4Item->GetHeader();
     uint8_t prot = iph.GetProtocol();
 
@@ -81,10 +85,6 @@ FiveTuplePacketFilter::DoClassify(Ptr<QueueDiscItem> item) const
     Ipv4Address dstAddr = iph.GetDestination();
     uint16_t fragOffset = iph.GetFragmentOffset();
 
-    // remove the ipv4 header to parse L4 header correctly
-    Ipv4Header temp;
-    copy->RemoveHeader(temp);
-
     TcpHeader tcpHdr;
     UdpHeader udpHdr;
     uint16_t srcPort = 0;
@@ -93,6 +93,10 @@ FiveTuplePacketFilter::DoClassify(Ptr<QueueDiscItem> item) const
 
     if (prot == TcpL4Protocol::PROT_NUMBER && fragOffset == 0) // TCP
     {
+        if (copy->GetSize() < 20)
+        {
+            return PacketFilter::PF_NO_MATCH;
+        }
         // std::cout << "prot: " << prot << "SrcAddr: " << srcAddr << "dstAddr: "
         // << dstAddr << " " << iph << std::endl;
         serialized = copy->RemoveHeader(tcpHdr);
@@ -105,7 +109,15 @@ FiveTuplePacketFilter::DoClassify(Ptr<QueueDiscItem> item) const
     }
     else if (prot == UdpL4Protocol::PROT_NUMBER && fragOffset == 0) // UDP
     {
-        copy->RemoveHeader(udpHdr);
+        if (copy->GetSize() < 8)
+        {
+            return PacketFilter::PF_NO_MATCH;
+        }
+        serialized = copy->RemoveHeader(udpHdr);
+        if (serialized == 0)
+        {
+            return PacketFilter::PF_NO_MATCH;
+        }
         srcPort = udpHdr.GetSourcePort();
         dstPort = udpHdr.GetDestinationPort();
     }

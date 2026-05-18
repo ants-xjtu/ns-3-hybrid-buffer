@@ -7,6 +7,7 @@
 #include "ns3/queue.h"
 #include "ns3/queue-item.h"
 #include <cstdint>
+#include <unordered_set>
 #include <vector>
 
 namespace ns3 
@@ -42,6 +43,8 @@ class VirtualOutputQueue : public Object
 
         uint64_t nTotalDequeuedBytes;
         uint64_t nTotalDequeuedPackets;
+        uint64_t nSramUniqueDequeuedPackets;
+        uint64_t nDramUniqueDequeuedPackets;
 
         uint64_t nTotalArrivalBytes;
         uint64_t nTotalArrivalPackets;
@@ -106,6 +109,8 @@ class VirtualOutputQueue : public Object
 
     uint64_t GetNTotalDequeuedBytes() const;
     uint64_t GetNTotalDequeuedPackets() const;
+    uint64_t GetNSramUniqueDequeuedPackets() const;
+    uint64_t GetNDramUniqueDequeuedPackets() const;
 
     uint64_t GetNTotalArrivalBytes() const;
     uint64_t GetNTotalArrivalPackets() const;
@@ -117,9 +122,14 @@ class VirtualOutputQueue : public Object
     void ClearNPeriodArrivalBytes();
 
     void DropBeforeEnqueue(Ptr<QueueDiscItem> item);
+    void DropBufferedSramItem(Ptr<QueueDiscItem> item);
+    void DropBufferedDramItem(Ptr<QueueDiscItem> item, bool removeDramBuffer);
     bool Enqueue(Ptr<QueueDiscItem> item);
     bool Dequeue(uint32_t &credit, std::vector<Ptr<QueueDiscItem>>& items);
     bool Evict(uint32_t chunkSize, uint32_t maxChunckNum, std::vector<Ptr<QueueDiscItem>>& items);
+    void MoveItemToDram(Ptr<QueueDiscItem> item, bool newDramBuffer);
+    void MoveItemToSram(Ptr<QueueDiscItem> item, bool removeDramBuffer);
+    void AttachDramBundle(Ptr<DramBundle> bundle);
 
     using InternalQueue = Queue<QueueDiscItem>;
     void SetPrimaryQueue(Ptr<InternalQueue> queue);
@@ -136,7 +146,7 @@ class VirtualOutputQueue : public Object
 
     static inline const State DEFAULT_STATE = State::STABLE;
     static inline const uint64_t DEFAULT_MAX_QUEUE_SIZE = 75 << 20; // 75MB
-    static inline const uint64_t DEFAULT_EVICT_HIGH_TH = 200 << 10; // 64KB
+    static inline const uint64_t DEFAULT_EVICT_HIGH_TH = 256 << 10; // 256KB
     static inline const uint64_t DEFAULT_EVICT_LOW_TH = 64 << 10; // 64KB
     static inline const double DEFAULT_AVERAGE_FACTOR = 1 >> 4; // 1 / 16
   protected:
@@ -159,6 +169,7 @@ class VirtualOutputQueue : public Object
     uint64_t m_evictLowTh;
 
     Ptr<DramBundle> m_lastDramBundle;
+    std::unordered_set<uint64_t> m_seenDequeuePacketUids;
   private:
     virtual bool CheckConfig() = 0;
 

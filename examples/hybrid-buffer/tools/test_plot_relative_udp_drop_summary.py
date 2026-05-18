@@ -1,0 +1,353 @@
+#!/usr/bin/env python3
+
+import csv
+import importlib.util
+import tempfile
+import unittest
+import xml.etree.ElementTree as ET
+from pathlib import Path
+
+
+REPO_ROOT = Path(__file__).resolve().parents[3]
+SCRIPT = REPO_ROOT / "examples/hybrid-buffer/tools/plot_relative_udp_drop_summary.py"
+
+
+def load_script_module():
+    spec = importlib.util.spec_from_file_location("plot_relative_udp_drop_summary", SCRIPT)
+    module = importlib.util.module_from_spec(spec)
+    assert spec.loader is not None
+    spec.loader.exec_module(module)
+    return module
+
+
+class PlotRelativeUdpDropSummaryTest(unittest.TestCase):
+    def test_pushout_style_is_registered(self):
+        module = load_script_module()
+        self.assertIn("pushout", module.BMS)
+        plot_args = module.get_bm_plot_args("pushout")
+        self.assertIn("color", plot_args)
+        self.assertIn("marker", plot_args)
+
+    def write_usage_csv(self, path: Path, value_key: str, values: list[tuple[float, int]]) -> None:
+        fieldnames = {
+            "allocated_wbuffer_bytes": [
+                "time",
+                "free_wbuffer_buffers",
+                "free_wbuffer_bytes",
+                "allocated_wbuffer_buffers",
+                "allocated_wbuffer_bytes",
+            ],
+        }[value_key]
+
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open("w", newline="", encoding="ascii") as handle:
+            writer = csv.DictWriter(handle, fieldnames=fieldnames)
+            writer.writeheader()
+            for time_value, allocated_bytes in values:
+                row = {name: "0" for name in fieldnames}
+                row["time"] = str(time_value)
+                row[value_key] = str(allocated_bytes)
+                writer.writerow(row)
+
+    def write_tm_stats_csv(
+        self,
+        path: Path,
+        sram_buffered_bytes: list[tuple[float, int]],
+        dram_buffered_bytes: list[tuple[float, int]],
+        sram_dropped_pkts: list[int] | None = None,
+        dram_dropped_pkts: list[int] | None = None,
+    ) -> None:
+        if sram_dropped_pkts is None:
+            sram_dropped_pkts = [0] * len(sram_buffered_bytes)
+        if dram_dropped_pkts is None:
+            dram_dropped_pkts = [0] * len(dram_buffered_bytes)
+
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open("w", newline="", encoding="ascii") as handle:
+            writer = csv.DictWriter(
+                handle,
+                fieldnames=[
+                    "time",
+                    "sram_buffered_bytes",
+                    "sram_buffered_pkts",
+                    "dram_buffered_bytes",
+                    "dram_buffered_pkts",
+                    "total_buffered_bytes",
+                    "total_buffered_pkts",
+                    "total_dropped_bytes",
+                    "total_dropped_pkts",
+                    "sram_dropped_pkts",
+                    "sram_dropped_bytes",
+                    "dram_dropped_pkts",
+                    "dram_dropped_bytes",
+                    "aqm_dropped_pkts",
+                    "aqm_dropped_bytes",
+                ],
+            )
+            writer.writeheader()
+            for index, ((time_sram, sram_bytes), (time_dram, dram_bytes)) in enumerate(
+                zip(sram_buffered_bytes, dram_buffered_bytes, strict=True)
+            ):
+                self.assertEqual(time_sram, time_dram)
+                writer.writerow(
+                    {
+                        "time": str(time_sram),
+                        "sram_buffered_bytes": str(sram_bytes),
+                        "sram_buffered_pkts": str(max(0, sram_bytes // 100)),
+                        "dram_buffered_bytes": str(dram_bytes),
+                        "dram_buffered_pkts": str(max(0, dram_bytes // 1000)),
+                        "total_buffered_bytes": str(sram_bytes + dram_bytes),
+                        "total_buffered_pkts": str(max(0, sram_bytes // 100) + max(0, dram_bytes // 1000)),
+                        "total_dropped_bytes": str(index),
+                        "total_dropped_pkts": str(index),
+                        "sram_dropped_pkts": str(sram_dropped_pkts[index]),
+                        "sram_dropped_bytes": str(sram_dropped_pkts[index] * 100),
+                        "dram_dropped_pkts": str(dram_dropped_pkts[index]),
+                        "dram_dropped_bytes": str(dram_dropped_pkts[index] * 100),
+                        "aqm_dropped_pkts": "0",
+                        "aqm_dropped_bytes": "0",
+                    }
+                )
+
+    def test_collect_rows_uses_flow_monitor_tm_stats_and_wcache_peaks(self):
+        module = load_script_module()
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            run_dir = root / "bbm" / "40g-1ms"
+            run_dir.mkdir(parents=True)
+            flow_dir = run_dir / "flow-monitor"
+            flow_dir.mkdir(parents=True)
+            flow_monitor = flow_dir / f"flow-monitor-{module.TEST_NAME}.xml"
+            root_node = ET.Element("FlowMonitor")
+            flow_stats = ET.SubElement(root_node, "FlowStats")
+            ET.SubElement(
+                flow_stats,
+                "Flow",
+                flowId="1",
+                txBytes="1000",
+                rxBytes="900",
+                txPackets="10",
+                rxPackets="9",
+                lostPackets="0",
+            )
+            ET.SubElement(
+                flow_stats,
+                "Flow",
+                flowId="2",
+                txBytes="500",
+                rxBytes="300",
+                txPackets="5",
+                rxPackets="3",
+                lostPackets="0",
+            )
+            ET.ElementTree(root_node).write(flow_monitor, encoding="ascii")
+
+            self.write_tm_stats_csv(
+                run_dir / f"tm-stats-{module.TEST_NAME}.csv",
+                [(0.1, 128), (0.2, 512)],
+                [(0.1, 4096), (0.2, 2048)],
+                sram_dropped_pkts=[1, 4],
+                dram_dropped_pkts=[2, 3],
+            )
+            self.write_usage_csv(
+                run_dir / "wbuffer" / f"wcache-usage-{module.TEST_NAME}.csv",
+                "allocated_wbuffer_bytes",
+                [(0.1, 64), (0.2, 256)],
+            )
+
+            rows, scenario_usage = module.collect_rows(root, 1, module.TEST_NAME)
+            self.assertEqual(
+                rows,
+                [
+                    {
+                        "bm": "bbm",
+                        "gbps": 40,
+                        "tx_packets": 15,
+                        "rx_packets": 12,
+                        "tx_bytes": 1500,
+                        "rx_bytes": 1200,
+                        "xml_lost_packets": 0,
+                        "total_dropped_pkts": 3,
+                        "sram_dropped_pkts": 4,
+                        "dram_dropped_pkts": 3,
+                        "total_dropped_bytes": 300,
+                        "delivery_ratio": 12 / 15,
+                        "drop_rate": 3 / 15,
+                        "avg_sram_buffered_bytes": 320.0,
+                        "avg_dram_buffered_bytes": 3072.0,
+                        "avg_total_buffered_bytes": 3392.0,
+                        "avg_wcache_usage_bytes": 160.0,
+                        "peak_sram_buffered_bytes": 512,
+                        "peak_dram_buffered_bytes": 4096,
+                        "peak_wcache_bytes": 256,
+                    }
+                ],
+            )
+            self.assertEqual(
+                scenario_usage,
+                {
+                    40: {
+                        "sram": {"bbm": [(0.1, 128), (0.2, 512)]},
+                        "dram": {"bbm": [(0.1, 4096), (0.2, 2048)]},
+                        "wcache": {"bbm": [(0.1, 64), (0.2, 256)]},
+                    }
+                },
+            )
+
+    def test_write_usage_csv_outputs_long_format_rows(self):
+        module = load_script_module()
+        with tempfile.TemporaryDirectory() as tmpdir:
+            output_csv = Path(tmpdir) / "40g-sram-buffered-bytes-by-bm.csv"
+            module.write_usage_csv(
+                40,
+                "sram",
+                {
+                    "bbm": [(0.1, 128), (0.2, 256)],
+                    "occamy": [(0.15, 64)],
+                },
+                output_csv,
+            )
+
+            with output_csv.open(newline="", encoding="ascii") as handle:
+                rows = list(csv.DictReader(handle))
+
+            self.assertEqual(
+                rows,
+                [
+                    {"gbps": "40", "bm": "bbm", "time": "0.1", "value": "128"},
+                    {"gbps": "40", "bm": "bbm", "time": "0.2", "value": "256"},
+                    {"gbps": "40", "bm": "occamy", "time": "0.15", "value": "64"},
+                ],
+            )
+
+    def test_main_writes_new_summary_plots(self):
+        module = load_script_module()
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir) / "results"
+            output_dir = Path(tmpdir) / "summary"
+            run_dir = root / "bbm" / "30g-1ms"
+            flow_dir = run_dir / "flow-monitor"
+            flow_dir.mkdir(parents=True)
+            (flow_dir / f"flow-monitor-{module.TEST_NAME}.xml").write_text(
+                """<FlowMonitor>
+<FlowStats>
+  <Flow flowId="1" txBytes="1000" rxBytes="900" txPackets="10" rxPackets="9" lostPackets="0"/>
+</FlowStats>
+</FlowMonitor>
+""",
+                encoding="ascii",
+            )
+            self.write_tm_stats_csv(
+                run_dir / f"tm-stats-{module.TEST_NAME}.csv",
+                [(0.1, 128), (0.2, 256)],
+                [(0.1, 1024), (0.2, 2048)],
+                sram_dropped_pkts=[0, 2],
+                dram_dropped_pkts=[0, 5],
+            )
+            self.write_usage_csv(
+                run_dir / "wbuffer" / f"wcache-usage-{module.TEST_NAME}.csv",
+                "allocated_wbuffer_bytes",
+                [(0.1, 64), (0.2, 128)],
+            )
+
+            module.parse_args = lambda: module.argparse.Namespace(
+                results_root=root,
+                output_dir=output_dir,
+                segment_ms=1,
+                test_name=module.TEST_NAME,
+            )
+            self.assertEqual(module.main(), 0)
+            self.assertTrue((output_dir / "sram-dropped-pkts-vs-gbps.png").is_file())
+            self.assertTrue((output_dir / "sram-dropped-pkts-vs-gbps.pdf").is_file())
+            self.assertTrue((output_dir / "dram-dropped-pkts-vs-gbps.png").is_file())
+            self.assertTrue((output_dir / "dram-dropped-pkts-vs-gbps.pdf").is_file())
+            self.assertTrue((output_dir / "avg-total-buffered-bytes-vs-gbps.png").is_file())
+            self.assertTrue((output_dir / "avg-total-buffered-bytes-vs-gbps.pdf").is_file())
+            self.assertTrue((output_dir / "avg-wcache-usage-bytes-vs-gbps.png").is_file())
+            self.assertTrue((output_dir / "avg-wcache-usage-bytes-vs-gbps.pdf").is_file())
+            self.assertTrue(
+                (output_dir / "scenario-usage" / "30g-sram-buffered-bytes-by-bm.pdf").is_file()
+            )
+
+    def test_collect_rows_without_flow_monitor_falls_back_to_tm_stats(self):
+        module = load_script_module()
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            run_dir = root / "bbm" / "30g-1ms"
+            run_dir.mkdir(parents=True)
+            self.write_tm_stats_csv(
+                run_dir / f"tm-stats-{module.TEST_NAME}.csv",
+                [(0.1, 100), (0.2, 200)],
+                [(0.1, 300), (0.2, 500)],
+                sram_dropped_pkts=[1, 6],
+                dram_dropped_pkts=[2, 7],
+            )
+
+            rows, scenario_usage = module.collect_rows(root, 1, module.TEST_NAME)
+            self.assertEqual(rows[0]["tx_packets"], 0)
+            self.assertEqual(rows[0]["total_dropped_pkts"], 1)
+            self.assertEqual(rows[0]["total_dropped_bytes"], 1)
+            self.assertEqual(rows[0]["sram_dropped_pkts"], 6)
+            self.assertEqual(rows[0]["dram_dropped_pkts"], 7)
+            self.assertEqual(rows[0]["avg_total_buffered_bytes"], 550.0)
+            self.assertEqual(
+                scenario_usage,
+                {30: {"sram": {"bbm": [(0.1, 100), (0.2, 200)]}, "dram": {"bbm": [(0.1, 300), (0.2, 500)]}, "wcache": {}}},
+            )
+
+    def test_collect_rows_tolerates_empty_usage_csv(self):
+        module = load_script_module()
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            run_dir = root / "bbm" / "30g-1ms"
+            run_dir.mkdir(parents=True)
+            flow_dir = run_dir / "flow-monitor"
+            flow_dir.mkdir(parents=True)
+            flow_monitor = flow_dir / f"flow-monitor-{module.TEST_NAME}.xml"
+            flow_monitor.write_text(
+                """<FlowMonitor>
+<FlowStats>
+  <Flow flowId="1" txBytes="1000" rxBytes="1000" txPackets="10" rxPackets="10" lostPackets="0"/>
+</FlowStats>
+</FlowMonitor>
+""",
+                encoding="ascii",
+            )
+
+            tm_stats = run_dir / f"tm-stats-{module.TEST_NAME}.csv"
+            tm_stats.write_text(
+                (
+                    "time,sram_buffered_bytes,sram_buffered_pkts,dram_buffered_bytes,dram_buffered_pkts,"
+                    "total_buffered_bytes,total_buffered_pkts,total_dropped_bytes,total_dropped_pkts,"
+                    "sram_dropped_pkts,sram_dropped_bytes,dram_dropped_pkts,dram_dropped_bytes,"
+                    "aqm_dropped_pkts,aqm_dropped_bytes\n"
+                    "0.1,0,0,0,0,0,0,0,0,0,0,0,0,0,0\n"
+                ),
+                encoding="ascii",
+            )
+
+            empty_wcache = run_dir / "wbuffer" / f"wcache-usage-{module.TEST_NAME}.csv"
+            empty_wcache.parent.mkdir(parents=True)
+            empty_wcache.write_text(
+                "time,free_wbuffer_buffers,free_wbuffer_bytes,allocated_wbuffer_buffers,allocated_wbuffer_bytes\n",
+                encoding="ascii",
+            )
+
+            rows, scenario_usage = module.collect_rows(root, 1, module.TEST_NAME)
+            self.assertEqual(rows[0]["avg_dram_buffered_bytes"], 0.0)
+            self.assertEqual(rows[0]["avg_sram_buffered_bytes"], 0.0)
+            self.assertEqual(rows[0]["avg_total_buffered_bytes"], 0.0)
+            self.assertEqual(rows[0]["avg_wcache_usage_bytes"], 0.0)
+            self.assertEqual(rows[0]["sram_dropped_pkts"], 0)
+            self.assertEqual(rows[0]["dram_dropped_pkts"], 0)
+            self.assertEqual(rows[0]["peak_dram_buffered_bytes"], 0)
+            self.assertEqual(rows[0]["peak_sram_buffered_bytes"], 0)
+            self.assertEqual(rows[0]["peak_wcache_bytes"], 0)
+            self.assertEqual(
+                scenario_usage,
+                {30: {"sram": {"bbm": [(0.1, 0)]}, "dram": {"bbm": [(0.1, 0)]}, "wcache": {}}},
+            )
+
+
+if __name__ == "__main__":
+    unittest.main()

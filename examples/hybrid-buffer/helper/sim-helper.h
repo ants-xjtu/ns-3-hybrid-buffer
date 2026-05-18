@@ -13,6 +13,8 @@
 
 #include <cstdint>
 #include <iostream>
+#include <map>
+#include <utility>
 
 namespace ns3
 {
@@ -79,12 +81,16 @@ class SimHelper : public Object
 
     virtual void ConfigRoute()
     {
-        Config::SetDefault("ns3::Ipv4GlobalRouting::RandomEcmpRouting", BooleanValue(true));
+        // Config::SetDefault("ns3::Ipv4GlobalRouting::RandomEcmpRouting", BooleanValue(true));
+        Config::SetDefault("ns3::Ipv4GlobalRouting::FlowEcmpRouting", BooleanValue(true));
     }
 
     void SetMTU(uint32_t byte);
     void SetTCPHeaderBytes(uint32_t byte);
     void SetIPHeaderBytes(uint32_t byte);
+    void SetEnableFlowMonitor(bool enable);
+    void SetOutputDir(const std::string& path);
+    void SetProgressInterval(Time interval);
 
     virtual void ConfigTraffic() = 0;
     virtual void CreateTopology() = 0;
@@ -107,6 +113,7 @@ class SimHelper : public Object
     virtual void TraceOnChipBuffer() = 0;
     virtual void TracePort() = 0;
     virtual void TraceFlows();
+    virtual void TraceDrops();
 
     virtual Time GetRtt() = 0;
     virtual uint64_t GetBdp() = 0;
@@ -171,13 +178,32 @@ class SimHelper : public Object
     std::string m_socketType;
     std::string m_ccType;
     std::string m_simName; 
+    std::string m_outputDir;
 
     // General Traffic
     uint64_t m_flowSize;
     std::vector<ApplicationContainer> m_sourceApps;
     std::vector<ApplicationContainer> m_sinkApps;
     std::vector<FlowInfo> m_flows;
+    bool m_enableFlowMonitor;
+    Time m_progressInterval;
     FlowMonitorHelper m_flowMonitorHelper;
+    Ptr<OutputStreamWrapper> m_dropEventTraceStream;
+    std::map<std::pair<std::string, std::string>, std::pair<uint64_t, uint64_t>> m_dropStats;
+
+    std::string ResolveOutputPath(const std::string& filename) const;
+    void RecordDropEvent(const std::string& source,
+                         const std::string& context,
+                         uint64_t bytes,
+                         uint64_t uid,
+                         const std::string& extra = "");
+    void WriteDropSummary();
+    void TraceMacTxDrop(std::string context, Ptr<const Packet> packet);
+    void TraceMacRxDrop(std::string context, Ptr<const Packet> packet);
+    void TracePhyTxDrop(std::string context, Ptr<const Packet> packet);
+    void TracePhyRxDrop(std::string context, Ptr<const Packet> packet);
+    void TraceQbbDrop(std::string context, Ptr<const Packet> packet, uint32_t queueIndex);
+    void TraceQueueDiscDrop(std::string context, Ptr<const QueueDiscItem> item);
 };
 
 inline std::ostream&
@@ -192,7 +218,8 @@ operator<<(std::ostream& os, const SimHelper::FlowInfo& flow)
 inline void
 PrintProgress(Time interval)
 {
-    std::cout << Simulator::Now().GetSeconds() << "s" << std::endl;
+    std::cout << "[progress] sim time: " << Simulator::Now().GetMicroSeconds() << " us"
+              << std::endl;
     Simulator::Schedule(interval, &PrintProgress, interval);
 }
 

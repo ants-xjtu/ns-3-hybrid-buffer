@@ -1,0 +1,34 @@
+build_example(
+  NAME hybrid-buffer-test-leaf-spine-ai-workload
+  SOURCE_FILES
+    hybrid-buffer-test-leaf-spine-ai-workload.cc
+    ../helper/sim-helper.cc
+    ../helper/cdf.cc
+    ../helper/multi-node-base.cc
+    ../helper/leaf-spine-sim-helper.cc
+    ../helper/topology-config.cc
+    ../helper/topology-leaf-spine-config.cc
+    ../applications/ai-workload-scenario.cc
+    ../applications/ai-workload-generator.cc
+    ../applications/ai-workload-helper.cc
+    ../applications/ai-workload-scheduler.cc
+    ../applications/ai-workload-tracker.cc
+  HEADER_FILES
+    ../helper/sim-helper.h
+    ../helper/cdf.h
+    ../helper/multi-node-base.h
+    ../helper/leaf-spine-sim-helper.h
+    ../helper/topology-config.h
+    ../applications/ai-workload-scenario.h
+    ../applications/ai-workload-generator.h
+    ../applications/ai-workload-helper.h
+    ../applications/ai-workload-scheduler.h
+    ../applications/ai-workload-tracker.h
+  LIBRARIES_TO_LINK
+    ${libcore}
+    ${libinternet}
+    ${libpoint-to-point}
+    ${libflow-monitor}
+    ${libapplications}
+    ${libtraffic-control}
+)

@@ -281,6 +281,30 @@ VirtualOutputQueueManager::GetNTotalDequeuedPackets(uint32_t id) const
 }
 
 uint64_t
+VirtualOutputQueueManager::GetNSramUniqueDequeuedPackets(uint32_t id) const
+{
+    NS_LOG_FUNCTION(this);
+
+    Ptr<VirtualOutputQueue> voq = GetInternalQueue(id);
+    NS_ASSERT_MSG(voq,
+                  "VirtualOutputQueueManager::GetNSramUniqueDequeuedPackets: can not get voq");
+
+    return voq->GetNSramUniqueDequeuedPackets();
+}
+
+uint64_t
+VirtualOutputQueueManager::GetNDramUniqueDequeuedPackets(uint32_t id) const
+{
+    NS_LOG_FUNCTION(this);
+
+    Ptr<VirtualOutputQueue> voq = GetInternalQueue(id);
+    NS_ASSERT_MSG(voq,
+                  "VirtualOutputQueueManager::GetNDramUniqueDequeuedPackets: can not get voq");
+
+    return voq->GetNDramUniqueDequeuedPackets();
+}
+
+uint64_t
 VirtualOutputQueueManager::GetNTotalArrivalBytes(uint32_t id) const
 {
     NS_LOG_FUNCTION(this);

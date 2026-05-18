@@ -43,12 +43,15 @@ DTEvictionControl::DoCheckEviction()
 {
     NS_LOG_FUNCTION(this);
 
-    // std::cout << "check dt eviction" << std::endl;
-
     Ptr<OffChipBuffer> offChipBuffer = GetObject<OffChipBuffer>();
     Ptr<OnChipBuffer> onChipBuffer = GetObject<OnChipBuffer>();
     Ptr<VirtualOutputQueueManager> voqManager = GetObject<VirtualOutputQueueManager>();
     Ptr<TrafficManager> tm = GetObject<TrafficManager>();
+
+    NS_ASSERT_MSG(offChipBuffer, "DTEvictionControl::DoCheckEviction: off-chip buffer not set");
+    NS_ASSERT_MSG(onChipBuffer, "DTEvictionControl::DoCheckEviction: on-chip buffer not set");
+    NS_ASSERT_MSG(voqManager, "DTEvictionControl::DoCheckEviction: voq manager not set");
+    NS_ASSERT_MSG(tm, "DTEvictionControl::DoCheckEviction: traffic manager not set");
 
     uint32_t sramBufferRemain = onChipBuffer->GetNFreeOnChipBuffer();
     uint32_t dramBufferRemain = offChipBuffer->GetNFreeOffChipBuffer();
@@ -64,20 +67,36 @@ DTEvictionControl::DoCheckEviction()
         uint64_t sramBufferOccupy = voqManager->GetNSramBufferOccupy(id);
         uint64_t totalByte = voqManager->GetNTotalBytes(id);
         uint32_t tc = tm->MapVOQTC(id);
-        double dtEvictAlpha = tm->GetPriorityDTEvictAlpha(tc);
+        double congestionAlpha = tm->GetPriorityDTEvictAlpha(tc);
+        
         bool sramOnly = voqManager->GetSramOnlyFlag(id);
         uint32_t evictLowTh = voqManager->GetEvictLowTh(id);
-
-        if (!sramOnly) {
-            if (state == VirtualOutputQueue::State::STABLE) {
-                if ((sramBufferOccupy > dtEvictAlpha * sramBufferRemain) 
-                    && (totalByte > evictLowTh)) {
+        
+        if (tm->GetConfig().bufferModel == TrafficManagerConfig::BufferModel::DRAM_DIRECT) {
+            congestionAlpha = tm->GetPriorityDTDropAlpha(tc);
+        
+            if (!sramOnly) {
+                if (sramBufferOccupy > congestionAlpha * sramBufferRemain) {
                     // evict this voq
                     voqManager->SetState(id, VirtualOutputQueue::State::CONGEST);
-                }
-            } else if (state == VirtualOutputQueue::State::CONGEST) {
-                if (totalByte <= evictLowTh) {
+                } else {
                     voqManager->SetState(id, VirtualOutputQueue::State::STABLE);
+                }
+            }
+        } else {
+            congestionAlpha = tm->GetPriorityDTEvictAlpha(tc);
+
+            if (!sramOnly) {
+                if (state == VirtualOutputQueue::State::STABLE) {
+                    if ((sramBufferOccupy > congestionAlpha * sramBufferRemain) 
+                        && (totalByte > evictLowTh)) {
+                        // evict this voq
+                        voqManager->SetState(id, VirtualOutputQueue::State::CONGEST);
+                    }
+                } else if (state == VirtualOutputQueue::State::CONGEST) {
+                    if (totalByte <= evictLowTh) {
+                        voqManager->SetState(id, VirtualOutputQueue::State::STABLE);
+                    }
                 }
             }
         }

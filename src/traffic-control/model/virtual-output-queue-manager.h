@@ -53,6 +53,8 @@ class VirtualOutputQueueManager : public Object
 
     uint64_t GetNTotalDequeuedBytes(uint32_t id) const;
     uint64_t GetNTotalDequeuedPackets(uint32_t id) const;
+    uint64_t GetNSramUniqueDequeuedPackets(uint32_t id) const;
+    uint64_t GetNDramUniqueDequeuedPackets(uint32_t id) const;
 
     uint64_t GetNTotalArrivalBytes(uint32_t id) const;
     uint64_t GetNTotalArrivalPackets(uint32_t id) const;

@@ -35,6 +35,8 @@
 
 #include <cstdint>
 #include <sys/stat.h>
+#include <unordered_set>
+#include <vector>
 
 namespace ns3 {
 
@@ -165,9 +167,13 @@ class OffChipBuffer : public Object
 
     using EvictCallback = Callback<void>;
     using ReadCompleteCallback = Callback<void, Ptr<QueueDiscItem>>;
+    using ThemisReadbackCompleteCallback =
+        Callback<void, Ptr<DramBundle>, std::vector<Ptr<QueueDiscItem>>>;
 
     void SetEvictCallback(EvictCallback evictCallback);
     void SetReadCompleteCallback(ReadCompleteCallback readCompleteCallback);
+    void RegisterThemisReadbackBundle(uint32_t bundleId);
+    void SetThemisReadbackCompleteCallback(ThemisReadbackCompleteCallback cb);
 
     uint64_t GetMedianRank();
     uint64_t GetVirtualTime();
@@ -202,6 +208,8 @@ class OffChipBuffer : public Object
 
     EvictCallback m_evictNextBatch;
     ReadCompleteCallback m_readComplete;
+    ThemisReadbackCompleteCallback m_themisReadbackComplete;
+    std::unordered_set<uint32_t> m_themisReadbackBundles;
 
     using FreeBufferPool = std::deque<Ptr<DramBundle>>;
     using AllocatedBufferPool = std::unordered_map<uint32_t, Ptr<DramBundle>>;

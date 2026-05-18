@@ -66,7 +66,7 @@ OccamyEvictionControl::DoCheckEviction()
     for (uint32_t id = 0; id < voqManager->GetNVOQ(); id++) {
         uint64_t sramBufferOccupy = voqManager->GetNSramBufferOccupy(id);
         uint32_t tc = tm->MapVOQTC(id);
-        uint32_t dtEvictAlpha = tm->GetPriorityDTEvictAlpha(tc);
+        double dtEvictAlpha = tm->GetPriorityDTDropAlpha(0);
         bool sramOnly = voqManager->GetSramOnlyFlag(id);
 
         if (!sramOnly) {

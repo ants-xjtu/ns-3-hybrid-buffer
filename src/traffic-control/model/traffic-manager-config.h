@@ -20,6 +20,8 @@ struct TrafficManagerConfig
         DT,
         BANDWIDTH_AWARE,
         OCCAMY,
+        PUSHOUT,
+        THEMIS,
         NONE
     };
 
@@ -79,6 +81,8 @@ struct TrafficManagerConfig
     void Print(std::ostream& os) const;
 
     void CheckValid();
+
+    bool UsesOffChipBuffer() const;
 };
 
 }

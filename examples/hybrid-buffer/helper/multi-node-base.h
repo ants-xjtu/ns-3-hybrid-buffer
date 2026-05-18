@@ -110,9 +110,9 @@ TraceWriteBufferUsage(std::vector<Ptr<OutputStreamWrapper>> streams, Ptr<const N
 
     uint32_t id = node->GetId();
     Ptr<OffChipBuffer> offChipBuffer = node->GetObject<OffChipBuffer>();
-    uint64_t nFreeWriteBuffer = offChipBuffer->GetNFreeWriteBuffer();
-    uint64_t nAllocatedWriteBuffer = offChipBuffer->GetNAllocatedWriteBuffer();
-    uint64_t writeBufferSize = offChipBuffer->GetWriteBufferSize();
+    uint64_t nFreeWriteBuffer = offChipBuffer->GetNFreeWcacheCunck();
+    uint64_t nAllocatedWriteBuffer = offChipBuffer->GetNAllocatedWcacheChunck();
+    uint64_t writeBufferSize = offChipBuffer->GetWcacheChunckSize();
     
     *(streams[id])->GetStream() 
         << now.GetSeconds() << "," 
@@ -147,7 +147,7 @@ inline void
 TraceGlobalStats(std::vector<Ptr<OutputStreamWrapper>> streams, Ptr<const Node> node)
 {
     Time now = Simulator::Now();
-    Ptr<SwitchMmu> mmu = node->GetObject<SwitchMmu>();
+    Ptr<TrafficManager> mmu = node->GetObject<TrafficManager>();
     uint32_t id = node->GetId();
 
     // acquire voq statics
@@ -159,6 +159,12 @@ TraceGlobalStats(std::vector<Ptr<OutputStreamWrapper>> streams, Ptr<const Node> 
     uint64_t nTotalBufferedPackets = mmu->GetNTotalBufferedPackets();
     uint64_t nTotalDroppedBytes = mmu->GetNTotalDroppedBytes();
     uint64_t nTotalDroppedPackets = mmu->GetNTotalDroppedPackets();
+    uint64_t nSramDroppedPackets = mmu->GetNTotalSramDroppedPackets();
+    uint64_t nSramDroppedBytes = mmu->GetNTotalSramDroppedBytes();
+    uint64_t nDramDroppedPackets = mmu->GetNTotalDramDroppedPackets();
+    uint64_t nDramDroppedBytes = mmu->GetNTotalDramDroppedBytes();
+    uint64_t nAqmDroppedPackets = mmu->GetNTotalAqmDroppedPackets();
+    uint64_t nAqmDroppedBytes = mmu->GetNTotalAqmDroppedBytes();
 
     *(streams[id])->GetStream() 
         << now.GetSeconds() << "," 
@@ -169,7 +175,13 @@ TraceGlobalStats(std::vector<Ptr<OutputStreamWrapper>> streams, Ptr<const Node> 
         << nTotalBufferedBytes << ","
         << nTotalBufferedPackets << ","
         << nTotalDroppedBytes << ","
-        << nTotalDroppedPackets
+        << nTotalDroppedPackets << ","
+        << nSramDroppedPackets << ","
+        << nSramDroppedBytes << ","
+        << nDramDroppedPackets << ","
+        << nDramDroppedBytes << ","
+        << nAqmDroppedPackets << ","
+        << nAqmDroppedBytes
         << std::endl;
 }
 
@@ -179,16 +191,25 @@ TraceVOQUsage(std::vector<Ptr<OutputStreamWrapper>> streams, uint32_t port, uint
     Time now = Simulator::Now();
     Ptr<VirtualOutputQueueManager> voqManager = node->GetObject<VirtualOutputQueueManager>();
     uint32_t id = node->GetId();
+    uint32_t voqId = port * TrafficManager::MAX_TC_NUM + prio;
 
     // acquire voq statics
-    uint64_t nSramTotalBytes = voqManager->GetNSramTotalBytes(port, prio);
-    uint64_t nDramTotalBytes = voqManager->GetNDramTotalBytes(port, prio);
-    uint64_t nTotalBytes = voqManager->GetNTotalBytes(port, prio);
-    uint64_t nSramBufferOccupy = voqManager->GetNSramBufferOccupy(port, prio);
-    uint64_t nDramBufferOccupy = voqManager->GetNDramBufferOccupy(port, prio);
-    uint64_t nTotalDroppedBytes = voqManager->GetNTotalDroppedBytes(port, prio);
-    uint64_t nTotalDroppedPackets = voqManager->GetNTotalDroppedPackets(port, prio);
-    int state = voqManager->GetState(port, prio);
+    uint64_t nSramTotalBytes = voqManager->GetNSramTotalBytes(voqId);
+    uint64_t nDramTotalBytes = voqManager->GetNDramTotalBytes(voqId);
+    uint64_t nTotalBytes = voqManager->GetNTotalBytes(voqId);
+    uint64_t nSramBufferOccupy = voqManager->GetNSramBufferOccupy(voqId);
+    uint64_t nDramBufferOccupy = voqManager->GetNDramBufferOccupy(voqId);
+    uint64_t nTotalDroppedBytes = voqManager->GetNTotalDroppedBytes(voqId);
+    uint64_t nTotalDroppedPackets = voqManager->GetNTotalDroppedPackets(voqId);
+    uint64_t nSramUniqueDequeuedPackets = voqManager->GetNSramUniqueDequeuedPackets(voqId);
+    uint64_t nDramUniqueDequeuedPackets = voqManager->GetNDramUniqueDequeuedPackets(voqId);
+    uint64_t nUniqueDequeuedPackets =
+        nSramUniqueDequeuedPackets + nDramUniqueDequeuedPackets;
+    double sramUniqueDequeueProb =
+        nUniqueDequeuedPackets > 0
+            ? static_cast<double>(nSramUniqueDequeuedPackets) / nUniqueDequeuedPackets
+            : 0.0;
+    int state = static_cast<int>(voqManager->GetState(voqId));
 
     *(streams[id])->GetStream() 
         << now.GetSeconds() << "," 
@@ -201,15 +222,25 @@ TraceVOQUsage(std::vector<Ptr<OutputStreamWrapper>> streams, uint32_t port, uint
         << nTotalBytes << ","
         << nTotalDroppedBytes << ","
         << nTotalDroppedPackets << ","
-        << state
+        << state << ","
+        << nSramUniqueDequeuedPackets << ","
+        << nDramUniqueDequeuedPackets << ","
+        << sramUniqueDequeueProb
         << std::endl;
 }
 
 inline void
-TraceMemoryRwComplete(std::vector<uint64_t>* pTotalBytes, uint64_t size, Ptr<const Node> node)
+TraceVOQUsage(std::vector<Ptr<OutputStreamWrapper>> streams, uint32_t voqId, Ptr<const Node> node)
 {
-    uint32_t id = node->GetId();
-    (*pTotalBytes)[id] += size;
+    uint32_t port = voqId / TrafficManager::MAX_TC_NUM;
+    uint32_t prio = voqId % TrafficManager::MAX_TC_NUM;
+    TraceVOQUsage(streams, port, prio, node);
+}
+
+inline void
+TraceMemoryRwComplete(uint64_t* pTotalBytes, uint64_t size)
+{
+    *pTotalBytes += size;
 }
 
 // Note that an event function has 6 arguments at most
@@ -249,10 +280,16 @@ inline void
 TracePortTxComplete(std::vector<std::vector<uint64_t>>* pTotalBytes, Ptr<const Packet> packet, Ptr<const Node> node)
 {
     uint32_t id = node->GetId();
-    uint32_t port = packet->GetMmuUsedPort();
+    uint32_t port = packet->GetTmDstPort();
     uint64_t psize = packet->GetSize();
 
     (*pTotalBytes)[id][port] += psize;
+}
+
+inline void
+TracePortTxComplete(uint64_t* pTotalBytes, Ptr<const Packet> packet)
+{
+    *pTotalBytes += packet->GetSize();
 }
 
 inline void
@@ -275,8 +312,8 @@ TracePacketReadDelay(std::vector<Ptr<OutputStreamWrapper>> streams, Ptr<const Qu
     Time now = Simulator::Now();
 
     uint32_t id = node->GetId();
-    uint32_t port = item->GetPacket()->GetMmuUsedPort();
-    uint32_t prio = item->GetPacket()->GetMmuUsedPriority();
+    uint32_t port = item->GetPacket()->GetTmDstPort();
+    uint32_t prio = item->GetPacket()->GetTmTrafficClass();
     auto start = item->GetPacket()->GetReadStart().GetNanoSeconds();
     auto end = item->GetPacket()->GetReadEnd().GetNanoSeconds();
     auto queueEnd = item->GetPacket()->GetQueueEnd().GetNanoSeconds();
@@ -310,15 +347,17 @@ TracePacketReadDelay(std::vector<Ptr<OutputStreamWrapper>> streams, Ptr<const Qu
 }
 
 inline void
-TracePacketArrival(std::vector<Ptr<OutputStreamWrapper>> streams, Ptr<const QueueDiscItem> item, Ptr<const Node> node)
+TracePacketArrival(std::vector<Ptr<OutputStreamWrapper>> streams,
+                   Ptr<const QueueDiscItem> item,
+                   AdmissionControl::AdmissionCheckResult result,
+                   Ptr<const Node> node)
 {
     Time now = Simulator::Now();
-    Ptr<VirtualOutputQueueManager> voqManager = node->GetObject<VirtualOutputQueueManager>();
 
     uint32_t id = node->GetId();
-    uint32_t port = item->GetPacket()->GetMmuUsedPort();
-    uint32_t prio = item->GetPacket()->GetMmuUsedPriority();
-    uint32_t bm_result = item->GetPacket()->GetLocation();
+    uint32_t port = item->GetPacket()->GetTmDstPort();
+    uint32_t prio = item->GetPacket()->GetTmTrafficClass();
+    uint32_t bm_result = static_cast<uint32_t>(result);
     
     *(streams[id])->GetStream() 
         << now.GetSeconds() << "," 

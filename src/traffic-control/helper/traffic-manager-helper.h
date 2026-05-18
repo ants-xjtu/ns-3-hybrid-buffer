@@ -24,7 +24,6 @@
 #include "ns3/traffic-manager-config.h"
 #include "ns3/node-container.h"
 #include "ns3/node.h"
-#include "ns3/object.h"
 #include "ns3/traffic-manager.h"
 #include "ns3/admission-control.h"
 #include "ns3/eviction-control.h"
@@ -45,7 +44,7 @@ class Node;
  *
  * only enable Install.
  */
-class TrafficManagerHelper : public Object
+class TrafficManagerHelper
 {
   public:
     /**
@@ -80,6 +79,7 @@ class TrafficManagerHelper : public Object
     ObjectFactory m_evictionControlFactory;
     ObjectFactory m_memorySystemFactory;
     ObjectFactory m_dramSchedulerFactory;
+    ObjectFactory m_dramTxnQueueInfcFatory;
 
     TrafficManagerConfig m_tmConfig;
 };

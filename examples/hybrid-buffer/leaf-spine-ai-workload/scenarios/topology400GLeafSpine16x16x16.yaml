@@ -1,0 +1,46 @@
+Topology:
+  type: leafSpine
+  numSpines: 16
+  numLeaves: 16
+  serversPerLeaf: 16
+
+Links:
+  coreRate: 400Gbps
+  edgeRate: 400Gbps
+  coreDelayUs: 1
+  edgeDelayUs: 1
+  mtu: 4096
+
+TrafficManager:
+  leaf:
+    nTrafficClass: 8
+    sramBufferSize: 256
+    sramBufferNum: 1048576
+    dramBufferSize: 16384
+    dramBufferNum: 262144
+    dramAtomicOpsize: 32
+    dramChannelNum: 16
+    dramClockPeriodPs: 1000
+    dramConfigPath: hbmLeafSpine16x16x16Leaf.yaml
+    wcacheChunkSize: 1024
+    wcacheChunkNum: 64
+    downlinkEgressBufferSize: 0
+    uplinkEgressBufferSize: 0
+    downlinkVoqMaxQueueSize: 0
+    uplinkVoqMaxQueueSize: 0
+    hostQueueDiscBytes: 1536000
+
+  spine:
+    nTrafficClass: 8
+    sramBufferSize: 256
+    sramBufferNum: 1048576
+    dramBufferSize: 16384
+    dramBufferNum: 262144
+    dramAtomicOpsize: 32
+    dramChannelNum: 16
+    dramClockPeriodPs: 1000
+    dramConfigPath: hbmLeafSpine16x16x16Spine.yaml
+    wcacheChunkSize: 1024
+    wcacheChunkNum: 64
+    egressBufferSize: 0
+    voqMaxQueueSize: 0

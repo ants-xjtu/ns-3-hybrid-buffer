@@ -62,7 +62,7 @@ class OutputQueueManager : public Object
 
     void Run();
 
-    using SendCreditCallback = Callback<void, uint32_t, uint32_t, uint32_t&>;
+    using SendCreditCallback = Callback<void, uint32_t, uint32_t&>;
     void SetSendCreditCallback(SendCreditCallback func);
     
     static const inline uint64_t DEFAULT_EGRESS_BUFFER_SIZE = 32 << 10; // 32KB

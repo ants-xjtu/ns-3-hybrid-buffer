@@ -21,6 +21,7 @@
 
 #include "assert.h"
 #include "log.h"
+#include "memory-system.h"
 #include "scheduler.h"
 #include "simulator.h"
 
@@ -155,27 +156,50 @@ MultiNodeSimulatorImpl::ProcessOneEvent()
 void
 MultiNodeSimulatorImpl::PreEventHook(const EventId& id) 
 {
+    if (m_memorySystems.empty())
+    {
+        return;
+    }
+
     if (id.GetTs() == m_currentTs) 
     {
         return;
     }
     
-    // std::cout << "tick at " << TimeStep(m_currentTs).As(Time::MS) << " " << id.GetTs() << std::endl;
+    NS_ASSERT(id.GetTs() > m_currentTs);
+
+    Time memoryTime;
+    for (Ptr<MemorySystem> mem : m_memorySystems) {
+        memoryTime = mem->GetCurrentTime();
+        NS_ASSERT(m_currentTs >= memoryTime.GetTimeStep());
+    }
+    // std::cout << "tick at " << m_currentTs << " " << m_memorySystem->GetNCK() << std::endl;
     
-    uint64_t i = m_currentTs;
     uint64_t ahead = id.GetTs();
-    
-    while (i < ahead) 
+    Time clockPeriod = m_memorySystems[0]->GetClockPeriod();
+
+    // std::cout << "next event at: " << ahead << std::endl;
+
+    while ((memoryTime + clockPeriod).GetTimeStep() <= ahead) 
     {
-        ++i;
-        for (Ptr<MemorySystem> mem : m_memorySystems)
-        {
+        // std::cout << "tick! " << i << std::endl;
+        // check and update dram time
+        for (Ptr<MemorySystem> mem : m_memorySystems) {
+            NS_ASSERT_MSG(memoryTime == mem->GetCurrentTime(), "memory time mismatch");
+            // tick dram
             mem->Tick();
+            // update next event time
+            NS_ASSERT(!m_events->IsEmpty());
             Scheduler::Event next = m_events->PeekNext();
             ahead = std::min(next.key.m_ts, ahead);
         }
-        NS_ASSERT(!m_events->IsEmpty());
+        
+        memoryTime += clockPeriod;
+        NS_ASSERT_MSG(memoryTime.GetTimeStep() >= m_currentTs, "time inversion");
+
+        // std::cout << "tick end\n";
     }
+
 }
 
 bool
@@ -441,8 +465,9 @@ MultiNodeSimulatorImpl::AddMemorySystem(Ptr<MemorySystem> memorySystem)
 {
     NS_LOG_FUNCTION(this << memorySystem);
 
-    NS_ASSERT(memorySystem != nullptr);
-    
-    m_memorySystems.push_back(memorySystem);
+    if (memorySystem != nullptr)
+    {
+        m_memorySystems.push_back(memorySystem);
+    }
 }
 } // namespace ns3

@@ -116,6 +116,9 @@ class StarSimBase : public SimHelper
     void SetEgressBufferSize(uint64_t size);
     uint64_t GetEgressBufferSize() const;
 
+    void SetHostQueueDiscBytes(uint64_t size);
+    uint64_t GetHostQueueDiscBytes() const;
+
     void SetBMPolicy(TrafficManagerConfig::BufferManagerPolicy policy);
     TrafficManagerConfig::BufferManagerPolicy GetBMPolicy() const;
 
@@ -151,6 +154,7 @@ class StarSimBase : public SimHelper
     ObjectFactory m_simulatorFactory;
 
     TrafficManagerConfig m_routerConfig;
+    uint64_t m_hostQueueDiscBytes;
 
     std::vector<uint16_t> m_listenPorts;
 
@@ -268,6 +272,12 @@ TraceTrafficManagerStats(Ptr<OutputStreamWrapper> stream, Ptr<const Node> node)
     uint64_t nTotalBufferedPackets = mmu->GetNTotalBufferedPackets();
     uint64_t nTotalDroppedBytes = mmu->GetNTotalDroppedBytes();
     uint64_t nTotalDroppedPackets = mmu->GetNTotalDroppedPackets();
+    uint64_t nSramDroppedPackets = mmu->GetNTotalSramDroppedPackets();
+    uint64_t nSramDroppedBytes = mmu->GetNTotalSramDroppedBytes();
+    uint64_t nDramDroppedPackets = mmu->GetNTotalDramDroppedPackets();
+    uint64_t nDramDroppedBytes = mmu->GetNTotalDramDroppedBytes();
+    uint64_t nAqmDroppedPackets = mmu->GetNTotalAqmDroppedPackets();
+    uint64_t nAqmDroppedBytes = mmu->GetNTotalAqmDroppedBytes();
 
     *stream->GetStream() 
         << now.GetSeconds() << "," 
@@ -278,7 +288,13 @@ TraceTrafficManagerStats(Ptr<OutputStreamWrapper> stream, Ptr<const Node> node)
         << nTotalBufferedBytes << ","
         << nTotalBufferedPackets << ","
         << nTotalDroppedBytes << ","
-        << nTotalDroppedPackets
+        << nTotalDroppedPackets << ","
+        << nSramDroppedPackets << ","
+        << nSramDroppedBytes << ","
+        << nDramDroppedPackets << ","
+        << nDramDroppedBytes << ","
+        << nAqmDroppedPackets << ","
+        << nAqmDroppedBytes
         << std::endl;
 }
 
@@ -300,7 +316,15 @@ TraceVOQStats(Ptr<OutputStreamWrapper> stream, uint32_t id, Ptr<const Node> node
     uint64_t nDramBufferOccupy = voqManager->GetNDramBufferOccupy(id);
     uint64_t nTotalDroppedBytes = voqManager->GetNTotalDroppedBytes(id);
     uint64_t nTotalDroppedPackets = voqManager->GetNTotalDroppedPackets(id);
-    
+    uint64_t nSramUniqueDequeuedPackets = voqManager->GetNSramUniqueDequeuedPackets(id);
+    uint64_t nDramUniqueDequeuedPackets = voqManager->GetNDramUniqueDequeuedPackets(id);
+    uint64_t nUniqueDequeuedPackets =
+        nSramUniqueDequeuedPackets + nDramUniqueDequeuedPackets;
+    double sramUniqueDequeueProb =
+        nUniqueDequeuedPackets > 0
+            ? static_cast<double>(nSramUniqueDequeuedPackets) / nUniqueDequeuedPackets
+            : 0.0;
+
     VirtualOutputQueue::State state = voqManager->GetState(id);
 
     uint32_t port = tm->MapVOQPort(id);
@@ -321,7 +345,10 @@ TraceVOQStats(Ptr<OutputStreamWrapper> stream, uint32_t id, Ptr<const Node> node
         << nTotalPackets << ","
         << nTotalDroppedBytes << ","
         << nTotalDroppedPackets << ","
-        << ((state == VirtualOutputQueue::State::STABLE) ? "stable" : "congest")
+        << ((state == VirtualOutputQueue::State::STABLE) ? "stable" : "congest") << ","
+        << nSramUniqueDequeuedPackets << ","
+        << nDramUniqueDequeuedPackets << ","
+        << sramUniqueDequeueProb
         << std::endl;
 }
 
