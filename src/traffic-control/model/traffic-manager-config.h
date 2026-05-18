@@ -81,6 +81,8 @@ struct TrafficManagerConfig
     void Print(std::ostream& os) const;
 
     void CheckValid();
+
+    bool UsesOffChipBuffer() const;
 };
 
 }

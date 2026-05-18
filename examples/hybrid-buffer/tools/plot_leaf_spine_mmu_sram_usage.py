@@ -3,7 +3,9 @@
 import argparse
 import csv
 import math
+import os
 import re
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -35,6 +37,17 @@ class UsageTrace:
     path: Path
 
 
+@dataclass(frozen=True)
+class PlotJob:
+    traces: list[UsageTrace]
+    output_dir: Path
+    sim_name: str
+    role: str
+    column: str
+    time_unit: str
+    value_unit: str
+
+
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description="Plot per-MMU SRAM usage over time for hybrid-buffer leaf-spine results."
@@ -42,7 +55,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument(
         "--results-dir",
         type=Path,
-        default="results/leaf-spine-ai-workload",
+        default="results/leaf-spine-ai-workload/16x16x16-400g",
         help="Result directory to scan recursively for sram-buffer-usage CSV files.",
     )
     parser.add_argument(
@@ -78,6 +91,12 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         default="s",
         choices=["s", "ms", "us"],
         help="Unit used on the x-axis.",
+    )
+    parser.add_argument(
+        "--workers",
+        type=int,
+        default=max(1, os.cpu_count() or 1),
+        help="Number of worker threads used to render plots in parallel.",
     )
     return parser.parse_args(argv)
 
@@ -151,6 +170,34 @@ def role_label(role: str) -> str:
     return "Leaf" if role == "leaf" else "Spine"
 
 
+def build_plot_jobs(
+    grouped: dict[str, dict[str, list[UsageTrace]]],
+    output_dir: Path,
+    column: str,
+    time_unit: str,
+    value_unit: str,
+) -> list[PlotJob]:
+    jobs: list[PlotJob] = []
+    for sim_name in sorted(grouped):
+        per_role = grouped[sim_name]
+        for role in ("spine", "leaf"):
+            traces = per_role.get(role, [])
+            if not traces:
+                continue
+            jobs.append(
+                PlotJob(
+                    traces=traces,
+                    output_dir=output_dir,
+                    sim_name=sim_name,
+                    role=role,
+                    column=column,
+                    time_unit=time_unit,
+                    value_unit=value_unit,
+                )
+            )
+    return jobs
+
+
 def plot_role(
     traces: list[UsageTrace],
     output_dir: Path,
@@ -198,6 +245,18 @@ def plot_role(
     return output_png
 
 
+def run_plot_job(job: PlotJob) -> Path:
+    return plot_role(
+        traces=job.traces,
+        output_dir=job.output_dir,
+        sim_name=job.sim_name,
+        role=job.role,
+        column=job.column,
+        time_unit=job.time_unit,
+        value_unit=job.value_unit,
+    )
+
+
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
     output_dir = args.output_dir if args.output_dir is not None else args.results_dir / "analysis"
@@ -208,22 +267,18 @@ def main(argv: list[str] | None = None) -> int:
             "EnableSramBufferUsageTracing() enabled."
         )
 
-    for sim_name in sorted(grouped):
-        per_role = grouped[sim_name]
-        for role in ("spine", "leaf"):
-            traces = per_role.get(role, [])
-            if not traces:
-                continue
-            output_path = plot_role(
-                traces=traces,
-                output_dir=output_dir,
-                sim_name=sim_name,
-                role=role,
-                column=args.column,
-                time_unit=args.time_unit,
-                value_unit=args.value_unit,
-            )
-            print(f"[plot] {output_path}")
+    if args.workers < 1:
+        raise SystemExit("--workers must be at least 1")
+
+    jobs = build_plot_jobs(grouped, output_dir, args.column, args.time_unit, args.value_unit)
+    if args.workers == 1 or len(jobs) <= 1:
+        output_paths = [run_plot_job(job) for job in jobs]
+    else:
+        with ThreadPoolExecutor(max_workers=min(args.workers, len(jobs))) as executor:
+            output_paths = list(executor.map(run_plot_job, jobs))
+
+    for output_path in output_paths:
+        print(f"[plot] {output_path}")
 
     return 0
 

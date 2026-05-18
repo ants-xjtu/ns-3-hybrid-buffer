@@ -16,6 +16,7 @@ MAX_NODE_RX_BYTES="${MAX_NODE_RX_BYTES:-157286400}"
 STOP_TIME_MS="${STOP_TIME_MS:-200}"
 RDMA_WINDOW_BYTES="${RDMA_WINDOW_BYTES:-0}"
 RDMA_INITIAL_RATE="${RDMA_INITIAL_RATE:-}"
+TOPOLOGY_YAML="${TOPOLOGY_YAML:-examples/hybrid-buffer/star-sim-backbone-tests/scenarios/topologySingleSwitch256.yaml}"
 
 CASE_DIR="${RESULTS_ROOT}/${SIM_NAME}"
 RUN_LOG="${CASE_DIR}/run.log"
@@ -28,7 +29,7 @@ cd "${ROOT_DIR}"
 
 CMD=(
   "./ns3" "run"
-  "${PROGRAM} --SelfTest=0 --SimName=${SIM_NAME} --Workload=${WORKLOAD} --bm=${BM} --NumHosts=${NUM_HOSTS} --NumRounds=${NUM_ROUNDS} --MessageSizeBytes=${MESSAGE_SIZE_BYTES} --MaxNodeRxBytes=${MAX_NODE_RX_BYTES} --StopTimeMs=${STOP_TIME_MS} --OutputDir=${CASE_DIR} --RdmaWindowBytes=${RDMA_WINDOW_BYTES}"
+  "${PROGRAM} --SelfTest=0 --SimName=${SIM_NAME} --Workload=${WORKLOAD} --bm=${BM} --TopologyYaml=${TOPOLOGY_YAML} --NumHosts=${NUM_HOSTS} --NumRounds=${NUM_ROUNDS} --MessageSizeBytes=${MESSAGE_SIZE_BYTES} --MaxNodeRxBytes=${MAX_NODE_RX_BYTES} --StopTimeMs=${STOP_TIME_MS} --OutputDir=${CASE_DIR} --RdmaWindowBytes=${RDMA_WINDOW_BYTES}"
 )
 
 if [[ -n "${RDMA_INITIAL_RATE}" ]]; then

@@ -9,19 +9,21 @@ from pathlib import Path
 
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
+TEST_NAME = "star-sim-backbone-trace"
+DEFAULT_RESULT_BASE = REPO_ROOT / "results" / "star-sim-backbone-tests" / "relative-udp-variants"
+DEFAULT_TRACE_ROOT = REPO_ROOT / "examples" / "hybrid-buffer" / "star-sim-backbone-tests" / "traces"
 DEFAULT_INPUT = REPO_ROOT / "202604111400.single-node-backbone-10us.csv"
-DEFAULT_RESULTS_ROOT = REPO_ROOT / "results"
-DEFAULT_SIM_OUTPUT_ROOT = DEFAULT_RESULTS_ROOT / "star-sim-test-04-relative-udp"
+DEFAULT_RESULTS_ROOT = DEFAULT_TRACE_ROOT
+DEFAULT_SIM_OUTPUT_ROOT = DEFAULT_RESULT_BASE / "runs" / TEST_NAME
 TRACE_BATCH_SCRIPT = REPO_ROOT / "examples/hybrid-buffer/tools/batch_sample_single_node_backbone_segments.py"
 SUMMARY_PLOT_SCRIPT = REPO_ROOT / "examples/hybrid-buffer/tools/plot_relative_udp_drop_summary.py"
-DEFAULT_BINARY = REPO_ROOT / "build" / "examples" / "hybrid-buffer" / "ns3.37-star-sim-test-04-relative-udp-optimized"
+DEFAULT_BINARY = REPO_ROOT / "build" / "examples" / "hybrid-buffer" / "ns3.37-star-sim-backbone-trace-optimized"
 PLOT_SCRIPT = REPO_ROOT / "scripts" / "plot-stats.py"
 SPLIT_SCRIPT = REPO_ROOT / "scripts" / "split-stats.py"
-TEST_NAME = "star-sim-test-04-relative-udp"
 
 # Must stay in sync with ConfigBufferManagement() in
-# examples/hybrid-buffer/star-sim-backbone-tests/star-sim-test-04-relative-udp.cc
-VALID_BMS = ("dt-evict", "bbm", "occamy", "pushout", "themis")
+# examples/hybrid-buffer/star-sim-backbone-tests/star-sim-backbone-trace.cc
+VALID_BMS = ("dt-evict", "bbm", "occamy", "pushout", "dt-spill", "themis")
 
 
 def infer_test_name(binary: Path) -> str:
@@ -50,14 +52,55 @@ def parse_bm_list(value: str) -> list[str]:
     return deduped
 
 
+def parse_bm_default_traffic_class(value: str) -> dict[str, int]:
+    mapping: dict[str, int] = {}
+    if not value:
+        return mapping
+    for item in value.split(","):
+        item = item.strip()
+        if not item:
+            continue
+        if "=" not in item:
+            raise argparse.ArgumentTypeError(
+                "--bm-default-traffic-class entries must use bm=class"
+            )
+        bm, traffic_class = item.split("=", 1)
+        bm = bm.strip().lower()
+        if bm not in VALID_BMS:
+            raise argparse.ArgumentTypeError(
+                f"invalid BM in --bm-default-traffic-class: {bm}"
+            )
+        try:
+            parsed_class = int(traffic_class)
+        except ValueError as exc:
+            raise argparse.ArgumentTypeError(
+                f"invalid traffic class for {bm}: {traffic_class}"
+            ) from exc
+        if parsed_class < 0:
+            raise argparse.ArgumentTypeError("traffic class must be non-negative")
+        mapping[bm] = parsed_class
+    return mapping
+
+
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description="Generate relative-UDP traces and run star-sim-test-04-relative-udp with bounded parallelism."
+        description="Generate relative-UDP traces and run star-sim-backbone-trace with bounded parallelism."
     )
     parser.add_argument("--input", type=Path, default=DEFAULT_INPUT, help="Input wide CSV")
-    parser.add_argument("--results-root", type=Path, default=DEFAULT_RESULTS_ROOT, help="Root for generated trace directories")
-    parser.add_argument("--sim-output-root", type=Path, default=DEFAULT_SIM_OUTPUT_ROOT, help="Root for per-run simulation outputs")
+    parser.add_argument(
+        "--results-root",
+        type=Path,
+        default=DEFAULT_RESULTS_ROOT,
+        help="Root for generated trace directories",
+    )
+    parser.add_argument(
+        "--sim-output-root",
+        type=Path,
+        default=DEFAULT_SIM_OUTPUT_ROOT,
+        help="Root for per-run simulation outputs",
+    )
     parser.add_argument("--binary", type=Path, default=DEFAULT_BINARY, help="Path to the built star-sim binary")
+    parser.add_argument("--topology-yaml", type=Path, default=None, help="Topology YAML passed to the trace scenario")
     parser.add_argument("--start-gbps", type=int, default=30, help="Inclusive start Gbps")
     parser.add_argument("--end-gbps", type=int, default=90, help="Inclusive end Gbps")
     parser.add_argument("--step-gbps", type=int, default=10, help="Gbps step")
@@ -74,6 +117,14 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--pkt-size", type=int, default=972, help="UDP payload size in bytes")
     parser.add_argument("--host-queue-mb", type=int, default=64, help="Per-host queue size in MiB")
     parser.add_argument("--drain-guard-us", type=int, default=10000, help="Extra drain time after last event")
+    parser.add_argument("--enable-8qos", action="store_true", help="Map UDP destination ports across 8 traffic classes")
+    parser.add_argument("--default-traffic-class", type=int, default=7, help="Default traffic class when --enable-8qos is not set")
+    parser.add_argument(
+        "--bm-default-traffic-class",
+        type=parse_bm_default_traffic_class,
+        default={},
+        help="Comma-separated per-BM override list, for example dt-evict=7,bbm=3",
+    )
     parser.add_argument(
         "--bm",
         type=parse_bm_list,
@@ -84,6 +135,11 @@ def parse_args() -> argparse.Namespace:
         ),
     )
     parser.add_argument("--enable-tracing", action="store_true", help="Enable star-sim tracing")
+    parser.add_argument(
+        "--postprocess",
+        action="store_true",
+        help="Split traces, render plots, and build the summary after simulation completes",
+    )
     parser.add_argument("--skip-generate", action="store_true", help="Skip trace generation and only run simulations")
     parser.add_argument("--dry-run", action="store_true", help="Print commands without executing them")
     parser.add_argument("--progress", action="store_true", help="Pass progress through to trace generation")
@@ -99,10 +155,14 @@ def validate_args(args: argparse.Namespace) -> None:
         raise ValueError("step-gbps must be positive")
     if args.jobs <= 0:
         raise ValueError("jobs must be positive")
+    if args.default_traffic_class < 0:
+        raise ValueError("default-traffic-class must be non-negative")
     if not args.input.exists() and not args.skip_generate:
         raise ValueError(f"input CSV does not exist: {args.input}")
     if not args.binary.exists() and not args.dry_run:
         raise ValueError(f"binary does not exist: {args.binary}")
+    if args.topology_yaml is not None and not args.topology_yaml.exists():
+        raise ValueError(f"topology YAML does not exist: {args.topology_yaml}")
 
 
 def iter_targets(args: argparse.Namespace):
@@ -153,9 +213,12 @@ def build_run_grid(args: argparse.Namespace) -> list[tuple[str, int]]:
 
 
 def build_sim_command(args: argparse.Namespace, target_gbps: int, bm: str) -> list[str]:
-    return [
+    default_traffic_class = args.bm_default_traffic_class.get(bm, args.default_traffic_class)
+    test_name = infer_test_name(args.binary)
+    cmd = [
         str(args.binary),
         f"--CsvDir={args.results_root / f'random-segment-traces-{target_gbps}g-{args.segment_us // 1000}ms'}",
+        f"--SimName={test_name}",
         f"--OutputDir={build_run_dir(args, target_gbps, bm)}",
         f"--PortRateGbps={target_gbps}",
         f"--PortCount={args.port_count}",
@@ -164,9 +227,14 @@ def build_sim_command(args: argparse.Namespace, target_gbps: int, bm: str) -> li
         f"--PktSize={args.pkt_size}",
         f"--HostQueueMb={args.host_queue_mb}",
         f"--DrainGuardUs={args.drain_guard_us}",
+        f"--Enable8Qos={1 if args.enable_8qos else 0}",
+        f"--DefaultTrafficClass={default_traffic_class}",
         f"--bm={bm}",
         f"--EnableTracing={1 if args.enable_tracing else 0}",
     ]
+    if args.topology_yaml is not None:
+        cmd.append(f"--TopologyYaml={args.topology_yaml}")
+    return cmd
 
 
 def build_summary_command(args: argparse.Namespace, test_name: str) -> list[str]:
@@ -423,7 +491,7 @@ def postprocess_one_run(run_dir: Path, test_name: str) -> None:
 
 
 def postprocess_all_runs(args: argparse.Namespace, grid: list[tuple[str, int]], test_name: str) -> None:
-    if not args.enable_tracing:
+    if not args.enable_tracing or not args.postprocess:
         return
 
     summary_cmd = build_summary_command(args, test_name)
@@ -473,7 +541,7 @@ def run_simulations(args: argparse.Namespace, grid: list[tuple[str, int]], test_
             cmd = build_sim_command(args, target_gbps, bm)
             print(f"[run] bm={bm} {target_gbps}Gbps", flush=True)
             print(" ".join(cmd), flush=True)
-        if args.enable_tracing:
+        if args.enable_tracing and args.postprocess:
             print("[summary]", flush=True)
             print(" ".join(build_summary_command(args, test_name)), flush=True)
             for bm, target_gbps in grid:

@@ -52,7 +52,7 @@ OccamyAdmissionControl::DoCheckAdmission(Ptr<QueueDiscItem> item)
     uint32_t port = item->GetPacket()->GetTmDstPort();
     uint32_t tc = item->GetPacket()->GetTmTrafficClass();
     uint32_t voqId = tm->MapVOQId(port, tc);
-    double dtDropAlpha = tm->GetPriorityDTDropAlpha(tc);
+    double dtDropAlpha = tm->GetPriorityDTDropAlpha(0);
 
     uint32_t size = item->GetSize();
     uint32_t sramBufferSize = tm->GetOnChipBufferSize();

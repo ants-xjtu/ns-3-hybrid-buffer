@@ -7,9 +7,9 @@ from pathlib import Path
 
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
-DEFAULT_RESULTS_ROOT = REPO_ROOT / "results" / "star-sim-test-04-relative-udp"
+DEFAULT_RESULTS_ROOT = REPO_ROOT / "results" / "star-sim-backbone-trace"
 DEFAULT_OUTPUT_CSV = DEFAULT_RESULTS_ROOT / "summary" / "relative-udp-flow-monitor-summary.csv"
-TEST_NAME = "star-sim-test-04-relative-udp"
+TEST_NAME = "star-sim-backbone-trace"
 BMS = ["dt-evict", "bbm", "occamy", "pushout", "dt-spill"]
 
 

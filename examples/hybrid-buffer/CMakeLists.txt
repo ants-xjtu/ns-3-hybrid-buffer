@@ -75,9 +75,16 @@ build_example(
 #     add_subdirectory(${subdir})
 #   endif()
 # endforeach()
-add_subdirectory(star-sim-tests)
-add_subdirectory(star-sim-backbone-tests)
-add_subdirectory(star-sim-cdf-tests)
-add_subdirectory(leaf-spine-tests)
-add_subdirectory(backbone-tests)
+foreach(hybrid_buffer_subdir
+        star-sim-basic-tests
+        star-sim-backbone-tests
+        star-sim-cdf-tests
+        star-sim-motivation-tests
+        leaf-spine-ai-workload
+        leaf-spine-basic-tests
+        backbone-tests)
+  if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/${hybrid_buffer_subdir}/CMakeLists.txt)
+    add_subdirectory(${hybrid_buffer_subdir})
+  endif()
+endforeach()
 # add_subdirectory(helper)

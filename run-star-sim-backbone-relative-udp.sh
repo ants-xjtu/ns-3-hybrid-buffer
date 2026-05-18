@@ -8,13 +8,18 @@ PIPELINE_SCRIPT="$REPO_ROOT/examples/hybrid-buffer/tools/run_relative_udp_pipeli
 TRACE_SCRIPT="$REPO_ROOT/examples/hybrid-buffer/tools/batch_sample_single_node_backbone_segments.py"
 DEFAULT_INPUT=""
 RESULT_BASE="$REPO_ROOT/results/star-sim-backbone-tests/relative-udp-variants"
-TRACE_ROOT="$REPO_ROOT/results"
+TRACE_ROOT="$REPO_ROOT/examples/hybrid-buffer/star-sim-backbone-tests/traces"
 RUN_ROOT="$RESULT_BASE/runs"
 BINARY_DIR="$REPO_ROOT/build/examples/hybrid-buffer"
+PROGRAM="star-sim-backbone-trace"
+TOPOLOGY_4MB="$REPO_ROOT/examples/hybrid-buffer/star-sim-backbone-tests/scenarios/topologyBackboneStar32Port4MB.yaml"
+TOPOLOGY_8MB="$REPO_ROOT/examples/hybrid-buffer/star-sim-backbone-tests/scenarios/topologyBackboneStar32Port8MB.yaml"
+TOPOLOGY_16MB="$REPO_ROOT/examples/hybrid-buffer/star-sim-backbone-tests/scenarios/topologyBackboneStar32Port16MB.yaml"
 INPUT="$DEFAULT_INPUT"
 CAPACITIES="4MB 8MB 16MB"
-PROFILES="8qos dt-8 dt-4 dt-2"
+PROFILES="default"
 BMS="dt-evict bbm occamy pushout themis"
+BM_PROFILES="dt-evict=dt-2,bbm=dt-2,occamy=dt-8,pushout=dt-2,dt-spill=dt-2,themis=dt-2"
 START_GBPS="30"
 END_GBPS="90"
 STEP_GBPS="10"
@@ -33,6 +38,7 @@ PKT_SIZE="972"
 HOST_QUEUE_MB="64"
 DRAIN_GUARD_US="10000"
 ENABLE_TRACING="1"
+POSTPROCESS="${POSTPROCESS:-0}"
 PROGRESS="0"
 SKIP_GENERATE="1"
 DRY_RUN="0"
@@ -46,13 +52,15 @@ examples/hybrid-buffer/tools/run_relative_udp_pipeline.py underneath.
 
 Options:
   --input FILE              Wide backbone CSV input. Only used when --skip-generate=0.
-  --result-base DIR         Root for traces and per-scenario outputs. Default: $RESULT_BASE
-  --trace-root DIR          Shared generated trace root consumed by run_relative_udp_pipeline.py. Default: $TRACE_ROOT
+  --result-base DIR         Root for per-scenario outputs. Default: $RESULT_BASE
+  --trace-root DIR          Trace root shared by relative-udp scenarios. Default: $TRACE_ROOT
   --run-root DIR            Root for per-scenario simulation outputs. Default: $RUN_ROOT
   --binary-dir DIR          Directory containing built scenario binaries. Default: $BINARY_DIR
   --capacities "LIST"       Space-separated capacities: 4MB 8MB 16MB. Default: "$CAPACITIES"
-  --profiles "LIST"         Space-separated profiles: 8qos dt-8 dt-4 dt-2. Default: "$PROFILES"
+  --profiles "LIST"         Space-separated profiles: default 8qos dt-8 dt-4 dt-2. Default: "$PROFILES"
   --bm "LIST"               Space-separated buffer managers. Default: "$BMS"
+  --bm-profiles "MAP"       Per-BM default profile map used by --profiles default.
+                            Default: "$BM_PROFILES"
   --start-gbps N            Inclusive start bandwidth. Default: $START_GBPS
   --end-gbps N              Inclusive end bandwidth. Default: $END_GBPS
   --step-gbps N             Bandwidth step. Default: $STEP_GBPS
@@ -70,7 +78,11 @@ Options:
   --pkt-size BYTES          UDP payload size. Default: $PKT_SIZE
   --host-queue-mb MB        Sender host queue size. Default: $HOST_QUEUE_MB
   --drain-guard-us N        Extra drain time after the last event. Default: $DRAIN_GUARD_US
+  --topology-4mb FILE       Topology YAML for 4MB capacity. Default: $TOPOLOGY_4MB
+  --topology-8mb FILE       Topology YAML for 8MB capacity. Default: $TOPOLOGY_8MB
+  --topology-16mb FILE      Topology YAML for 16MB capacity. Default: $TOPOLOGY_16MB
   --enable-tracing 0|1      Enable scenario tracing and postprocess. Default: $ENABLE_TRACING
+  --postprocess 0|1         Split traces, render plots, and summarize runs after simulation. Default: $POSTPROCESS
   --progress 0|1            Pass progress output to trace generation. Default: $PROGRESS
   --skip-generate 0|1       Reuse existing traces in --trace-root. Default: $SKIP_GENERATE
   --dry-run                 Print commands without executing them.
@@ -79,7 +91,7 @@ Options:
 Examples:
   $0 --trace-root /path/to/generated-traces
   $0 --trace-root /path/to/generated-traces --parallel 2 --jobs 3
-  $0 --trace-root /path/to/generated-traces --capacities "4MB 8MB" --profiles "8qos dt-8" --bm "dt-evict themis"
+  $0 --trace-root /path/to/generated-traces --capacities "4MB 8MB" --profiles "default 8qos" --bm "dt-evict occamy themis"
 EOF
 }
 
@@ -95,7 +107,7 @@ validate_capacity() {
 
 validate_profile() {
   case "$1" in
-    8qos|dt-8|dt-4|dt-2) ;;
+    default|8qos|dt-8|dt-4|dt-2) ;;
     *)
       echo "unsupported profile: $1" >&2
       exit 1
@@ -121,7 +133,6 @@ while [[ $# -gt 0 ]]; do
       ;;
     --result-base)
       RESULT_BASE="$2"
-      TRACE_ROOT="$RESULT_BASE/traces"
       RUN_ROOT="$RESULT_BASE/runs"
       shift 2
       ;;
@@ -147,6 +158,10 @@ while [[ $# -gt 0 ]]; do
       ;;
     --bm)
       BMS="$2"
+      shift 2
+      ;;
+    --bm-profiles)
+      BM_PROFILES="$2"
       shift 2
       ;;
     --start-gbps)
@@ -217,8 +232,24 @@ while [[ $# -gt 0 ]]; do
       DRAIN_GUARD_US="$2"
       shift 2
       ;;
+    --topology-4mb)
+      TOPOLOGY_4MB="$2"
+      shift 2
+      ;;
+    --topology-8mb)
+      TOPOLOGY_8MB="$2"
+      shift 2
+      ;;
+    --topology-16mb)
+      TOPOLOGY_16MB="$2"
+      shift 2
+      ;;
     --enable-tracing)
       ENABLE_TRACING="$2"
+      shift 2
+      ;;
+    --postprocess)
+      POSTPROCESS="$2"
       shift 2
       ;;
     --progress)
@@ -252,7 +283,7 @@ for required in "$PIPELINE_SCRIPT" "$TRACE_SCRIPT"; do
   fi
 done
 
-if [[ ! -d "$BINARY_DIR" ]]; then
+if [[ ! -d "$BINARY_DIR" && "$DRY_RUN" != "1" ]]; then
   echo "binary directory does not exist: $BINARY_DIR" >&2
   echo "run ./ns3 build first or pass --binary-dir" >&2
   exit 1
@@ -262,6 +293,14 @@ case "$ENABLE_TRACING" in
   0|1) ;;
   *)
     echo "--enable-tracing must be 0 or 1" >&2
+    exit 1
+    ;;
+esac
+
+case "$POSTPROCESS" in
+  0|1) ;;
+  *)
+    echo "--postprocess must be 0 or 1" >&2
     exit 1
     ;;
 esac
@@ -290,6 +329,13 @@ for numeric_name in START_GBPS END_GBPS STEP_GBPS NUM_SEGMENTS SEGMENT_US INPUT_
   fi
 done
 
+for topology_yaml in "$TOPOLOGY_4MB" "$TOPOLOGY_8MB" "$TOPOLOGY_16MB"; do
+  if [[ ! -f "$topology_yaml" ]]; then
+    echo "topology YAML does not exist: $topology_yaml" >&2
+    exit 1
+  fi
+done
+
 if [[ "$END_GBPS" -lt "$START_GBPS" ]]; then
   echo "--end-gbps must be >= --start-gbps" >&2
   exit 1
@@ -305,7 +351,7 @@ if [[ "$SKIP_GENERATE" == "0" ]]; then
     exit 1
   fi
 else
-  if [[ ! -d "$TRACE_ROOT" ]]; then
+  if [[ -n "${TRACE_ROOT:-}" && ! -d "$TRACE_ROOT" && "$DRY_RUN" != "1" ]]; then
     echo "trace root does not exist: $TRACE_ROOT" >&2
     echo "pass --trace-root or rerun with --skip-generate 0 --input /path/to/backbone.csv" >&2
     exit 1
@@ -328,6 +374,34 @@ bms=()
 for bm in $BMS; do
   validate_bm "$bm"
   bms+=("$bm")
+done
+
+declare -A BM_PROFILE=()
+if [[ -n "$BM_PROFILES" ]]; then
+  IFS=',' read -r -a bm_profile_entries <<< "$BM_PROFILES"
+  for entry in "${bm_profile_entries[@]}"; do
+    [[ -n "$entry" ]] || continue
+    if [[ "$entry" != *=* ]]; then
+      echo "--bm-profiles entries must use bm=profile: $entry" >&2
+      exit 1
+    fi
+    bm_name="${entry%%=*}"
+    bm_profile="${entry#*=}"
+    validate_bm "$bm_name"
+    validate_profile "$bm_profile"
+    if [[ "$bm_profile" == "default" || "$bm_profile" == "8qos" ]]; then
+      echo "--bm-profiles values must be dt-8, dt-4, or dt-2: $entry" >&2
+      exit 1
+    fi
+    BM_PROFILE["$bm_name"]="$bm_profile"
+  done
+fi
+
+for bm in "${bms[@]}"; do
+  if [[ -z "${BM_PROFILE[$bm]+x}" ]]; then
+    echo "--bm-profiles missing profile for selected BM: $bm" >&2
+    exit 1
+  fi
 done
 
 if [[ ${#capacities[@]} -eq 0 || ${#profiles[@]} -eq 0 || ${#bms[@]} -eq 0 ]]; then
@@ -379,6 +453,80 @@ join_csv() {
   done
 }
 
+topology_yaml_for_capacity() {
+  case "$1" in
+    4MB)
+      echo "$TOPOLOGY_4MB"
+      ;;
+    8MB)
+      echo "$TOPOLOGY_8MB"
+      ;;
+    16MB)
+      echo "$TOPOLOGY_16MB"
+      ;;
+    *)
+      echo "unsupported capacity: $1" >&2
+      exit 1
+      ;;
+  esac
+}
+
+enable_8qos_for_profile() {
+  case "$1" in
+    8qos)
+      echo 1
+      ;;
+    default|dt-8|dt-4|dt-2)
+      echo 0
+      ;;
+    *)
+      echo "unsupported profile: $1" >&2
+      exit 1
+      ;;
+  esac
+}
+
+default_traffic_class_for_profile() {
+  case "$1" in
+    dt-8)
+      echo 0
+      ;;
+    dt-4)
+      echo 3
+      ;;
+    dt-2|8qos)
+      echo 7
+      ;;
+    *)
+      echo "unsupported profile: $1" >&2
+      exit 1
+      ;;
+  esac
+}
+
+bm_default_traffic_class_map_for_profile() {
+  local requested_profile="$1"
+  local first=1
+  local bm
+  local resolved_profile
+  local traffic_class
+
+  for bm in "${bms[@]}"; do
+    if [[ "$requested_profile" == "default" ]]; then
+      resolved_profile="${BM_PROFILE[$bm]}"
+    else
+      resolved_profile="$requested_profile"
+    fi
+    traffic_class=$(default_traffic_class_for_profile "$resolved_profile")
+    if [[ "$first" -eq 1 ]]; then
+      printf '%s=%s' "$bm" "$traffic_class"
+      first=0
+    else
+      printf ',%s=%s' "$bm" "$traffic_class"
+    fi
+  done
+}
+
 declare -A PID_TO_SCENARIO=()
 declare -A PID_TO_LOG=()
 
@@ -396,6 +544,10 @@ run_pipeline() {
   local binary="$2"
   local log_file="$3"
   local sim_output_root="$4"
+  local trace_root="$5"
+  local topology_yaml="$6"
+  local enable_8qos="$7"
+  local bm_default_profile_map="$8"
 
   local bm_csv
   bm_csv=$(join_csv "${bms[@]}")
@@ -404,9 +556,10 @@ run_pipeline() {
     python3
     -u
     "$PIPELINE_SCRIPT"
-    "--results-root" "$TRACE_ROOT"
+    "--results-root" "$trace_root"
     "--sim-output-root" "$sim_output_root"
     "--binary" "$binary"
+    "--topology-yaml" "$topology_yaml"
     "--start-gbps" "$START_GBPS"
     "--end-gbps" "$END_GBPS"
     "--step-gbps" "$STEP_GBPS"
@@ -427,11 +580,20 @@ run_pipeline() {
     "--skip-generate"
   )
 
+  if [[ "$enable_8qos" == "1" ]]; then
+    cmd+=("--enable-8qos")
+    cmd+=("--default-traffic-class" "7")
+  else
+    cmd+=("--bm-default-traffic-class" "$bm_default_profile_map")
+  fi
   if [[ "$INPUT" != "" ]]; then
     cmd+=("--input" "$INPUT")
   fi
   if [[ "$ENABLE_TRACING" == "1" ]]; then
     cmd+=("--enable-tracing")
+  fi
+  if [[ "$POSTPROCESS" == "1" ]]; then
+    cmd+=("--postprocess")
   fi
   if [[ "$PROGRESS" == "1" ]]; then
     cmd+=("--progress")
@@ -498,12 +660,14 @@ wait_for_one() {
   return "$status"
 }
 generate_traces() {
+  local trace_root="$1"
+
   local cmd=(
     python3
     -u
     "$TRACE_SCRIPT"
     "--input" "$INPUT"
-    "--results-root" "$TRACE_ROOT"
+    "--results-root" "$trace_root"
     "--start-gbps" "$START_GBPS"
     "--end-gbps" "$END_GBPS"
     "--step-gbps" "$STEP_GBPS"
@@ -530,7 +694,7 @@ generate_traces() {
     return 0
   fi
 
-  mkdir -p "$TRACE_ROOT"
+  mkdir -p "$trace_root"
   "${cmd[@]}"
 }
 
@@ -538,17 +702,26 @@ scenario_count=0
 bandwidth_count=$(( (END_GBPS - START_GBPS) / STEP_GBPS + 1 ))
 run_count=$(( ${#capacities[@]} * ${#profiles[@]} * ${#bms[@]} * bandwidth_count ))
 
-if [[ "$SKIP_GENERATE" == "0" ]]; then
-  generate_traces
+if [[ "$DRY_RUN" != "1" ]]; then
+  (cd "$REPO_ROOT" && ./ns3 build "$PROGRAM")
+  binary=$(resolve_binary "$PROGRAM")
+else
+  binary="$BINARY_DIR/ns3.37-${PROGRAM}-optimized"
+fi
+
+if [[ "$SKIP_GENERATE" == "0" && -n "${TRACE_ROOT:-}" ]]; then
+  generate_traces "$TRACE_ROOT"
 fi
 
 for capacity in "${capacities[@]}"; do
   for profile in "${profiles[@]}"; do
-    scenario="star-sim-test-relative-udp-${capacity}-${profile}"
-    binary=$(resolve_binary "$scenario")
+    scenario="star-sim-backbone-trace-${capacity}-${profile}"
+    topology_yaml=$(topology_yaml_for_capacity "$capacity")
+    enable_8qos=$(enable_8qos_for_profile "$profile")
+    bm_default_profile_map=$(bm_default_traffic_class_map_for_profile "$profile")
     log_file="$RUN_ROOT/$scenario/pipeline.log"
     sim_output_root="$RUN_ROOT/$scenario"
-    run_pipeline "$scenario" "$binary" "$log_file" "$sim_output_root"
+    run_pipeline "$scenario" "$binary" "$log_file" "$sim_output_root" "$TRACE_ROOT" "$topology_yaml" "$enable_8qos" "$bm_default_profile_map"
     scenario_count=$((scenario_count + 1))
 
     while [[ ${#PID_TO_SCENARIO[@]} -ge $PARALLEL ]]; do

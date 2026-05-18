@@ -136,27 +136,36 @@ TrafficManagerHelper::Install(Ptr<Node> node)
     NS_ASSERT_MSG(tm, "TrafficManagerHelper::Install: create traffic manager failed");
     tm->SetConfig(m_tmConfig);
 
-    // create off chip buffer
-    std::cout << "create off chip buffer" << std::endl;
-    Ptr<OffChipBuffer> offChipBuffer = m_offChipBufferFactory.Create<OffChipBuffer>();
-    Ptr<MemorySystem> memorySystem = m_memorySystemFactory.Create<MemorySystem>();
-    Ptr<DramRequestScheduler> dramScheduler = m_dramSchedulerFactory.Create<DramRequestScheduler>();
-    Ptr<TxnQueueInterface> txnQueueInfc = m_dramTxnQueueInfcFatory.Create<TxnQueueInterface>();
+    Ptr<OffChipBuffer> offChipBuffer;
+    if (m_tmConfig.UsesOffChipBuffer()) {
+        // create off chip buffer
+        std::cout << "create off chip buffer" << std::endl;
+        offChipBuffer = m_offChipBufferFactory.Create<OffChipBuffer>();
+        Ptr<MemorySystem> memorySystem = m_memorySystemFactory.Create<MemorySystem>();
+        Ptr<DramRequestScheduler> dramScheduler =
+            m_dramSchedulerFactory.Create<DramRequestScheduler>();
+        Ptr<TxnQueueInterface> txnQueueInfc =
+            m_dramTxnQueueInfcFatory.Create<TxnQueueInterface>();
 
-    NS_ASSERT_MSG(offChipBuffer, "TrafficManagerHelper::Install: create off chip buffer failed");
-    NS_ASSERT_MSG(memorySystem, "TrafficManagerHelper::Install: create memory system failed");
-    NS_ASSERT_MSG(dramScheduler, "TrafficManagerHelper::Install: create dram scheduler failed");
-    NS_ASSERT_MSG(txnQueueInfc, "TrafficManagerHelper::Install: create dram txn queue interface failed");
+        NS_ASSERT_MSG(offChipBuffer,
+                      "TrafficManagerHelper::Install: create off chip buffer failed");
+        NS_ASSERT_MSG(memorySystem,
+                      "TrafficManagerHelper::Install: create memory system failed");
+        NS_ASSERT_MSG(dramScheduler,
+                      "TrafficManagerHelper::Install: create dram scheduler failed");
+        NS_ASSERT_MSG(txnQueueInfc,
+                      "TrafficManagerHelper::Install: create dram txn queue interface failed");
 
-    uint32_t wcacheChunckSize = offChipBuffer->GetWcacheChunckSize();
-    uint32_t dramAtomicOpsize = memorySystem->GetDramAtomicOpsize();
-    memorySystem->SetDramBatchSize(wcacheChunckSize / dramAtomicOpsize);
-    memorySystem->SetTxnQueueInterface(txnQueueInfc);
+        uint32_t wcacheChunckSize = offChipBuffer->GetWcacheChunckSize();
+        uint32_t dramAtomicOpsize = memorySystem->GetDramAtomicOpsize();
+        memorySystem->SetDramBatchSize(wcacheChunckSize / dramAtomicOpsize);
+        memorySystem->SetTxnQueueInterface(txnQueueInfc);
 
-    offChipBuffer->SetMemorySystem(memorySystem);
-    offChipBuffer->SetDramScheduler(dramScheduler);
+        offChipBuffer->SetMemorySystem(memorySystem);
+        offChipBuffer->SetDramScheduler(dramScheduler);
 
-    tm->SetOffChipBuffer(offChipBuffer);
+        tm->SetOffChipBuffer(offChipBuffer);
+    }
 
     std::cout << "create on chip buffer" << std::endl;
     // create on chip buffer
@@ -264,7 +273,9 @@ TrafficManagerHelper::Install(Ptr<Node> node)
     }
     tm->SetEvictScheduler(root);
 
-    tm->AggregateObject(offChipBuffer);
+    if (offChipBuffer) {
+        tm->AggregateObject(offChipBuffer);
+    }
     tm->AggregateObject(onChipBuffer);
     tm->AggregateObject(admissionControl);
     tm->AggregateObject(evictionControl);

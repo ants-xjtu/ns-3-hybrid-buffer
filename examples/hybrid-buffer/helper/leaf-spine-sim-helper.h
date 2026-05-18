@@ -61,6 +61,8 @@ class LeafSpineSimHelper : public MultiNodeBase
     
     void SetupHostQueueDisc() override;
     void SetupRouterQueueDisc() override;
+    void SetHostQueueDiscBytes(uint64_t size);
+    uint64_t GetHostQueueDiscBytes() const;
     
     // void TraceSocket() override;
     void TraceTrafficManager() override;
@@ -311,6 +313,7 @@ class LeafSpineSimHelper : public MultiNodeBase
     uint64_t m_leafDownlinkVoqMaxQueueSizeBytes;
     uint64_t m_leafUplinkVoqMaxQueueSizeBytes;
     uint64_t m_spineVoqMaxQueueSizeBytes;
+    uint64_t m_hostQueueDiscBytes;
 
     // Traffic
     double m_normalLoad;

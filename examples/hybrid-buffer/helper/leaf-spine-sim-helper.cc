@@ -3,11 +3,15 @@
 #include "../applications/ai-workload-tracker.h"
 
 #include "ns3/internet-stack-helper.h"
+#include "ns3/ipv4-header.h"
+#include "ns3/ppp-header.h"
 #include "ns3/qbb-helper.h"
 #include "ns3/qbb-point-to-point-helper.h"
 #include "ns3/rdma-client-helper.h"
 #include "ns3/rdma-driver.h"
+#include "ns3/rdma-header.h"
 #include "ns3/rdma-hw.h"
+#include "ns3/udp-header.h"
 
 #include <cstdint>
 #include <fstream>
@@ -31,11 +35,24 @@ using PortTxTraceFn = void (*)(uint64_t*, Ptr<const Packet>);
 using VoqUsageTraceFn = void (*)(std::vector<Ptr<OutputStreamWrapper>>, uint32_t, Ptr<const Node>);
 constexpr uint8_t RDMA_ACK_PROTOCOL = 0xFC;
 constexpr uint8_t RDMA_NACK_PROTOCOL = 0xFD;
+constexpr uint32_t LEAF_SPINE_RDMA_PAYLOAD_BYTES = 4000;
 
 QueueSize
 MakeByteQueueSize(uint64_t sizeBytes)
 {
     return QueueSize(QueueSizeUnit::BYTES, sizeBytes);
+}
+
+uint32_t
+GetLeafSpineRdmaMtuBytes()
+{
+    RdmaHeader rdmaHeader;
+    UdpHeader udpHeader;
+    Ipv4Header ipHeader;
+    PppHeader pppHeader;
+    return LEAF_SPINE_RDMA_PAYLOAD_BYTES + rdmaHeader.GetSerializedSize() +
+           udpHeader.GetSerializedSize() + ipHeader.GetSerializedSize() +
+           pppHeader.GetSerializedSize();
 }
 
 } // namespace
@@ -87,6 +104,7 @@ LeafSpineSimHelper::LeafSpineSimHelper(std::string simName, Time start, Time sto
     m_leafDownlinkVoqMaxQueueSizeBytes = 0;
     m_leafUplinkVoqMaxQueueSizeBytes = 0;
     m_spineVoqMaxQueueSizeBytes = 0;
+    m_hostQueueDiscBytes = 1500 << 10;
 
     Initialize();
 }
@@ -649,6 +667,10 @@ LeafSpineSimHelper::AttachMemorySystem()
     for (uint32_t i = 0; i < GetSpineCount(); i++)
     {
         Ptr<OffChipBuffer> offChipBuffer = m_spines.Get(i)->GetObject<OffChipBuffer>();
+        if (offChipBuffer == nullptr)
+        {
+            continue;
+        }
         Ptr<MemorySystem> memorySystem = offChipBuffer->GetMemorySystem();
         m_multiNodeSim->AddMemorySystem(memorySystem);
     }
@@ -656,6 +678,10 @@ LeafSpineSimHelper::AttachMemorySystem()
     for (uint32_t i = 0; i < GetLeafCount(); i++)
     {
         Ptr<OffChipBuffer> offChipBuffer = m_leaves.Get(i)->GetObject<OffChipBuffer>();
+        if (offChipBuffer == nullptr)
+        {
+            continue;
+        }
         Ptr<MemorySystem> memorySystem = offChipBuffer->GetMemorySystem();
         m_multiNodeSim->AddMemorySystem(memorySystem);
     }
@@ -723,6 +749,7 @@ LeafSpineSimHelper::InstallRdmaHostStack()
                             << i << " has no QbbNetDevice");
 
         Ptr<RdmaHw> rdmaHw = CreateObject<RdmaHw>();
+        rdmaHw->SetAttribute("Mtu", UintegerValue(GetLeafSpineRdmaMtuBytes()));
         rdmaHw->SetAttribute("L2AckInterval", UintegerValue(1));
         rdmaHw->SetAttribute("Rto", TimeValue(m_rdmaRto));
         if (m_rdmaInitialRate.GetBitRate() > 0)
@@ -835,12 +862,15 @@ LeafSpineSimHelper::CreateTopology()
 
     PointToPointHelper coreLinkHelper;
     coreLinkHelper.SetDeviceAttribute("DataRate", DataRateValue(m_coreLinkCapacity));
+    coreLinkHelper.SetDeviceAttribute("Mtu", UintegerValue(m_mtu_bytes));
     coreLinkHelper.SetChannelAttribute("Delay", TimeValue(m_coreLinkDelay));
     coreLinkHelper.SetQueue("ns3::DropTailQueue", "MaxSize", QueueSizeValue(QueueSize("2p")));
     
     QbbPointToPointHelper edgeLinkHelper;
     edgeLinkHelper.SetQbbDeviceAttribute("DataRate", DataRateValue(m_edgeLinkCapacity));
+    edgeLinkHelper.SetQbbDeviceAttribute("Mtu", UintegerValue(m_mtu_bytes));
     edgeLinkHelper.SetPointToPointDeviceAttribute("DataRate", DataRateValue(m_edgeLinkCapacity));
+    edgeLinkHelper.SetPointToPointDeviceAttribute("Mtu", UintegerValue(m_mtu_bytes));
     edgeLinkHelper.SetChannelAttribute("Delay", TimeValue(m_edgeLinkDelay));
 
     NS_LOG_LOGIC("Install links");
@@ -1675,7 +1705,7 @@ LeafSpineSimHelper::SetupHostQueueDisc()
     
     tcHelper.SetRootQueueDisc("ns3::FifoQueueDisc",
                               "MaxSize",
-                              QueueSizeValue(QueueSize(QueueSizeUnit::BYTES, 1500 << 10)));
+                              QueueSizeValue(QueueSize(QueueSizeUnit::BYTES, m_hostQueueDiscBytes)));
 
     for (uint32_t i = 0; i < GetServerCount(); i++)
     {
@@ -1689,6 +1719,20 @@ LeafSpineSimHelper::SetupHostQueueDisc()
 
         tcHelper.Install(dev);
     }
+}
+
+void
+LeafSpineSimHelper::SetHostQueueDiscBytes(uint64_t size)
+{
+    NS_LOG_FUNCTION(this << size);
+    m_hostQueueDiscBytes = size;
+}
+
+uint64_t
+LeafSpineSimHelper::GetHostQueueDiscBytes() const
+{
+    NS_LOG_FUNCTION(this);
+    return m_hostQueueDiscBytes;
 }
 
 void
@@ -2075,6 +2119,11 @@ LeafSpineSimHelper::TraceOffChipBuffer()
 {
     NS_LOG_FUNCTION(this);
 
+    if (!m_spineConfig.UsesOffChipBuffer() && !m_leafConfig.UsesOffChipBuffer())
+    {
+        return;
+    }
+
     if (m_enableWriteBufferUsageTracing)
     {
         std::vector<Ptr<OutputStreamWrapper>> streams;
@@ -2098,6 +2147,9 @@ LeafSpineSimHelper::TraceOffChipBuffer()
 
         for (uint32_t i = 0; i < GetSpineCount(); i++) {
             Ptr<OffChipBuffer> offChipBuffer = m_spines.Get(i)->GetObject<OffChipBuffer>();
+            if (offChipBuffer == nullptr) {
+                continue;
+            }
 
             offChipBuffer->TraceConnectWithoutContext(
                 "WcacheAlloc",
@@ -2109,6 +2161,9 @@ LeafSpineSimHelper::TraceOffChipBuffer()
 
         for (uint32_t i = 0; i < GetLeafCount(); i++) {
             Ptr<OffChipBuffer> offChipBuffer = m_leaves.Get(i)->GetObject<OffChipBuffer>();
+            if (offChipBuffer == nullptr) {
+                continue;
+            }
 
             offChipBuffer->TraceConnectWithoutContext(
                 "WcacheAlloc",
@@ -2142,6 +2197,9 @@ LeafSpineSimHelper::TraceOffChipBuffer()
 
         for (uint32_t i = 0; i < GetSpineCount(); i++) {
             Ptr<OffChipBuffer> offChipBuffer = m_spines.Get(i)->GetObject<OffChipBuffer>();
+            if (offChipBuffer == nullptr) {
+                continue;
+            }
 
             offChipBuffer->TraceConnectWithoutContext(
                 "DramBufferAlloc",
@@ -2153,6 +2211,9 @@ LeafSpineSimHelper::TraceOffChipBuffer()
 
         for (uint32_t i = 0; i < GetLeafCount(); i++) {
             Ptr<OffChipBuffer> offChipBuffer = m_leaves.Get(i)->GetObject<OffChipBuffer>();
+            if (offChipBuffer == nullptr) {
+                continue;
+            }
 
             offChipBuffer->TraceConnectWithoutContext(
                 "DramBufferAlloc",
@@ -2194,6 +2255,9 @@ LeafSpineSimHelper::TraceOffChipBuffer()
 
         for (uint32_t i = 0; i < GetSpineCount(); i++) {
             Ptr<OffChipBuffer> offChipBuffer = m_spines.Get(i)->GetObject<OffChipBuffer>();
+            if (offChipBuffer == nullptr) {
+                continue;
+            }
             
             offChipBuffer->TraceConnectWithoutContext(
                 "WcacheReadDone",
@@ -2214,6 +2278,9 @@ LeafSpineSimHelper::TraceOffChipBuffer()
 
         for (uint32_t i = 0; i < GetLeafCount(); i++) {
             Ptr<OffChipBuffer> offChipBuffer = m_leaves.Get(i)->GetObject<OffChipBuffer>();
+            if (offChipBuffer == nullptr) {
+                continue;
+            }
             
             offChipBuffer->TraceConnectWithoutContext(
                 "WcacheReadDone",
@@ -2260,6 +2327,9 @@ LeafSpineSimHelper::TraceOffChipBuffer()
         
         for (uint32_t i = 0; i < GetSpineCount(); i++) {
             Ptr<OffChipBuffer> offChipBuffer = m_spines.Get(i)->GetObject<OffChipBuffer>();
+            if (offChipBuffer == nullptr) {
+                continue;
+            }
 
             offChipBuffer->TraceConnectWithoutContext(
                 "DramReadDone",
@@ -2279,6 +2349,9 @@ LeafSpineSimHelper::TraceOffChipBuffer()
         
         for (uint32_t i = 0; i < GetLeafCount(); i++) {
             Ptr<OffChipBuffer> offChipBuffer = m_leaves.Get(i)->GetObject<OffChipBuffer>();
+            if (offChipBuffer == nullptr) {
+                continue;
+            }
 
             offChipBuffer->TraceConnectWithoutContext(
                 "DramReadDone",

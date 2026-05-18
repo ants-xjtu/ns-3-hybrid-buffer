@@ -570,6 +570,11 @@ StarSimBase::AttachMemorySystem()
     NS_LOG_FUNCTION(this);
     
     Ptr<OffChipBuffer> offChipBuffer = m_router->GetObject<OffChipBuffer>();
+    if (offChipBuffer == nullptr)
+    {
+        return;
+    }
+
     Ptr<MemorySystem> memorySystem = offChipBuffer->GetMemorySystem();
 
     NS_ASSERT_MSG(memorySystem, "StarSimBase::AttatchMemorySystem: cannot get memory system");
@@ -583,9 +588,16 @@ StarSimBase::Finish()
     NS_LOG_FUNCTION(this);
     
     Ptr<OffChipBuffer> off_chip_buffer = m_router->GetObject<OffChipBuffer>();
-    Ptr<MemorySystem> memorySystem = off_chip_buffer->GetMemorySystem();
+    Ptr<MemorySystem> memorySystem;
+    if (off_chip_buffer)
+    {
+        memorySystem = off_chip_buffer->GetMemorySystem();
+    }
 
-    memorySystem->Finalize();
+    if (memorySystem)
+    {
+        memorySystem->Finalize();
+    }
     SimHelper::Finish();
 }
 
@@ -809,6 +821,10 @@ StarSimBase::TraceOffChipBuffer()
     NS_LOG_FUNCTION(this);
     Ptr<TrafficManager> tm = m_router->GetObject<TrafficManager>();
     Ptr<OffChipBuffer> offChipBuffer = m_router->GetObject<OffChipBuffer>();
+    if (offChipBuffer == nullptr)
+    {
+        return;
+    }
 
     if (m_enableWCacheUsageTracing)
     {

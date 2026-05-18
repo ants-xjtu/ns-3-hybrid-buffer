@@ -4,10 +4,11 @@ set -euo pipefail
 shopt -s nullglob
 
 REPO_ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
-GEANT22_TEST_NAME="star-sim-test-03-matrix-4MB"
-GERMANY50_TEST_NAME="star-sim-test-03-matrix-8MB"
+TEST_NAME="star-sim-backbone-matrix"
+GEANT22_TOPOLOGY_YAML="$REPO_ROOT/examples/hybrid-buffer/star-sim-backbone-tests/scenarios/topologyBackboneStar22Port4MB.yaml"
+GERMANY50_TOPOLOGY_YAML="$REPO_ROOT/examples/hybrid-buffer/star-sim-backbone-tests/scenarios/topologyBackboneStar50Port8MB.yaml"
 RESULT_BASE="results/star-sim-backbone-random-onoff"
-MATRIX_BASE=""
+MATRIX_BASE="$REPO_ROOT/examples/hybrid-buffer/star-sim-backbone-tests/matrices/random-onoff"
 OUTPUT_DIR=""
 KIND="all"
 TEST_BMS="dt-evict bbm occamy pushout themis"
@@ -42,7 +43,7 @@ Options:
   --loads "L..."            Space-separated load list. Default: "$LOADS"
   --result-base DIR         Output root. Default: $RESULT_BASE
   --output-dir DIR          Exact output dir for a single kind/load/bm run. Default: derived from --result-base
-  --matrix-base DIR         Matrix cache root. Default: <result-base>/matrices
+  --matrix-base DIR         Matrix cache root. Default: $MATRIX_BASE
   --port-rate-gbps RATE     Matrix port rate. Default: $PORT_RATE_GBPS
   --epoch-duration-us US    Matrix epoch duration. Default: $EPOCH_DURATION_US
   --epochs-per-output N     XML epochs per converted matrix file. Default: $EPOCHS_PER_OUTPUT
@@ -54,6 +55,10 @@ Options:
   --link-delay-us US        One-way link delay. Default: $LINK_DELAY_US
   --measure-window-us US    Trace measure window. Default: $MEASURE_WINDOW_US
   --trace-port-count N|auto Number of initial switch ports to trace. Default: $TRACE_PORT_COUNT
+  --geant22-topology-yaml FILE
+                            Topology YAML for geant22. Default: $GEANT22_TOPOLOGY_YAML
+  --germany50-topology-yaml FILE
+                            Topology YAML for germany50. Default: $GERMANY50_TOPOLOGY_YAML
   --enable-tracing 0|1      Enable trace generation and plotting. Default: $ENABLE_TRACING
   --prepare-only 0|1        Generate missing matrix files without running ns-3. Default: $PREPARE_ONLY
   --parallel N|all          Number of kind/load groups to run at once. Each epoch runs all BMs in parallel. Default: $PARALLEL
@@ -128,6 +133,14 @@ while [[ $# -gt 0 ]]; do
       ;;
     --trace-port-count)
       TRACE_PORT_COUNT="$2"
+      shift 2
+      ;;
+    --geant22-topology-yaml)
+      GEANT22_TOPOLOGY_YAML="$2"
+      shift 2
+      ;;
+    --germany50-topology-yaml)
+      GERMANY50_TOPOLOGY_YAML="$2"
       shift 2
       ;;
     --enable-tracing)
@@ -230,10 +243,6 @@ if [[ "$TRACE_PORT_COUNT" != "auto" ]] && ! [[ "$TRACE_PORT_COUNT" =~ ^[0-9]+$ ]
   exit 1
 fi
 
-if [[ -z "$MATRIX_BASE" ]]; then
-  MATRIX_BASE="$RESULT_BASE/matrices"
-fi
-
 kinds_to_run=()
 if [[ "$KIND" == "all" ]]; then
   kinds_to_run=(geant22 germany50)
@@ -242,18 +251,7 @@ else
 fi
 
 test_name_for_kind() {
-  case "$1" in
-    geant22)
-      echo "$GEANT22_TEST_NAME"
-      ;;
-    germany50)
-      echo "$GERMANY50_TEST_NAME"
-      ;;
-    *)
-      echo "unsupported kind: $1" >&2
-      exit 1
-      ;;
-  esac
+  echo "$TEST_NAME"
 }
 
 LOAD_GROUP_COUNT=$(( ${#kinds_to_run[@]} * $(wc -w <<< "$LOADS") ))
@@ -313,6 +311,39 @@ trace_port_count_for_kind() {
       exit 1
       ;;
   esac
+}
+
+topology_yaml_for_kind() {
+  case "$1" in
+    geant22)
+      echo "$GEANT22_TOPOLOGY_YAML"
+      ;;
+    germany50)
+      echo "$GERMANY50_TOPOLOGY_YAML"
+      ;;
+    *)
+      echo "unsupported kind: $1" >&2
+      exit 1
+      ;;
+  esac
+}
+
+resolve_binary() {
+  local program="$1"
+  local optimized="$REPO_ROOT/build/examples/hybrid-buffer/ns3.37-${program}-optimized"
+  local default="$REPO_ROOT/build/examples/hybrid-buffer/ns3.37-${program}-default"
+
+  if [[ -x "$optimized" ]]; then
+    printf '%s\n' "$optimized"
+    return 0
+  fi
+  if [[ -x "$default" ]]; then
+    printf '%s\n' "$default"
+    return 0
+  fi
+
+  echo "expected built binary not found: $optimized or $default" >&2
+  exit 1
 }
 
 matrix_cache_config_text() {
@@ -448,18 +479,19 @@ strategy_results_root() {
 }
 
 run_case() {
-  local test_name="$1"
-  local target_dir="$2"
-  local matrix_file="$3"
-  local matrix_kind="$4"
-  local bm="$5"
-  local trace_port_count="$6"
-  local sampled_parts_file="$7"
-  local selection_strategy="$8"
+  local binary_path="$1"
+  local sim_name="$2"
+  local target_dir="$3"
+  local matrix_file="$4"
+  local matrix_kind="$5"
+  local bm="$6"
+  local trace_port_count="$7"
+  local sampled_parts_file="$8"
+  local selection_strategy="$9"
+  local topology_yaml="${10}"
 
   mkdir -p "$target_dir"
   echo "RUNNING" > "$target_dir/case.status"
-  cp "$REPO_ROOT/switch_HBM_config.yaml" "$target_dir/switch_HBM_config.yaml"
   cp "$matrix_file" "$target_dir/input-matrix.txt"
   printf "%s\n" "$matrix_file" > "$target_dir/input-matrix-source.txt"
   if [[ -n "$sampled_parts_file" && -f "$sampled_parts_file" ]]; then
@@ -468,9 +500,25 @@ run_case() {
   fi
   printf "%s\n" "$selection_strategy" > "$target_dir/epoch-selection-strategy.txt"
 
-  "$REPO_ROOT/ns3" run --cwd="$target_dir" "$test_name --MatrixFile=$matrix_file --MatrixKind=$matrix_kind --bm=${bm^^} --PktSize=$PKT_SIZE --LinkDelayUs=$LINK_DELAY_US --MeasureWindowUs=$MEASURE_WINDOW_US --TracePortCount=$trace_port_count --EnableTracing=$ENABLE_TRACING --MeanOnTimeUs=$MEAN_ON_TIME_US --ParetoHurst=$PARETO_HURST --HostQueueMb=$HOST_QUEUE_MB"
+  "$binary_path" \
+    "--SelfTest=0" \
+    "--SimName=$sim_name" \
+    "--OutputDir=$target_dir" \
+    "--MatrixFile=$matrix_file" \
+    "--MatrixKind=$matrix_kind" \
+    "--bm=${bm,,}" \
+    "--TopologyYaml=$topology_yaml" \
+    "--PortRateGbps=$PORT_RATE_GBPS" \
+    "--PktSize=$PKT_SIZE" \
+    "--LinkDelayUs=$LINK_DELAY_US" \
+    "--MeasureWindowUs=$MEASURE_WINDOW_US" \
+    "--TracePortCount=$trace_port_count" \
+    "--EnableTracing=$ENABLE_TRACING" \
+    "--MeanOnTimeUs=$MEAN_ON_TIME_US" \
+    "--ParetoHurst=$PARETO_HURST" \
+    "--HostQueueMb=$HOST_QUEUE_MB"
 
-  local flow_monitor="$target_dir/flow-monitor-${test_name}.xml"
+  local flow_monitor="$target_dir/flow-monitor/flow-monitor-${sim_name}.xml"
   if [[ ! -s "$flow_monitor" ]]; then
     echo "missing or empty flow monitor output: $flow_monitor" >&2
     echo "FAILED" > "$target_dir/case.status"
@@ -483,24 +531,12 @@ run_case() {
   fi
 
   if [[ "$ENABLE_TRACING" == "1" ]]; then
-    local has_trace_data=0
-    for trace_file in "$target_dir"/*-"$test_name".csv; do
-      if [[ -f "$trace_file" && "$(wc -l < "$trace_file")" -gt 1 ]]; then
-        has_trace_data=1
-        break
-      fi
-    done
-    if [[ "$has_trace_data" -eq 0 ]]; then
+    local tm_stats="$target_dir/tm-stats-${sim_name}.csv"
+    if [[ ! -f "$tm_stats" || "$(wc -l < "$tm_stats")" -le 1 ]]; then
       echo "trace csv files contain no data rows in $target_dir" >&2
       echo "FAILED" > "$target_dir/case.status"
       return 1
     fi
-
-    (
-      cd "$target_dir"
-      split_trace_files "$test_name"
-      plot_trace_files "$test_name"
-    )
   fi
 
   echo "OK" > "$target_dir/case.status"
@@ -729,6 +765,7 @@ run_epoch_for_group() {
   local selection_file="$7"
   local epoch_label="$8"
   local selection_strategy="$9"
+  local topology_yaml="${10}"
   local target_root
   local target_dir
   local bm
@@ -737,14 +774,16 @@ run_epoch_for_group() {
   local pids_target=()
   local failed=0
   local index
+  local sim_name
 
   for bm in $TEST_BMS; do
     target_root=$(target_root_dir "$kind" "$bm" "$load" "$selection_strategy")
     target_dir="$target_root/$epoch_label"
+    sim_name="${test_name}-${selection_strategy}-${kind}-load${load/./}-${bm,,}-${epoch_label}"
     mkdir -p "$target_dir"
     echo "started strategy=$selection_strategy kind=$kind load=$load epoch=$epoch_label bm=${bm^^} output=$target_dir log=$target_dir/run.log"
     (
-      run_case "$test_name" "$target_dir" "$matrix_file" "$matrix_kind" "$bm" "$trace_port_count" "$selection_file" "$selection_strategy"
+      run_case "$BINARY_PATH" "$sim_name" "$target_dir" "$matrix_file" "$matrix_kind" "$bm" "$trace_port_count" "$selection_file" "$selection_strategy" "$topology_yaml"
       echo "saved results to $target_dir"
     ) > "$target_dir/run.log" 2>&1 &
     pids+=("$!")
@@ -770,6 +809,7 @@ run_kind_load_group() {
   local matrix_kind="$5"
   local trace_port_count="$6"
   local selection_strategy="$7"
+  local topology_yaml="$8"
   local matrix_dir
   local selection_file
   local epoch_count
@@ -810,7 +850,8 @@ run_kind_load_group() {
       "$matrix_file" \
       "$selection_file" \
       "$epoch_label" \
-      "$selection_strategy"; then
+      "$selection_strategy" \
+      "$topology_yaml"; then
       return 1
     fi
   done
@@ -860,8 +901,9 @@ run_summary() {
 
 echo "------------------------------------------"
 echo "configuration:"
-echo "  test geant22: $GEANT22_TEST_NAME"
-echo "  test germany50: $GERMANY50_TEST_NAME"
+echo "  test: $TEST_NAME"
+echo "  geant22 topology: $GEANT22_TOPOLOGY_YAML"
+echo "  germany50 topology: $GERMANY50_TOPOLOGY_YAML"
 echo "  kind: $KIND"
 echo "  bm: $TEST_BMS"
 echo "  loads: $LOADS"
@@ -881,12 +923,8 @@ echo "  parallel kind/load groups active: $PARALLEL_GROUP_LIMIT"
 echo "------------------------------------------"
 
 if [[ "$PREPARE_ONLY" == "0" ]]; then
-  if [[ " ${kinds_to_run[*]} " == *" geant22 "* ]]; then
-    (cd "$REPO_ROOT" && ./ns3 build "$GEANT22_TEST_NAME")
-  fi
-  if [[ " ${kinds_to_run[*]} " == *" germany50 "* ]]; then
-    (cd "$REPO_ROOT" && ./ns3 build "$GERMANY50_TEST_NAME")
-  fi
+  (cd "$REPO_ROOT" && ./ns3 build "$TEST_NAME")
+  BINARY_PATH="$(resolve_binary "$TEST_NAME")"
 fi
 
 running_jobs=0
@@ -905,22 +943,27 @@ for selection_strategy in $EPOCH_SELECTION_STRATEGIES; do
     test_name=$(test_name_for_kind "$kind")
     matrix_kind=$(matrix_kind_arg_for_kind "$kind")
     trace_port_count=$(trace_port_count_for_kind "$kind")
+    topology_yaml=$(topology_yaml_for_kind "$kind")
 
     if [[ ! -d "$input_dir" ]]; then
       echo "missing SNDlib input dir for $kind: $input_dir" >&2
       exit 1
     fi
+    if [[ ! -f "$topology_yaml" ]]; then
+      echo "missing topology YAML for $kind: $topology_yaml" >&2
+      exit 1
+    fi
 
     for load in $LOADS; do
       if [[ "$PARALLEL_GROUP_LIMIT" -eq 1 ]]; then
-        if ! run_kind_load_group "$kind" "$load" "$input_dir" "$test_name" "$matrix_kind" "$trace_port_count" "$selection_strategy"; then
+        if ! run_kind_load_group "$kind" "$load" "$input_dir" "$test_name" "$matrix_kind" "$trace_port_count" "$selection_strategy" "$topology_yaml"; then
           exit 1
         fi
         continue
       fi
 
       (
-        run_kind_load_group "$kind" "$load" "$input_dir" "$test_name" "$matrix_kind" "$trace_port_count" "$selection_strategy"
+        run_kind_load_group "$kind" "$load" "$input_dir" "$test_name" "$matrix_kind" "$trace_port_count" "$selection_strategy" "$topology_yaml"
       ) &
       echo "started group strategy=$selection_strategy kind=$kind load=$load pid=$!"
       running_jobs=$((running_jobs + 1))
@@ -948,13 +991,8 @@ if [[ "$failed" -ne 0 ]]; then
 fi
 
 if [[ "$PREPARE_ONLY" == "1" ]]; then
-  echo "prepare-only requested; skipping summary generation"
+  echo "prepare-only requested; no simulations launched"
   exit 0
 fi
 
-if [[ -n "$OUTPUT_DIR" ]]; then
-  echo "custom --output-dir requested; skipping summary generation"
-  exit 0
-fi
-
-run_summary
+echo "automatic summary generation is disabled; run plot_random_onoff_summary.py explicitly if needed"

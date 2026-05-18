@@ -32,6 +32,8 @@ foreach(source_file ${test_sources})
         ../helper/sim-helper.cc
         ../helper/star-sim-helper.cc
         ../helper/star-sim-base.cc
+        ../helper/topology-config.cc
+        ../helper/topology-star-config.cc
     HEADER_FILES
         ../applications/traffic-matrix-app-helper.h
         ../applications/matrix-udp-application.h
@@ -40,6 +42,7 @@ foreach(source_file ${test_sources})
         ../helper/sim-helper.h
         ../helper/star-sim-helper.h
         ../helper/star-sim-base.h
+        ../helper/topology-config.h
     LIBRARIES_TO_LINK
         ${libcore}
         ${libinternet}

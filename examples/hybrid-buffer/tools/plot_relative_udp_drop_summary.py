@@ -20,9 +20,9 @@ from matplotlib.markers import MarkerStyle
 
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
-DEFAULT_RESULTS_ROOT = REPO_ROOT / "results" / "star-sim-test-04-relative-udp-drain20ms"
+DEFAULT_RESULTS_ROOT = REPO_ROOT / "results" / "star-sim-backbone-trace-drain20ms"
 DEFAULT_OUTPUT_DIR = DEFAULT_RESULTS_ROOT / "summary"
-TEST_NAME = "star-sim-test-04-relative-udp"
+TEST_NAME = "star-sim-backbone-trace"
 BMS = ["dt-evict", "bbm", "occamy", "pushout", "themis"]
 markers = ("o", "x", ">", "+", "*")
 mstyles = []

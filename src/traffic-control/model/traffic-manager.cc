@@ -191,7 +191,9 @@ TrafficManager::DoInitialize()
     NS_ASSERT_MSG(onChipBuffer, "TrafficManager::DoInitialize: on chip buffer not set");
 
     Ptr<OffChipBuffer> offChipBuffer = GetOffChipBuffer();
-    NS_ASSERT_MSG(offChipBuffer, "TrafficManager::DoInitialize: off chip buffer not set");
+    if (m_config.UsesOffChipBuffer()) {
+        NS_ASSERT_MSG(offChipBuffer, "TrafficManager::DoInitialize: off chip buffer not set");
+    }
 
     Ptr<AdmissionControl> admissionControl = GetAdmissionControl();
     NS_ASSERT_MSG(admissionControl, "TrafficManager::DoInitialize: admission control not set");
@@ -217,9 +219,10 @@ TrafficManager::DoInitialize()
         Ptr<OutputQueueManager> oqManager = GetOQManager(port);
         NS_ASSERT_MSG(oqManager, "TrafficManager::DoInitialize: oq manager not set");
         oqManager->Initialize();
-        NS_ASSERT_MSG(oqManager->GetCreditSize() >= offChipBuffer->GetOffChipBufferSize(), 
-            "TrafficManager::DoInitialize: credit size should bigger than dram buffer size"
-        );
+        if (offChipBuffer) {
+            NS_ASSERT_MSG(oqManager->GetCreditSize() >= offChipBuffer->GetOffChipBufferSize(),
+                          "TrafficManager::DoInitialize: credit size should bigger than dram buffer size");
+        }
     }
 
     for (uint32_t port = 0; port < GetNPort(); port++) {

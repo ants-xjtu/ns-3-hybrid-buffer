@@ -34,7 +34,7 @@ class BatchRunRelativeUdpFromTraceDirsTest(unittest.TestCase):
         module = load_script_module()
         with tempfile.TemporaryDirectory() as tmpdir:
             tmp_path = Path(tmpdir)
-            binary = tmp_path / "ns3.37-star-sim-test-04-relative-udp-optimized"
+            binary = tmp_path / "ns3.37-star-sim-backbone-trace-optimized"
             binary.write_text("", encoding="ascii")
 
             trace_root = tmp_path / "results"
@@ -47,6 +47,7 @@ class BatchRunRelativeUdpFromTraceDirsTest(unittest.TestCase):
                 trace_root=trace_root,
                 output_root=tmp_path / "sim-results",
                 binary=binary,
+                topology_yaml=None,
                 start_gbps=30,
                 end_gbps=90,
                 step_gbps=10,
@@ -58,6 +59,8 @@ class BatchRunRelativeUdpFromTraceDirsTest(unittest.TestCase):
                 host_queue_mb=64,
                 drain_guard_us=10,
                 bm="DT",
+                enable_8qos=False,
+                default_traffic_class=7,
                 enable_tracing=False,
                 dry_run=False,
             )
@@ -67,6 +70,8 @@ class BatchRunRelativeUdpFromTraceDirsTest(unittest.TestCase):
             self.assertEqual(cmd[0], str(binary))
             self.assertIn(f"--CsvDir={trace_dir}", cmd)
             self.assertIn(f"--OutputDir={tmp_path / 'sim-results' / '60g-1ms'}", cmd)
+            self.assertIn("--Enable8Qos=0", cmd)
+            self.assertIn("--DefaultTrafficClass=7", cmd)
             self.assertIn("--EnableTracing=0", cmd)
 
 

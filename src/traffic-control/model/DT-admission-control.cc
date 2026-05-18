@@ -50,9 +50,12 @@ DTAdmissionControl::DoCheckAdmission(Ptr<QueueDiscItem> item)
     Ptr<TrafficManager> tm = GetObject<TrafficManager>();
 
     NS_ASSERT_MSG(onChipBuffer, "DTAdmissionControl::DoCheckAdmission: on-chip buffer not set");
-    NS_ASSERT_MSG(offChipBuffer, "DTAdmissionControl::DoCheckAdmission: off-chip buffer not set");
     NS_ASSERT_MSG(voqManager, "DTAdmissionControl::DoCheckAdmission: voq manager not set");
     NS_ASSERT_MSG(tm, "DTAdmissionControl::DoCheckAdmission: traffic manager not set");
+    if (tm->GetConfig().UsesOffChipBuffer()) {
+        NS_ASSERT_MSG(offChipBuffer,
+                      "DTAdmissionControl::DoCheckAdmission: off-chip buffer not set");
+    }
 
     uint32_t port = item->GetPacket()->GetTmDstPort();
     uint32_t tc = item->GetPacket()->GetTmTrafficClass();
@@ -65,13 +68,8 @@ DTAdmissionControl::DoCheckAdmission(Ptr<QueueDiscItem> item)
 
     uint32_t size = item->GetSize();
     uint32_t sramBufferSize = tm->GetOnChipBufferSize();
-    uint32_t dramChunckSize = tm->GetWcacheChunckSize();
 
     uint32_t sramBufferRequired = (size + sramBufferSize - 1) / sramBufferSize;
-    uint32_t wcacheChunckRequired = (size + dramChunckSize - 1) / dramChunckSize;
-
-    uint32_t wcacheChunckRemain = offChipBuffer->GetNFreeWcacheCunck();
-    uint32_t dramBufferRemain = offChipBuffer->GetNFreeOffChipBuffer();
     uint32_t sramBufferRemain = onChipBuffer->GetNFreeOnChipBuffer();
 
     uint32_t maxQueueSize = voqManager->GetMaxQueueSize(voqId);
@@ -89,15 +87,6 @@ DTAdmissionControl::DoCheckAdmission(Ptr<QueueDiscItem> item)
         return true;
     };
 
-    auto tryEnqueueDram = [&]() -> bool {
-        if ((wcacheChunckRemain < wcacheChunckRequired) || (dramBufferRemain < 1)) {
-            return false;
-        }
-
-        item->GetPacket()->SetWcacheChunckOccupy(wcacheChunckRequired);
-        return true;
-    };
-
     if (adminPolicy == TrafficManagerConfig::AdmissionPolicy::SRAM_ONLY || sramOnly) {
         if ((sramBufferRemain >= sramBufferRequired) &&
             (voqManager->GetNSramBufferOccupy(voqId) + sramBufferRequired <
@@ -108,6 +97,22 @@ DTAdmissionControl::DoCheckAdmission(Ptr<QueueDiscItem> item)
 
         return {AdmissionCheckResult::DROP, DropClass::SRAM};
     }
+
+    NS_ASSERT_MSG(offChipBuffer, "DTAdmissionControl::DoCheckAdmission: off-chip buffer not set");
+
+    uint32_t dramChunckSize = tm->GetWcacheChunckSize();
+    uint32_t wcacheChunckRequired = (size + dramChunckSize - 1) / dramChunckSize;
+    uint32_t wcacheChunckRemain = offChipBuffer->GetNFreeWcacheCunck();
+    uint32_t dramBufferRemain = offChipBuffer->GetNFreeOffChipBuffer();
+
+    auto tryEnqueueDram = [&]() -> bool {
+        if ((wcacheChunckRemain < wcacheChunckRequired) || (dramBufferRemain < 1)) {
+            return false;
+        }
+
+        item->GetPacket()->SetWcacheChunckOccupy(wcacheChunckRequired);
+        return true;
+    };
 
     if (voqManager->GetState(voqId) == VirtualOutputQueue::State::STABLE) {
         if (!tryEnqueueSram()) {

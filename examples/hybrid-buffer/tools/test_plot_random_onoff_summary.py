@@ -455,12 +455,7 @@ class PlotRandomOnOffSummaryTest(unittest.TestCase):
             self.assertTrue((output_dir / "random-onoff-epoch-summary.csv").is_file())
             self.assertTrue((output_dir / "drop-pkts-vs-load.png").is_file())
             self.assertTrue((output_dir / "drop-pkts-vs-load.pdf").is_file())
-            self.assertTrue(
-                (output_dir / "scenario-usage" / "load-0.3-sram-buffered-bytes-by-bm.png").is_file()
-            )
-            self.assertTrue(
-                (output_dir / "scenario-usage" / "load-0.3-sram-buffered-bytes-by-bm.pdf").is_file()
-            )
+            self.assertFalse((output_dir / "scenario-usage").exists())
 
 
 if __name__ == "__main__":

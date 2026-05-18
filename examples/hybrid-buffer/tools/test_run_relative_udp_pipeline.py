@@ -6,6 +6,7 @@ import io
 import tempfile
 import threading
 import unittest
+from unittest import mock
 from pathlib import Path
 
 
@@ -27,6 +28,7 @@ def make_args(module, tmp: Path, **overrides):
         "results_root": tmp / "results",
         "sim_output_root": tmp / "sim-results",
         "binary": tmp / "binary",
+        "topology_yaml": None,
         "start_gbps": 30,
         "end_gbps": 90,
         "step_gbps": 10,
@@ -43,8 +45,12 @@ def make_args(module, tmp: Path, **overrides):
         "pkt_size": 1000,
         "host_queue_mb": 64,
         "drain_guard_us": 10,
+        "enable_8qos": False,
+        "default_traffic_class": 7,
+        "bm_default_traffic_class": {},
         "bm": ["dt-evict"],
         "enable_tracing": False,
+        "postprocess": False,
         "skip_generate": False,
         "dry_run": False,
         "progress": False,
@@ -76,14 +82,54 @@ class RunRelativeUdpPipelineTest(unittest.TestCase):
             self.assertIn("--CsvDir=" + str(tmp / "results/random-segment-traces-70g-1ms"), cmd)
             self.assertIn("--OutputDir=" + str(tmp / "sim-results/bbm/70g-1ms"), cmd)
             self.assertIn("--bm=bbm", cmd)
+            self.assertIn("--Enable8Qos=0", cmd)
+            self.assertIn("--DefaultTrafficClass=7", cmd)
             self.assertIn("--EnableTracing=1", cmd)
+
+    def test_parse_args_defaults_use_scenario_local_trace_and_run_roots(self):
+        module = load_script_module()
+        with mock.patch.object(module.sys, "argv", ["run_relative_udp_pipeline.py"]):
+            args = module.parse_args()
+
+        expected_trace_root = (
+            module.REPO_ROOT / "examples" / "hybrid-buffer" / "star-sim-backbone-tests" / "traces"
+        )
+        expected_output_root = (
+            module.REPO_ROOT
+            / "results"
+            / "star-sim-backbone-tests"
+            / "relative-udp-variants"
+            / "runs"
+            / module.TEST_NAME
+        )
+        self.assertEqual(args.results_root, expected_trace_root)
+        self.assertEqual(args.sim_output_root, expected_output_root)
+
+    def test_build_sim_command_uses_topology_and_bm_default_class(self):
+        module = load_script_module()
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp = Path(tmpdir)
+            topology = tmp / "topology.yaml"
+            topology.write_text("", encoding="ascii")
+            args = make_args(
+                module,
+                tmp,
+                topology_yaml=topology,
+                enable_8qos=True,
+                default_traffic_class=7,
+                bm_default_traffic_class={"bbm": 3},
+            )
+            cmd = module.build_sim_command(args, 30, "bbm")
+            self.assertIn(f"--TopologyYaml={topology}", cmd)
+            self.assertIn("--Enable8Qos=1", cmd)
+            self.assertIn("--DefaultTrafficClass=3", cmd)
 
     def test_build_summary_command_targets_summary_dir_under_sim_output_root(self):
         module = load_script_module()
         with tempfile.TemporaryDirectory() as tmpdir:
             tmp = Path(tmpdir)
             args = make_args(module, tmp, bm=["bbm", "occamy"], enable_tracing=True)
-            cmd = module.build_summary_command(args, "star-sim-test-04-relative-udp")
+            cmd = module.build_summary_command(args, "star-sim-backbone-trace")
             self.assertEqual(cmd[0], module.sys.executable)
             self.assertEqual(cmd[1], str(module.SUMMARY_PLOT_SCRIPT))
             self.assertIn("--results-root", cmd)
@@ -111,6 +157,7 @@ class RunRelativeUdpPipelineTest(unittest.TestCase):
                 tmp,
                 bm=["bbm", "occamy"],
                 enable_tracing=True,
+                postprocess=True,
                 jobs=2,
             )
             grid = [("bbm", 30), ("occamy", 40)]
@@ -137,7 +184,7 @@ class RunRelativeUdpPipelineTest(unittest.TestCase):
             module.postprocess_run = fake_postprocess_run
             module.run_command = fake_run_command
 
-            module.postprocess_all_runs(args, grid, "star-sim-test-04-relative-udp")
+            module.postprocess_all_runs(args, grid, "star-sim-backbone-trace")
 
             summary_index = next(i for i, event in enumerate(events) if event[0] == "summary")
             start_indices = [i for i, event in enumerate(events) if event[0] == "start"]
@@ -154,19 +201,42 @@ class RunRelativeUdpPipelineTest(unittest.TestCase):
                 bm=["bbm"],
                 end_gbps=40,
                 enable_tracing=True,
+                postprocess=True,
                 dry_run=True,
             )
             grid = [("bbm", 30), ("bbm", 40)]
             stdout = io.StringIO()
 
             with contextlib.redirect_stdout(stdout):
-                module.run_simulations(args, grid, "star-sim-test-04-relative-udp")
+                module.run_simulations(args, grid, "star-sim-backbone-trace")
 
             lines = stdout.getvalue().splitlines()
             postprocess_indices = [i for i, line in enumerate(lines) if line.startswith("[postprocess]")]
             summary_index = next(i for i, line in enumerate(lines) if line == "[summary]")
             self.assertEqual(len(postprocess_indices), len(grid))
             self.assertLess(summary_index, min(postprocess_indices))
+
+    def test_run_simulations_dry_run_omits_postprocess_stage_by_default(self):
+        module = load_script_module()
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp = Path(tmpdir)
+            args = make_args(
+                module,
+                tmp,
+                bm=["bbm"],
+                end_gbps=40,
+                enable_tracing=True,
+                dry_run=True,
+            )
+            grid = [("bbm", 30), ("bbm", 40)]
+            stdout = io.StringIO()
+
+            with contextlib.redirect_stdout(stdout):
+                module.run_simulations(args, grid, "star-sim-backbone-trace")
+
+            lines = stdout.getvalue().splitlines()
+            self.assertFalse(any(line == "[summary]" for line in lines))
+            self.assertFalse(any(line.startswith("[postprocess]") for line in lines))
 
 
 if __name__ == "__main__":

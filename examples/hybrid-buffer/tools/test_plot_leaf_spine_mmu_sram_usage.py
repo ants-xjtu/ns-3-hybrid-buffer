@@ -126,11 +126,14 @@ class PlotLeafSpineMmuSramUsageTest(unittest.TestCase):
             self.assertEqual(
                 module.main(
                     [
+                        "--results-dir",
                         str(results_dir),
                         "--output-dir",
                         str(output_dir),
                         "--sim-name",
                         sim_name,
+                        "--workers",
+                        "1",
                     ]
                 ),
                 0,
@@ -161,11 +164,14 @@ class PlotLeafSpineMmuSramUsageTest(unittest.TestCase):
             self.assertEqual(
                 module.main(
                     [
+                        "--results-dir",
                         str(results_dir),
                         "--output-dir",
                         str(output_dir),
                         "--sim-name",
                         sim_name,
+                        "--workers",
+                        "1",
                     ]
                 ),
                 0,
@@ -175,6 +181,43 @@ class PlotLeafSpineMmuSramUsageTest(unittest.TestCase):
             self.assertTrue((output_dir / f"mmu-sram-usage-{sim_name}-leaf.pdf").is_file())
             self.assertTrue((output_dir / f"mmu-sram-usage-{sim_name}-spine.png").is_file())
             self.assertTrue((output_dir / f"mmu-sram-usage-{sim_name}-spine.pdf").is_file())
+
+    def test_main_writes_plots_with_parallel_workers(self):
+        module = load_script_module()
+        with tempfile.TemporaryDirectory() as tmpdir:
+            results_dir = Path(tmpdir) / "results"
+            output_dir = Path(tmpdir) / "analysis"
+            sim_names = [
+                "leaf-spine-ai-workload-8x8x16-a",
+                "leaf-spine-ai-workload-8x8x16-b",
+            ]
+            for sim_name in sim_names:
+                self.write_usage_csv(
+                    results_dir / f"sram-buffer-usage-{sim_name}-leaf-0.csv",
+                    [(0.0, 1024), (0.001, 4096)],
+                )
+                self.write_usage_csv(
+                    results_dir / f"sram-buffer-usage-{sim_name}-spine-0.csv",
+                    [(0.0, 512), (0.001, 1024)],
+                )
+
+            self.assertEqual(
+                module.main(
+                    [
+                        "--results-dir",
+                        str(results_dir),
+                        "--output-dir",
+                        str(output_dir),
+                        "--workers",
+                        "2",
+                    ]
+                ),
+                0,
+            )
+
+            for sim_name in sim_names:
+                self.assertTrue((output_dir / f"mmu-sram-usage-{sim_name}-leaf.png").is_file())
+                self.assertTrue((output_dir / f"mmu-sram-usage-{sim_name}-spine.png").is_file())
 
 
 if __name__ == "__main__":

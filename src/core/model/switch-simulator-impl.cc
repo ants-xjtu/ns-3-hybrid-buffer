@@ -159,6 +159,11 @@ SwitchSimulatorImpl::ProcessOneEvent()
 void
 SwitchSimulatorImpl::PreEventHook(const EventId& id) 
 {   
+    if (m_memorySystem == nullptr)
+    {
+        return;
+    }
+
     if (id.GetTs() == m_currentTs) 
     {
         return;

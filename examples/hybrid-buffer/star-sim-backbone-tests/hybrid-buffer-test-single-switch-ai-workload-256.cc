@@ -2,6 +2,7 @@
 #include "../applications/ai-workload-helper.h"
 #include "../applications/ai-workload-scenario.h"
 #include "../helper/ai-workload-star-sim-helper.h"
+#include "../helper/topology-config.h"
 
 #include "ns3/command-line.h"
 #include "ns3/core-module.h"
@@ -115,42 +116,59 @@ ResolveRingMessageSizeBytes(uint32_t groupSize, uint64_t maxNodeRxBytes)
 }
 
 void
-ConfigureBufferManagement(AiWorkloadStarSimHelper& simHelper, const std::string& bm)
+ConfigureBufferManagement(AiWorkloadStarSimHelper& simHelper,
+                          const std::string& bm,
+                          bool keepFixedConfig = false)
 {
     if (strcasecmp(bm.c_str(), "dt-evict") == 0)
     {
         simHelper.SetBufferModel(TrafficManagerConfig::BufferModel::SRAM_EVICT_DRAM);
         simHelper.SetBMPolicy(TrafficManagerConfig::BufferManagerPolicy::DT);
         simHelper.SetAdminPolicy(TrafficManagerConfig::AdmissionPolicy::SRAM_ONLY);
-        simHelper.SetSramBufferNum(64 << 10);
+        if (!keepFixedConfig)
+        {
+            simHelper.SetSramBufferNum(64 << 10);
+        }
     }
     else if (strcasecmp(bm.c_str(), "bbm") == 0)
     {
         simHelper.SetBufferModel(TrafficManagerConfig::BufferModel::DRAM_DIRECT);
         simHelper.SetBMPolicy(TrafficManagerConfig::BufferManagerPolicy::BANDWIDTH_AWARE);
         simHelper.SetAdminPolicy(TrafficManagerConfig::AdmissionPolicy::HYBRID);
-        simHelper.SetSramBufferNum(64 << 10);
+        if (!keepFixedConfig)
+        {
+            simHelper.SetSramBufferNum(64 << 10);
+        }
     }
     else if (strcasecmp(bm.c_str(), "occamy") == 0)
     {
         simHelper.SetBufferModel(TrafficManagerConfig::BufferModel::SRAM_EVICT_DRAM);
         simHelper.SetBMPolicy(TrafficManagerConfig::BufferManagerPolicy::OCCAMY);
         simHelper.SetAdminPolicy(TrafficManagerConfig::AdmissionPolicy::SRAM_ONLY);
-        simHelper.SetSramBufferNum(64 << 10);
+        if (!keepFixedConfig)
+        {
+            simHelper.SetSramBufferNum(64 << 10);
+        }
     }
     else if (strcasecmp(bm.c_str(), "pushout") == 0)
     {
         simHelper.SetBufferModel(TrafficManagerConfig::BufferModel::SRAM_EVICT_DRAM);
         simHelper.SetBMPolicy(TrafficManagerConfig::BufferManagerPolicy::PUSHOUT);
         simHelper.SetAdminPolicy(TrafficManagerConfig::AdmissionPolicy::SRAM_ONLY);
-        simHelper.SetSramBufferNum(64 << 10);
+        if (!keepFixedConfig)
+        {
+            simHelper.SetSramBufferNum(64 << 10);
+        }
     }
     else if (strcasecmp(bm.c_str(), "dt-spill") == 0)
     {
         simHelper.SetBufferModel(TrafficManagerConfig::BufferModel::DRAM_DIRECT);
         simHelper.SetBMPolicy(TrafficManagerConfig::BufferManagerPolicy::DT);
         simHelper.SetAdminPolicy(TrafficManagerConfig::AdmissionPolicy::HYBRID);
-        simHelper.SetSramBufferNum(64 << 10);
+        if (!keepFixedConfig)
+        {
+            simHelper.SetSramBufferNum(64 << 10);
+        }
     }
     else
     {
@@ -281,6 +299,7 @@ main(int argc, char* argv[])
     std::string workload = "alltoallv";
     std::string bm = "dt-evict";
     std::string outputDir = "";
+    std::string topologyYaml = "";
     uint32_t numRounds = 1;
     uint32_t numHosts = kDefaultNumHosts;
     uint64_t messageSizeBytes = 1024;
@@ -294,6 +313,7 @@ main(int argc, char* argv[])
     cmd.AddValue("Workload", "AI workload type: alltoall, alltoallv, ring, or tree.", workload);
     cmd.AddValue("bm", "Buffer model: dt-evict, bbm, occamy, dt-spill.", bm);
     cmd.AddValue("OutputDir", "Directory for generated trace outputs.", outputDir);
+    cmd.AddValue("TopologyYaml", "Topology/links/TrafficManager YAML file.", topologyYaml);
     cmd.AddValue("NumRounds", "Number of AI workload rounds to run.", numRounds);
     cmd.AddValue("NumHosts", "Number of hosts attached to the single switch.", numHosts);
     cmd.AddValue("MessageSizeBytes", "Message size in bytes for the selected workload.", messageSizeBytes);
@@ -317,10 +337,19 @@ main(int argc, char* argv[])
 
     const auto groups = BuildSingleGroup(numHosts);
     AiWorkloadStarSimHelper simHelper(simName, MilliSeconds(0), MilliSeconds(stopTimeMs));
-    simHelper.ConfigTopology(numHosts,
-                             DataRate("100Gbps"),
-                             DataRate("100Gbps"),
-                             MicroSeconds(1));
+    if (!topologyYaml.empty())
+    {
+        NS_ABORT_MSG_IF(numHosts != kDefaultNumHosts,
+                        "NumHosts conflicts with TopologyYaml; use a different topology YAML");
+        ApplyStarTopologyConfig(simHelper, LoadTopologyYaml(topologyYaml));
+    }
+    else
+    {
+        simHelper.ConfigTopology(numHosts,
+                                 DataRate("100Gbps"),
+                                 DataRate("100Gbps"),
+                                 MicroSeconds(1));
+    }
     if (!outputDir.empty())
     {
         simHelper.SetOutputDir(outputDir);
@@ -332,7 +361,7 @@ main(int argc, char* argv[])
     {
         simHelper.SetRdmaInitialRate(DataRate(rdmaInitialRate));
     }
-    ConfigureBufferManagement(simHelper, bm);
+    ConfigureBufferManagement(simHelper, bm, !topologyYaml.empty());
 
     if (workload == "alltoall")
     {

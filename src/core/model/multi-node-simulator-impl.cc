@@ -156,6 +156,11 @@ MultiNodeSimulatorImpl::ProcessOneEvent()
 void
 MultiNodeSimulatorImpl::PreEventHook(const EventId& id) 
 {
+    if (m_memorySystems.empty())
+    {
+        return;
+    }
+
     if (id.GetTs() == m_currentTs) 
     {
         return;
@@ -460,8 +465,9 @@ MultiNodeSimulatorImpl::AddMemorySystem(Ptr<MemorySystem> memorySystem)
 {
     NS_LOG_FUNCTION(this << memorySystem);
 
-    NS_ASSERT(memorySystem != nullptr);
-    
-    m_memorySystems.push_back(memorySystem);
+    if (memorySystem != nullptr)
+    {
+        m_memorySystems.push_back(memorySystem);
+    }
 }
 } // namespace ns3

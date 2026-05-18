@@ -98,6 +98,12 @@ TrafficManagerConfig::CheckValid()
         "TrafficManagerConfig::CheckValid: wcache slots mismatch dram buffer");
 }
 
+bool
+TrafficManagerConfig::UsesOffChipBuffer() const
+{
+    return bufferModel != BufferModel::SRAM_ONLY;
+}
+
 std::string
 TrafficManagerConfig::ToString(TrafficManagerConfig::BufferManagerPolicy policy)
 {

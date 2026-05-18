@@ -21,10 +21,10 @@ from matplotlib.markers import MarkerStyle
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 DEFAULT_RESULTS_ROOT = (
-    REPO_ROOT / "results" / "star-sim-backbone-random-onoff" / "star-sim-test-03-matrix"
+    REPO_ROOT / "results" / "star-sim-backbone-random-onoff" / "star-sim-backbone-matrix"
 )
 DEFAULT_OUTPUT_DIR = DEFAULT_RESULTS_ROOT / "summary"
-TEST_NAME = "star-sim-test-03-matrix"
+TEST_NAME = "star-sim-backbone-matrix"
 TOPOLOGY_KINDS = ("geant22", "germany50")
 BMS = ["dt-evict", "bbm", "occamy", "pushout", "themis"]
 BM_DIR_NAMES = {
@@ -924,7 +924,10 @@ def write_kind_outputs(
     epoch_output_csv = kind_output_dir / "random-onoff-epoch-summary.csv"
     write_summary_csv(rows, output_csv, include_kind=False)
     write_summary_csv(epoch_rows, epoch_output_csv, include_kind=False)
-    write_scenario_usage_outputs(kind, scenario_usage, kind_output_dir)
+    LOGGER.info(
+        "Skipping per-load scenario usage plots for %s; keeping only summary outputs",
+        kind,
+    )
 
     for spec in SUMMARY_PLOTS:
         plot_metric(
