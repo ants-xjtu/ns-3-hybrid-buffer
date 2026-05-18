@@ -1,0 +1,50 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="560" viewBox="0 0 1200 560">
+  <defs>
+    <style>
+      .title { font: 700 24px sans-serif; fill: #1F2937; }
+      .label { font: 600 16px sans-serif; fill: #1F2937; }
+      .small { font: 500 13px sans-serif; fill: #4B5563; }
+      .ctrl { fill: #DBEAFE; stroke: #1D4ED8; stroke-width: 2; rx: 14; }
+      .data { fill: #CCFBF1; stroke: #0F766E; stroke-width: 2; rx: 14; }
+      .event { fill: #FFEDD5; stroke: #C2410C; stroke-width: 2; rx: 12; }
+      .gray { fill: #E2E8F0; stroke: #475569; stroke-width: 2; rx: 12; }
+      .line { stroke: #475569; stroke-width: 2.2; fill: none; marker-end: url(#arrow); }
+      .dash { stroke: #C2410C; stroke-width: 2.2; fill: none; stroke-dasharray: 7 6; marker-end: url(#arrow2); }
+    </style>
+    <marker id="arrow" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#475569"/></marker>
+    <marker id="arrow2" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#C2410C"/></marker>
+  </defs>
+  <text x="36" y="42" class="title">VOQ Type Comparison</text>
+
+  <rect x="40" y="80" width="340" height="430" class="ctrl"/>
+  <text x="112" y="116" class="label">UnifiedVirtualOutputQueue</text>
+  <rect x="86" y="152" width="246" height="300" class="data"/>
+  <text x="162" y="184" class="label">PrimaryQueue</text>
+  <rect x="112" y="210" width="194" height="48" class="gray"/><text x="162" y="240" class="label">SRAM item</text>
+  <rect x="112" y="272" width="194" height="48" class="event"/><text x="164" y="302" class="label">DRAM item</text>
+  <rect x="112" y="334" width="194" height="48" class="gray"/><text x="160" y="364" class="label">SRAM item</text>
+  <text x="78" y="486" class="small">single queue; dequeue groups DRAM by bundle id</text>
+
+  <rect x="430" y="80" width="340" height="430" class="ctrl"/>
+  <text x="500" y="116" class="label">HybridVirtualOutputQueue</text>
+  <rect x="476" y="152" width="246" height="126" class="data"/>
+  <text x="551" y="184" class="label">PrimaryQueue</text>
+  <text x="572" y="205" class="small">SRAM</text>
+  <rect x="502" y="218" width="194" height="40" class="gray"/><text x="552" y="244" class="label">SRAM item</text>
+  <rect x="476" y="320" width="246" height="126" class="data"/>
+  <text x="544" y="352" class="label">SecondaryQueue</text>
+  <text x="566" y="373" class="small">DRAM</text>
+  <rect x="502" y="386" width="194" height="40" class="event"/><text x="551" y="412" class="label">bundle items</text>
+  <path d="M598 278 V314" class="dash"/>
+  <text x="621" y="303" class="small">evict()</text>
+
+  <rect x="820" y="80" width="340" height="430" class="ctrl"/>
+  <text x="892" y="116" class="label">ThemisVirtualOutputQueue</text>
+  <rect x="866" y="152" width="246" height="300" class="data"/>
+  <text x="943" y="184" class="label">PrimaryQueue</text>
+  <rect x="892" y="214" width="194" height="44" class="gray"/><text x="942" y="242" class="label">SRAM head</text>
+  <rect x="892" y="276" width="194" height="44" class="event"/><text x="944" y="304" class="label">DRAM head</text>
+  <rect x="892" y="338" width="194" height="44" class="gray"/><text x="946" y="366" class="label">SRAM tail</text>
+  <path d="M1086 298 H1140" class="dash"/>
+  <text x="926" y="485" class="small">DRAM head does not dequeue directly; request readback</text>
+</svg>

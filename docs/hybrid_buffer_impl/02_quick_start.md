@@ -1,0 +1,89 @@
+# 02. Quick Start
+
+本章只解决一个问题：如何把工程构建起来，并运行几个最有代表性的 hybrid-buffer 入口。
+
+## 1. 构建
+
+仓库使用 ns-3 标准入口脚本 `./ns3`：
+
+```bash
+./ns3 configure --enable-examples --enable-tests
+./ns3 build
+```
+
+建议第一次构建时同时打开 `examples` 和 `tests`，因为当前 hybrid-buffer 的主要入口都放在 `examples/hybrid-buffer/`。
+
+## 2. 最小示例
+
+最简单的入口是 `examples/hybrid-buffer/hybrid-buffer-example.cc`。它内部直接构造 `hb::StarSimHelper`，打开 tracing，然后运行默认星型实验：
+
+```bash
+./ns3 run hybrid-buffer-example
+```
+
+如果这条命令能跑通，通常说明：
+
+- `traffic-control` 里的 hybrid-buffer 主实现已经成功编译。
+- `StarSimHelper` 能正常安装 queue disc、`TrafficManager` 和 tracing。
+- 默认星型场景的数据路径是通的。
+
+## 3. 常规星型实验
+
+一个更接近真实实验的入口是 `examples/hybrid-buffer/star-sim-basic-tests/star-sim-basic-01.cc`：
+
+```bash
+./ns3 run "star-sim-basic-01 --bm=dt-evict"
+```
+
+这类程序一般会：
+
+1. 解析 `--bm`、`--SimName`、`--TopologyYaml`、`--OutputDir` 等参数。
+2. 选择 `bufferModel`、`bmPolicy` 和 `admissionPolicy`。
+3. 通过 `StarSimHelper` 生成拓扑和流量。
+4. 安装 `TrafficManager`、queue disc 和 tracing。
+
+常用脚本包括：
+
+```bash
+./run-basic.sh
+./run-motivation.sh
+./run-and-plot.sh -t star-sim-test-01 -b star-sim-test --bm DT-EVICT
+```
+
+## 4. leaf-spine AI workload
+
+更完整的多交换机场景入口位于 `examples/hybrid-buffer/leaf-spine-ai-workload/`：
+
+```bash
+./ns3 run "hybrid-buffer-test-leaf-spine-ai-workload --SelfTest=0 --Workload=alltoallv --bm=dt-sram --NumRounds=1 --StopTimeMs=1000"
+```
+
+这个入口会额外处理：
+
+- leaf-spine 拓扑 YAML。
+- group mode 到分组矩阵的展开。
+- AI workload 场景生成。
+- RDMA FCT 和 AI JCT 输出。
+
+常用批处理脚本：
+
+```bash
+./run-leaf-spine-ai-workload-4x8x16.sh
+./run-leaf-spine-ai-workload-16x16x16-100g.sh
+./run-leaf-spine-ai-workload-16x16x16-400g.sh
+```
+
+## 5. 常用目录
+
+上手时先记住：
+
+- `src/traffic-control/`
+  核心实现。
+- `examples/hybrid-buffer/`
+  实验入口和 helper。
+- `examples/hybrid-buffer/tools/`
+  traffic matrix、relative UDP 和统计脚本。
+- `scripts/`
+  通用分析、绘图和结果拆分脚本。
+
+如果跑通了这里的命令，下一步应读 `03_code_organization.md` 和 `04_system_architecture.md`。

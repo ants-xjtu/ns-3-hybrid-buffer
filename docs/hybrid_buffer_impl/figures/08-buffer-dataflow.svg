@@ -1,0 +1,56 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1150" height="620" viewBox="0 0 1150 620">
+  <defs>
+    <style>
+      .title { font: 700 24px sans-serif; fill: #1F2937; }
+      .label { font: 600 16px sans-serif; fill: #1F2937; }
+      .small { font: 500 13px sans-serif; fill: #4B5563; }
+      .data { fill: #CCFBF1; stroke: #0F766E; stroke-width: 2; rx: 14; }
+      .ctrl { fill: #DBEAFE; stroke: #1D4ED8; stroke-width: 2; rx: 14; }
+      .event { fill: #FFEDD5; stroke: #C2410C; stroke-width: 2; rx: 14; }
+      .env { fill: #E2E8F0; stroke: #475569; stroke-width: 2; rx: 14; }
+      .line { stroke: #475569; stroke-width: 2.2; fill: none; marker-end: url(#arrow); }
+      .dash { stroke: #C2410C; stroke-width: 2.2; fill: none; stroke-dasharray: 8 6; marker-end: url(#arrow2); }
+    </style>
+    <marker id="arrow" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#475569"/></marker>
+    <marker id="arrow2" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#C2410C"/></marker>
+  </defs>
+  <text x="36" y="42" class="title">Buffer Dataflow: SRAM vs WCache + DRAM</text>
+  <rect x="42" y="122" width="154" height="56" class="event"/>
+  <text x="94" y="156" class="label">QueueDiscItem</text>
+
+  <rect x="282" y="92" width="204" height="96" class="data"/>
+  <text x="339" y="132" class="label">OnChipBuffer</text>
+  <text x="357" y="158" class="small">SRAM</text>
+
+  <rect x="282" y="286" width="248" height="182" class="data"/>
+  <text x="345" y="326" class="label">OffChipBuffer</text>
+  <text x="336" y="352" class="small">WCache + bundle pool + callbacks</text>
+  <rect x="314" y="382" width="94" height="50" class="event"/><text x="335" y="413" class="label">WCache</text>
+  <rect x="424" y="382" width="74" height="50" class="data"/><text x="432" y="413" class="label">Bundle</text>
+
+  <rect x="646" y="300" width="204" height="74" class="ctrl"/>
+  <text x="679" y="340" class="label">DramRequestScheduler</text>
+  <rect x="646" y="412" width="204" height="74" class="env"/>
+  <text x="702" y="452" class="label">MemorySystem</text>
+  <rect x="926" y="354" width="166" height="74" class="event"/>
+  <text x="963" y="394" class="label">RequestDone()</text>
+
+  <rect x="646" y="98" width="204" height="74" class="ctrl"/>
+  <text x="706" y="138" class="label">ReadComplete</text>
+  <rect x="926" y="98" width="166" height="74" class="env"/>
+  <text x="957" y="138" class="label">OutputQueueManager</text>
+
+  <path d="M196 150 H272" class="line"/>
+  <path d="M196 150 C240 150, 246 335, 272 335" class="line"/>
+  <path d="M486 140 H636" class="line"/>
+  <path d="M530 383 H636" class="line"/>
+  <path d="M748 374 V402" class="line"/>
+  <path d="M850 448 H916" class="line"/>
+  <path d="M1092 390 C1112 390, 1112 135, 860 135" class="dash"/>
+  <path d="M486 326 C580 326, 580 340, 636 340" class="line"/>
+  <path d="M486 326 C570 326, 575 392, 636 446" class="dash"/>
+
+  <text x="490" y="123" class="small">SRAM read callback</text>
+  <text x="514" y="311" class="small">chunked write / read requests</text>
+  <text x="560" y="468" class="small">send / req-done callbacks</text>
+</svg>

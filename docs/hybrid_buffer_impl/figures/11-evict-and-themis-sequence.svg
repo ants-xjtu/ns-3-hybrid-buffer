@@ -1,0 +1,93 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1480" height="900" viewBox="0 0 1480 900">
+  <rect width="1480" height="900" fill="#F7F8FA"/>
+  <text x="740" y="42" text-anchor="middle" font-family="Arial, sans-serif" font-size="28" font-weight="700" fill="#1F2937">Eviction and Themis Special Paths</text>
+  <text x="740" y="72" text-anchor="middle" font-family="Arial, sans-serif" font-size="14" fill="#4B5563">Upper half: normal SRAM_EVICT_DRAM flow. Lower half: Themis head-readback and swap path.</text>
+
+  <defs>
+    <marker id="arrowBlue11c" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto">
+      <path d="M0,0 L10,5 L0,10 Z" fill="#2563EB"/>
+    </marker>
+    <marker id="arrowOrange11c" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto">
+      <path d="M0,0 L10,5 L0,10 Z" fill="#EA580C"/>
+    </marker>
+    <marker id="arrowGreen11c" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto">
+      <path d="M0,0 L10,5 L0,10 Z" fill="#0F766E"/>
+    </marker>
+  </defs>
+
+  <g font-family="Arial, sans-serif" fill="#1F2937">
+    <rect x="40" y="105" width="1400" height="320" rx="22" fill="#FFFFFF" stroke="#CBD5E1"/>
+    <text x="90" y="138" font-size="22" font-weight="700">A. Normal SRAM_EVICT_DRAM</text>
+
+    <rect x="60" y="455" width="1400" height="380" rx="22" fill="#FFFFFF" stroke="#CBD5E1"/>
+    <text x="90" y="488" font-size="22" font-weight="700">B. Themis head readback / swap</text>
+
+    <g font-size="16" font-weight="700">
+      <rect x="90" y="170" width="170" height="54" rx="14" fill="#DBEAFE" stroke="#1D4ED8" stroke-width="2"/>
+      <text x="175" y="204" text-anchor="middle">TrafficManager</text>
+      <rect x="330" y="170" width="180" height="54" rx="14" fill="#DBEAFE" stroke="#1D4ED8" stroke-width="2"/>
+      <text x="420" y="204" text-anchor="middle">EvictionControl</text>
+      <rect x="580" y="170" width="150" height="54" rx="14" fill="#CCFBF1" stroke="#0F766E" stroke-width="2"/>
+      <text x="655" y="204" text-anchor="middle">VOQ</text>
+      <rect x="800" y="170" width="180" height="54" rx="14" fill="#CCFBF1" stroke="#0F766E" stroke-width="2"/>
+      <text x="890" y="204" text-anchor="middle">OnChipBuffer</text>
+      <rect x="1050" y="170" width="180" height="54" rx="14" fill="#CCFBF1" stroke="#0F766E" stroke-width="2"/>
+      <text x="1140" y="204" text-anchor="middle">OffChipBuffer</text>
+      <rect x="1270" y="170" width="120" height="54" rx="14" fill="#DBEAFE" stroke="#1D4ED8" stroke-width="2"/>
+      <text x="1330" y="204" text-anchor="middle">DRAM</text>
+    </g>
+
+    <g font-size="15">
+      <line x1="175" y1="255" x2="420" y2="255" stroke="#2563EB" stroke-width="3" marker-end="url(#arrowBlue11c)"/>
+      <text x="297" y="242" text-anchor="middle">1. CheckEviction(voqId)</text>
+
+      <line x1="420" y1="295" x2="175" y2="295" stroke="#EA580C" stroke-width="3" stroke-dasharray="8 6" marker-end="url(#arrowOrange11c)"/>
+      <text x="297" y="282" text-anchor="middle">2. callback DoEvict(voqId, amount)</text>
+
+      <line x1="175" y1="335" x2="655" y2="335" stroke="#2563EB" stroke-width="3" marker-end="url(#arrowBlue11c)"/>
+      <text x="415" y="322" text-anchor="middle">3. VOQ selects SRAM tail / chunk</text>
+
+      <line x1="655" y1="375" x2="890" y2="375" stroke="#0F766E" stroke-width="3" marker-end="url(#arrowGreen11c)"/>
+      <text x="772" y="362" text-anchor="middle">4. Read SRAM entries</text>
+
+      <line x1="890" y1="375" x2="1140" y2="375" stroke="#0F766E" stroke-width="3" marker-end="url(#arrowGreen11c)"/>
+      <text x="1015" y="362" text-anchor="middle">5. Write to WCache / bundle</text>
+
+      <line x1="1140" y1="375" x2="1330" y2="375" stroke="#EA580C" stroke-width="3" marker-end="url(#arrowOrange11c)"/>
+      <text x="1235" y="362" text-anchor="middle">6. Async DRAM write</text>
+
+      <g font-size="16" font-weight="700">
+        <rect x="90" y="535" width="170" height="54" rx="14" fill="#DBEAFE" stroke="#1D4ED8" stroke-width="2"/>
+        <text x="175" y="569" text-anchor="middle">TrafficManager</text>
+        <rect x="330" y="535" width="150" height="54" rx="14" fill="#CCFBF1" stroke="#0F766E" stroke-width="2"/>
+        <text x="405" y="569" text-anchor="middle">ThemisVOQ</text>
+        <rect x="550" y="535" width="180" height="54" rx="14" fill="#CCFBF1" stroke="#0F766E" stroke-width="2"/>
+        <text x="640" y="569" text-anchor="middle">OffChipBuffer</text>
+        <rect x="800" y="535" width="150" height="54" rx="14" fill="#CCFBF1" stroke="#0F766E" stroke-width="2"/>
+        <text x="875" y="569" text-anchor="middle">Head Bundle</text>
+        <rect x="1020" y="535" width="170" height="54" rx="14" fill="#DBEAFE" stroke="#1D4ED8" stroke-width="2"/>
+        <text x="1105" y="569" text-anchor="middle">RequestScheduler</text>
+        <rect x="1260" y="535" width="120" height="54" rx="14" fill="#DBEAFE" stroke="#1D4ED8" stroke-width="2"/>
+        <text x="1320" y="569" text-anchor="middle">DRAM</text>
+      </g>
+
+      <line x1="175" y1="635" x2="405" y2="635" stroke="#2563EB" stroke-width="3" marker-end="url(#arrowBlue11c)"/>
+      <text x="290" y="622" text-anchor="middle">1. CreditReceived() sees DRAM head</text>
+
+      <line x1="405" y1="675" x2="640" y2="675" stroke="#2563EB" stroke-width="3" marker-end="url(#arrowBlue11c)"/>
+      <text x="522" y="662" text-anchor="middle">2. Trigger head readback</text>
+
+      <line x1="640" y1="715" x2="1105" y2="715" stroke="#EA580C" stroke-width="3" marker-end="url(#arrowOrange11c)"/>
+      <text x="872" y="702" text-anchor="middle">3. Issue read request for head bundle</text>
+
+      <line x1="1105" y1="715" x2="1320" y2="715" stroke="#EA580C" stroke-width="3" marker-end="url(#arrowOrange11c)"/>
+      <text x="1212" y="702" text-anchor="middle">4. Read bundle</text>
+
+      <line x1="1320" y1="755" x2="640" y2="755" stroke="#EA580C" stroke-width="3" stroke-dasharray="8 6" marker-end="url(#arrowOrange11c)"/>
+      <text x="980" y="742" text-anchor="middle">5. RequestDone(read) / OnThemisBundleReadComplete</text>
+
+      <line x1="640" y1="795" x2="175" y2="795" stroke="#EA580C" stroke-width="3" stroke-dasharray="8 6" marker-end="url(#arrowOrange11c)"/>
+      <text x="408" y="782" text-anchor="middle">6. Packet becomes SRAM-resident again</text>
+    </g>
+  </g>
+</svg>

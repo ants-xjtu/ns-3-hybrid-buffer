@@ -1,0 +1,67 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1100" height="680" viewBox="0 0 1100 680">
+  <defs>
+    <style>
+      .title { font: 700 24px sans-serif; fill: #1F2937; }
+      .label { font: 600 16px sans-serif; fill: #1F2937; }
+      .small { font: 500 13px sans-serif; fill: #4B5563; }
+      .ctrl { fill: #DBEAFE; stroke: #1D4ED8; stroke-width: 2; rx: 14; }
+      .event { fill: #FFEDD5; stroke: #C2410C; stroke-width: 2; rx: 14; }
+      .line { stroke: #475569; stroke-width: 2.2; fill: none; marker-end: url(#arrow); }
+      .dash { stroke: #C2410C; stroke-width: 2.2; fill: none; stroke-dasharray: 8 6; marker-end: url(#arrow2); }
+    </style>
+    <marker id="arrow" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto">
+      <path d="M0,0 L10,5 L0,10 z" fill="#475569"/>
+    </marker>
+    <marker id="arrow2" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto">
+      <path d="M0,0 L10,5 L0,10 z" fill="#C2410C"/>
+    </marker>
+  </defs>
+  <text x="36" y="42" class="title">TrafficManager Main Control Flow</text>
+
+  <rect x="98" y="90" width="190" height="62" class="event"/>
+  <text x="138" y="128" class="label">CheckAdmission</text>
+
+  <rect x="388" y="76" width="246" height="90" class="ctrl"/>
+  <text x="431" y="116" class="label">PacketAdmissionChecked</text>
+  <text x="451" y="142" class="small">ENQUEUE_SRAM / ENQUEUE_DRAM / DROP</text>
+
+  <rect x="756" y="90" width="188" height="62" class="ctrl"/>
+  <text x="798" y="128" class="label">PacketEnqueued</text>
+
+  <rect x="756" y="222" width="188" height="62" class="ctrl"/>
+  <text x="793" y="260" class="label">CreditReceived</text>
+
+  <rect x="756" y="348" width="188" height="62" class="ctrl"/>
+  <text x="797" y="386" class="label">PacketDequeued</text>
+
+  <rect x="756" y="476" width="188" height="62" class="ctrl"/>
+  <text x="811" y="514" class="label">ReadComplete</text>
+
+  <rect x="388" y="474" width="246" height="66" class="ctrl"/>
+  <text x="454" y="512" class="label">CheckEviction</text>
+
+  <rect x="388" y="588" width="246" height="66" class="ctrl"/>
+  <text x="473" y="626" class="label">DoEvict</text>
+
+  <rect x="80" y="586" width="188" height="68" class="event"/>
+  <text x="119" y="622" class="label">Themis SwapOut /</text>
+  <text x="133" y="643" class="label">SwapIn / Readback</text>
+
+  <rect x="80" y="222" width="188" height="62" class="event"/>
+  <text x="120" y="260" class="label">PacketDropped</text>
+
+  <path d="M288 122 H378" class="line"/>
+  <path d="M634 122 H746" class="line"/>
+  <path d="M850 152 V212" class="line"/>
+  <path d="M850 284 V338" class="line"/>
+  <path d="M850 410 V466" class="line"/>
+  <path d="M756 508 H644" class="line"/>
+  <path d="M511 540 V578" class="line"/>
+  <path d="M388 621 H278" class="dash"/>
+  <path d="M511 474 V166" class="dash"/>
+  <path d="M388 122 H278 V244" class="line"/>
+  <text x="299" y="236" class="small">drop branch</text>
+  <text x="655" y="500" class="small">read callback</text>
+  <text x="529" y="367" class="small">eviction check loop</text>
+  <text x="286" y="612" class="small">Themis-only branch</text>
+</svg>

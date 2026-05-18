@@ -1,0 +1,50 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1300" height="760" viewBox="0 0 1300 760">
+  <rect width="1300" height="760" fill="#F7F8FA"/>
+  <text x="650" y="44" text-anchor="middle" font-family="Arial, sans-serif" font-size="28" font-weight="700" fill="#1F2937">Experiment Helper Layering</text>
+  <text x="650" y="74" text-anchor="middle" font-family="Arial, sans-serif" font-size="14" fill="#4B5563">Top layers choose topology and workload; lower layers reuse the same TrafficManager model objects.</text>
+
+  <g font-family="Arial, sans-serif" fill="#1F2937">
+    <rect x="250" y="120" width="800" height="90" rx="22" fill="#DBEAFE" stroke="#1D4ED8" stroke-width="2"/>
+    <text x="650" y="162" text-anchor="middle" font-size="28" font-weight="700">SimHelper</text>
+    <text x="650" y="190" text-anchor="middle" font-size="16">Base lifecycle and run orchestration</text>
+
+    <rect x="120" y="270" width="320" height="120" rx="22" fill="#E2E8F0" stroke="#475569" stroke-width="2"/>
+    <text x="280" y="318" text-anchor="middle" font-size="25" font-weight="700">StarSimBase</text>
+    <text x="280" y="350" text-anchor="middle" font-size="15">shared star-topology plumbing,</text>
+    <text x="280" y="372" text-anchor="middle" font-size="15">queue-disc install, tracing</text>
+
+    <rect x="490" y="270" width="320" height="120" rx="22" fill="#E2E8F0" stroke="#475569" stroke-width="2"/>
+    <text x="650" y="318" text-anchor="middle" font-size="25" font-weight="700">LeafSpineSimHelper</text>
+    <text x="650" y="350" text-anchor="middle" font-size="15">leaf-spine topology and</text>
+    <text x="650" y="372" text-anchor="middle" font-size="15">scale-out routing structure</text>
+
+    <rect x="860" y="270" width="320" height="120" rx="22" fill="#E2E8F0" stroke="#475569" stroke-width="2"/>
+    <text x="1020" y="318" text-anchor="middle" font-size="25" font-weight="700">Applications / Workloads</text>
+    <text x="1020" y="350" text-anchor="middle" font-size="15">matrix traffic, AI workload,</text>
+    <text x="1020" y="372" text-anchor="middle" font-size="15">incast, synthetic senders</text>
+
+    <rect x="200" y="460" width="900" height="160" rx="24" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="2"/>
+    <text x="650" y="504" text-anchor="middle" font-size="28" font-weight="700">Core Model Layer</text>
+
+    <rect x="260" y="530" width="200" height="60" rx="16" fill="#DBEAFE" stroke="#1D4ED8" stroke-width="2"/>
+    <text x="360" y="567" text-anchor="middle" font-size="20" font-weight="700">TrafficManagerHelper</text>
+    <rect x="510" y="530" width="200" height="60" rx="16" fill="#DBEAFE" stroke="#1D4ED8" stroke-width="2"/>
+    <text x="610" y="567" text-anchor="middle" font-size="20" font-weight="700">TrafficManager</text>
+    <rect x="760" y="530" width="130" height="60" rx="16" fill="#CCFBF1" stroke="#0F766E" stroke-width="2"/>
+    <text x="825" y="567" text-anchor="middle" font-size="20" font-weight="700">VOQ</text>
+    <rect x="940" y="530" width="100" height="60" rx="16" fill="#CCFBF1" stroke="#0F766E" stroke-width="2"/>
+    <text x="990" y="567" text-anchor="middle" font-size="20" font-weight="700">Buffers</text>
+
+    <line x1="650" y1="210" x2="280" y2="270" stroke="#2563EB" stroke-width="4"/>
+    <line x1="650" y1="210" x2="650" y2="270" stroke="#2563EB" stroke-width="4"/>
+    <line x1="650" y1="210" x2="1020" y2="270" stroke="#2563EB" stroke-width="4"/>
+
+    <line x1="280" y1="390" x2="360" y2="530" stroke="#64748B" stroke-width="4"/>
+    <line x1="650" y1="390" x2="610" y2="530" stroke="#64748B" stroke-width="4"/>
+    <line x1="1020" y1="390" x2="990" y2="530" stroke="#64748B" stroke-width="4"/>
+
+    <line x1="460" y1="560" x2="510" y2="560" stroke="#2563EB" stroke-width="4"/>
+    <line x1="710" y1="560" x2="760" y2="560" stroke="#2563EB" stroke-width="4"/>
+    <line x1="890" y1="560" x2="940" y2="560" stroke="#0F766E" stroke-width="4"/>
+  </g>
+</svg>

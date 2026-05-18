@@ -1,0 +1,41 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1180" height="640" viewBox="0 0 1180 640">
+  <defs>
+    <style>
+      .title { font: 700 24px sans-serif; fill: #1F2937; }
+      .label { font: 600 15px sans-serif; fill: #1F2937; }
+      .small { font: 500 13px sans-serif; fill: #4B5563; }
+      .ctrl { fill: #DBEAFE; stroke: #1D4ED8; stroke-width: 2; rx: 14; }
+      .event { fill: #FFEDD5; stroke: #C2410C; stroke-width: 2; rx: 14; }
+      .good { fill: #DCFCE7; stroke: #16A34A; stroke-width: 2; rx: 14; }
+      .bad { fill: #FEE2E2; stroke: #DC2626; stroke-width: 2; rx: 14; }
+      .line { stroke: #475569; stroke-width: 2.2; fill: none; marker-end: url(#arrow); }
+    </style>
+    <marker id="arrow" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#475569"/></marker>
+  </defs>
+  <text x="36" y="42" class="title">Admission Decision Tree</text>
+  <rect x="488" y="70" width="200" height="64" class="event"/><text x="552" y="108" class="label">new item</text>
+  <rect x="454" y="176" width="268" height="72" class="ctrl"/><text x="498" y="218" class="label">maxQueueSize exceeded?</text>
+  <rect x="124" y="290" width="218" height="64" class="bad"/><text x="170" y="328" class="label">DROP + AQM</text>
+  <rect x="438" y="292" width="300" height="72" class="ctrl"/><text x="480" y="332" class="label">SRAM_ONLY or protected queue?</text>
+  <rect x="814" y="292" width="230" height="72" class="ctrl"/><text x="846" y="332" class="label">VOQ state == STABLE?</text>
+  <rect x="346" y="438" width="220" height="64" class="good"/><text x="390" y="476" class="label">ENQUEUE_SRAM</text>
+  <rect x="606" y="438" width="220" height="64" class="bad"/><text x="659" y="476" class="label">DROP + SRAM</text>
+  <rect x="854" y="438" width="220" height="64" class="good"/><text x="899" y="476" class="label">ENQUEUE_DRAM</text>
+  <rect x="854" y="538" width="220" height="64" class="bad"/><text x="911" y="576" class="label">DROP + DRAM</text>
+
+  <path d="M588 134 V166" class="line"/>
+  <path d="M454 212 H234 V280" class="line"/>
+  <path d="M588 248 V282" class="line"/>
+  <path d="M738 328 H804" class="line"/>
+  <path d="M514 364 V428" class="line"/>
+  <path d="M664 364 V428" class="line"/>
+  <path d="M928 364 V428" class="line"/>
+  <path d="M964 502 V528" class="line"/>
+
+  <text x="260" y="270" class="small">yes</text>
+  <text x="604" y="272" class="small">no</text>
+  <text x="525" y="418" class="small">fits SRAM</text>
+  <text x="690" y="418" class="small">SRAM reject</text>
+  <text x="966" y="418" class="small">stable/dram ok</text>
+  <text x="978" y="526" class="small">DRAM reject</text>
+</svg>

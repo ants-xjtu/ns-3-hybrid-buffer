@@ -1,0 +1,60 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1100" height="620" viewBox="0 0 1100 620">
+  <defs>
+    <style>
+      .title { font: 700 24px sans-serif; fill: #1F2937; }
+      .label { font: 600 16px sans-serif; fill: #1F2937; }
+      .small { font: 500 13px sans-serif; fill: #4B5563; }
+      .ctrl { fill: #DBEAFE; stroke: #1D4ED8; stroke-width: 2; rx: 14; }
+      .data { fill: #CCFBF1; stroke: #0F766E; stroke-width: 2; rx: 14; }
+      .env { fill: #E2E8F0; stroke: #475569; stroke-width: 2; rx: 14; }
+      .line { stroke: #475569; stroke-width: 2.2; fill: none; marker-end: url(#arrow); }
+    </style>
+    <marker id="arrow" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto">
+      <path d="M0,0 L10,5 L0,10 z" fill="#475569"/>
+    </marker>
+  </defs>
+  <text x="36" y="42" class="title">How TrafficManagerConfig Routes Into Runtime Objects</text>
+
+  <rect x="40" y="88" width="210" height="90" class="ctrl"/>
+  <text x="83" y="126" class="label">Topology Scale</text>
+  <text x="92" y="151" class="small">nPort / nTrafficClass</text>
+
+  <rect x="40" y="230" width="210" height="120" class="data"/>
+  <text x="95" y="268" class="label">Storage Resources</text>
+  <text x="70" y="293" class="small">SRAM / DRAM / WCache / egress buffer</text>
+  <text x="81" y="316" class="small">channel / clock / config path</text>
+
+  <rect x="40" y="402" width="210" height="106" class="ctrl"/>
+  <text x="70" y="440" class="label">Policies and Modes</text>
+  <text x="71" y="465" class="small">bufferModel / bmPolicy</text>
+  <text x="69" y="488" class="small">admissionPolicy / protectedMap</text>
+
+  <rect x="360" y="88" width="210" height="72" class="ctrl"/>
+  <text x="409" y="129" class="label">TrafficManager</text>
+  <rect x="360" y="192" width="210" height="72" class="ctrl"/>
+  <text x="389" y="233" class="label">VOQManager / VOQ count</text>
+  <rect x="360" y="296" width="210" height="72" class="data"/>
+  <text x="416" y="337" class="label">OnChipBuffer</text>
+  <rect x="360" y="400" width="210" height="72" class="data"/>
+  <text x="412" y="441" class="label">OffChipBuffer</text>
+  <rect x="360" y="504" width="210" height="72" class="ctrl"/>
+  <text x="388" y="545" class="label">Admission / Eviction</text>
+
+  <rect x="728" y="146" width="276" height="64" class="ctrl"/>
+  <text x="790" y="184" class="label">CreditScheduler / EvictScheduler</text>
+  <rect x="728" y="268" width="276" height="64" class="ctrl"/>
+  <text x="791" y="306" class="label">VOQ concrete type selection</text>
+  <rect x="728" y="390" width="276" height="64" class="env"/>
+  <text x="795" y="428" class="label">OutputQueueManager setup</text>
+
+  <path d="M250 132 H350" class="line"/>
+  <path d="M250 132 C310 132, 310 228, 350 228" class="line"/>
+  <path d="M250 290 H350" class="line"/>
+  <path d="M250 290 C316 290, 316 332, 350 332" class="line"/>
+  <path d="M250 290 C316 290, 316 436, 350 436" class="line"/>
+  <path d="M250 454 H350" class="line"/>
+  <path d="M250 454 C320 454, 320 540, 350 540" class="line"/>
+  <path d="M570 124 H718" class="line"/>
+  <path d="M570 228 H718" class="line"/>
+  <path d="M570 436 H718" class="line"/>
+</svg>

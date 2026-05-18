@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="560" viewBox="0 0 1080 560">
+  <defs>
+    <style>
+      .title { font: 700 24px sans-serif; fill: #1F2937; }
+      .label { font: 600 16px sans-serif; fill: #1F2937; }
+      .small { font: 500 13px sans-serif; fill: #4B5563; }
+      .ctrl { fill: #DBEAFE; stroke: #1D4ED8; stroke-width: 2; rx: 14; }
+      .data { fill: #CCFBF1; stroke: #0F766E; stroke-width: 2; rx: 14; }
+      .event { fill: #FFEDD5; stroke: #C2410C; stroke-width: 2; rx: 14; }
+      .env { fill: #E2E8F0; stroke: #475569; stroke-width: 2; rx: 14; }
+      .line { stroke: #475569; stroke-width: 2.2; fill: none; marker-end: url(#arrow); }
+    </style>
+    <marker id="arrow" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#475569"/></marker>
+  </defs>
+  <text x="36" y="42" class="title">Credit-Driven Pull Loop</text>
+  <rect x="66" y="218" width="176" height="72" class="ctrl"/><text x="92" y="260" class="label">OutputQueueManager</text>
+  <rect x="332" y="84" width="180" height="72" class="ctrl"/><text x="377" y="126" class="label">CreditGrant</text>
+  <rect x="332" y="352" width="180" height="72" class="ctrl"/><text x="359" y="394" class="label">PacketDequeued(trace)</text>
+  <rect x="598" y="86" width="176" height="72" class="ctrl"/><text x="628" y="128" class="label">TrafficManager</text>
+  <rect x="598" y="218" width="176" height="72" class="ctrl"/><text x="621" y="260" class="label">CreditScheduler</text>
+  <rect x="598" y="352" width="176" height="72" class="data"/><text x="645" y="394" class="label">VOQ batch</text>
+  <rect x="860" y="218" width="160" height="72" class="env"/><text x="896" y="260" class="label">QueueDisc</text>
+
+  <path d="M242 254 H322 V150" class="line"/>
+  <path d="M512 120 H588" class="line"/>
+  <path d="M686 158 V208" class="line"/>
+  <path d="M774 254 H850" class="line"/>
+  <path d="M686 290 V342" class="line"/>
+  <path d="M598 388 H522" class="line"/>
+  <path d="M422 352 V300 H242" class="line"/>
+
+  <text x="256" y="315" class="small">QueueDisc Dequeue event</text>
+  <text x="705" y="201" class="small">Schedule(credit, items)</text>
+  <text x="782" y="247" class="small">enqueue selected batch</text>
+</svg>

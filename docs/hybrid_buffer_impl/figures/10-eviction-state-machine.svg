@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="560" viewBox="0 0 1080 560">
+  <defs>
+    <style>
+      .title { font: 700 24px sans-serif; fill: #1F2937; }
+      .label { font: 700 18px sans-serif; fill: #1F2937; }
+      .small { font: 500 14px sans-serif; fill: #4B5563; }
+      .stable { fill: #DCFCE7; stroke: #16A34A; stroke-width: 2.5; rx: 24; }
+      .congest { fill: #FEE2E2; stroke: #DC2626; stroke-width: 2.5; rx: 24; }
+      .ctrl { fill: #DBEAFE; stroke: #1D4ED8; stroke-width: 2; rx: 14; }
+      .line { stroke: #475569; stroke-width: 2.4; fill: none; marker-end: url(#arrow); }
+    </style>
+    <marker id="arrow" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#475569"/></marker>
+  </defs>
+  <text x="36" y="42" class="title">DT Eviction State Machine</text>
+  <rect x="166" y="194" width="218" height="110" class="stable"/>
+  <text x="233" y="246" class="label">STABLE</text>
+  <text x="193" y="274" class="small">normal SRAM dequeue path</text>
+
+  <rect x="688" y="194" width="218" height="110" class="congest"/>
+  <text x="746" y="246" class="label">CONGEST</text>
+  <text x="716" y="274" class="small">VOQ eligible for eviction</text>
+
+  <rect x="402" y="78" width="270" height="76" class="ctrl"/>
+  <text x="446" y="118" class="small">if sramBufferOccupy &gt; alpha * sramRemain</text>
+  <text x="477" y="140" class="small">and totalByte &gt; evictLowTh</text>
+
+  <rect x="402" y="396" width="270" height="76" class="ctrl"/>
+  <text x="478" y="436" class="small">if totalByte &lt;= evictLowTh</text>
+
+  <rect x="436" y="510" width="206" height="36" class="ctrl"/>
+  <text x="461" y="533" class="small">dramBufferRemain && wcacheRemain => DoEvict</text>
+
+  <path d="M384 210 C438 170, 438 154, 472 154" class="line"/>
+  <path d="M672 154 C708 154, 708 180, 706 210" class="line"/>
+  <path d="M688 290 C640 340, 642 396, 642 396" class="line"/>
+  <path d="M402 434 C332 434, 328 314, 326 304" class="line"/>
+  <path d="M798 304 V500" class="line"/>
+</svg>

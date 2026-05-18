@@ -1,0 +1,88 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1400" height="760" viewBox="0 0 1400 760">
+  <rect width="1400" height="760" fill="#F7F8FA"/>
+  <text x="700" y="42" text-anchor="middle" font-family="Arial, sans-serif" font-size="28" font-weight="700" fill="#1F2937">DRAM_DIRECT Runtime Path</text>
+  <text x="700" y="72" text-anchor="middle" font-family="Arial, sans-serif" font-size="14" fill="#4B5563">Admission sends the packet to off-chip state first, then dequeue triggers async readback before transmission.</text>
+
+  <defs>
+    <marker id="arrowBlue11b" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto">
+      <path d="M0,0 L10,5 L0,10 Z" fill="#2563EB"/>
+    </marker>
+    <marker id="arrowOrange11b" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto">
+      <path d="M0,0 L10,5 L0,10 Z" fill="#EA580C"/>
+    </marker>
+    <marker id="arrowGray11b" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto">
+      <path d="M0,0 L10,5 L0,10 Z" fill="#64748B"/>
+    </marker>
+  </defs>
+
+  <g font-family="Arial, sans-serif" font-size="16" fill="#1F2937">
+    <g>
+      <rect x="60" y="110" width="170" height="54" rx="14" fill="#DBEAFE" stroke="#1D4ED8" stroke-width="2"/>
+      <text x="145" y="144" text-anchor="middle" font-weight="700">TrafficManager</text>
+      <line x1="145" y1="176" x2="145" y2="690" stroke="#CBD5E1" stroke-width="2" stroke-dasharray="7 7"/>
+    </g>
+    <g>
+      <rect x="280" y="110" width="150" height="54" rx="14" fill="#CCFBF1" stroke="#0F766E" stroke-width="2"/>
+      <text x="355" y="144" text-anchor="middle" font-weight="700">VOQ</text>
+      <line x1="355" y1="176" x2="355" y2="690" stroke="#CBD5E1" stroke-width="2" stroke-dasharray="7 7"/>
+    </g>
+    <g>
+      <rect x="480" y="110" width="180" height="54" rx="14" fill="#CCFBF1" stroke="#0F766E" stroke-width="2"/>
+      <text x="570" y="144" text-anchor="middle" font-weight="700">OffChipBuffer</text>
+      <line x1="570" y1="176" x2="570" y2="690" stroke="#CBD5E1" stroke-width="2" stroke-dasharray="7 7"/>
+    </g>
+    <g>
+      <rect x="710" y="110" width="170" height="54" rx="14" fill="#CCFBF1" stroke="#0F766E" stroke-width="2"/>
+      <text x="795" y="144" text-anchor="middle" font-weight="700">DramBundle</text>
+      <line x1="795" y1="176" x2="795" y2="690" stroke="#CBD5E1" stroke-width="2" stroke-dasharray="7 7"/>
+    </g>
+    <g>
+      <rect x="930" y="110" width="200" height="54" rx="14" fill="#DBEAFE" stroke="#1D4ED8" stroke-width="2"/>
+      <text x="1030" y="144" text-anchor="middle" font-weight="700">DramRequestScheduler</text>
+      <line x1="1030" y1="176" x2="1030" y2="690" stroke="#CBD5E1" stroke-width="2" stroke-dasharray="7 7"/>
+    </g>
+    <g>
+      <rect x="1170" y="110" width="170" height="54" rx="14" fill="#E2E8F0" stroke="#475569" stroke-width="2"/>
+      <text x="1255" y="144" text-anchor="middle" font-weight="700">OutputQueueMgr</text>
+      <line x1="1255" y1="176" x2="1255" y2="690" stroke="#CBD5E1" stroke-width="2" stroke-dasharray="7 7"/>
+    </g>
+  </g>
+
+  <g font-family="Arial, sans-serif" font-size="14" fill="#1F2937">
+    <line x1="145" y1="220" x2="570" y2="220" stroke="#2563EB" stroke-width="3" marker-end="url(#arrowBlue11b)"/>
+    <text x="356" y="208" text-anchor="middle">1. CheckAdmission(packet, DRAM_DIRECT)</text>
+
+    <line x1="570" y1="260" x2="795" y2="260" stroke="#0F766E" stroke-width="3" marker-end="url(#arrowGray11b)"/>
+    <text x="682" y="248" text-anchor="middle">2. Create / append bundle</text>
+
+    <line x1="795" y1="300" x2="1030" y2="300" stroke="#0F766E" stroke-width="3" marker-end="url(#arrowGray11b)"/>
+    <text x="913" y="288" text-anchor="middle">3. Schedule write request</text>
+
+    <line x1="1030" y1="340" x2="570" y2="340" stroke="#EA580C" stroke-width="3" stroke-dasharray="8 6" marker-end="url(#arrowOrange11b)"/>
+    <text x="800" y="328" text-anchor="middle">4. RequestDone(write) updates occupancy</text>
+
+    <line x1="1255" y1="380" x2="145" y2="380" stroke="#EA580C" stroke-width="3" marker-end="url(#arrowOrange11b)"/>
+    <text x="700" y="368" text-anchor="middle">5. CreditGrant -> CreditReceived</text>
+
+    <line x1="145" y1="420" x2="355" y2="420" stroke="#2563EB" stroke-width="3" marker-end="url(#arrowBlue11b)"/>
+    <text x="250" y="408" text-anchor="middle">6. Select VOQ</text>
+
+    <line x1="355" y1="460" x2="570" y2="460" stroke="#2563EB" stroke-width="3" marker-end="url(#arrowBlue11b)"/>
+    <text x="463" y="448" text-anchor="middle">7. DoDequeue() sees DRAM head</text>
+
+    <line x1="570" y1="500" x2="1030" y2="500" stroke="#EA580C" stroke-width="3" marker-end="url(#arrowOrange11b)"/>
+    <text x="800" y="488" text-anchor="middle">8. Issue read request via scheduler</text>
+
+    <line x1="1030" y1="540" x2="570" y2="540" stroke="#EA580C" stroke-width="3" stroke-dasharray="8 6" marker-end="url(#arrowOrange11b)"/>
+    <text x="800" y="528" text-anchor="middle">9. RequestDone(read) -> packet available</text>
+
+    <line x1="570" y1="580" x2="145" y2="580" stroke="#EA580C" stroke-width="3" stroke-dasharray="8 6" marker-end="url(#arrowOrange11b)"/>
+    <text x="358" y="568" text-anchor="middle">10. ReadComplete(packet, voqId)</text>
+
+    <line x1="145" y1="620" x2="1255" y2="620" stroke="#2563EB" stroke-width="3" marker-end="url(#arrowBlue11b)"/>
+    <text x="700" y="608" text-anchor="middle">11. PacketDequeued() enqueues packet to output queue</text>
+
+    <line x1="1255" y1="660" x2="1255" y2="690" stroke="#64748B" stroke-width="3"/>
+    <text x="1255" y="712" text-anchor="middle">12. QueueDisc / NetDevice send</text>
+  </g>
+</svg>

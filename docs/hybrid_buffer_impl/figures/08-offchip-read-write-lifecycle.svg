@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="620" viewBox="0 0 1200 620">
+  <defs>
+    <style>
+      .title { font: 700 24px sans-serif; fill: #1F2937; }
+      .actor { font: 700 16px sans-serif; fill: #1F2937; }
+      .small { font: 500 13px sans-serif; fill: #4B5563; }
+      .box { fill: #FFFFFF; stroke: #CBD5E1; stroke-width: 1.5; rx: 10; }
+      .msg { stroke: #475569; stroke-width: 2; marker-end: url(#arrow); }
+      .ret { stroke: #C2410C; stroke-width: 2; stroke-dasharray: 8 6; marker-end: url(#arrow2); }
+    </style>
+    <marker id="arrow" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#475569"/></marker>
+    <marker id="arrow2" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#C2410C"/></marker>
+  </defs>
+  <text x="36" y="42" class="title">OffChipBuffer Write / Read Lifecycle</text>
+  <g>
+    <text x="85" y="92" class="actor">TrafficManager</text>
+    <text x="300" y="92" class="actor">OffChipBuffer</text>
+    <text x="535" y="92" class="actor">DramBundle</text>
+    <text x="738" y="92" class="actor">Scheduler</text>
+    <text x="952" y="92" class="actor">MemorySystem</text>
+    <line x1="118" y1="110" x2="118" y2="560" stroke="#CBD5E1" stroke-width="2"/>
+    <line x1="340" y1="110" x2="340" y2="560" stroke="#CBD5E1" stroke-width="2"/>
+    <line x1="560" y1="110" x2="560" y2="560" stroke="#CBD5E1" stroke-width="2"/>
+    <line x1="782" y1="110" x2="782" y2="560" stroke="#CBD5E1" stroke-width="2"/>
+    <line x1="1000" y1="110" x2="1000" y2="560" stroke="#CBD5E1" stroke-width="2"/>
+  </g>
+  <rect x="282" y="132" width="116" height="32" class="box"/><text x="308" y="153" class="small">Write(item)</text>
+  <line x1="118" y1="148" x2="332" y2="148" class="msg"/>
+  <line x1="340" y1="190" x2="552" y2="190" class="msg"/><text x="396" y="184" class="small">lookup bundle / offset</text>
+  <line x1="340" y1="236" x2="774" y2="236" class="msg"/><text x="434" y="228" class="small">enqueue WRITE req by chunk</text>
+  <line x1="782" y1="282" x2="992" y2="282" class="msg"/><text x="826" y="274" class="small">Send(req)</text>
+  <line x1="1000" y1="330" x2="790" y2="330" class="ret"/><text x="836" y="322" class="small">req done</text>
+  <line x1="782" y1="376" x2="348" y2="376" class="ret"/><text x="520" y="368" class="small">RequestDone(FinishedRequest)</text>
+  <rect x="282" y="420" width="116" height="32" class="box"/><text x="310" y="441" class="small">Read(item)</text>
+  <line x1="118" y1="436" x2="332" y2="436" class="msg"/>
+  <line x1="340" y1="476" x2="774" y2="476" class="msg"/><text x="435" y="468" class="small">enqueue READ req by chunk</text>
+  <line x1="1000" y1="522" x2="348" y2="522" class="ret"/><text x="585" y="514" class="small">last chunk done -> normal readComplete or Themis readbackComplete</text>
+</svg>

@@ -1,0 +1,66 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1360" height="760" viewBox="0 0 1360 760">
+  <rect width="1360" height="760" fill="#F7F8FA"/>
+  <text x="680" y="44" text-anchor="middle" font-family="Arial, sans-serif" font-size="28" font-weight="700" fill="#1F2937">Inputs, Outputs, and Validation Map</text>
+  <text x="680" y="74" text-anchor="middle" font-family="Arial, sans-serif" font-size="14" fill="#4B5563">Configuration enters from the left, helper and model objects consume it in the middle, and traces / reports are emitted on the right.</text>
+
+  <defs>
+    <marker id="arrow13" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto">
+      <path d="M0,0 L10,5 L0,10 Z" fill="#2563EB"/>
+    </marker>
+  </defs>
+
+  <g font-family="Arial, sans-serif" fill="#1F2937">
+    <text x="180" y="130" text-anchor="middle" font-size="24" font-weight="700">Inputs</text>
+    <rect x="70" y="170" width="220" height="72" rx="18" fill="#E2E8F0" stroke="#475569" stroke-width="2"/>
+    <text x="180" y="212" text-anchor="middle" font-size="20" font-weight="700">CLI arguments</text>
+
+    <rect x="70" y="280" width="220" height="88" rx="18" fill="#E2E8F0" stroke="#475569" stroke-width="2"/>
+    <text x="180" y="320" text-anchor="middle" font-size="20" font-weight="700">YAML configs</text>
+    <text x="180" y="346" text-anchor="middle" font-size="14">switch_HBM_config*.yaml</text>
+
+    <rect x="70" y="410" width="220" height="88" rx="18" fill="#E2E8F0" stroke="#475569" stroke-width="2"/>
+    <text x="180" y="450" text-anchor="middle" font-size="20" font-weight="700">Workload files</text>
+    <text x="180" y="476" text-anchor="middle" font-size="14">traffic matrix / AI traces</text>
+
+    <rect x="70" y="540" width="220" height="72" rx="18" fill="#E2E8F0" stroke="#475569" stroke-width="2"/>
+    <text x="180" y="582" text-anchor="middle" font-size="20" font-weight="700">Test selectors</text>
+
+    <text x="680" y="130" text-anchor="middle" font-size="24" font-weight="700">Core Consumers</text>
+    <rect x="470" y="170" width="420" height="88" rx="22" fill="#DBEAFE" stroke="#1D4ED8" stroke-width="2"/>
+    <text x="680" y="212" text-anchor="middle" font-size="22" font-weight="700">SimHelper / Scenario Helpers</text>
+    <text x="680" y="238" text-anchor="middle" font-size="15">parse CLI, choose topology, attach applications</text>
+
+    <rect x="470" y="310" width="420" height="88" rx="22" fill="#DBEAFE" stroke="#1D4ED8" stroke-width="2"/>
+    <text x="680" y="352" text-anchor="middle" font-size="22" font-weight="700">TrafficManagerConfig</text>
+    <text x="680" y="378" text-anchor="middle" font-size="15">bufferModel, bmPolicy, thresholds, capacities</text>
+
+    <rect x="470" y="450" width="420" height="88" rx="22" fill="#CCFBF1" stroke="#0F766E" stroke-width="2"/>
+    <text x="680" y="492" text-anchor="middle" font-size="22" font-weight="700">TrafficManager + Buffers + VOQs</text>
+    <text x="680" y="518" text-anchor="middle" font-size="15">runtime state, traces, XML/CSV emission hooks</text>
+
+    <text x="1160" y="130" text-anchor="middle" font-size="24" font-weight="700">Outputs</text>
+    <rect x="1020" y="170" width="280" height="72" rx="18" fill="#FFEDD5" stroke="#C2410C" stroke-width="2"/>
+    <text x="1160" y="212" text-anchor="middle" font-size="20" font-weight="700">flow-monitor XML</text>
+
+    <rect x="1020" y="280" width="280" height="88" rx="18" fill="#FFEDD5" stroke="#C2410C" stroke-width="2"/>
+    <text x="1160" y="320" text-anchor="middle" font-size="20" font-weight="700">CSV tracing</text>
+    <text x="1160" y="346" text-anchor="middle" font-size="14">voq / sram / dram / port stats</text>
+
+    <rect x="1020" y="410" width="280" height="88" rx="18" fill="#FFEDD5" stroke="#C2410C" stroke-width="2"/>
+    <text x="1160" y="450" text-anchor="middle" font-size="20" font-weight="700">AI workload reports</text>
+    <text x="1160" y="476" text-anchor="middle" font-size="14">completion time / throughput</text>
+
+    <rect x="1020" y="540" width="280" height="72" rx="18" fill="#FFEDD5" stroke="#C2410C" stroke-width="2"/>
+    <text x="1160" y="582" text-anchor="middle" font-size="20" font-weight="700">test.py / smoke checks</text>
+
+    <line x1="290" y1="206" x2="470" y2="206" stroke="#2563EB" stroke-width="4" marker-end="url(#arrow13)"/>
+    <line x1="290" y1="324" x2="470" y2="352" stroke="#2563EB" stroke-width="4" marker-end="url(#arrow13)"/>
+    <line x1="290" y1="454" x2="470" y2="206" stroke="#2563EB" stroke-width="4" marker-end="url(#arrow13)"/>
+    <line x1="290" y1="576" x2="470" y2="494" stroke="#2563EB" stroke-width="4" marker-end="url(#arrow13)"/>
+
+    <line x1="890" y1="206" x2="1020" y2="206" stroke="#EA580C" stroke-width="4" marker-end="url(#arrow13)"/>
+    <line x1="890" y1="352" x2="1020" y2="324" stroke="#EA580C" stroke-width="4" marker-end="url(#arrow13)"/>
+    <line x1="890" y1="494" x2="1020" y2="454" stroke="#EA580C" stroke-width="4" marker-end="url(#arrow13)"/>
+    <line x1="890" y1="494" x2="1020" y2="576" stroke="#EA580C" stroke-width="4" marker-end="url(#arrow13)"/>
+  </g>
+</svg>

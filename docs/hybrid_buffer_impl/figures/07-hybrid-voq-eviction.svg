@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="520" viewBox="0 0 1000 520">
+  <defs>
+    <style>
+      .title { font: 700 24px sans-serif; fill: #1F2937; }
+      .label { font: 600 16px sans-serif; fill: #1F2937; }
+      .small { font: 500 13px sans-serif; fill: #4B5563; }
+      .data { fill: #CCFBF1; stroke: #0F766E; stroke-width: 2; rx: 14; }
+      .gray { fill: #E2E8F0; stroke: #475569; stroke-width: 2; rx: 12; }
+      .event { fill: #FFEDD5; stroke: #C2410C; stroke-width: 2; rx: 12; }
+      .line { stroke: #475569; stroke-width: 2.2; fill: none; marker-end: url(#arrow); }
+      .dash { stroke: #C2410C; stroke-width: 2.2; fill: none; stroke-dasharray: 8 6; marker-end: url(#arrow2); }
+    </style>
+    <marker id="arrow" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#475569"/></marker>
+    <marker id="arrow2" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#C2410C"/></marker>
+  </defs>
+  <text x="36" y="42" class="title">Hybrid VOQ Eviction Path</text>
+  <rect x="80" y="96" width="250" height="300" class="data"/>
+  <text x="152" y="130" class="label">PrimaryQueue (SRAM)</text>
+  <rect x="112" y="168" width="186" height="44" class="gray"/><text x="162" y="196" class="label">item A</text>
+  <rect x="112" y="228" width="186" height="44" class="gray"/><text x="162" y="256" class="label">item B</text>
+  <rect x="112" y="288" width="186" height="44" class="gray"/><text x="162" y="316" class="label">item C</text>
+
+  <rect x="674" y="96" width="250" height="300" class="data"/>
+  <text x="738" y="130" class="label">SecondaryQueue (DRAM)</text>
+  <rect x="706" y="218" width="186" height="44" class="event"/><text x="753" y="246" class="label">evicted bundle</text>
+
+  <rect x="398" y="182" width="208" height="126" class="event"/>
+  <text x="456" y="218" class="label">DoEvict()</text>
+  <text x="433" y="246" class="small">pop from PrimaryQueue head</text>
+  <text x="421" y="270" class="small">accumulate chunkOccupy <= maxChunkNum</text>
+  <text x="444" y="294" class="small">enqueue into SecondaryQueue</text>
+
+  <path d="M298 192 H388" class="line"/>
+  <path d="M606 246 H696" class="line"/>
+  <path d="M288 310 C344 310, 352 328, 398 328" class="dash"/>
+  <text x="120" y="442" class="small">logical move inside VOQ; real DRAM write happens later in TrafficManager::PacketEvicted()</text>
+</svg>
