@@ -1,6 +1,0 @@
-input_dir=/home/ttang/ns-3-hybrid-buffer/examples/hybrid-buffer/sndlib/directed-geant-uhlig-15min-over-4months-ALL
-port_rate_gbps=100
-epoch_duration_us=1000
-epochs_per_output=1
-matrix_mode=oversubscribed_dst
-target_switch_load=0.5

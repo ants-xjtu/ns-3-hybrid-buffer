@@ -260,3 +260,6 @@ res/
 AGENTS.md
 
 results/
+
+examples/hybrid-buffer/star-sim-backbone-tests/matrices/
+examples/hybrid-buffer/star-sim-backbone-tests/traces/
