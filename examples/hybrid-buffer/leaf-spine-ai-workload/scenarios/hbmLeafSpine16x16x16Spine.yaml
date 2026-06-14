@@ -16,7 +16,7 @@ MemorySystem:
     impl: HBM
     org:
       preset: HBM_2Gb
-      channel: 16
+      channel: 32
     timing:
       preset: HBM_2Gbps
 

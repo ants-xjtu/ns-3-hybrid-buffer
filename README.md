@@ -101,10 +101,12 @@ Useful options:
 - `--TopologyYaml=<path>` defaults to `examples/hybrid-buffer/leaf-spine-ai-workload/scenarios/topology100GLeafSpine16x16x16.yaml`
 - `--Workload=alltoall|alltoallv|ring`
 - `--GroupMode=stride|stride16|contiguous<N>|leaf-balanced<N>` where `leaf-balanced<N>` creates groups of size `N` with the same number of servers from every leaf
-- `--bm=dt-sram|dt-evict|bbm|occamy|pushout|dt-spill|themis`
+- `--bm=dt-sram|dt-evict|bbm|occamy|pushout|dt-spill|themis` sets the default scheme for both leaf and spine
+- `--LeafBm=<bm>` and `--SpineBm=<bm>` optionally override the leaf or spine scheme independently
 - `--NumRounds=<round count>`
-- `--MaxNodeRxBytes=<bytes>`
+- `--MessageSizeBytes=<bytes>`
 - `--StopTimeMs=<simulation stop time in ms>`
+- `--RdmaWindowBdps=<positive integer>` defaults to `1`; `2` means a `2 * BDP` RDMA window
 - `--RdmaInitialRate=<rate string>` such as `1Gbps`
 - `--RdmaRtoUs=<microseconds>` defaults to `40000`
 
@@ -112,16 +114,24 @@ Examples:
 
 ```shell
 ./run-leaf-spine-ai-workload-16x16x16-100g.sh
-WORKLOADS=alltoallv BMS=dt-sram GROUP_MODE_LIST="leaf-balanced16 leaf-balanced32 leaf-balanced64" RX_MB="2 4" ./run-leaf-spine-ai-workload-16x16x16-400g.sh
-WORKLOADS=ring BMS=dt-sram RX_MB="256" ./run-leaf-spine-ai-workload-4x8x16.sh
+WORKLOADS=alltoallv BMS=dt-sram GROUP_MODE_LIST="leaf-balanced16 leaf-balanced32 leaf-balanced64" MESSAGE_SIZE_MB="2 4" ./run-leaf-spine-ai-workload-16x16x16-400g.sh
+LEAF_BMS=dt-sram SPINE_BMS="dt-spill themis" WORKLOADS=alltoallv GROUP_MODE=leaf-balanced16 MESSAGE_SIZE_MB="2" ./run-leaf-spine-ai-workload-16x16x16-400g.sh
+WORKLOADS=alltoallv BMS=dt-sram GROUP_MODE=leaf-balanced16 MESSAGE_SIZE_MB="2" ./run-leaf-spine-ai-workload-8x16x8-400g.sh
+WORKLOADS=alltoall BMS=dt-sram GROUP_MODE=leaf-balanced9 MESSAGE_SIZE_MB="2" ./run-leaf-spine-ai-workload-8x9x16-400g-800g.sh
+WORKLOADS=alltoallv BMS=dt-sram GROUP_MODE=leaf-balanced9 MESSAGE_SIZE_MB="2" ./run-leaf-spine-ai-workload-16x9x16-400g.sh
+WORKLOADS=alltoallv BMS=dt-sram GROUP_MODE=leaf-balanced18 MESSAGE_SIZE_MB="2" ./run-leaf-spine-ai-workload-16x18x16-400g.sh
+WORKLOADS=ring BMS=dt-sram MESSAGE_SIZE_MB="256" ./run-leaf-spine-ai-workload-4x8x16.sh
 ```
 
 The root leaf-spine AI workload scripts sweep every
-`WORKLOADS x BMS x GROUP_MODE_LIST x RX_MB` combination. By default,
-`GROUP_MODE_LIST` uses topology-appropriate `leaf-balanced<N>` modes. `RX_MB`
+`WORKLOADS x BMS x GROUP_MODE_LIST x MESSAGE_SIZE_MB` combination by default, where `BMS`
+keeps leaf and spine on the same scheme. Set `LEAF_BMS` and/or `SPINE_BMS` to
+sweep `WORKLOADS x LEAF_BMS x SPINE_BMS x GROUP_MODE_LIST x MESSAGE_SIZE_MB` instead. By default,
+`GROUP_MODE_LIST` uses topology-appropriate `leaf-balanced<N>` modes. `MESSAGE_SIZE_MB`
 is the power-of-two sequence from 2 MiB to 512 MiB, stored as MB values for
 readability. Set `GROUP_MODE` to run one explicit legacy group mode instead of
-the `GROUP_MODE_LIST` sweep.
+the `GROUP_MODE_LIST` sweep. Set `RDMA_WINDOW_BDPS` to run with an RDMA window
+of one or more BDPs.
 
 ## Getting access to the ns-3 documentation
 

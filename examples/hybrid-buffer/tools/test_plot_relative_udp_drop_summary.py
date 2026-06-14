@@ -10,6 +10,7 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 SCRIPT = REPO_ROOT / "examples/hybrid-buffer/tools/plot_relative_udp_drop_summary.py"
+SCENARIO_SCRIPT = REPO_ROOT / "examples/hybrid-buffer/tools/plot_relative_udp_scenario_summary.py"
 
 
 def load_script_module():
@@ -20,13 +21,39 @@ def load_script_module():
     return module
 
 
+def load_scenario_script_module():
+    spec = importlib.util.spec_from_file_location("plot_relative_udp_scenario_summary", SCENARIO_SCRIPT)
+    module = importlib.util.module_from_spec(spec)
+    assert spec.loader is not None
+    spec.loader.exec_module(module)
+    return module
+
+
 class PlotRelativeUdpDropSummaryTest(unittest.TestCase):
-    def test_pushout_style_is_registered(self):
+    def test_bm_styles_are_registered(self):
         module = load_script_module()
-        self.assertIn("pushout", module.BMS)
-        plot_args = module.get_bm_plot_args("pushout")
-        self.assertIn("color", plot_args)
-        self.assertIn("marker", plot_args)
+        for bm in ("pushout", "dt-sram"):
+            self.assertIn(bm, module.BMS)
+            plot_args = module.get_bm_plot_args(bm)
+            self.assertIn("color", plot_args)
+            self.assertIn("marker", plot_args)
+
+    def test_parse_run_scenario_supports_new_and_legacy_names(self):
+        module = load_script_module()
+        new = module.parse_run_scenario(Path("/tmp/400G-20%-10ms"), 10)
+        self.assertIsNotNone(new)
+        self.assertEqual(new.run_name, "400G-20%-10ms")
+        self.assertEqual(new.gbps, 80.0)
+        self.assertEqual(new.link_gbps, 400.0)
+        self.assertEqual(new.load_percent, 20.0)
+
+        legacy = module.parse_run_scenario(Path("/tmp/80g-10ms"), 10)
+        self.assertIsNotNone(legacy)
+        self.assertEqual(legacy.gbps, 80.0)
+        self.assertIsNone(legacy.link_gbps)
+        self.assertIsNone(legacy.load_percent)
+
+        self.assertIsNone(module.parse_run_scenario(Path("/tmp/400G-20%-1ms"), 10))
 
     def write_usage_csv(self, path: Path, value_key: str, values: list[tuple[float, int]]) -> None:
         fieldnames = {
@@ -113,7 +140,7 @@ class PlotRelativeUdpDropSummaryTest(unittest.TestCase):
         module = load_script_module()
         with tempfile.TemporaryDirectory() as tmpdir:
             root = Path(tmpdir)
-            run_dir = root / "bbm" / "40g-1ms"
+            run_dir = root / "bbm" / "100G-40%-1ms"
             run_dir.mkdir(parents=True)
             flow_dir = run_dir / "flow-monitor"
             flow_dir.mkdir(parents=True)
@@ -161,7 +188,11 @@ class PlotRelativeUdpDropSummaryTest(unittest.TestCase):
                 [
                     {
                         "bm": "bbm",
-                        "gbps": 40,
+                        "run_name": "100G-40%-1ms",
+                        "gbps": 40.0,
+                        "link_gbps": 100.0,
+                        "load_percent": 40.0,
+                        "segment_ms": 1,
                         "tx_packets": 15,
                         "rx_packets": 12,
                         "tx_bytes": 1500,
@@ -193,6 +224,67 @@ class PlotRelativeUdpDropSummaryTest(unittest.TestCase):
                     }
                 },
             )
+
+    def test_resolve_output_dir_appends_link_rate_for_default_summary_dir(self):
+        module = load_script_module()
+        self.assertEqual(
+            module.resolve_output_dir(Path("/tmp/results/summary"), 100.0),
+            Path("/tmp/results/summary-100G"),
+        )
+        self.assertEqual(
+            module.resolve_output_dir(Path("/tmp/results/custom-summary"), 100.0),
+            Path("/tmp/results/custom-summary"),
+        )
+        self.assertEqual(
+            module.resolve_output_dir(Path("/tmp/results/summary"), None),
+            Path("/tmp/results/summary"),
+        )
+
+    def test_parse_bm_filter_accepts_commas_spaces_and_dedupes(self):
+        module = load_script_module()
+        self.assertEqual(module.parse_bm_filter("bbm, occamy dt-sram,bbm"), ["bbm", "occamy", "dt-sram"])
+        with self.assertRaises(module.argparse.ArgumentTypeError):
+            module.parse_bm_filter("bbm,unknown")
+
+    def test_collect_rows_can_filter_by_bm_list(self):
+        module = load_script_module()
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            for bm in ("bbm", "occamy"):
+                run_dir = root / bm / "100G-80%-10ms"
+                run_dir.mkdir(parents=True)
+                self.write_tm_stats_csv(
+                    run_dir / f"tm-stats-{module.TEST_NAME}.csv",
+                    [(0.1, 100)],
+                    [(0.1, 200)],
+                )
+
+            rows, _ = module.collect_rows(root, 10, module.TEST_NAME, bms=["bbm"])
+
+            self.assertEqual(len(rows), 1)
+            self.assertEqual(rows[0]["bm"], "bbm")
+
+    def test_collect_rows_can_filter_new_format_runs_by_link_gbps(self):
+        module = load_script_module()
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            for run_name in ("100G-80%-10ms", "400G-20%-10ms"):
+                run_dir = root / "bbm" / run_name
+                run_dir.mkdir(parents=True)
+                self.write_tm_stats_csv(
+                    run_dir / f"tm-stats-{module.TEST_NAME}.csv",
+                    [(0.1, 100)],
+                    [(0.1, 200)],
+                )
+
+            rows, scenario_usage = module.collect_rows(root, 10, module.TEST_NAME, link_gbps=100.0)
+
+            self.assertEqual(len(rows), 1)
+            self.assertEqual(rows[0]["run_name"], "100G-80%-10ms")
+            self.assertEqual(rows[0]["gbps"], 80.0)
+            self.assertEqual(rows[0]["link_gbps"], 100.0)
+            self.assertEqual(rows[0]["load_percent"], 80.0)
+            self.assertEqual(set(scenario_usage), {80.0})
 
     def test_write_usage_csv_outputs_long_format_rows(self):
         module = load_script_module()
@@ -254,6 +346,8 @@ class PlotRelativeUdpDropSummaryTest(unittest.TestCase):
                 results_root=root,
                 output_dir=output_dir,
                 segment_ms=1,
+                link_gbps=None,
+                bm=list(module.BMS),
                 test_name=module.TEST_NAME,
             )
             self.assertEqual(module.main(), 0)
@@ -265,9 +359,61 @@ class PlotRelativeUdpDropSummaryTest(unittest.TestCase):
             self.assertTrue((output_dir / "avg-total-buffered-bytes-vs-gbps.pdf").is_file())
             self.assertTrue((output_dir / "avg-wcache-usage-bytes-vs-gbps.png").is_file())
             self.assertTrue((output_dir / "avg-wcache-usage-bytes-vs-gbps.pdf").is_file())
+            self.assertFalse((output_dir / "scenario-usage").exists())
+
+    def test_scenario_main_writes_per_bandwidth_usage_outputs(self):
+        scenario_module = load_scenario_script_module()
+        common = scenario_module.common
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir) / "results"
+            output_dir = Path(tmpdir) / "summary"
+            run_dir = root / "bbm" / "30g-1ms"
+            flow_dir = run_dir / "flow-monitor"
+            flow_dir.mkdir(parents=True)
+            (flow_dir / f"flow-monitor-{common.TEST_NAME}.xml").write_text(
+                """<FlowMonitor>
+<FlowStats>
+  <Flow flowId="1" txBytes="1000" rxBytes="900" txPackets="10" rxPackets="9" lostPackets="0"/>
+</FlowStats>
+</FlowMonitor>
+""",
+                encoding="ascii",
+            )
+            self.write_tm_stats_csv(
+                run_dir / f"tm-stats-{common.TEST_NAME}.csv",
+                [(0.1, 128), (0.2, 256)],
+                [(0.1, 1024), (0.2, 2048)],
+                sram_dropped_pkts=[0, 2],
+                dram_dropped_pkts=[0, 5],
+            )
+            self.write_usage_csv(
+                run_dir / "wbuffer" / f"wcache-usage-{common.TEST_NAME}.csv",
+                "allocated_wbuffer_bytes",
+                [(0.1, 64), (0.2, 128)],
+            )
+
+            scenario_module.parse_args = lambda: scenario_module.argparse.Namespace(
+                results_root=root,
+                output_dir=output_dir,
+                segment_ms=1,
+                link_gbps=None,
+                bm=list(common.BMS),
+                test_name=common.TEST_NAME,
+            )
+            self.assertEqual(scenario_module.main(), 0)
+            self.assertTrue(
+                (output_dir / "scenario-usage" / "30g-sram-buffered-bytes-by-bm.csv").is_file()
+            )
             self.assertTrue(
                 (output_dir / "scenario-usage" / "30g-sram-buffered-bytes-by-bm.pdf").is_file()
             )
+            self.assertTrue(
+                (output_dir / "scenario-usage" / "30g-dram-buffered-bytes-by-bm.pdf").is_file()
+            )
+            self.assertTrue(
+                (output_dir / "scenario-usage" / "30g-wcache-usage-by-bm.pdf").is_file()
+            )
+            self.assertFalse((output_dir / "relative-udp-drop-summary.csv").exists())
 
     def test_collect_rows_without_flow_monitor_falls_back_to_tm_stats(self):
         module = load_script_module()

@@ -81,6 +81,48 @@ class PacketCsvToSingleNodeBackboneTest(unittest.TestCase):
 
             self.assertEqual([row["time_us"] for row in rows], [0, 10])
 
+    def test_hash_mapping_uses_destination_prefix(self):
+        module = load_script_module()
+
+        self.assertEqual(module.hash_key_for_dip("10.0.0.2"), "10.0.0.0/24")
+        self.assertEqual(module.hash_key_for_dip("10.0.0.200"), "10.0.0.0/24")
+        self.assertEqual(module.hash_key_for_dip("10.0.1.2"), "10.0.1.0/24")
+        self.assertEqual(module.hash_key_for_dip("2001:db8:abcd:1::2"), "2001:db8:abcd::/48")
+        self.assertEqual(module.hash_key_for_dip("2001:db8:abcd:ffff::2"), "2001:db8:abcd::/48")
+        self.assertEqual(module.hash_key_for_dip("2001:db8:abce::2"), "2001:db8:abce::/48")
+
+        same_ipv4_prefix_a = module.hash_to_port("10.0.0.2", 32)
+        same_ipv4_prefix_b = module.hash_to_port("10.0.0.200", 32)
+        same_ipv6_prefix_a = module.hash_to_port("2001:db8:abcd:1::2", 32)
+        same_ipv6_prefix_b = module.hash_to_port("2001:db8:abcd:ffff::2", 32)
+
+        self.assertEqual(same_ipv4_prefix_a, same_ipv4_prefix_b)
+        self.assertEqual(same_ipv6_prefix_a, same_ipv6_prefix_b)
+        self.assertTrue(0 <= same_ipv4_prefix_a < 31)
+        self.assertTrue(0 <= same_ipv6_prefix_a < 31)
+
+    def test_packets_with_same_destination_prefix_aggregate_to_same_port_column(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp_path = Path(tmpdir)
+            input_csv = tmp_path / "packets.csv"
+            input_csv.write_text(
+                "packet_size,time,sip,dip,sport,dport\n"
+                "40,1.000001,10.0.0.1,10.0.0.9,1000,2000\n"
+                "60,1.000001,10.0.0.2,10.0.0.200,3000,4000\n",
+                encoding="ascii",
+            )
+
+            module = load_script_module()
+            rows = list(module.iter_packet_csv_bins(input_csv))
+            nonzero_ports = [
+                column
+                for column in (f"port{i}_bytes" for i in range(31))
+                if rows[0][column] != 0
+            ]
+
+            self.assertEqual(len(nonzero_ports), 1)
+            self.assertEqual(rows[0][nonzero_ports[0]], 100)
+
     def test_iter_packet_csv_bins_respects_configured_bin_size(self):
         with tempfile.TemporaryDirectory() as tmpdir:
             tmp_path = Path(tmpdir)
@@ -173,6 +215,44 @@ class PacketCsvToSingleNodeBackboneTest(unittest.TestCase):
 
             self.assertEqual(rows[0]["time_us"], "0")
             self.assertEqual(sum(int(rows[0][f"port{i}_bytes"]) for i in range(31)), 64)
+
+    def test_cli_supports_configurable_port_count(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp_path = Path(tmpdir)
+            input_csv = tmp_path / "packets.csv"
+            output_csv = tmp_path / "backbone.csv"
+            input_csv.write_text(
+                "packet_size,time,sip,dip,sport,dport\n"
+                "64,2.000001,192.0.2.1,198.51.100.2,80,50000\n",
+                encoding="ascii",
+            )
+
+            subprocess.run(
+                [
+                    "python3",
+                    str(SCRIPT),
+                    str(input_csv),
+                    "--output",
+                    str(output_csv),
+                    "--port-count",
+                    "48",
+                    "--bin-size-us",
+                    "10",
+                    "--zero-base-time",
+                ],
+                check=True,
+                capture_output=True,
+                text=True,
+            )
+
+            with output_csv.open(newline="", encoding="ascii") as handle:
+                reader = csv.DictReader(handle)
+                rows = list(reader)
+
+            self.assertEqual(len(reader.fieldnames), 48)
+            self.assertEqual(reader.fieldnames[0], "time_us")
+            self.assertEqual(reader.fieldnames[-1], "port46_bytes")
+            self.assertEqual(sum(int(rows[0][f"port{i}_bytes"]) for i in range(47)), 64)
 
     def test_rejects_missing_columns(self):
         with tempfile.TemporaryDirectory() as tmpdir:

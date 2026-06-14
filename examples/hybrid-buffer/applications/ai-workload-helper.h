@@ -8,6 +8,7 @@
 #include "ns3/node-container.h"
 
 #include <string>
+#include <functional>
 #include <unordered_map>
 
 namespace ns3
@@ -26,6 +27,7 @@ struct AiWorkloadTopologyContext
     uint32_t window = 0;
     uint64_t rtt = 0;
     Time stopTime = Seconds(0);
+    std::function<int32_t(uint32_t, uint32_t, uint16_t, uint16_t, uint16_t)> ecmpSpineResolver;
 };
 
 class AiWorkloadHelper

@@ -10,6 +10,23 @@ namespace ns3
 namespace hb
 {
 
+namespace
+{
+
+std::string
+BuildFlowOutputFileFromJctPath(const std::string& jctOutputFile, const std::string& simName)
+{
+    const std::string filename = "ai-flows-" + simName + ".csv";
+    const std::size_t slash = jctOutputFile.find_last_of('/');
+    if (slash == std::string::npos)
+    {
+        return filename;
+    }
+    return jctOutputFile.substr(0, slash + 1) + filename;
+}
+
+} // namespace
+
 void
 AiWorkloadHelper::SetScenario(const AiWorkloadScenario& scenario)
 {
@@ -52,8 +69,11 @@ AiWorkloadHelper::Install(const AiWorkloadTopologyContext& context) const
     const AiWorkloadScenario scenario = ResolveScenario();
     const std::string jctOutputFile =
         !m_jctOutputFile.empty() ? m_jctOutputFile : ("ai-jct-" + context.simName + ".csv");
+    const std::string flowOutputFile =
+        BuildFlowOutputFileFromJctPath(jctOutputFile, context.simName);
     WorkloadTracker::GetInstance().InstallScenario(scenario, context);
     WorkloadTracker::GetInstance().SetJctOutputFile(jctOutputFile);
+    WorkloadTracker::GetInstance().SetFlowOutputFile(flowOutputFile);
     WorkloadTracker::GetInstance().StartFirstRound();
 }
 

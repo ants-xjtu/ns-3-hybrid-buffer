@@ -45,6 +45,7 @@ class LeafSpineSimHelper : public MultiNodeBase
     void SetRdmaInitialRate(const DataRate& initialRate);
     void SetRdmaRto(Time rto);
     Time GetRdmaRto() const;
+    void SetRdmaDataTrafficClass(uint32_t trafficClass);
     void SetRdmaWindow(uint32_t windowBytes);
     void SetAiWorkloadJctOutputFile(const std::string& path);
     void SetAiWorkloadConfig(const AiWorkloadConfig& config);
@@ -275,6 +276,11 @@ class LeafSpineSimHelper : public MultiNodeBase
     void InstallRdmaHostStack();
     void PopulateRdmaRoutingTables();
     void EnsureRdmaFctTracing();
+    int32_t ResolveEcmpSpineForFlow(uint32_t srcServerId,
+                                    uint32_t dstServerId,
+                                    uint16_t sport,
+                                    uint16_t dport,
+                                    uint16_t pg);
     uint64_t ResolveSpinePortEgressBufferSizeBytes(uint32_t portId) const;
     uint64_t ResolveLeafPortEgressBufferSizeBytes(uint32_t portId) const;
     uint64_t ResolveSpinePortVoqMaxQueueSizeBytes(uint32_t portId) const;
@@ -340,6 +346,7 @@ class LeafSpineSimHelper : public MultiNodeBase
     std::string m_rdmaFlowFile;
     std::vector<RdmaFlowSpec> m_rdmaFlows;
     uint16_t m_rdmaDefaultPg;
+    uint32_t m_rdmaDataTrafficClass;
     Time m_rdmaDefaultBaseRtt;
     Time m_rdmaDefaultStopTime;
     DataRate m_rdmaInitialRate;

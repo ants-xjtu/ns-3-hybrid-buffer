@@ -25,6 +25,33 @@ ValidateGroupMatrix(const std::vector<uint32_t>& group,
     }
 }
 
+void
+ValidateGroupMetadata(const std::vector<uint32_t>& group, const AiWorkloadGroupMetadata& metadata)
+{
+    const std::size_t n = group.size();
+    NS_ABORT_MSG_IF(metadata.logicalIds.size() != n,
+                    "AI workload group logical ID count must match group size");
+    NS_ABORT_MSG_IF(metadata.zipfRankOrder.size() != n,
+                    "AI workload group Zipf rank order count must match group size");
+
+    std::vector<bool> seenLogicalIds(n, false);
+    std::vector<bool> seenRankOrder(n, false);
+    for (std::size_t i = 0; i < n; ++i)
+    {
+        const uint32_t logicalId = metadata.logicalIds[i];
+        NS_ABORT_MSG_IF(logicalId >= n, "AI workload logical ID out of range");
+        NS_ABORT_MSG_IF(seenLogicalIds[logicalId], "AI workload logical IDs must be unique");
+        seenLogicalIds[logicalId] = true;
+
+        const uint32_t nodeIndex = metadata.zipfRankOrder[i];
+        NS_ABORT_MSG_IF(nodeIndex >= n, "AI workload Zipf rank order index out of range");
+        NS_ABORT_MSG_IF(seenRankOrder[nodeIndex], "AI workload Zipf rank order must be unique");
+        NS_ABORT_MSG_IF(metadata.logicalIds[nodeIndex] != i,
+                        "AI workload logical IDs must match Zipf rank order");
+        seenRankOrder[nodeIndex] = true;
+    }
+}
+
 } // namespace
 
 void
@@ -40,6 +67,16 @@ ValidateAiWorkloadScenario(const AiWorkloadScenario& scenario)
 
     const bool matrixDriven = scenario.workloadType == AiWorkloadType::AllToAll ||
                               scenario.workloadType == AiWorkloadType::AllToAllV;
+
+    if (!scenario.groupMetadata.empty())
+    {
+        NS_ABORT_MSG_IF(scenario.groupMetadata.size() != scenario.groups.size(),
+                        "AI workload metadata group count must match group count");
+        for (std::size_t g = 0; g < scenario.groups.size(); ++g)
+        {
+            ValidateGroupMetadata(scenario.groups[g], scenario.groupMetadata[g]);
+        }
+    }
 
     if (!matrixDriven)
     {

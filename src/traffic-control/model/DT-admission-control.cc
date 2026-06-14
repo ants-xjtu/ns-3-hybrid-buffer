@@ -72,7 +72,7 @@ DTAdmissionControl::DoCheckAdmission(Ptr<QueueDiscItem> item)
     uint32_t sramBufferRequired = (size + sramBufferSize - 1) / sramBufferSize;
     uint32_t sramBufferRemain = onChipBuffer->GetNFreeOnChipBuffer();
 
-    uint32_t maxQueueSize = voqManager->GetMaxQueueSize(voqId);
+    uint64_t maxQueueSize = voqManager->GetMaxQueueSize(voqId);
     if (voqManager->GetNTotalBytes(voqId) + item->GetSize() > maxQueueSize) {
         // AQM drop
         return {AdmissionCheckResult::DROP, DropClass::AQM};

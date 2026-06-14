@@ -3,7 +3,10 @@
 #include "../applications/ai-workload-tracker.h"
 
 #include "ns3/internet-stack-helper.h"
+#include "ns3/ipv4.h"
 #include "ns3/ipv4-header.h"
+#include "ns3/ipv4-route.h"
+#include "ns3/ipv4-routing-protocol.h"
 #include "ns3/ppp-header.h"
 #include "ns3/qbb-helper.h"
 #include "ns3/qbb-point-to-point-helper.h"
@@ -11,6 +14,7 @@
 #include "ns3/rdma-driver.h"
 #include "ns3/rdma-header.h"
 #include "ns3/rdma-hw.h"
+#include "ns3/socket.h"
 #include "ns3/udp-header.h"
 
 #include <cstdint>
@@ -89,6 +93,7 @@ LeafSpineSimHelper::LeafSpineSimHelper(std::string simName, Time start, Time sto
     m_rdmaFlowFile.clear();
     m_rdmaFlows.clear();
     m_rdmaDefaultPg = 0;
+    m_rdmaDataTrafficClass = 7;
     m_rdmaDefaultBaseRtt = TimeStep(0);
     m_rdmaDefaultStopTime = TimeStep(0);
     m_rdmaInitialRate = DataRate("0bps");
@@ -709,6 +714,13 @@ LeafSpineSimHelper::GetRdmaRto() const
 }
 
 void
+LeafSpineSimHelper::SetRdmaDataTrafficClass(uint32_t trafficClass)
+{
+    NS_LOG_FUNCTION(this << trafficClass);
+    m_rdmaDataTrafficClass = trafficClass;
+}
+
+void
 LeafSpineSimHelper::SetRdmaWindow(uint32_t windowBytes)
 {
     NS_LOG_FUNCTION(this << windowBytes);
@@ -805,6 +817,67 @@ LeafSpineSimHelper::PopulateRdmaRoutingTables()
             rdmaHw->AddTableEntry(dstAddress, static_cast<uint32_t>(rdmaNicIndex));
         }
     }
+}
+
+int32_t
+LeafSpineSimHelper::ResolveEcmpSpineForFlow(uint32_t srcServerId,
+                                            uint32_t dstServerId,
+                                            uint16_t sport,
+                                            uint16_t dport,
+                                            uint16_t pg)
+{
+    (void)pg;
+
+    NS_ABORT_MSG_IF(srcServerId >= GetServerCount(),
+                    "ECMP spine log source server id out of range: " << srcServerId);
+    NS_ABORT_MSG_IF(dstServerId >= GetServerCount(),
+                    "ECMP spine log destination server id out of range: " << dstServerId);
+    NS_ABORT_MSG_IF(m_nServersPerLeaf == 0, "ECMP spine log requires servers per leaf > 0");
+
+    const uint32_t srcLeafId = srcServerId / m_nServersPerLeaf;
+    const uint32_t dstLeafId = dstServerId / m_nServersPerLeaf;
+    if (srcLeafId == dstLeafId)
+    {
+        return -1;
+    }
+
+    Ptr<Node> leafNode = m_leaves.Get(srcLeafId);
+    Ptr<Ipv4> ipv4 = leafNode->GetObject<Ipv4>();
+    NS_ABORT_MSG_IF(ipv4 == nullptr, "ECMP spine log missing IPv4 on leaf " << srcLeafId);
+    Ptr<Ipv4RoutingProtocol> routing = ipv4->GetRoutingProtocol();
+    NS_ABORT_MSG_IF(routing == nullptr,
+                    "ECMP spine log missing routing protocol on leaf " << srcLeafId);
+
+    UdpHeader udpHeader;
+    udpHeader.SetSourcePort(sport);
+    udpHeader.SetDestinationPort(dport);
+    Ptr<Packet> packet = Create<Packet>(0);
+    packet->AddHeader(udpHeader);
+
+    Ipv4Header ipHeader;
+    ipHeader.SetSource(m_serverInterfaces[srcServerId].GetAddress(0));
+    ipHeader.SetDestination(m_serverInterfaces[dstServerId].GetAddress(0));
+    ipHeader.SetProtocol(0x11);
+    ipHeader.SetTtl(64);
+    ipHeader.SetTos(0);
+
+    Socket::SocketErrno errno_ = Socket::ERROR_NOTERROR;
+    Ptr<Ipv4Route> route = routing->RouteOutput(packet, ipHeader, nullptr, errno_);
+    NS_ABORT_MSG_IF(route == nullptr,
+                    "ECMP spine log failed to resolve route from server "
+                        << srcServerId << " to server " << dstServerId);
+
+    Ptr<NetDevice> outputDevice = route->GetOutputDevice();
+    for (uint32_t port = m_nServersPerLeaf; port < m_leafDevices[srcLeafId].GetN(); ++port)
+    {
+        if (m_leafDevices[srcLeafId].Get(port) == outputDevice)
+        {
+            return static_cast<int32_t>(port - m_nServersPerLeaf);
+        }
+    }
+
+    NS_ABORT_MSG("ECMP spine log resolved a non-spine output device for server "
+                 << srcServerId << " -> " << dstServerId);
 }
 
 void
@@ -1177,7 +1250,6 @@ LeafSpineSimHelper::ConfigRdmaTraffic(const std::string& rdmaFlowFile)
     LoadRdmaFlowsFromCsv(m_rdmaFlowFile);
 
     m_enableRdmaTraffic = !m_rdmaFlows.empty();
-    m_rdmaDefaultPg = 0;
     m_rdmaDefaultBaseRtt = GetRtt();
     m_rdmaDefaultStopTime = m_stopTime;
     m_rdmaNextPort = 20000;
@@ -1500,7 +1572,6 @@ LeafSpineSimHelper::CreateTraffic()
 
     if (m_enableAiWorkload && m_aiWorkloadHelper.HasWorkload())
     {
-        m_rdmaDefaultPg = 0;
         m_rdmaDefaultBaseRtt = GetRtt();
         m_rdmaDefaultStopTime = m_stopTime;
         m_rdmaNextPort = 20000;
@@ -1523,6 +1594,14 @@ LeafSpineSimHelper::CreateTraffic()
         context.window = m_rdmaWindow != 0 ? m_rdmaWindow : GetSafeDefaultRdmaWindow();
         context.rtt = GetRtt().GetNanoSeconds();
         context.stopTime = m_stopTime;
+        context.ecmpSpineResolver =
+            [this](uint32_t srcServerId,
+                   uint32_t dstServerId,
+                   uint16_t sport,
+                   uint16_t dport,
+                   uint16_t pg) {
+                return ResolveEcmpSpineForFlow(srcServerId, dstServerId, sport, dport, pg);
+            };
         m_aiWorkloadHelper.Install(context);
         return;
     }
@@ -1567,7 +1646,7 @@ LeafSpineSimHelper::SetupRouterPacketFilterDefault()
                                         0xffff,
                                         0,
                                         0xffff,
-                                        7);
+                                        m_rdmaDataTrafficClass);
             rootFilter->AddClassifyRule(RDMA_ACK_PROTOCOL,
                                         Ipv4Address::GetAny(),
                                         Ipv4Address::GetAny(),
@@ -1609,7 +1688,7 @@ LeafSpineSimHelper::SetupRouterPacketFilterDefault()
                                         0xffff,
                                         0,
                                         0xffff,
-                                        7);
+                                        m_rdmaDataTrafficClass);
             rootFilter->AddClassifyRule(RDMA_ACK_PROTOCOL,
                                         Ipv4Address::GetAny(),
                                         Ipv4Address::GetAny(),

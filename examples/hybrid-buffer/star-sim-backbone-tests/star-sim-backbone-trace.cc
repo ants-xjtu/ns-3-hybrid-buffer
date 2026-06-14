@@ -107,18 +107,58 @@ RateToString(double rateGbps)
     return stream.str();
 }
 
-void
-ApplyStarTopologyConfigWithRate(BackboneTraceSimHelper& simHelper,
-                                const ns3::hb::TopologyYamlConfig& topologyConfig,
-                                double portRateGbps)
+bool
+HasCommandLineValue(int argc, char* argv[], const std::string& name)
 {
-    ns3::hb::ApplyStarTopologyConfig(simHelper, topologyConfig);
-    const DataRate portRate(RateToString(portRateGbps));
-    simHelper.ConfigTopology(topologyConfig.topology.numHosts,
-                             portRate,
-                             portRate,
-                             MicroSeconds(topologyConfig.links.delayUs));
-    simHelper.SetMTU(topologyConfig.links.mtu);
+    const std::string flag = "--" + name;
+    const std::string flagWithEquals = flag + "=";
+    for (int i = 1; i < argc; ++i)
+    {
+        const std::string arg(argv[i]);
+        if (arg == flag || arg.rfind(flagWithEquals, 0) == 0)
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
+void
+ApplyStarTopologyOverrides(ns3::hb::TopologyYamlConfig& topologyConfig,
+                           uint32_t portCount,
+                           bool overridePortCount,
+                           double portRateGbps,
+                           bool overridePortRate,
+                           uint32_t linkDelayUs,
+                           bool overrideLinkDelay,
+                           uint32_t mtu,
+                           bool overrideMtu,
+                           uint32_t hostQueueMb,
+                           bool overrideHostQueue)
+{
+    if (overridePortCount)
+    {
+        topologyConfig.topology.numHosts = portCount;
+    }
+    if (overridePortRate)
+    {
+        const std::string portRate = RateToString(portRateGbps);
+        topologyConfig.links.hostToSwitchRate = portRate;
+        topologyConfig.links.switchToHostRate = portRate;
+    }
+    if (overrideLinkDelay)
+    {
+        topologyConfig.links.delayUs = linkDelayUs;
+    }
+    if (overrideMtu)
+    {
+        topologyConfig.links.mtu = mtu;
+    }
+    if (overrideHostQueue)
+    {
+        topologyConfig.starTrafficManager.hostQueueDiscBytes = static_cast<uint64_t>(hostQueueMb)
+                                                               << 20;
+    }
 }
 
 void
@@ -137,7 +177,13 @@ ConfigBufferManagement(ns3::hb::RelativePortUdpStarSimHelper& simHelper,
         simHelper.SetWCacheChunckSize(1024);
     }
 
-    if (strcasecmp(bm.c_str(), "dt-evict") == 0)
+    if (strcasecmp(bm.c_str(), "dt-sram") == 0)
+    {
+        simHelper.SetBufferModel(TrafficManagerConfig::BufferModel::SRAM_ONLY);
+        simHelper.SetBMPolicy(TrafficManagerConfig::BufferManagerPolicy::DT);
+        simHelper.SetAdminPolicy(TrafficManagerConfig::AdmissionPolicy::SRAM_ONLY);
+    }
+    else if (strcasecmp(bm.c_str(), "dt-evict") == 0)
     {
         simHelper.SetBufferModel(TrafficManagerConfig::BufferModel::SRAM_EVICT_DRAM);
         simHelper.SetBMPolicy(TrafficManagerConfig::BufferManagerPolicy::DT);
@@ -264,6 +310,12 @@ main(int argc, char* argv[])
     bool enableTracing = true;
     bool selfTest = false;
 
+    const bool overridePortRate = HasCommandLineValue(argc, argv, "PortRateGbps");
+    const bool overridePortCount = HasCommandLineValue(argc, argv, "PortCount");
+    const bool overrideLinkDelay = HasCommandLineValue(argc, argv, "LinkDelayUs");
+    const bool overrideMtu = HasCommandLineValue(argc, argv, "Mtu");
+    const bool overrideHostQueue = HasCommandLineValue(argc, argv, "HostQueueMb");
+
     CommandLine cmd(__FILE__);
     cmd.AddValue("CsvDir",
                  "Directory containing one per-source relative-traffic CSV file.",
@@ -312,20 +364,31 @@ main(int argc, char* argv[])
     {
         topologyConfig = ns3::hb::LoadTopologyYaml(topologyYaml);
         hasTopologyYaml = true;
-        if (portCount == 0)
+        if (!overridePortCount)
         {
             portCount = topologyConfig.topology.numHosts;
         }
-        NS_ABORT_MSG_IF(topologyConfig.topology.numHosts != portCount,
-                        "TopologyYaml numHosts must match PortCount");
+        ApplyStarTopologyOverrides(topologyConfig,
+                                   portCount,
+                                   overridePortCount,
+                                   portRateGbps,
+                                   overridePortRate,
+                                   linkDelayUs,
+                                   overrideLinkDelay,
+                                   mtu,
+                                   overrideMtu,
+                                   hostQueueMb,
+                                   overrideHostQueue);
     }
     else if (portCount == 0)
     {
         portCount = 32;
     }
+    NS_ABORT_MSG_IF(portCount == 0, "PortCount must be positive");
 
     const auto scenario = ns3::hb::LoadRelativePortTrafficScenario(csvDir, portCount);
-    const DataRate portRate(RateToString(portRateGbps));
+    const DataRate portRate = hasTopologyYaml ? DataRate(topologyConfig.links.hostToSwitchRate)
+                                              : DataRate(RateToString(portRateGbps));
     const Time simStart = Seconds(0);
     const Time simStop = scenario.lastEventTime +
                          ns3::hb::EstimateRelativePortDrainTime(scenario, portRate) +
@@ -334,7 +397,7 @@ main(int argc, char* argv[])
     BackboneTraceSimHelper simHelper(simName, simStart, simStop);
     if (hasTopologyYaml)
     {
-        ApplyStarTopologyConfigWithRate(simHelper, topologyConfig, portRateGbps);
+        ns3::hb::ApplyStarTopologyConfig(simHelper, topologyConfig);
     }
     else
     {

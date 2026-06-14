@@ -29,7 +29,7 @@ BM_STYLES = {
     "themis": {"color": "#500050", "marker": "*"},
 }
 JCT_TRACE_PATTERN = re.compile(r"^ai-jct-(?P<sim_name>.+)\.csv$")
-SCENARIO_RX_PATTERN = re.compile(r"^(?P<scenario>.+)-rx(?P<rx_mb>\d+)mb$", re.IGNORECASE)
+SCENARIO_SIZE_PATTERN = re.compile(r"^(?P<scenario>.+)-(?:rx|msg)(?P<message_size_mb>\d+)mb$", re.IGNORECASE)
 MMU_TRACE_PATTERN = re.compile(
     r"^mmu-stats-(?P<sim_name>.+)-(?P<role>leaf|spine)-(?P<index>\d+)\.csv$"
 )
@@ -43,27 +43,27 @@ BUFFER_BYTES_SCALE = 1024.0 * 1024.0
 METRIC_SPECS = [
     {
         "field": "p99_fct_ns",
-        "title": "Leaf-Spine p99 FCT vs RX Size",
+        "title": "Leaf-Spine p99 FCT vs Message Size",
         "ylabel": "p99 FCT",
-        "output_stem": "leaf-spine-p99-fct-vs-rxsize",
+        "output_stem": "leaf-spine-p99-fct-vs-msgsize",
     },
     {
         "field": "avg_fct_ns",
-        "title": "Leaf-Spine Average FCT vs RX Size",
+        "title": "Leaf-Spine Average FCT vs Message Size",
         "ylabel": "Average FCT",
-        "output_stem": "leaf-spine-avg-fct-vs-rxsize",
+        "output_stem": "leaf-spine-avg-fct-vs-msgsize",
     },
     {
         "field": "p99_jct_ns",
-        "title": "Leaf-Spine p99 JCT vs RX Size",
+        "title": "Leaf-Spine p99 JCT vs Message Size",
         "ylabel": "p99 JCT",
-        "output_stem": "leaf-spine-p99-jct-vs-rxsize",
+        "output_stem": "leaf-spine-p99-jct-vs-msgsize",
     },
     {
         "field": "avg_jct_ns",
-        "title": "Leaf-Spine Average JCT vs RX Size",
+        "title": "Leaf-Spine Average JCT vs Message Size",
         "ylabel": "Average JCT",
-        "output_stem": "leaf-spine-avg-jct-vs-rxsize",
+        "output_stem": "leaf-spine-avg-jct-vs-msgsize",
     },
 ]
 SWITCH_METRIC_SPECS = [
@@ -126,7 +126,7 @@ class SweepTrace:
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description=(
-            "Summarize leaf-spine RX sweep results and plot p99/average FCT/JCT vs RX size."
+            "Summarize leaf-spine message-size sweep results and plot p99/average FCT/JCT vs message size."
         )
     )
     parser.add_argument(
@@ -141,7 +141,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         dest="results_dir_flag",
         type=Path,
         default=None,
-        help="Result directory to scan recursively for RX sweep outputs.",
+        help="Result directory to scan recursively for message-size sweep outputs.",
     )
     parser.add_argument(
         "--output-dir",
@@ -155,16 +155,20 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="Only summarize one scenario prefix such as alltoallv-g8-skew08.",
     )
     parser.add_argument(
+        "--min-message-size-mb",
         "--min-rx-mb",
+        dest="min_rx_mb",
         type=int,
         default=2,
-        help="Minimum RX size in MB to include. Default: 2.",
+        help="Minimum message size in MB to include. Default: 2.",
     )
     parser.add_argument(
+        "--max-message-size-mb",
         "--max-rx-mb",
+        dest="max_rx_mb",
         type=int,
         default=64,
-        help="Maximum RX size in MB to include. Default: 64.",
+        help="Maximum message size in MB to include. Default: 64.",
     )
     parser.add_argument(
         "--time-unit",
@@ -176,7 +180,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     args.results_dir = (
         args.results_dir_flag
         or args.results_dir
-        or Path("results/leaf-spine-ai-workload/leaf-spine-ai-workload-8x8x16-rx-sweep")
+        or Path("results/leaf-spine-ai-workload/leaf-spine-ai-workload-8x8x16-message-size-sweep")
     )
     delattr(args, "results_dir_flag")
     return args
@@ -226,11 +230,11 @@ def discover_sweep_traces(
 
         bm_dir = jct_path.parent
         scenario_rx_dir = bm_dir.parent
-        scenario_match = SCENARIO_RX_PATTERN.fullmatch(scenario_rx_dir.name)
+        scenario_match = SCENARIO_SIZE_PATTERN.fullmatch(scenario_rx_dir.name)
         if scenario_match is None:
             continue
 
-        rx_size_mb = int(scenario_match.group("rx_mb"))
+        rx_size_mb = int(scenario_match.group("message_size_mb"))
         if rx_size_mb < min_rx_mb or rx_size_mb > max_rx_mb:
             continue
 
@@ -370,6 +374,7 @@ def summarize_sweep_traces(traces: list[SweepTrace]) -> list[dict[str, object]]:
         rows.append(
             {
                 "scenario": scenario,
+                "message_size_mb": rx_size_mb,
                 "rx_size_mb": rx_size_mb,
                 "bm": bm,
                 "trace_count": len(grouped[(scenario, rx_size_mb, bm)]),
@@ -400,6 +405,7 @@ def summarize_switch_trace(trace: SweepTrace) -> list[dict[str, object]]:
         rows.append(
             {
                 "scenario": trace.scenario,
+                "message_size_mb": trace.rx_size_mb,
                 "rx_size_mb": trace.rx_size_mb,
                 "bm": trace.bm,
                 "sim_name": trace.sim_name,
@@ -411,7 +417,7 @@ def summarize_switch_trace(trace: SweepTrace) -> list[dict[str, object]]:
                 "avg_total_buffered_bytes": mmu_summary["avg_total_buffered_bytes"],
                 "avg_sram_buffered_bytes": mmu_summary["avg_sram_buffered_bytes"],
                 "avg_dram_buffered_bytes": mmu_summary["avg_dram_buffered_bytes"],
-                # Current RX sweep outputs include node-local drop counters but not per-node
+                # Current message-size sweep outputs include node-local drop counters but not per-node
                 # forwarded packet totals, so drop_rate falls back to the node's share of all
                 # switch drops within the same run.
                 "drop_rate": 0.0,
@@ -455,6 +461,7 @@ def summarize_switch_traces(traces: list[SweepTrace]) -> list[dict[str, object]]
         summary_rows.append(
             {
                 "scenario": scenario,
+                "message_size_mb": rx_size_mb,
                 "rx_size_mb": rx_size_mb,
                 "bm": bm,
                 "role": role,
@@ -492,6 +499,7 @@ def write_summary_csv(rows: list[dict[str, object]], output_csv: Path) -> None:
             handle,
             fieldnames=[
                 "scenario",
+                "message_size_mb",
                 "rx_size_mb",
                 "bm",
                 "trace_count",
@@ -514,6 +522,7 @@ def write_switch_summary_csv(rows: list[dict[str, object]], output_csv: Path) ->
             handle,
             fieldnames=[
                 "scenario",
+                "message_size_mb",
                 "rx_size_mb",
                 "bm",
                 "role",
@@ -587,7 +596,7 @@ def plot_metric(
         axis.grid(True, linestyle=":", linewidth=0.8, alpha=0.7)
         axis.set_axisbelow(True)
 
-    axes[-1].set_xlabel("RX Size")
+    axes[-1].set_xlabel("Message Size")
     fig.suptitle(metric_spec["title"])
     if legend_handles:
         fig.legend(legend_handles, legend_labels, loc="upper center", ncol=len(legend_labels))
@@ -660,7 +669,7 @@ def plot_switch_summary(
 
     for axis in axes[-1]:
         if axis.get_visible():
-            axis.set_xlabel("RX Size")
+            axis.set_xlabel("Message Size")
 
     fig.suptitle(f"{scenario} {role_label(role)} {index} Summary")
     if legend_handles:
@@ -705,15 +714,15 @@ def main(argv: list[str] | None = None) -> int:
     )
     if not traces:
         raise SystemExit(
-            "No leaf-spine RX sweep traces found. Expected ai-jct-*.csv and matching "
-            "rdma/rdma-fct-*.csv files under <scenario>-rx<size>mb/<bm>/."
+            "No leaf-spine message-size sweep traces found. Expected ai-jct-*.csv and matching "
+            "rdma/rdma-fct-*.csv files under <scenario>-msg<size>mb/<bm>/ or legacy <scenario>-rx<size>mb/<bm>/."
         )
 
     summary_rows = summarize_sweep_traces(traces)
     if not summary_rows:
         raise SystemExit("No non-empty FCT/JCT traces found to summarize.")
 
-    output_csv = output_dir / "leaf-spine-rx-sweep-summary.csv"
+    output_csv = output_dir / "leaf-spine-message-size-sweep-summary.csv"
     write_summary_csv(summary_rows, output_csv)
     print(f"[summary] {output_csv}")
     for metric_spec in METRIC_SPECS:

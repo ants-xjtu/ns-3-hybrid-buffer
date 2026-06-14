@@ -30,6 +30,12 @@ struct AiWorkloadRound
     std::vector<std::vector<std::vector<uint64_t>>> groupMatrices;
 };
 
+struct AiWorkloadGroupMetadata
+{
+    std::vector<uint32_t> logicalIds;
+    std::vector<uint32_t> zipfRankOrder;
+};
+
 struct AiCollectiveParams
 {
     uint64_t messageSizeBytes = 0;
@@ -40,6 +46,7 @@ struct ZipfianIncastParams
 {
     double alpha = 0.8;
     uint64_t baseSizeBytes = 0;
+    uint32_t randomRankSeed = 1;
 };
 
 struct AiWorkloadConfig
@@ -55,6 +62,7 @@ struct AiWorkloadScenario
 {
     AiWorkloadType workloadType = AiWorkloadType::AllToAllV;
     std::vector<std::vector<uint32_t>> groups;
+    std::vector<AiWorkloadGroupMetadata> groupMetadata;
     AiCollectiveParams collective;
     std::vector<AiWorkloadRound> rounds;
 };

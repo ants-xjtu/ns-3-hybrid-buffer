@@ -19,10 +19,12 @@ def load_script_module():
 
 
 class BatchSampleSingleNodeBackboneSegmentsTest(unittest.TestCase):
-    def test_build_output_dir_uses_results_root_and_bandwidth(self):
+    def test_build_output_dir_uses_results_root_bandwidth_and_total_duration(self):
         module = load_script_module()
-        output_dir = module.build_output_dir(Path("/tmp/results"), 50, 1000)
-        self.assertEqual(output_dir, Path("/tmp/results/random-segment-traces-50g-1ms"))
+        output_dir = module.build_output_dir(Path("/tmp/results"), 100.0, 50.0, 1000)
+        self.assertEqual(output_dir, Path("/tmp/results/100G-50%-1ms"))
+        output_dir = module.build_output_dir(Path("/tmp/results"), 100.0, 50.0, 1000, 10)
+        self.assertEqual(output_dir, Path("/tmp/results/100G-50%-10ms"))
 
     def test_build_command_matches_scale_script_interface(self):
         module = load_script_module()
@@ -35,26 +37,36 @@ class BatchSampleSingleNodeBackboneSegmentsTest(unittest.TestCase):
             args = module.argparse.Namespace(
                 input=input_csv,
                 results_root=tmp_path / "results",
-                start_gbps=30,
-                end_gbps=90,
-                step_gbps=10,
+                link_gbps=100.0,
+                start_load_percent=20.0,
+                end_load_percent=90.0,
+                step_load_percent=10.0,
+                start_gbps=None,
+                end_gbps=None,
+                step_gbps=None,
                 num_segments=32,
+                segments_per_trace=10,
                 segment_us=1000,
                 input_bin_us=10,
                 scale_window_us=1000,
                 min_total_bytes=1,
                 seed=11,
+                port_count=32,
                 progress=True,
                 dry_run=False,
             )
 
-            cmd = module.build_command(args, 60)
+            cmd = module.build_command(args, module.LoadTarget(load_percent=60.0, target_gbps=60.0))
 
             self.assertEqual(cmd[0], module.sys.executable)
             self.assertEqual(cmd[1], str(module.SCALE_SCRIPT))
             self.assertIn("--sample-segments", cmd)
             self.assertIn("--progress", cmd)
-            self.assertIn(str(tmp_path / "results/random-segment-traces-60g-1ms"), cmd)
+            self.assertIn(str(tmp_path / "results/100G-60%-10ms"), cmd)
+            self.assertIn("--segments-per-trace", cmd)
+            self.assertIn("10", cmd)
+            self.assertIn("--target-gbps", cmd)
+            self.assertIn("60", cmd)
 
 
 if __name__ == "__main__":

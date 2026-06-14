@@ -7,8 +7,8 @@
 #include "ns3/core-module.h"
 
 #include <algorithm>
-#include <cstdlib>
 #include <cstdint>
+#include <cstdlib>
 #include <fstream>
 #include <limits>
 #include <string>
@@ -24,7 +24,7 @@ namespace
 constexpr uint32_t kDefaultNumSpines = 16;
 constexpr uint32_t kDefaultNumLeafs = 16;
 constexpr uint32_t kDefaultServersPerLeaf = 16;
-constexpr uint64_t kDefaultMaxNodeRxBytes = 150ull * 1024ull * 1024ull;
+constexpr uint64_t kDefaultMessageSizeBytes = 150ull * 1024ull * 1024ull;
 constexpr uint32_t kPureSramBufferNum = 1u << 20;
 const char* kDefaultTopologyYaml =
     "examples/hybrid-buffer/leaf-spine-ai-workload/scenarios/topology100GLeafSpine16x16x16.yaml";
@@ -154,9 +154,16 @@ BuildGroups(const std::string& groupMode, uint32_t numLeafs, uint32_t serversPer
 }
 
 uint64_t
-ResolveRdmaWindowBytes(uint64_t requestedWindowBytes, LeafSpineSimHelper& simHelper)
+ResolveRdmaWindowBdps(uint32_t requestedWindowBdps, LeafSpineSimHelper& simHelper)
 {
-    const uint64_t resolved = requestedWindowBytes == 0 ? simHelper.GetBdp() : requestedWindowBytes;
+    NS_ABORT_MSG_IF(requestedWindowBdps == 0, "RdmaWindowBdps must be greater than 0");
+
+    const uint64_t bdp = simHelper.GetBdp();
+    constexpr uint64_t maxWindow = std::numeric_limits<uint32_t>::max();
+    NS_ABORT_MSG_IF(bdp > maxWindow / requestedWindowBdps,
+                    "RDMA window exceeds uint32_t range: " << bdp << " * " << requestedWindowBdps);
+
+    const uint64_t resolved = bdp * requestedWindowBdps;
     NS_ABORT_MSG_IF(resolved > std::numeric_limits<uint32_t>::max(),
                     "RDMA window exceeds uint32_t range: " << resolved);
     return resolved;
@@ -165,7 +172,7 @@ ResolveRdmaWindowBytes(uint64_t requestedWindowBytes, LeafSpineSimHelper& simHel
 std::vector<std::vector<std::vector<std::vector<uint64_t>>>>
 BuildAllToAllMatrices(const std::vector<std::vector<uint32_t>>& groups,
                       uint32_t numRounds,
-                      uint64_t maxNodeRxBytes)
+                      uint64_t messageSizeBytes)
 {
     std::vector<std::vector<std::vector<std::vector<uint64_t>>>> perRoundGroupMatrices;
     perRoundGroupMatrices.reserve(numRounds);
@@ -182,8 +189,8 @@ BuildAllToAllMatrices(const std::vector<std::vector<uint32_t>>& groups,
 
             std::vector<std::vector<uint64_t>> matrix(groupSize,
                                                       std::vector<uint64_t>(groupSize, 0));
-            const uint64_t perSender = maxNodeRxBytes / (groupSize - 1);
-            const uint64_t remainder = maxNodeRxBytes % (groupSize - 1);
+            const uint64_t perSender = messageSizeBytes / (groupSize - 1);
+            const uint64_t remainder = messageSizeBytes % (groupSize - 1);
 
             for (uint32_t dst = 0; dst < groupSize; ++dst)
             {
@@ -213,123 +220,106 @@ BuildAllToAllMatrices(const std::vector<std::vector<uint32_t>>& groups,
 }
 
 uint64_t
-ResolveRingMessageSizeBytes(uint32_t groupSize, uint64_t maxNodeRxBytes)
+ResolveRingMessageSizeBytes(uint32_t groupSize, uint64_t messageSizeBytes)
 {
     NS_ABORT_MSG_IF(groupSize < 2, "Ring requires group size >= 2");
     const uint64_t perNodeReceiveEvents = 2ull * (groupSize - 1);
-    return std::max<uint64_t>(1, maxNodeRxBytes / perNodeReceiveEvents);
+    return std::max<uint64_t>(1, messageSizeBytes / perNodeReceiveEvents);
 }
 
-void
-ConfigureBufferModel(LeafSpineSimHelper& simHelper,
-                     const std::string& bm,
-                     bool keepFixedConfig = false)
+TrafficManagerConfig
+ConfigureSingleBufferModel(TrafficManagerConfig config,
+                           const std::string& bm,
+                           bool keepFixedConfig = false)
 {
-    TrafficManagerConfig leafConfig = simHelper.GetLeafConfig();
-    TrafficManagerConfig spineConfig = simHelper.GetSpineConfig();
-
     if (strcasecmp(bm.c_str(), "dt-sram") == 0)
     {
-        leafConfig.bufferModel = TrafficManagerConfig::BufferModel::SRAM_ONLY;
-        spineConfig.bufferModel = TrafficManagerConfig::BufferModel::SRAM_ONLY;
-        leafConfig.bmPolicy = TrafficManagerConfig::BufferManagerPolicy::DT;
-        spineConfig.bmPolicy = TrafficManagerConfig::BufferManagerPolicy::DT;
-        leafConfig.admissionPolicy = TrafficManagerConfig::AdmissionPolicy::SRAM_ONLY;
-        spineConfig.admissionPolicy = TrafficManagerConfig::AdmissionPolicy::SRAM_ONLY;
+        config.bufferModel = TrafficManagerConfig::BufferModel::SRAM_ONLY;
+        config.bmPolicy = TrafficManagerConfig::BufferManagerPolicy::DT;
+        config.admissionPolicy = TrafficManagerConfig::AdmissionPolicy::SRAM_ONLY;
         if (!keepFixedConfig)
         {
-            leafConfig.sramBufferNum = kPureSramBufferNum;
-            spineConfig.sramBufferNum = kPureSramBufferNum;
+            config.sramBufferNum = kPureSramBufferNum;
         }
     }
     else if (strcasecmp(bm.c_str(), "dt-evict") == 0)
     {
-        leafConfig.bufferModel = TrafficManagerConfig::BufferModel::SRAM_EVICT_DRAM;
-        spineConfig.bufferModel = TrafficManagerConfig::BufferModel::SRAM_EVICT_DRAM;
-        leafConfig.bmPolicy = TrafficManagerConfig::BufferManagerPolicy::DT;
-        spineConfig.bmPolicy = TrafficManagerConfig::BufferManagerPolicy::DT;
-        leafConfig.admissionPolicy = TrafficManagerConfig::AdmissionPolicy::SRAM_ONLY;
-        spineConfig.admissionPolicy = TrafficManagerConfig::AdmissionPolicy::SRAM_ONLY;
+        config.bufferModel = TrafficManagerConfig::BufferModel::SRAM_EVICT_DRAM;
+        config.bmPolicy = TrafficManagerConfig::BufferManagerPolicy::DT;
+        config.admissionPolicy = TrafficManagerConfig::AdmissionPolicy::SRAM_ONLY;
         if (!keepFixedConfig)
         {
-            leafConfig.sramBufferNum = 64 << 10;
-            spineConfig.sramBufferNum = 64 << 10;
+            config.sramBufferNum = 64 << 10;
         }
     }
     else if (strcasecmp(bm.c_str(), "bbm") == 0)
     {
-        leafConfig.bufferModel = TrafficManagerConfig::BufferModel::DRAM_DIRECT;
-        spineConfig.bufferModel = TrafficManagerConfig::BufferModel::DRAM_DIRECT;
-        leafConfig.bmPolicy = TrafficManagerConfig::BufferManagerPolicy::BANDWIDTH_AWARE;
-        spineConfig.bmPolicy = TrafficManagerConfig::BufferManagerPolicy::BANDWIDTH_AWARE;
-        leafConfig.admissionPolicy = TrafficManagerConfig::AdmissionPolicy::HYBRID;
-        spineConfig.admissionPolicy = TrafficManagerConfig::AdmissionPolicy::HYBRID;
+        config.bufferModel = TrafficManagerConfig::BufferModel::DRAM_DIRECT;
+        config.bmPolicy = TrafficManagerConfig::BufferManagerPolicy::BANDWIDTH_AWARE;
+        config.admissionPolicy = TrafficManagerConfig::AdmissionPolicy::HYBRID;
         if (!keepFixedConfig)
         {
-            leafConfig.sramBufferNum = 64 << 10;
-            spineConfig.sramBufferNum = 64 << 10;
+            config.sramBufferNum = 64 << 10;
         }
     }
     else if (strcasecmp(bm.c_str(), "occamy") == 0)
     {
-        leafConfig.bufferModel = TrafficManagerConfig::BufferModel::SRAM_EVICT_DRAM;
-        spineConfig.bufferModel = TrafficManagerConfig::BufferModel::SRAM_EVICT_DRAM;
-        leafConfig.bmPolicy = TrafficManagerConfig::BufferManagerPolicy::OCCAMY;
-        spineConfig.bmPolicy = TrafficManagerConfig::BufferManagerPolicy::OCCAMY;
-        leafConfig.admissionPolicy = TrafficManagerConfig::AdmissionPolicy::SRAM_ONLY;
-        spineConfig.admissionPolicy = TrafficManagerConfig::AdmissionPolicy::SRAM_ONLY;
+        config.bufferModel = TrafficManagerConfig::BufferModel::SRAM_EVICT_DRAM;
+        config.bmPolicy = TrafficManagerConfig::BufferManagerPolicy::OCCAMY;
+        config.admissionPolicy = TrafficManagerConfig::AdmissionPolicy::SRAM_ONLY;
         if (!keepFixedConfig)
         {
-            leafConfig.sramBufferNum = 64 << 10;
-            spineConfig.sramBufferNum = 64 << 10;
+            config.sramBufferNum = 64 << 10;
         }
     }
     else if (strcasecmp(bm.c_str(), "pushout") == 0)
     {
-        leafConfig.bufferModel = TrafficManagerConfig::BufferModel::SRAM_EVICT_DRAM;
-        spineConfig.bufferModel = TrafficManagerConfig::BufferModel::SRAM_EVICT_DRAM;
-        leafConfig.bmPolicy = TrafficManagerConfig::BufferManagerPolicy::PUSHOUT;
-        spineConfig.bmPolicy = TrafficManagerConfig::BufferManagerPolicy::PUSHOUT;
-        leafConfig.admissionPolicy = TrafficManagerConfig::AdmissionPolicy::SRAM_ONLY;
-        spineConfig.admissionPolicy = TrafficManagerConfig::AdmissionPolicy::SRAM_ONLY;
+        config.bufferModel = TrafficManagerConfig::BufferModel::SRAM_EVICT_DRAM;
+        config.bmPolicy = TrafficManagerConfig::BufferManagerPolicy::PUSHOUT;
+        config.admissionPolicy = TrafficManagerConfig::AdmissionPolicy::SRAM_ONLY;
         if (!keepFixedConfig)
         {
-            leafConfig.sramBufferNum = 64 << 10;
-            spineConfig.sramBufferNum = 64 << 10;
+            config.sramBufferNum = 64 << 10;
         }
     }
     else if (strcasecmp(bm.c_str(), "dt-spill") == 0)
     {
-        leafConfig.bufferModel = TrafficManagerConfig::BufferModel::DRAM_DIRECT;
-        spineConfig.bufferModel = TrafficManagerConfig::BufferModel::DRAM_DIRECT;
-        leafConfig.bmPolicy = TrafficManagerConfig::BufferManagerPolicy::DT;
-        spineConfig.bmPolicy = TrafficManagerConfig::BufferManagerPolicy::DT;
-        leafConfig.admissionPolicy = TrafficManagerConfig::AdmissionPolicy::HYBRID;
-        spineConfig.admissionPolicy = TrafficManagerConfig::AdmissionPolicy::HYBRID;
+        config.bufferModel = TrafficManagerConfig::BufferModel::DRAM_DIRECT;
+        config.bmPolicy = TrafficManagerConfig::BufferManagerPolicy::DT;
+        config.admissionPolicy = TrafficManagerConfig::AdmissionPolicy::HYBRID;
         if (!keepFixedConfig)
         {
-            leafConfig.sramBufferNum = 64 << 10;
-            spineConfig.sramBufferNum = 64 << 10;
+            config.sramBufferNum = 64 << 10;
         }
     }
     else if (strcasecmp(bm.c_str(), "themis") == 0)
     {
-        leafConfig.bufferModel = TrafficManagerConfig::BufferModel::DRAM_DIRECT;
-        spineConfig.bufferModel = TrafficManagerConfig::BufferModel::DRAM_DIRECT;
-        leafConfig.bmPolicy = TrafficManagerConfig::BufferManagerPolicy::THEMIS;
-        spineConfig.bmPolicy = TrafficManagerConfig::BufferManagerPolicy::THEMIS;
-        leafConfig.admissionPolicy = TrafficManagerConfig::AdmissionPolicy::HYBRID;
-        spineConfig.admissionPolicy = TrafficManagerConfig::AdmissionPolicy::HYBRID;
+        config.bufferModel = TrafficManagerConfig::BufferModel::DRAM_DIRECT;
+        config.bmPolicy = TrafficManagerConfig::BufferManagerPolicy::THEMIS;
+        config.admissionPolicy = TrafficManagerConfig::AdmissionPolicy::HYBRID;
         if (!keepFixedConfig)
         {
-            leafConfig.sramBufferNum = 64 << 10;
-            spineConfig.sramBufferNum = 64 << 10;
+            config.sramBufferNum = 64 << 10;
         }
     }
     else
     {
         NS_ABORT_MSG("Unsupported bm: " << bm);
     }
+
+    return config;
+}
+
+void
+ConfigureBufferModel(LeafSpineSimHelper& simHelper,
+                     const std::string& leafBm,
+                     const std::string& spineBm,
+                     bool keepFixedConfig = false)
+{
+    TrafficManagerConfig leafConfig =
+        ConfigureSingleBufferModel(simHelper.GetLeafConfig(), leafBm, keepFixedConfig);
+    TrafficManagerConfig spineConfig =
+        ConfigureSingleBufferModel(simHelper.GetSpineConfig(), spineBm, keepFixedConfig);
 
     simHelper.SetLeafConfig(leafConfig);
     simHelper.SetSpineConfig(spineConfig);
@@ -349,10 +339,10 @@ RunSelfTest()
                              MicroSeconds(1),
                              MicroSeconds(1));
 
-    NS_ABORT_MSG_IF(ResolveRdmaWindowBytes(0, simHelper) != simHelper.GetBdp(),
-                    "Expected default RDMA window to equal 1 BDP");
-    NS_ABORT_MSG_IF(ResolveRdmaWindowBytes(4096, simHelper) != 4096,
-                    "Expected explicit RDMA window override to be used");
+    NS_ABORT_MSG_IF(ResolveRdmaWindowBdps(1, simHelper) != simHelper.GetBdp(),
+                    "Expected 1x RDMA window to equal 1 BDP");
+    NS_ABORT_MSG_IF(ResolveRdmaWindowBdps(2, simHelper) != 2 * simHelper.GetBdp(),
+                    "Expected 2x RDMA window to equal 2 BDPs");
 
     const auto stride16Groups = BuildGroups("stride", 16, 16);
     NS_ABORT_MSG_IF(stride16Groups.size() != 16 || stride16Groups[0].size() != 16,
@@ -369,8 +359,7 @@ RunSelfTest()
                     "Expected contiguous128 to build two groups of 128 hosts");
 
     const auto leafBalanced16Groups = BuildGroups("leaf-balanced16", 16, 16);
-    NS_ABORT_MSG_IF(leafBalanced16Groups.size() != 16 ||
-                        leafBalanced16Groups[0].size() != 16,
+    NS_ABORT_MSG_IF(leafBalanced16Groups.size() != 16 || leafBalanced16Groups[0].size() != 16,
                     "Expected leaf-balanced16 to build 16 groups of 16 hosts");
     NS_ABORT_MSG_IF(leafBalanced16Groups[0][0] != 0 || leafBalanced16Groups[0][1] != 16,
                     "Expected leaf-balanced16 to cover every leaf in slot order");
@@ -379,8 +368,7 @@ RunSelfTest()
     NS_ABORT_MSG_IF(leafBalanced32Groups.size() != 8 || leafBalanced32Groups[0].size() != 32,
                     "Expected leaf-balanced32 to build 8 groups of 32 hosts");
     NS_ABORT_MSG_IF(leafBalanced32Groups[0][0] != 0 || leafBalanced32Groups[0][1] != 1 ||
-                        leafBalanced32Groups[0][2] != 16 ||
-                        leafBalanced32Groups[0][3] != 17,
+                        leafBalanced32Groups[0][2] != 16 || leafBalanced32Groups[0][3] != 17,
                     "Expected leaf-balanced32 to take two servers from every leaf");
 
     const auto leafBalanced16In4x8x16Groups = BuildGroups("leaf-balanced16", 8, 16);
@@ -388,22 +376,86 @@ RunSelfTest()
                         leafBalanced16In4x8x16Groups[0].size() != 16,
                     "Expected 4x8x16 leaf-balanced16 to build 8 groups of 16 hosts");
 
-    const auto allToAllMatrices = BuildAllToAllMatrices(stride16Groups, 1, kDefaultMaxNodeRxBytes);
+    const auto allToAllMatrices =
+        BuildAllToAllMatrices(stride16Groups, 1, kDefaultMessageSizeBytes);
     uint64_t rxTotal = 0;
     for (uint32_t src = 0; src < allToAllMatrices[0][0].size(); ++src)
     {
         rxTotal += allToAllMatrices[0][0][src][0];
     }
-    NS_ABORT_MSG_IF(rxTotal != kDefaultMaxNodeRxBytes,
-                    "Expected all-to-all matrix to preserve the per-node receive target");
+    NS_ABORT_MSG_IF(rxTotal != kDefaultMessageSizeBytes,
+                    "Expected all-to-all matrix to preserve the per-node message size target");
 
-    NS_ABORT_MSG_IF(ResolveRingMessageSizeBytes(16, kDefaultMaxNodeRxBytes) * 30 !=
-                        kDefaultMaxNodeRxBytes,
+    AiWorkloadConfig allToAllVCfg;
+    allToAllVCfg.workloadType = AiWorkloadType::AllToAllV;
+    allToAllVCfg.patternType = AiPatternType::ZipfianIncast;
+    allToAllVCfg.numRounds = 1;
+    allToAllVCfg.groups = {{0, 1, 2, 3}, {4, 5, 6, 7}};
+    allToAllVCfg.zipfianIncast.alpha = 0.8;
+    allToAllVCfg.zipfianIncast.baseSizeBytes = 1000;
+    allToAllVCfg.zipfianIncast.randomRankSeed = 7;
+    const auto allToAllVScenario = GenerateAiWorkloadScenario(allToAllVCfg);
+    const auto& allToAllVGroupMatrices = allToAllVScenario.rounds[0].groupMatrices;
+    NS_ABORT_MSG_IF(allToAllVGroupMatrices.size() != 2,
+                    "Expected AllToAllV self-test to generate two group matrices");
+    NS_ABORT_MSG_IF(allToAllVScenario.groupMetadata.size() != 2,
+                    "Expected AllToAllV self-test to generate group metadata");
+    NS_ABORT_MSG_IF(allToAllVScenario.groupMetadata[0].zipfRankOrder ==
+                        allToAllVScenario.groupMetadata[1].zipfRankOrder,
+                    "Expected AllToAllV groups to use different randomized destination rankings");
+    for (uint32_t groupId = 0; groupId < allToAllVGroupMatrices.size(); ++groupId)
+    {
+        const auto& matrix = allToAllVGroupMatrices[groupId];
+        const auto& metadata = allToAllVScenario.groupMetadata[groupId];
+        NS_ABORT_MSG_IF(metadata.logicalIds.size() != matrix.size(),
+                        "Expected AllToAllV logical ID metadata to match matrix size");
+        NS_ABORT_MSG_IF(metadata.zipfRankOrder.size() != matrix.size(),
+                        "Expected AllToAllV Zipf rank metadata to match matrix size");
+        for (uint32_t rank = 0; rank < metadata.zipfRankOrder.size(); ++rank)
+        {
+            NS_ABORT_MSG_IF(metadata.logicalIds[metadata.zipfRankOrder[rank]] != rank,
+                            "Expected AllToAllV logical IDs to follow shared Zipf rank order");
+        }
+
+        for (uint32_t src = 0; src < matrix.size(); ++src)
+        {
+            uint64_t txTotal = 0;
+            uint64_t previousRankBytes = 0;
+            bool havePreviousRank = false;
+            for (const uint32_t dst : metadata.zipfRankOrder)
+            {
+                if (src == dst)
+                {
+                    NS_ABORT_MSG_IF(matrix[src][dst] != 0,
+                                    "Expected AllToAllV self-test matrix diagonal to stay zero");
+                    continue;
+                }
+                if (havePreviousRank)
+                {
+                    NS_ABORT_MSG_IF(previousRankBytes < matrix[src][dst],
+                                    "Expected AllToAllV rows to follow shared Zipf rank order");
+                }
+                previousRankBytes = matrix[src][dst];
+                havePreviousRank = true;
+            }
+            for (uint32_t dst = 0; dst < matrix[src].size(); ++dst)
+            {
+                NS_ABORT_MSG_IF(src == dst && matrix[src][dst] != 0,
+                                "Expected AllToAllV self-test matrix diagonal to stay zero");
+                txTotal += matrix[src][dst];
+            }
+            NS_ABORT_MSG_IF(txTotal != allToAllVCfg.zipfianIncast.baseSizeBytes,
+                            "Expected AllToAllV matrix rows to preserve per-server send size");
+        }
+    }
+
+    NS_ABORT_MSG_IF(ResolveRingMessageSizeBytes(16, kDefaultMessageSizeBytes) * 30 !=
+                        kDefaultMessageSizeBytes,
                     "Expected 16-node ring message sizing to preserve the receive target");
-    NS_ABORT_MSG_IF(ResolveRingMessageSizeBytes(8, kDefaultMaxNodeRxBytes) == 0,
+    NS_ABORT_MSG_IF(ResolveRingMessageSizeBytes(8, kDefaultMessageSizeBytes) == 0,
                     "Expected 8-node ring message sizing to be non-zero");
 
-    ConfigureBufferModel(simHelper, "dt-sram");
+    ConfigureBufferModel(simHelper, "dt-sram", "dt-sram");
     const TrafficManagerConfig& pureLeafConfig = simHelper.GetLeafConfig();
     NS_ABORT_MSG_IF(pureLeafConfig.bufferModel != TrafficManagerConfig::BufferModel::SRAM_ONLY,
                     "Expected dt-sram to use SRAM_ONLY at leafs");
@@ -421,6 +473,25 @@ RunSelfTest()
     NS_ABORT_MSG_IF(pureSpineConfig.admissionPolicy !=
                         TrafficManagerConfig::AdmissionPolicy::SRAM_ONLY,
                     "Expected dt-sram to use SRAM_ONLY admission at spines");
+
+    ConfigureBufferModel(simHelper, "dt-sram", "dt-spill");
+    const TrafficManagerConfig& mixedLeafConfig = simHelper.GetLeafConfig();
+    NS_ABORT_MSG_IF(mixedLeafConfig.bufferModel != TrafficManagerConfig::BufferModel::SRAM_ONLY,
+                    "Expected mixed config to keep SRAM_ONLY at leafs");
+    NS_ABORT_MSG_IF(mixedLeafConfig.bmPolicy != TrafficManagerConfig::BufferManagerPolicy::DT,
+                    "Expected mixed config to use DT at leafs");
+    NS_ABORT_MSG_IF(mixedLeafConfig.admissionPolicy !=
+                        TrafficManagerConfig::AdmissionPolicy::SRAM_ONLY,
+                    "Expected mixed config to use SRAM_ONLY admission at leafs");
+
+    const TrafficManagerConfig& mixedSpineConfig = simHelper.GetSpineConfig();
+    NS_ABORT_MSG_IF(mixedSpineConfig.bufferModel != TrafficManagerConfig::BufferModel::DRAM_DIRECT,
+                    "Expected mixed config to use DRAM_DIRECT at spines");
+    NS_ABORT_MSG_IF(mixedSpineConfig.bmPolicy != TrafficManagerConfig::BufferManagerPolicy::DT,
+                    "Expected mixed config to use DT at spines");
+    NS_ABORT_MSG_IF(mixedSpineConfig.admissionPolicy !=
+                        TrafficManagerConfig::AdmissionPolicy::HYBRID,
+                    "Expected mixed config to use HYBRID admission at spines");
 }
 
 } // namespace
@@ -435,17 +506,21 @@ main(int argc, char* argv[])
     std::string workload = "alltoallv";
     std::string groupMode = "stride";
     std::string bm = "dt-sram";
+    std::string leafBm = "";
+    std::string spineBm = "";
     std::string outputDir = "";
     std::string jctOutputFile = "";
     std::string topologyYaml = kDefaultTopologyYaml;
     uint32_t numRounds = 1;
-    uint64_t maxNodeRxBytes = kDefaultMaxNodeRxBytes;
+    uint64_t messageSizeBytes = kDefaultMessageSizeBytes;
     uint32_t stopTimeMs = 1000;
     uint32_t measureWindowUs = 1;
     uint32_t progressIntervalUs = 0;
-    uint64_t rdmaWindowBytes = 0;
+    uint32_t rdmaWindowBdps = 1;
     uint32_t rdmaRtoUs = 40000;
+    uint32_t rdmaDataTrafficClass = 7;
     double allToAllVSkew = 0.8;
+    uint32_t allToAllVRandomRankSeed = 1;
     std::string rdmaInitialRate = "";
 
     CommandLine cmd(__FILE__);
@@ -455,22 +530,35 @@ main(int argc, char* argv[])
     cmd.AddValue("GroupMode",
                  "Host grouping mode: stride, stride16, contiguous<N>, or leaf-balanced<N>.",
                  groupMode);
-    cmd.AddValue("bm", "Type of buffer management scheme.", bm);
+    cmd.AddValue("bm", "Default buffer management scheme for both leaf and spine.", bm);
+    cmd.AddValue("LeafBm", "Optional buffer management scheme for leaf switches.", leafBm);
+    cmd.AddValue("SpineBm", "Optional buffer management scheme for spine switches.", spineBm);
     cmd.AddValue("OutputDir", "Directory for generated trace outputs.", outputDir);
     cmd.AddValue("JctOutputFile", "Explicit output path for the AI JCT CSV.", jctOutputFile);
     cmd.AddValue("TopologyYaml", "Topology/links/TrafficManager YAML file.", topologyYaml);
     cmd.AddValue("NumRounds", "Number of AI workload rounds.", numRounds);
-    cmd.AddValue("MaxNodeRxBytes", "Target receive volume per node per round.", maxNodeRxBytes);
+    cmd.AddValue("MessageSizeBytes",
+                 "Per-node message size in bytes for the selected workload.",
+                 messageSizeBytes);
     cmd.AddValue("StopTimeMs", "Simulation stop time in milliseconds.", stopTimeMs);
     cmd.AddValue("MeasureWindowUs", "Tracing measure window in microseconds.", measureWindowUs);
     cmd.AddValue("ProgressIntervalUs",
                  "Print simulation progress every N microseconds. Set to 0 to disable.",
                  progressIntervalUs);
-    cmd.AddValue("RdmaWindowBytes",
-                 "RDMA window in bytes. Set to 0 to use exactly 1 BDP.",
-                 rdmaWindowBytes);
+    cmd.AddValue("RdmaWindowBdps",
+                 "RDMA window as a positive integer multiple of BDP.",
+                 rdmaWindowBdps);
     cmd.AddValue("RdmaRtoUs", "RDMA retransmission timeout in microseconds.", rdmaRtoUs);
+    cmd.AddValue("RdmaDataTrafficClass",
+                 "Traffic class used by switches for RDMA data packets. ACK/NACK stay at TC0.",
+                 rdmaDataTrafficClass);
     cmd.AddValue("AllToAllVSkew", "Zipfian skew parameter for AllToAllV.", allToAllVSkew);
+    cmd.AddValue("AllToAllVRandomRankSeed",
+                 "Seed for per-group AllToAllV randomized Zipf destination ranking.",
+                 allToAllVRandomRankSeed);
+    cmd.AddValue("AllToAllVLogicalIdSeed",
+                 "Deprecated alias for AllToAllVRandomRankSeed.",
+                 allToAllVRandomRankSeed);
     cmd.AddValue("RdmaInitialRate",
                  "Optional initial RDMA per-QP rate, for example 50Gbps. Empty keeps line rate.",
                  rdmaInitialRate);
@@ -506,6 +594,15 @@ main(int argc, char* argv[])
                                  MicroSeconds(10));
     }
 
+    NS_ABORT_MSG_IF(rdmaDataTrafficClass >= simHelper.GetNPriorityLeaf(),
+                    "RdmaDataTrafficClass " << rdmaDataTrafficClass
+                                            << " must be smaller than leaf nTrafficClass "
+                                            << simHelper.GetNPriorityLeaf());
+    NS_ABORT_MSG_IF(rdmaDataTrafficClass >= simHelper.GetNPrioritySpine(),
+                    "RdmaDataTrafficClass " << rdmaDataTrafficClass
+                                            << " must be smaller than spine nTrafficClass "
+                                            << simHelper.GetNPrioritySpine());
+
     const auto groups = BuildGroups(groupMode, numLeafs, serversPerLeaf);
 
     if (!outputDir.empty())
@@ -517,9 +614,12 @@ main(int argc, char* argv[])
     {
         simHelper.SetProgressInterval(MicroSeconds(progressIntervalUs));
     }
-    ConfigureBufferModel(simHelper, bm, !topologyYaml.empty());
+    const std::string resolvedLeafBm = leafBm.empty() ? bm : leafBm;
+    const std::string resolvedSpineBm = spineBm.empty() ? bm : spineBm;
+    ConfigureBufferModel(simHelper, resolvedLeafBm, resolvedSpineBm, !topologyYaml.empty());
+    simHelper.SetRdmaDataTrafficClass(rdmaDataTrafficClass);
     simHelper.SetRdmaWindow(
-        static_cast<uint32_t>(ResolveRdmaWindowBytes(rdmaWindowBytes, simHelper)));
+        static_cast<uint32_t>(ResolveRdmaWindowBdps(rdmaWindowBdps, simHelper)));
     simHelper.SetRdmaRto(MicroSeconds(rdmaRtoUs));
 
     if (!jctOutputFile.empty())
@@ -536,7 +636,7 @@ main(int argc, char* argv[])
         simHelper.SetAiWorkloadScenario(BuildAiWorkloadScenarioFromMatrices(
             AiWorkloadType::AllToAll,
             groups,
-            BuildAllToAllMatrices(groups, numRounds, maxNodeRxBytes)));
+            BuildAllToAllMatrices(groups, numRounds, messageSizeBytes)));
     }
     else if (workload == "alltoallv")
     {
@@ -546,7 +646,8 @@ main(int argc, char* argv[])
         cfg.numRounds = numRounds;
         cfg.groups = groups;
         cfg.zipfianIncast.alpha = allToAllVSkew;
-        cfg.zipfianIncast.baseSizeBytes = maxNodeRxBytes;
+        cfg.zipfianIncast.baseSizeBytes = messageSizeBytes;
+        cfg.zipfianIncast.randomRankSeed = allToAllVRandomRankSeed;
         simHelper.SetAiWorkloadConfig(cfg);
     }
     else if (workload == "ring")
@@ -555,7 +656,7 @@ main(int argc, char* argv[])
         ringScenario.workloadType = AiWorkloadType::RingAllReduce;
         ringScenario.groups = groups;
         ringScenario.collective.messageSizeBytes =
-            ResolveRingMessageSizeBytes(groups.front().size(), maxNodeRxBytes);
+            ResolveRingMessageSizeBytes(groups.front().size(), messageSizeBytes);
         for (uint32_t round = 0; round < numRounds; ++round)
         {
             ringScenario.rounds.push_back({round, {}});

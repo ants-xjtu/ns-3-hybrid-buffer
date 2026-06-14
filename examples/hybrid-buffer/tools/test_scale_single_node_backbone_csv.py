@@ -21,8 +21,13 @@ def load_script_module():
     return module
 
 
-def build_row(time_us: int, total_bytes: int, port_index: int = 0) -> str:
-    ports = ["0"] * 31
+def build_row(
+    time_us: int,
+    total_bytes: int,
+    port_index: int = 0,
+    port_count: int = 32,
+) -> str:
+    ports = ["0"] * (port_count - 1)
     ports[port_index] = str(total_bytes)
     return ",".join([str(time_us)] + ports)
 
@@ -128,6 +133,47 @@ class ScaleSingleNodeBackboneCsvTest(unittest.TestCase):
         self.assertEqual(len(segments), 3)
         self.assertLessEqual(segments[0]["end_row_index"], segments[1]["start_row_index"])
         self.assertLessEqual(segments[1]["end_row_index"], segments[2]["start_row_index"])
+
+    def test_group_segments_for_traces_balances_segments_per_trace(self):
+        module = load_script_module()
+        segments = [
+            {"start_row_index": index * 2, "end_row_index": index * 2 + 2}
+            for index in range(6)
+        ]
+
+        groups = module.group_segments_for_traces(
+            segments,
+            num_traces=2,
+            segments_per_trace=3,
+            seed=11,
+        )
+        groups_again = module.group_segments_for_traces(
+            segments,
+            num_traces=2,
+            segments_per_trace=3,
+            seed=11,
+        )
+
+        self.assertEqual(groups, groups_again)
+        self.assertEqual([len(group) for group in groups], [3, 3])
+        assigned = sorted(segment["start_row_index"] for group in groups for segment in group)
+        self.assertEqual(assigned, [0, 2, 4, 6, 8, 10])
+
+    def test_group_segments_for_traces_preserves_order_for_single_segment_per_trace(self):
+        module = load_script_module()
+        segments = [
+            {"start_row_index": index * 2, "end_row_index": index * 2 + 2}
+            for index in range(3)
+        ]
+
+        groups = module.group_segments_for_traces(
+            segments,
+            num_traces=3,
+            segments_per_trace=1,
+            seed=11,
+        )
+
+        self.assertEqual(groups, [[segment] for segment in segments])
 
     def test_collect_window_totals_for_selected_range(self):
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -366,6 +412,59 @@ class ScaleSingleNodeBackboneCsvTest(unittest.TestCase):
             self.assertEqual(trace_rows[0]["time_us"], "0")
             self.assertEqual(trace_rows[-1]["time_us"], "3")
 
+    def test_cli_sample_segments_supports_configurable_port_count(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp_path = Path(tmpdir)
+            input_csv = tmp_path / "input-48.csv"
+            output_dir = tmp_path / "traces"
+            input_csv.write_text(
+                "time_us," + ",".join(f"port{i}_bytes" for i in range(47)) + "\n"
+                + "".join(
+                    build_row(time_us, 2000, port_count=48) + "\n" for time_us in range(12)
+                ),
+                encoding="ascii",
+            )
+
+            subprocess.run(
+                [
+                    "python3",
+                    str(SCRIPT),
+                    "--sample-segments",
+                    "--input",
+                    str(input_csv),
+                    "--output-dir",
+                    str(output_dir),
+                    "--num-segments",
+                    "2",
+                    "--segment-us",
+                    "4",
+                    "--input-bin-us",
+                    "1",
+                    "--target-gbps",
+                    "16",
+                    "--port-count",
+                    "48",
+                    "--scale-window-us",
+                    "4",
+                    "--min-total-bytes",
+                    "1",
+                    "--seed",
+                    "11",
+                ],
+                check=True,
+                capture_output=True,
+                text=True,
+            )
+
+            files = sorted(output_dir.glob("trace-*.csv"))
+            self.assertEqual(len(files), 2)
+            with files[0].open(newline="", encoding="ascii") as handle:
+                reader = csv.DictReader(handle)
+                rows = list(reader)
+            self.assertEqual(len(reader.fieldnames), 48)
+            self.assertEqual(reader.fieldnames[-1], "port46_bytes")
+            self.assertEqual(rows[0]["time_us"], "0")
+
     def test_rejects_segments_below_min_total_bytes(self):
         with tempfile.TemporaryDirectory() as tmpdir:
             tmp_path = Path(tmpdir)
@@ -471,6 +570,55 @@ class ScaleSingleNodeBackboneCsvTest(unittest.TestCase):
 
             files = sorted(path.name for path in output_dir.glob("trace-*.csv"))
             self.assertEqual(files, ["trace-00.csv", "trace-01.csv", "trace-02.csv", "trace-03.csv"])
+
+    def test_cli_fixed_bin_fast_path_concatenates_segments_per_trace(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp_path = Path(tmpdir)
+            input_csv = tmp_path / "input.csv"
+            output_dir = tmp_path / "traces-concat"
+            input_csv.write_text(
+                "time_us," + ",".join(f"port{i}_bytes" for i in range(31)) + "\n"
+                + "".join(build_row(time_us * 10, 2000) + "\n" for time_us in range(12)),
+                encoding="ascii",
+            )
+
+            subprocess.run(
+                [
+                    "python3",
+                    str(SCRIPT),
+                    "--sample-segments",
+                    "--input",
+                    str(input_csv),
+                    "--output-dir",
+                    str(output_dir),
+                    "--num-segments",
+                    "2",
+                    "--segments-per-trace",
+                    "3",
+                    "--segment-us",
+                    "20",
+                    "--input-bin-us",
+                    "10",
+                    "--target-gbps",
+                    "16",
+                    "--scale-window-us",
+                    "20",
+                    "--min-total-bytes",
+                    "1",
+                    "--seed",
+                    "11",
+                ],
+                check=True,
+                capture_output=True,
+                text=True,
+            )
+
+            files = sorted(output_dir.glob("trace-*.csv"))
+            self.assertEqual([path.name for path in files], ["trace-00.csv", "trace-01.csv"])
+            for path in files:
+                with path.open(newline="", encoding="ascii") as handle:
+                    rows = list(csv.DictReader(handle))
+                self.assertEqual([row["time_us"] for row in rows], ["0", "10", "20", "30", "40", "50"])
 
     def test_cli_fixed_bin_fast_path_accepts_sparse_input_times(self):
         with tempfile.TemporaryDirectory() as tmpdir:

@@ -5,10 +5,12 @@ import copy
 import csv
 import logging
 import os
+import re
 import shutil
 import xml.etree.ElementTree as ET
 from collections import defaultdict
 from pathlib import Path
+from typing import NamedTuple
 
 import matplotlib
 
@@ -18,13 +20,12 @@ from matplotlib.markers import CapStyle
 from matplotlib.markers import JoinStyle
 from matplotlib.markers import MarkerStyle
 
-
 REPO_ROOT = Path(__file__).resolve().parents[3]
-DEFAULT_RESULTS_ROOT = REPO_ROOT / "results" / "star-sim-backbone-trace-drain20ms"
+DEFAULT_RESULTS_ROOT = REPO_ROOT / "results" / "star-sim-backbone-tests" / "relative-udp-variants" / "runs" / "star-sim-backbone-trace-sram32MB-dram8GB-default"
 DEFAULT_OUTPUT_DIR = DEFAULT_RESULTS_ROOT / "summary"
 TEST_NAME = "star-sim-backbone-trace"
-BMS = ["dt-evict", "bbm", "occamy", "pushout", "themis"]
-markers = ("o", "x", ">", "+", "*")
+BMS = ["dt-evict", "bbm", "occamy", "pushout", "themis", "dt-sram"]
+markers = ("o", "x", ">", "+", "*", "s")
 mstyles = []
 for marker in markers:
     mstyle = MarkerStyle(
@@ -71,6 +72,12 @@ markerstyles = (
         "marker": mstyles[4],
         "markevery": 1,
         "markersize": 20,
+    },
+    {
+        "marker": mstyles[5],
+        "markevery": 1,
+        "markersize": 14,
+        "markerfacecolor": "None",
     },
 )
 style_fname = "paper.mplstyle"
@@ -256,24 +263,115 @@ class LinePointPlot(LinePlot):
         return plot_args
 
 
+def format_number(value: float) -> str:
+    return f"{value:g}"
+
+
+class RunScenario(NamedTuple):
+    run_dir: Path
+    run_name: str
+    gbps: float
+    segment_ms: int
+    link_gbps: float | None = None
+    load_percent: float | None = None
+
+
+def parse_run_scenario(run_dir: Path, expected_segment_ms: int) -> RunScenario | None:
+    new_match = re.match(
+        r"^([0-9]+(?:\.[0-9]+)?)G-([0-9]+(?:\.[0-9]+)?)%-([0-9]+)ms$",
+        run_dir.name,
+        re.IGNORECASE,
+    )
+    if new_match:
+        link_gbps = float(new_match.group(1))
+        load_percent = float(new_match.group(2))
+        segment_ms = int(new_match.group(3))
+        if segment_ms != expected_segment_ms:
+            return None
+        return RunScenario(
+            run_dir=run_dir,
+            run_name=run_dir.name,
+            gbps=link_gbps * load_percent / 100.0,
+            segment_ms=segment_ms,
+            link_gbps=link_gbps,
+            load_percent=load_percent,
+        )
+
+    old_match = re.match(
+        r"^([0-9]+(?:\.[0-9]+)?)g-([0-9]+)ms$",
+        run_dir.name,
+        re.IGNORECASE,
+    )
+    if old_match:
+        segment_ms = int(old_match.group(2))
+        if segment_ms != expected_segment_ms:
+            return None
+        return RunScenario(
+            run_dir=run_dir,
+            run_name=run_dir.name,
+            gbps=float(old_match.group(1)),
+            segment_ms=segment_ms,
+        )
+
+    return None
+
+
+def iter_run_scenarios(bm_dir: Path, segment_ms: int) -> list[RunScenario]:
+    scenarios = []
+    for run_dir in sorted(path for path in bm_dir.iterdir() if path.is_dir()):
+        scenario = parse_run_scenario(run_dir, segment_ms)
+        if scenario is not None:
+            scenarios.append(scenario)
+    return sorted(scenarios, key=lambda scenario: (scenario.gbps, scenario.run_name))
+
+
 def get_bm_plot_args(bm: str, markevery: int = 1) -> dict[str, object]:
     plot_args = copy.deepcopy(BM_STYLES[bm])
     plot_args["markevery"] = markevery
     return plot_args
 
 
+def summary_dir_name(link_gbps: float) -> str:
+    return f"summary-{format_number(link_gbps)}G"
+
+
+def resolve_output_dir(output_dir: Path, link_gbps: float | None) -> Path:
+    if link_gbps is None or output_dir.name != "summary":
+        return output_dir
+    return output_dir.parent / summary_dir_name(link_gbps)
+
+
+def parse_bm_filter(value: str | None) -> list[str]:
+    if value is None:
+        return list(BMS)
+    requested = [part.strip() for raw in value.split(",") for part in raw.split() if part.strip()]
+    if not requested:
+        raise argparse.ArgumentTypeError("--bm must list at least one BM")
+    invalid = [bm for bm in requested if bm not in BMS]
+    if invalid:
+        raise argparse.ArgumentTypeError(f"invalid BM(s): {invalid}; valid options: {BMS}")
+    deduped = []
+    seen = set()
+    for bm in requested:
+        if bm in seen:
+            continue
+        seen.add(bm)
+        deduped.append(bm)
+    return deduped
+
+
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description=(
-            "Summarize relative-UDP drop totals and generate per-scenario SRAM/DRAM/WCACHE "
-            "occupancy plots with all BM modes on the same figure."
+            "Summarize relative-UDP drop totals and aggregate buffer statistics across "
+            "bandwidth scenarios."
         )
     )
     parser.add_argument(
         "--results-root",
         type=Path,
         default=DEFAULT_RESULTS_ROOT,
-        help="Root directory containing <bm>/<gbps>g-1ms results",
+        help="Root directory containing <bm>/<link>G-<load>%-<ms>ms results",
     )
     parser.add_argument(
         "--output-dir",
@@ -285,7 +383,19 @@ def parse_args() -> argparse.Namespace:
         "--segment-ms",
         type=int,
         default=1,
-        help="Segment length encoded in result directory names, e.g. 1 for <gbps>g-1ms",
+        help="Segment length encoded in result directory names, e.g. 1 for <link>G-<load>%-1ms",
+    )
+    parser.add_argument(
+        "--link-gbps",
+        type=float,
+        default=None,
+        help="Only include new-format run directories with this link rate, e.g. 100 for 100G",
+    )
+    parser.add_argument(
+        "--bm",
+        type=parse_bm_filter,
+        default=list(BMS),
+        help="BM list to include, comma- or space-separated. Default: all known BMs",
     )
     parser.add_argument(
         "--test-name",
@@ -411,30 +521,40 @@ def collect_rows(
     results_root: Path,
     segment_ms: int,
     test_name: str | None,
-) -> tuple[list[dict[str, object]], dict[int, dict[str, dict[str, list[tuple[float, int]]]]]]:
+    link_gbps: float | None = None,
+    bms: list[str] | None = None,
+) -> tuple[list[dict[str, object]], dict[float, dict[str, dict[str, list[tuple[float, int]]]]]]:
     rows: list[dict[str, object]] = []
-    scenario_usage: dict[int, dict[str, dict[str, list[tuple[float, int]]]]] = defaultdict(
+    scenario_usage: dict[float, dict[str, dict[str, list[tuple[float, int]]]]] = defaultdict(
         lambda: {usage_key: {} for usage_key in USAGE_SPECS}
     )
 
+    selected_bms = bms if bms is not None else BMS
     LOGGER.info("Scanning results root %s", results_root)
-    for bm in BMS:
+    for bm in selected_bms:
         bm_dir = results_root / bm
         if not bm_dir.is_dir():
             LOGGER.info("Skipping BM %s: directory not found at %s", bm, bm_dir)
             continue
 
-        run_dirs = sorted(bm_dir.glob(f"*g-{segment_ms}ms"))
-        LOGGER.info("Found %d run(s) for BM %s", len(run_dirs), bm)
-        for run_index, run_dir in enumerate(run_dirs, start=1):
-            gbps = int(run_dir.name.split("g-", 1)[0])
+        scenarios = iter_run_scenarios(bm_dir, segment_ms)
+        if link_gbps is not None:
+            scenarios = [
+                scenario
+                for scenario in scenarios
+                if scenario.link_gbps is not None and abs(scenario.link_gbps - link_gbps) <= 1e-9
+            ]
+        LOGGER.info("Found %d run(s) for BM %s", len(scenarios), bm)
+        for run_index, scenario in enumerate(scenarios, start=1):
+            run_dir = scenario.run_dir
+            gbps = scenario.gbps
             LOGGER.info(
-                "Processing BM %s run %d/%d: %s (%d Gbps)",
+                "Processing BM %s run %d/%d: %s (%s Gbps)",
                 bm,
                 run_index,
-                len(run_dirs),
+                len(scenarios),
                 run_dir,
-                gbps,
+                format_number(gbps),
             )
             run_test_name = infer_test_name(run_dir, test_name)
             tm_stats_rows: list[dict[str, str]] = []
@@ -469,7 +589,11 @@ def collect_rows(
                 }
             row: dict[str, object] = {
                 "bm": bm,
+                "run_name": scenario.run_name,
                 "gbps": gbps,
+                "link_gbps": scenario.link_gbps if scenario.link_gbps is not None else "",
+                "load_percent": scenario.load_percent if scenario.load_percent is not None else "",
+                "segment_ms": scenario.segment_ms,
                 **flow_totals,
                 "sram_dropped_pkts": 0,
                 "dram_dropped_pkts": 0,
@@ -508,9 +632,9 @@ def collect_rows(
 
             rows.append(row)
             LOGGER.info(
-                "Finished BM %s %d Gbps: total_drop_pkts=%s sram_drop_pkts=%s dram_drop_pkts=%s",
+                "Finished BM %s %s Gbps: total_drop_pkts=%s sram_drop_pkts=%s dram_drop_pkts=%s",
                 bm,
-                gbps,
+                format_number(gbps),
                 row["total_dropped_pkts"],
                 row["sram_dropped_pkts"],
                 row["dram_dropped_pkts"],
@@ -529,7 +653,11 @@ def write_summary_csv(rows: list[dict[str, object]], output_csv: Path) -> None:
             handle,
             fieldnames=[
                 "bm",
+                "run_name",
                 "gbps",
+                "link_gbps",
+                "load_percent",
+                "segment_ms",
                 "tx_packets",
                 "rx_packets",
                 "total_dropped_pkts",
@@ -579,16 +707,16 @@ def plot_metric(rows: list[dict[str, object]], metric: str, output_png: Path, ti
 
 
 def write_usage_csv(
-    gbps: int,
+    gbps: float,
     usage_key: str,
     usage_by_bm: dict[str, list[tuple[float, int]]],
     output_csv: Path,
 ) -> None:
     output_csv.parent.mkdir(parents=True, exist_ok=True)
     LOGGER.info(
-        "Writing scenario usage CSV for %s at %d Gbps to %s",
+        "Writing scenario usage CSV for %s at %s Gbps to %s",
         usage_key,
-        gbps,
+        format_number(gbps),
         output_csv,
     )
     with output_csv.open("w", newline="", encoding="ascii") as handle:
@@ -598,7 +726,7 @@ def write_usage_csv(
             for time_value, value in usage_by_bm.get(bm, []):
                 writer.writerow(
                     {
-                        "gbps": gbps,
+                        "gbps": format_number(gbps),
                         "bm": bm,
                         "time": time_value,
                         "value": value,
@@ -607,16 +735,16 @@ def write_usage_csv(
 
 
 def plot_usage_by_scenario(
-    gbps: int,
+    gbps: float,
     usage_key: str,
     usage_by_bm: dict[str, list[tuple[float, int]]],
     output_png: Path,
 ) -> None:
     spec = USAGE_SPECS[usage_key]
     LOGGER.info(
-        "Plotting scenario usage for %s at %d Gbps to %s",
+        "Plotting scenario usage for %s at %s Gbps to %s",
         usage_key,
-        gbps,
+        format_number(gbps),
         output_png,
     )
     plot = LinePointPlot()
@@ -634,7 +762,7 @@ def plot_usage_by_scenario(
             **get_bm_plot_args(bm, markevery=max(1, len(x) // 20)),
         )
 
-    plot.ax.set_title(f"Relative UDP {spec['label']} vs Time ({gbps} Gbps)")
+    plot.ax.set_title(f"Relative UDP {spec['label']} vs Time ({format_number(gbps)} Gbps)")
     plot.ax.set_xlabel("Time (s)")
     plot.ax.set_ylabel(spec["ylabel"])
     plot.ax.legend(loc="best")
@@ -642,7 +770,7 @@ def plot_usage_by_scenario(
 
 
 def write_scenario_usage_outputs(
-    scenario_usage: dict[int, dict[str, dict[str, list[tuple[float, int]]]]],
+    scenario_usage: dict[float, dict[str, dict[str, list[tuple[float, int]]]]],
     output_dir: Path,
 ) -> None:
     scenario_dir = output_dir / "scenario-usage"
@@ -650,39 +778,41 @@ def write_scenario_usage_outputs(
     for gbps, usage_map in scenario_usage.items():
         for usage_key, usage_by_bm in usage_map.items():
             if not usage_by_bm:
-                LOGGER.info("Skipping %s at %d Gbps: no data", usage_key, gbps)
+                LOGGER.info("Skipping %s at %s Gbps: no data", usage_key, format_number(gbps))
                 continue
             write_usage_csv(
                 gbps,
                 usage_key,
                 usage_by_bm,
-                scenario_dir / f"{gbps}g-{USAGE_SPECS[usage_key]['output_stem']}-by-bm.csv",
+                scenario_dir / f"{format_number(gbps)}g-{USAGE_SPECS[usage_key]['output_stem']}-by-bm.csv",
             )
             plot_usage_by_scenario(
                 gbps,
                 usage_key,
                 usage_by_bm,
-                scenario_dir / f"{gbps}g-{USAGE_SPECS[usage_key]['output_stem']}-by-bm.png",
+                scenario_dir / f"{format_number(gbps)}g-{USAGE_SPECS[usage_key]['output_stem']}-by-bm.png",
             )
 
 
 def main() -> int:
     args = parse_args()
     configure_logging(getattr(args, "log_level", "INFO"))
+    args.output_dir = resolve_output_dir(args.output_dir, args.link_gbps)
     LOGGER.info(
-        "Starting relative UDP summary: results_root=%s output_dir=%s segment_ms=%d test_name=%s",
+        "Starting relative UDP summary: results_root=%s output_dir=%s segment_ms=%d link_gbps=%s bm=%s test_name=%s",
         args.results_root,
         args.output_dir,
         args.segment_ms,
+        args.link_gbps,
+        args.bm,
         args.test_name,
     )
-    rows, scenario_usage = collect_rows(args.results_root, args.segment_ms, args.test_name)
+    rows, _ = collect_rows(args.results_root, args.segment_ms, args.test_name, args.link_gbps, args.bm)
     if not rows:
         raise ValueError(f"no matching relative-UDP run directories found under {args.results_root}")
 
     output_csv = args.output_dir / "relative-udp-drop-summary.csv"
     write_summary_csv(rows, output_csv)
-    write_scenario_usage_outputs(scenario_usage, args.output_dir)
 
     for spec in SUMMARY_PLOTS:
         plot_metric(

@@ -1,0 +1,24 @@
+Topology:
+  type: star
+  numHosts: 16
+
+Links:
+  hostToSwitchRate: 400Gbps
+  switchToHostRate: 400Gbps
+  delayUs: 1
+  mtu: 1000
+
+TrafficManager:
+  nTrafficClass: 8
+  sramBufferSize: 256
+  sramBufferNum: 131072
+  dramBufferNum: 524288
+  dramBufferSize: 16384
+  dramAtomicOpsize: 32
+  dramChannelNum: 32
+  dramClockPeriodPs: 1000
+  dramConfigPath: hbmStar32Ch.yaml
+  wcacheChunkSize: 512
+  wcacheChunkNum: 1024
+  egressBufferSize: 262144
+  hostQueueDiscBytes: 67108864

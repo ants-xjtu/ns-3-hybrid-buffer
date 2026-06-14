@@ -12,11 +12,26 @@ BINARY_PATH_DEFAULT="${ROOT_DIR}/build/examples/hybrid-buffer/ns3.37-${PROGRAM}-
 DEFAULT_GROUP_MODE_LIST="leaf-balanced16 leaf-balanced32 leaf-balanced64 leaf-balanced128 leaf-balanced256"
 
 WORKLOADS_STR="${WORKLOADS:-alltoall alltoallv ring}"
-BMS_STR="${BMS:-dt-sram}"
-RX_MB_STR="${RX_MB:-2 4 8 16 32 64 128 256 512}"
+MESSAGE_SIZE_MB_STR="${MESSAGE_SIZE_MB:-2 4 8 16 32 64 128 256 512}"
 read -r -a WORKLOADS <<< "${WORKLOADS_STR}"
-read -r -a BMS <<< "${BMS_STR}"
-read -r -a RX_MB <<< "${RX_MB_STR}"
+read -r -a MESSAGE_SIZE_MB <<< "${MESSAGE_SIZE_MB_STR}"
+
+BASE_BMS_STR="${BMS:-dt-sram}"
+LEAF_BMS_STR="${LEAF_BMS:-}"
+SPINE_BMS_STR="${SPINE_BMS:-}"
+USE_LAYER_BMS=0
+BMS=()
+LEAF_BMS=()
+SPINE_BMS=()
+if [[ -n "${LEAF_BMS_STR}" || -n "${SPINE_BMS_STR}" ]]; then
+  USE_LAYER_BMS=1
+  LEAF_BMS_STR="${LEAF_BMS_STR:-${BASE_BMS_STR}}"
+  SPINE_BMS_STR="${SPINE_BMS_STR:-${BASE_BMS_STR}}"
+  read -r -a LEAF_BMS <<< "${LEAF_BMS_STR}"
+  read -r -a SPINE_BMS <<< "${SPINE_BMS_STR}"
+else
+  read -r -a BMS <<< "${BASE_BMS_STR}"
+fi
 
 GROUP_MODES=()
 GROUP_LABELS=()
@@ -39,7 +54,7 @@ NUM_ROUNDS="${NUM_ROUNDS:-1}"
 STOP_TIME_MS="${STOP_TIME_MS:-1000}"
 MEASURE_WINDOW_US="${MEASURE_WINDOW_US:-1}"
 PROGRESS_INTERVAL_US="${PROGRESS_INTERVAL_US:-0}"
-RDMA_WINDOW_BYTES="${RDMA_WINDOW_BYTES:-0}"
+RDMA_WINDOW_BDPS="${RDMA_WINDOW_BDPS:-1}"
 ALLTOALLV_SKEW="${ALLTOALLV_SKEW:-0.8}"
 RDMA_INITIAL_RATE="${RDMA_INITIAL_RATE:-}"
 MAX_PARALLEL="${MAX_PARALLEL:-35}"
@@ -61,18 +76,24 @@ fi
 
 run_case() {
   local workload="$1"
-  local bm="$2"
-  local rx_mb="$3"
-  local group_mode="$4"
-  local group_label="$5"
-  local max_node_rx_bytes=$((rx_mb * 1024 * 1024))
-  local tag="${workload}-${group_label}-rx${rx_mb}mb"
+  local leaf_bm="$2"
+  local spine_bm="$3"
+  local message_size_mb="$4"
+  local group_mode="$5"
+  local group_label="$6"
+  local message_size_bytes=$((message_size_mb * 1024 * 1024))
+  local tag="${workload}-${group_label}-msg${message_size_mb}mb"
   if [[ "${workload}" == "alltoallv" ]]; then
-    tag="${workload}-${group_label}-skew${ALLTOALLV_SKEW/./}-rx${rx_mb}mb"
+    tag="${workload}-${group_label}-skew${ALLTOALLV_SKEW/./}-msg${message_size_mb}mb"
   fi
 
-  local sim_name="leaf-spine-ai-${TOPOLOGY_NAME}-${tag}-${bm}"
-  local case_dir="${RESULTS_ROOT}/${tag}/${bm}"
+  local bm_label="${leaf_bm}"
+  if [[ "${leaf_bm}" != "${spine_bm}" ]]; then
+    bm_label="leaf-${leaf_bm}-spine-${spine_bm}"
+  fi
+
+  local sim_name="leaf-spine-ai-${TOPOLOGY_NAME}-${tag}-${bm_label}"
+  local case_dir="${RESULTS_ROOT}/${tag}/${bm_label}"
   local jct_file="${case_dir}/ai-jct-${sim_name}.csv"
   local run_log="${case_dir}/run.log"
 
@@ -85,16 +106,17 @@ run_case() {
     "--SimName=${sim_name}"
     "--Workload=${workload}"
     "--GroupMode=${group_mode}"
-    "--bm=${bm}"
+    "--LeafBm=${leaf_bm}"
+    "--SpineBm=${spine_bm}"
     "--TopologyYaml=${TOPOLOGY_YAML}"
     "--OutputDir=${case_dir}"
     "--JctOutputFile=${jct_file}"
     "--NumRounds=${NUM_ROUNDS}"
-    "--MaxNodeRxBytes=${max_node_rx_bytes}"
+    "--MessageSizeBytes=${message_size_bytes}"
     "--StopTimeMs=${STOP_TIME_MS}"
     "--MeasureWindowUs=${MEASURE_WINDOW_US}"
     "--ProgressIntervalUs=${PROGRESS_INTERVAL_US}"
-    "--RdmaWindowBytes=${RDMA_WINDOW_BYTES}"
+    "--RdmaWindowBdps=${RDMA_WINDOW_BDPS}"
     "--AllToAllVSkew=${ALLTOALLV_SKEW}"
   )
 
@@ -117,14 +139,27 @@ launch_case() {
 }
 
 for workload in "${WORKLOADS[@]}"; do
-  for bm in "${BMS[@]}"; do
-    for group_index in "${!GROUP_MODES[@]}"; do
-      for rx_mb in "${RX_MB[@]}"; do
-        launch_case "${workload}" "${bm}" "${rx_mb}" \
-          "${GROUP_MODES[group_index]}" "${GROUP_LABELS[group_index]}"
+  if (( USE_LAYER_BMS )); then
+    for leaf_bm in "${LEAF_BMS[@]}"; do
+      for spine_bm in "${SPINE_BMS[@]}"; do
+        for group_index in "${!GROUP_MODES[@]}"; do
+          for message_size_mb in "${MESSAGE_SIZE_MB[@]}"; do
+            launch_case "${workload}" "${leaf_bm}" "${spine_bm}" "${message_size_mb}" \
+              "${GROUP_MODES[group_index]}" "${GROUP_LABELS[group_index]}"
+          done
+        done
       done
     done
-  done
+  else
+    for bm in "${BMS[@]}"; do
+      for group_index in "${!GROUP_MODES[@]}"; do
+        for message_size_mb in "${MESSAGE_SIZE_MB[@]}"; do
+          launch_case "${workload}" "${bm}" "${bm}" "${message_size_mb}" \
+            "${GROUP_MODES[group_index]}" "${GROUP_LABELS[group_index]}"
+        done
+      done
+    done
+  fi
 done
 
 wait

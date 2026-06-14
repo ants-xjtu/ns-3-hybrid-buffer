@@ -222,6 +222,7 @@ class PlotLeafSpineP99FctTest(unittest.TestCase):
                 [
                     {
                         "scenario": "alltoallv-g8-skew08",
+                        "message_size_mb": 8,
                         "rx_size_mb": 8,
                         "bm": "themis",
                         "trace_count": 2,
@@ -286,6 +287,7 @@ class PlotLeafSpineP99FctTest(unittest.TestCase):
                 [
                     {
                         "scenario": "alltoallv-g8-skew08",
+                        "message_size_mb": 8,
                         "rx_size_mb": 8,
                         "bm": "bbm",
                         "role": "leaf",
@@ -302,6 +304,7 @@ class PlotLeafSpineP99FctTest(unittest.TestCase):
                     },
                     {
                         "scenario": "alltoallv-g8-skew08",
+                        "message_size_mb": 8,
                         "rx_size_mb": 8,
                         "bm": "bbm",
                         "role": "spine",
@@ -318,6 +321,7 @@ class PlotLeafSpineP99FctTest(unittest.TestCase):
                     },
                     {
                         "scenario": "alltoallv-g8-skew08",
+                        "message_size_mb": 8,
                         "rx_size_mb": 8,
                         "bm": "themis",
                         "role": "leaf",
@@ -334,6 +338,7 @@ class PlotLeafSpineP99FctTest(unittest.TestCase):
                     },
                     {
                         "scenario": "alltoallv-g8-skew08",
+                        "message_size_mb": 8,
                         "rx_size_mb": 8,
                         "bm": "themis",
                         "role": "spine",
@@ -423,13 +428,13 @@ class PlotLeafSpineP99FctTest(unittest.TestCase):
                 0,
             )
 
-            summary_csv = output_dir / "leaf-spine-rx-sweep-summary.csv"
+            summary_csv = output_dir / "leaf-spine-message-size-sweep-summary.csv"
             self.assertTrue(summary_csv.is_file())
-            self.assertTrue((output_dir / "leaf-spine-p99-fct-vs-rxsize.png").is_file())
-            self.assertTrue((output_dir / "leaf-spine-p99-fct-vs-rxsize.pdf").is_file())
-            self.assertTrue((output_dir / "leaf-spine-avg-fct-vs-rxsize.png").is_file())
-            self.assertTrue((output_dir / "leaf-spine-p99-jct-vs-rxsize.png").is_file())
-            self.assertTrue((output_dir / "leaf-spine-avg-jct-vs-rxsize.png").is_file())
+            self.assertTrue((output_dir / "leaf-spine-p99-fct-vs-msgsize.png").is_file())
+            self.assertTrue((output_dir / "leaf-spine-p99-fct-vs-msgsize.pdf").is_file())
+            self.assertTrue((output_dir / "leaf-spine-avg-fct-vs-msgsize.png").is_file())
+            self.assertTrue((output_dir / "leaf-spine-p99-jct-vs-msgsize.png").is_file())
+            self.assertTrue((output_dir / "leaf-spine-avg-jct-vs-msgsize.png").is_file())
             switch_summary_csv = output_dir / "leaf-spine-switch-summary.csv"
             self.assertTrue(switch_summary_csv.is_file())
             self.assertTrue(
@@ -455,6 +460,7 @@ class PlotLeafSpineP99FctTest(unittest.TestCase):
                 [
                     {
                         "scenario": "alltoallv-g8-skew08",
+                        "message_size_mb": "2",
                         "rx_size_mb": "2",
                         "bm": "bbm",
                         "trace_count": "1",
@@ -467,6 +473,7 @@ class PlotLeafSpineP99FctTest(unittest.TestCase):
                     },
                     {
                         "scenario": "alltoallv-g8-skew08",
+                        "message_size_mb": "4",
                         "rx_size_mb": "4",
                         "bm": "themis",
                         "trace_count": "1",
@@ -488,6 +495,7 @@ class PlotLeafSpineP99FctTest(unittest.TestCase):
                 [
                     {
                         "scenario": "alltoallv-g8-skew08",
+                        "message_size_mb": "2",
                         "rx_size_mb": "2",
                         "bm": "bbm",
                         "role": "leaf",
@@ -504,6 +512,7 @@ class PlotLeafSpineP99FctTest(unittest.TestCase):
                     },
                     {
                         "scenario": "alltoallv-g8-skew08",
+                        "message_size_mb": "2",
                         "rx_size_mb": "2",
                         "bm": "bbm",
                         "role": "spine",
@@ -520,6 +529,7 @@ class PlotLeafSpineP99FctTest(unittest.TestCase):
                     },
                     {
                         "scenario": "alltoallv-g8-skew08",
+                        "message_size_mb": "4",
                         "rx_size_mb": "4",
                         "bm": "themis",
                         "role": "leaf",
@@ -536,6 +546,7 @@ class PlotLeafSpineP99FctTest(unittest.TestCase):
                     },
                     {
                         "scenario": "alltoallv-g8-skew08",
+                        "message_size_mb": "4",
                         "rx_size_mb": "4",
                         "bm": "themis",
                         "role": "spine",

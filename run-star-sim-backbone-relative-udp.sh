@@ -12,18 +12,19 @@ TRACE_ROOT="$REPO_ROOT/examples/hybrid-buffer/star-sim-backbone-tests/traces"
 RUN_ROOT="$RESULT_BASE/runs"
 BINARY_DIR="$REPO_ROOT/build/examples/hybrid-buffer"
 PROGRAM="star-sim-backbone-trace"
-TOPOLOGY_4MB="$REPO_ROOT/examples/hybrid-buffer/star-sim-backbone-tests/scenarios/topologyBackboneStar32Port4MB.yaml"
-TOPOLOGY_8MB="$REPO_ROOT/examples/hybrid-buffer/star-sim-backbone-tests/scenarios/topologyBackboneStar32Port8MB.yaml"
-TOPOLOGY_16MB="$REPO_ROOT/examples/hybrid-buffer/star-sim-backbone-tests/scenarios/topologyBackboneStar32Port16MB.yaml"
+TOPOLOGY_SRAM256MB="$REPO_ROOT/examples/hybrid-buffer/star-sim-backbone-tests/scenarios/topologyBackboneStar32PortSram256MB.yaml"
+TOPOLOGY_SRAM32MB_DRAM8GB="$REPO_ROOT/examples/hybrid-buffer/star-sim-backbone-tests/scenarios/topologyBackboneStar32PortSram32MBDram8GB.yaml"
 INPUT="$DEFAULT_INPUT"
-CAPACITIES="4MB 8MB 16MB"
+CAPACITIES="sram32MB-dram8GB"
 PROFILES="default"
 BMS="dt-evict bbm occamy pushout themis"
-BM_PROFILES="dt-evict=dt-2,bbm=dt-2,occamy=dt-8,pushout=dt-2,dt-spill=dt-2,themis=dt-2"
-START_GBPS="30"
-END_GBPS="90"
-STEP_GBPS="10"
+BM_PROFILES="dt-sram=dt-2,dt-evict=dt-2,bbm=dt-2,occamy=dt-8,pushout=dt-2,dt-spill=dt-2,themis=dt-2"
+LINK_GBPS="100"
+START_LOAD_PERCENT="20"
+END_LOAD_PERCENT="90"
+STEP_LOAD_PERCENT="10"
 NUM_SEGMENTS="32"
+SEGMENTS_PER_TRACE="1"
 SEGMENT_US="1000"
 INPUT_BIN_US="10"
 SCALE_WINDOW_US="1000"
@@ -31,7 +32,7 @@ MIN_TOTAL_BYTES="1"
 SEED="11"
 JOBS="35"
 PARALLEL="2"
-PORT_COUNT="32"
+PORT_COUNT="64"
 LINK_DELAY_US="1"
 MTU="1000"
 PKT_SIZE="972"
@@ -56,16 +57,18 @@ Options:
   --trace-root DIR          Trace root shared by relative-udp scenarios. Default: $TRACE_ROOT
   --run-root DIR            Root for per-scenario simulation outputs. Default: $RUN_ROOT
   --binary-dir DIR          Directory containing built scenario binaries. Default: $BINARY_DIR
-  --capacities "LIST"       Space-separated capacities: 4MB 8MB 16MB. Default: "$CAPACITIES"
+  --capacities "LIST"       Space-separated scenarios: sram256MB sram32MB-dram8GB. Default: "$CAPACITIES"
   --profiles "LIST"         Space-separated profiles: default 8qos dt-8 dt-4 dt-2. Default: "$PROFILES"
   --bm "LIST"               Space-separated buffer managers. Default: "$BMS"
   --bm-profiles "MAP"       Per-BM default profile map used by --profiles default.
                             Default: "$BM_PROFILES"
-  --start-gbps N            Inclusive start bandwidth. Default: $START_GBPS
-  --end-gbps N              Inclusive end bandwidth. Default: $END_GBPS
-  --step-gbps N             Bandwidth step. Default: $STEP_GBPS
-  --num-segments N          Number of sampled segments. Default: $NUM_SEGMENTS
-  --segment-us N            Segment duration in microseconds. Default: $SEGMENT_US
+  --link-gbps N             Fixed link rate in Gbps. Default: $LINK_GBPS
+  --start-load-percent N    Inclusive start offered load percentage. Default: $START_LOAD_PERCENT
+  --end-load-percent N      Inclusive end offered load percentage. Default: $END_LOAD_PERCENT
+  --step-load-percent N     Offered load percentage step. Default: $STEP_LOAD_PERCENT
+  --num-segments N          Number of trace files / ports. Default: $NUM_SEGMENTS
+  --segments-per-trace N    Number of sampled segments concatenated per trace. Default: $SEGMENTS_PER_TRACE
+  --segment-us N            Single segment duration in microseconds. Default: $SEGMENT_US
   --input-bin-us N          Input bin size in microseconds. Default: $INPUT_BIN_US
   --scale-window-us N       Scaling window in microseconds. Default: $SCALE_WINDOW_US
   --min-total-bytes N       Minimum bytes per sampled segment. Default: $MIN_TOTAL_BYTES
@@ -78,9 +81,8 @@ Options:
   --pkt-size BYTES          UDP payload size. Default: $PKT_SIZE
   --host-queue-mb MB        Sender host queue size. Default: $HOST_QUEUE_MB
   --drain-guard-us N        Extra drain time after the last event. Default: $DRAIN_GUARD_US
-  --topology-4mb FILE       Topology YAML for 4MB capacity. Default: $TOPOLOGY_4MB
-  --topology-8mb FILE       Topology YAML for 8MB capacity. Default: $TOPOLOGY_8MB
-  --topology-16mb FILE      Topology YAML for 16MB capacity. Default: $TOPOLOGY_16MB
+  --topology-sram256mb FILE           Topology YAML for pure 256MB SRAM scenario. Default: $TOPOLOGY_SRAM256MB
+  --topology-sram32mb-dram8gb FILE  Topology YAML for 32MB SRAM + 8GB DRAM scenario. Default: $TOPOLOGY_SRAM32MB_DRAM8GB
   --enable-tracing 0|1      Enable scenario tracing and postprocess. Default: $ENABLE_TRACING
   --postprocess 0|1         Split traces, render plots, and summarize runs after simulation. Default: $POSTPROCESS
   --progress 0|1            Pass progress output to trace generation. Default: $PROGRESS
@@ -91,13 +93,13 @@ Options:
 Examples:
   $0 --trace-root /path/to/generated-traces
   $0 --trace-root /path/to/generated-traces --parallel 2 --jobs 3
-  $0 --trace-root /path/to/generated-traces --capacities "4MB 8MB" --profiles "default 8qos" --bm "dt-evict occamy themis"
+  $0 --trace-root /path/to/generated-traces --capacities "sram256MB sram32MB-dram8GB" --profiles "default 8qos" --bm "dt-sram dt-evict occamy themis"
 EOF
 }
 
 validate_capacity() {
   case "$1" in
-    4MB|8MB|16MB) ;;
+    sram256MB|sram32MB-dram8GB) ;;
     *)
       echo "unsupported capacity: $1" >&2
       exit 1
@@ -117,7 +119,7 @@ validate_profile() {
 
 validate_bm() {
   case "$1" in
-    dt-evict|bbm|occamy|pushout|dt-spill|themis) ;;
+    dt-sram|dt-evict|bbm|occamy|pushout|dt-spill|themis) ;;
     *)
       echo "unsupported bm: $1" >&2
       exit 1
@@ -164,20 +166,40 @@ while [[ $# -gt 0 ]]; do
       BM_PROFILES="$2"
       shift 2
       ;;
+    --link-gbps)
+      LINK_GBPS="$2"
+      shift 2
+      ;;
+    --start-load-percent)
+      START_LOAD_PERCENT="$2"
+      shift 2
+      ;;
+    --end-load-percent)
+      END_LOAD_PERCENT="$2"
+      shift 2
+      ;;
+    --step-load-percent)
+      STEP_LOAD_PERCENT="$2"
+      shift 2
+      ;;
     --start-gbps)
-      START_GBPS="$2"
+      START_LOAD_PERCENT="$2"
       shift 2
       ;;
     --end-gbps)
-      END_GBPS="$2"
+      END_LOAD_PERCENT="$2"
       shift 2
       ;;
     --step-gbps)
-      STEP_GBPS="$2"
+      STEP_LOAD_PERCENT="$2"
       shift 2
       ;;
     --num-segments)
       NUM_SEGMENTS="$2"
+      shift 2
+      ;;
+    --segments-per-trace)
+      SEGMENTS_PER_TRACE="$2"
       shift 2
       ;;
     --segment-us)
@@ -232,16 +254,12 @@ while [[ $# -gt 0 ]]; do
       DRAIN_GUARD_US="$2"
       shift 2
       ;;
-    --topology-4mb)
-      TOPOLOGY_4MB="$2"
+    --topology-sram256mb)
+      TOPOLOGY_SRAM256MB="$2"
       shift 2
       ;;
-    --topology-8mb)
-      TOPOLOGY_8MB="$2"
-      shift 2
-      ;;
-    --topology-16mb)
-      TOPOLOGY_16MB="$2"
+    --topology-sram32mb-dram8gb)
+      TOPOLOGY_SRAM32MB_DRAM8GB="$2"
       shift 2
       ;;
     --enable-tracing)
@@ -321,7 +339,7 @@ case "$SKIP_GENERATE" in
     ;;
 esac
 
-for numeric_name in START_GBPS END_GBPS STEP_GBPS NUM_SEGMENTS SEGMENT_US INPUT_BIN_US SCALE_WINDOW_US MIN_TOTAL_BYTES SEED JOBS PARALLEL PORT_COUNT LINK_DELAY_US MTU PKT_SIZE HOST_QUEUE_MB DRAIN_GUARD_US; do
+for numeric_name in LINK_GBPS START_LOAD_PERCENT END_LOAD_PERCENT STEP_LOAD_PERCENT NUM_SEGMENTS SEGMENTS_PER_TRACE SEGMENT_US INPUT_BIN_US SCALE_WINDOW_US MIN_TOTAL_BYTES SEED JOBS PARALLEL PORT_COUNT LINK_DELAY_US MTU PKT_SIZE HOST_QUEUE_MB DRAIN_GUARD_US; do
   numeric_value="${!numeric_name}"
   if ! [[ "$numeric_value" =~ ^[0-9]+$ ]] || [[ "$numeric_value" -lt 1 ]]; then
     echo "${numeric_name,,} must be a positive integer" >&2
@@ -329,15 +347,15 @@ for numeric_name in START_GBPS END_GBPS STEP_GBPS NUM_SEGMENTS SEGMENT_US INPUT_
   fi
 done
 
-for topology_yaml in "$TOPOLOGY_4MB" "$TOPOLOGY_8MB" "$TOPOLOGY_16MB"; do
+for topology_yaml in "$TOPOLOGY_SRAM256MB" "$TOPOLOGY_SRAM32MB_DRAM8GB"; do
   if [[ ! -f "$topology_yaml" ]]; then
     echo "topology YAML does not exist: $topology_yaml" >&2
     exit 1
   fi
 done
 
-if [[ "$END_GBPS" -lt "$START_GBPS" ]]; then
-  echo "--end-gbps must be >= --start-gbps" >&2
+if [[ "$END_LOAD_PERCENT" -lt "$START_LOAD_PERCENT" ]]; then
+  echo "--end-load-percent must be >= --start-load-percent" >&2
   exit 1
 fi
 
@@ -455,14 +473,11 @@ join_csv() {
 
 topology_yaml_for_capacity() {
   case "$1" in
-    4MB)
-      echo "$TOPOLOGY_4MB"
+    sram256MB)
+      echo "$TOPOLOGY_SRAM256MB"
       ;;
-    8MB)
-      echo "$TOPOLOGY_8MB"
-      ;;
-    16MB)
-      echo "$TOPOLOGY_16MB"
+    sram32MB-dram8GB)
+      echo "$TOPOLOGY_SRAM32MB_DRAM8GB"
       ;;
     *)
       echo "unsupported capacity: $1" >&2
@@ -560,10 +575,12 @@ run_pipeline() {
     "--sim-output-root" "$sim_output_root"
     "--binary" "$binary"
     "--topology-yaml" "$topology_yaml"
-    "--start-gbps" "$START_GBPS"
-    "--end-gbps" "$END_GBPS"
-    "--step-gbps" "$STEP_GBPS"
+    "--link-gbps" "$LINK_GBPS"
+    "--start-load-percent" "$START_LOAD_PERCENT"
+    "--end-load-percent" "$END_LOAD_PERCENT"
+    "--step-load-percent" "$STEP_LOAD_PERCENT"
     "--num-segments" "$NUM_SEGMENTS"
+    "--segments-per-trace" "$SEGMENTS_PER_TRACE"
     "--segment-us" "$SEGMENT_US"
     "--input-bin-us" "$INPUT_BIN_US"
     "--scale-window-us" "$SCALE_WINDOW_US"
@@ -668,15 +685,18 @@ generate_traces() {
     "$TRACE_SCRIPT"
     "--input" "$INPUT"
     "--results-root" "$trace_root"
-    "--start-gbps" "$START_GBPS"
-    "--end-gbps" "$END_GBPS"
-    "--step-gbps" "$STEP_GBPS"
+    "--link-gbps" "$LINK_GBPS"
+    "--start-load-percent" "$START_LOAD_PERCENT"
+    "--end-load-percent" "$END_LOAD_PERCENT"
+    "--step-load-percent" "$STEP_LOAD_PERCENT"
     "--num-segments" "$NUM_SEGMENTS"
+    "--segments-per-trace" "$SEGMENTS_PER_TRACE"
     "--segment-us" "$SEGMENT_US"
     "--input-bin-us" "$INPUT_BIN_US"
     "--scale-window-us" "$SCALE_WINDOW_US"
     "--min-total-bytes" "$MIN_TOTAL_BYTES"
     "--seed" "$SEED"
+    "--port-count" "$PORT_COUNT"
   )
 
   if [[ "$PROGRESS" == "1" ]]; then
@@ -699,7 +719,7 @@ generate_traces() {
 }
 
 scenario_count=0
-bandwidth_count=$(( (END_GBPS - START_GBPS) / STEP_GBPS + 1 ))
+bandwidth_count=$(( (END_LOAD_PERCENT - START_LOAD_PERCENT) / STEP_LOAD_PERCENT + 1 ))
 run_count=$(( ${#capacities[@]} * ${#profiles[@]} * ${#bms[@]} * bandwidth_count ))
 
 if [[ "$DRY_RUN" != "1" ]]; then

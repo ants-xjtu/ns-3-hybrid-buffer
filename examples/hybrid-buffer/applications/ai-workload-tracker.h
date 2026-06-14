@@ -7,23 +7,29 @@
 #include "ns3/core-module.h"
 #include "ns3/network-module.h"
 #include "ns3/rdma-queue-pair.h"
-#include <string>
-#include <vector>
-#include <map>
-#include <unordered_map>
+
 #include <cstdio>
+#include <functional>
+#include <map>
+#include <string>
+#include <unordered_map>
+#include <vector>
 
 // Hash function for std::pair
-namespace std {
-    template<>
-    struct hash<std::pair<uint32_t, uint32_t>> {
-        size_t operator()(const std::pair<uint32_t, uint32_t>& p) const {
-            return std::hash<uint32_t>()(p.first) ^ (std::hash<uint32_t>()(p.second) << 1);
-        }
-    };
-}
+namespace std
+{
+template <>
+struct hash<std::pair<uint32_t, uint32_t>>
+{
+    size_t operator()(const std::pair<uint32_t, uint32_t>& p) const
+    {
+        return std::hash<uint32_t>()(p.first) ^ (std::hash<uint32_t>()(p.second) << 1);
+    }
+};
+} // namespace std
 
-enum class WorkloadType {
+enum class WorkloadType
+{
     RingAllReduce,
     AllToAll,
     AllToAllV,
@@ -33,13 +39,15 @@ enum class WorkloadType {
 };
 
 // 拓扑到其固有配置的映射
-struct TopoConfig {
+struct TopoConfig
+{
     uint32_t num_groups;
     uint32_t servers_per_leaf;
 };
 
 // 追踪单个节点在 Ring All-Reduce 中的状态
-struct NodeState {
+struct NodeState
+{
     uint32_t node_id;
     uint32_t group_id;
     uint32_t ring_pos; // 在环中的位置 (0, 1, 2...)
@@ -52,20 +60,28 @@ struct NodeState {
     uint32_t need_to_send_datas;
     bool round_completed;
 
-    NodeState() : current_step(0), finished_steps(0), sending_current_step(false), need_to_send_datas(0){}
+    NodeState()
+        : current_step(0),
+          finished_steps(0),
+          sending_current_step(false),
+          need_to_send_datas(0)
+    {
+    }
 
-    bool IsReadyForNextStep() const {
+    bool IsReadyForNextStep() const
+    {
         return !sending_current_step && (need_to_send_datas > 0);
     }
 };
 
 // 追踪单个节点在 Tree All-Reduce 中的状态
-struct TreeNodeState {
+struct TreeNodeState
+{
     uint32_t node_id;
     uint32_t group_id;
-    uint32_t tree_level; // 在树中的层级 (0=叶子, max=根)
-    uint32_t tree_index; // 在当前层级中的索引
-    uint32_t parent_id;  // 父节点ID (根节点为自身)
+    uint32_t tree_level;                // 在树中的层级 (0=叶子, max=根)
+    uint32_t tree_index;                // 在当前层级中的索引
+    uint32_t parent_id;                 // 父节点ID (根节点为自身)
     std::vector<uint32_t> children_ids; // 子节点ID列表
     uint64_t message_size;
     uint32_t num_chunks; // 总chunk数量
@@ -76,23 +92,33 @@ struct TreeNodeState {
 
     // Simple Tree AllReduce状态 (非分块模式)
     uint32_t received_from_children; // 从子节点接收到的消息数量
-    bool sent_to_parent;            // 是否已发送给父节点
-    bool received_from_parent;      // 是否从父节点接收到消息
-    uint32_t sent_to_children;      // 发送给子节点的消息数量
+    bool sent_to_parent;             // 是否已发送给父节点
+    bool received_from_parent;       // 是否从父节点接收到消息
+    uint32_t sent_to_children;       // 发送给子节点的消息数量
 
     // Chunked pipeline状态
     std::vector<uint32_t> chunks_received_from_children; // 每个chunk从多少子节点收到
-    std::vector<bool> chunks_sent_to_parent;            // 每个chunk是否已发送给父节点
-    std::vector<bool> chunks_received_from_parent;      // 每个chunk是否从父节点收到
-    std::vector<uint32_t> chunks_sent_to_children;      // 每个chunk发送给多少子节点
+    std::vector<bool> chunks_sent_to_parent;             // 每个chunk是否已发送给父节点
+    std::vector<bool> chunks_received_from_parent;       // 每个chunk是否从父节点收到
+    std::vector<uint32_t> chunks_sent_to_children;       // 每个chunk发送给多少子节点
 
-    TreeNodeState() : tree_level(0), tree_index(0), parent_id(0), is_root(false),
-                     reduce_phase_complete(false), broadcast_phase_complete(false),
-                     received_from_children(0), sent_to_parent(false),
-                     received_from_parent(false), sent_to_children(0),
-                     num_chunks(1) {}
+    TreeNodeState()
+        : tree_level(0),
+          tree_index(0),
+          parent_id(0),
+          is_root(false),
+          reduce_phase_complete(false),
+          broadcast_phase_complete(false),
+          received_from_children(0),
+          sent_to_parent(false),
+          received_from_parent(false),
+          sent_to_children(0),
+          num_chunks(1)
+    {
+    }
 
-    void InitializeChunks(uint32_t chunk_count) {
+    void InitializeChunks(uint32_t chunk_count)
+    {
         num_chunks = chunk_count;
         chunks_received_from_children.resize(chunk_count, 0);
         chunks_sent_to_parent.resize(chunk_count, false);
@@ -100,50 +126,69 @@ struct TreeNodeState {
         chunks_sent_to_children.resize(chunk_count, 0);
     }
 
-    bool CanSendChunkToParent(uint32_t chunk_id) const {
+    bool CanSendChunkToParent(uint32_t chunk_id) const
+    {
         return !is_root && !chunks_sent_to_parent[chunk_id] &&
                (chunks_received_from_children[chunk_id] >= children_ids.size());
     }
 
-    bool CanSendChunkToChildren(uint32_t chunk_id) const {
+    bool CanSendChunkToChildren(uint32_t chunk_id) const
+    {
         return chunks_received_from_parent[chunk_id] &&
                (chunks_sent_to_children[chunk_id] < children_ids.size());
     }
 
     // Simple Tree AllReduce helper methods
-    bool CanSendToParent() const {
+    bool CanSendToParent() const
+    {
         return !is_root && !sent_to_parent && (received_from_children >= children_ids.size());
     }
 
-    bool CanSendToChildren() const {
+    bool CanSendToChildren() const
+    {
         return received_from_parent && (sent_to_children < children_ids.size());
     }
 
-    bool IsReducePhaseComplete() const {
-        for (uint32_t i = 0; i < num_chunks; ++i) {
-            if (is_root) {
-                if (chunks_received_from_children[i] < children_ids.size()) return false;
-            } else {
-                if (!chunks_sent_to_parent[i]) return false;
+    bool IsReducePhaseComplete() const
+    {
+        for (uint32_t i = 0; i < num_chunks; ++i)
+        {
+            if (is_root)
+            {
+                if (chunks_received_from_children[i] < children_ids.size())
+                    return false;
+            }
+            else
+            {
+                if (!chunks_sent_to_parent[i])
+                    return false;
             }
         }
         return true;
     }
 
-    bool IsBroadcastPhaseComplete() const {
-        for (uint32_t i = 0; i < num_chunks; ++i) {
-            if (children_ids.empty()) {
-                if (!chunks_received_from_parent[i]) return false;
-            } else {
-                if (chunks_sent_to_children[i] < children_ids.size()) return false;
+    bool IsBroadcastPhaseComplete() const
+    {
+        for (uint32_t i = 0; i < num_chunks; ++i)
+        {
+            if (children_ids.empty())
+            {
+                if (!chunks_received_from_parent[i])
+                    return false;
+            }
+            else
+            {
+                if (chunks_sent_to_children[i] < children_ids.size())
+                    return false;
             }
         }
         return true;
     }
 };
 
-class WorkloadTracker {
-public:
+class WorkloadTracker
+{
+  public:
     // 获取单例实例
     static WorkloadTracker& GetInstance();
 
@@ -154,27 +199,32 @@ public:
     // 析构函数 - 清理资源
     ~WorkloadTracker();
 
-    void SetSimulationContext(
-        const ns3::NodeContainer& all_nodes,
-        const std::vector<ns3::Ipv4Address>& addresses,
-        const std::unordered_map<uint32_t, uint16_t>& sport_map,
-        const std::unordered_map<uint32_t, uint16_t>& dport_map,
-        uint32_t win,
-        uint64_t rtt);
+    void SetSimulationContext(const ns3::NodeContainer& all_nodes,
+                              const std::vector<ns3::Ipv4Address>& addresses,
+                              const std::unordered_map<uint32_t, uint16_t>& sport_map,
+                              const std::unordered_map<uint32_t, uint16_t>& dport_map,
+                              uint32_t win,
+                              uint64_t rtt);
 
     void InstallScenario(const ns3::hb::AiWorkloadScenario& scenario,
                          const ns3::hb::AiWorkloadTopologyContext& context);
 
     // 初始化
-    void Initialize(WorkloadType type, uint32_t total_rounds, const std::vector<std::vector<uint32_t>>& groups, uint64_t msg_size);
+    void Initialize(WorkloadType type,
+                    uint32_t total_rounds,
+                    const std::vector<std::vector<uint32_t>>& groups,
+                    uint64_t msg_size);
 
     // 初始化AllToAllV (支持变长消息)
-    void InitializeAllToAllV(uint32_t total_rounds, const std::vector<std::vector<uint32_t>>& groups,
-                            const std::vector<std::vector<uint64_t>>& message_sizes);
+    void InitializeAllToAllV(uint32_t total_rounds,
+                             const std::vector<std::vector<uint32_t>>& groups,
+                             const std::vector<std::vector<uint64_t>>& message_sizes);
 
     // 初始化分块Tree AllReduce
-    void InitializeTreeAllReduceChunked(uint32_t total_rounds, const std::vector<std::vector<uint32_t>>& groups,
-                                       uint64_t msg_size, uint32_t num_chunks);
+    void InitializeTreeAllReduceChunked(uint32_t total_rounds,
+                                        const std::vector<std::vector<uint32_t>>& groups,
+                                        uint64_t msg_size,
+                                        uint32_t num_chunks);
 
     // 启动第一轮
     void StartFirstRound();
@@ -184,26 +234,74 @@ public:
 
     // 从 qp_finish 调用
     void OnFlowComplete(ns3::Ptr<ns3::RdmaQueuePair> qp);
-    
+
     // 公共的 getter 函数，供调度器使用
     NodeState& GetNodeState(uint32_t node_id);
     TreeNodeState& GetTreeNodeState(uint32_t node_id);
     uint32_t GetNodeAt(uint32_t group_id, uint32_t ring_pos) const;
-    const std::vector<std::vector<uint32_t>>& GetGroups() const { return m_groups; }
 
-    uint32_t GetWindow(){ return m_window; }
-    uint32_t GetRtt(){ return m_rtt; }
-    uint16_t GetPg(){ return m_pg; }
-    bool IsInitializedForTesting() const { return m_initialized; }
+    const std::vector<std::vector<uint32_t>>& GetGroups() const
+    {
+        return m_groups;
+    }
+
+    uint32_t GetWindow()
+    {
+        return m_window;
+    }
+
+    uint32_t GetRtt()
+    {
+        return m_rtt;
+    }
+
+    uint16_t GetPg()
+    {
+        return m_pg;
+    }
+
+    uint32_t GetCurrentRound() const
+    {
+        return m_current_round;
+    }
+
+    bool IsInitializedForTesting() const
+    {
+        return m_initialized;
+    }
+
     static const char* WorkloadTypeName(WorkloadType type);
+    int32_t LogEcmpSpineForFlow(uint32_t round,
+                                uint32_t groupId,
+                                uint32_t srcId,
+                                uint32_t dstId,
+                                uint16_t sport,
+                                uint16_t dport,
+                                uint16_t pg,
+                                uint64_t sizeBytes) const;
+    void LogFlowCsv(uint32_t round,
+                    uint32_t groupId,
+                    uint32_t srcId,
+                    uint32_t dstId,
+                    uint32_t srcLogicalId,
+                    uint32_t dstLogicalId,
+                    uint32_t zipfRank,
+                    uint64_t sizeBytes,
+                    uint16_t sport,
+                    uint16_t dport,
+                    uint16_t pg,
+                    int32_t ecmpSpine) const;
 
-    void SetJctOutputFile(const std::string& filename) {
-        if (m_jct_output) {
+    void SetJctOutputFile(const std::string& filename)
+    {
+        if (m_jct_output)
+        {
             fclose(m_jct_output);
         }
         m_jct_output_file = filename;
         m_jct_output = fopen(m_jct_output_file.c_str(), "w");
-        if (!m_jct_output) {
+        if (!m_jct_output)
+        {
             std::cerr << "Failed to open JCT output file: " << m_jct_output_file << std::endl;
             return;
         }
@@ -212,32 +310,71 @@ public:
         fflush(m_jct_output);
     }
 
-    FILE* GetJctOutputHandle() const { return m_jct_output; }
+    void SetFlowOutputFile(const std::string& filename)
+    {
+        if (m_flow_output)
+        {
+            fclose(m_flow_output);
+        }
+        m_flow_output_file = filename;
+        m_flow_output = fopen(m_flow_output_file.c_str(), "w");
+        if (!m_flow_output)
+        {
+            std::cerr << "Failed to open AI flow output file: " << m_flow_output_file << std::endl;
+            return;
+        }
+        fprintf(m_flow_output,
+                "round,group_id,src_server_id,dst_server_id,src_logical_id,dst_logical_id,zipf_"
+                "rank,size_bytes,sport,dport,pg,ecmp_spine\n");
+        fflush(m_flow_output);
+    }
+
+    FILE* GetJctOutputHandle() const
+    {
+        return m_jct_output;
+    }
+
     void CheckGroupCompletionAndLogJct(uint32_t group_id);
 
-private:
+  private:
     // 私有构造函数
-    WorkloadTracker() : m_initialized(false), m_current_round(0) {}
+    WorkloadTracker()
+        : m_initialized(false),
+          m_current_round(0)
+    {
+    }
 
     void ScheduleNextRound();
+    void SetMatrixFlowTargetsForRound(uint32_t roundIndex);
     void TriggerNextStepForNode(uint32_t node_id);
     void CheckRoundCompletion();
 
     // Tree AllReduce 辅助函数
     void BuildBinaryTree(const std::vector<uint32_t>& group, uint32_t group_id);
-    void BuildBinaryTreeChunked(const std::vector<uint32_t>& group, uint32_t group_id, uint32_t num_chunks);
+    void BuildBinaryTreeChunked(const std::vector<uint32_t>& group,
+                                uint32_t group_id,
+                                uint32_t num_chunks);
 
-private:
+  private:
     // 公共的二叉树构建逻辑
-    void BuildBinaryTreeCommon(const std::vector<uint32_t>& group, uint32_t group_id, uint32_t num_chunks);
+    void BuildBinaryTreeCommon(const std::vector<uint32_t>& group,
+                               uint32_t group_id,
+                               uint32_t num_chunks);
 
-public:
+  public:
     void TriggerTreeReduceForNode(uint32_t node_id);
     void TriggerTreeBroadcastForNode(uint32_t node_id);
     void TriggerTreeChunkReduceForNode(uint32_t node_id, uint32_t chunk_id);
     void TriggerTreeChunkBroadcastForNode(uint32_t node_id, uint32_t chunk_id);
-    void ProcessSimpleTreeAllReduceFlow(uint32_t src_id, uint32_t dst_id, TreeNodeState& src_state, TreeNodeState& dst_state);
-    void ProcessChunkedTreeAllReduceFlow(uint32_t src_id, uint32_t dst_id, ns3::Ptr<ns3::RdmaQueuePair> qp, TreeNodeState& src_state, TreeNodeState& dst_state);
+    void ProcessSimpleTreeAllReduceFlow(uint32_t src_id,
+                                        uint32_t dst_id,
+                                        TreeNodeState& src_state,
+                                        TreeNodeState& dst_state);
+    void ProcessChunkedTreeAllReduceFlow(uint32_t src_id,
+                                         uint32_t dst_id,
+                                         ns3::Ptr<ns3::RdmaQueuePair> qp,
+                                         TreeNodeState& src_state,
+                                         TreeNodeState& dst_state);
 
     // 成员变量
     bool m_initialized;
@@ -246,8 +383,8 @@ public:
     uint32_t m_total_rounds;
     uint64_t m_message_size; // 用于All-to-All或Ring All-Reduce的切片大小
     std::vector<std::vector<uint64_t>> m_variable_message_sizes; // AllToAllV的变长消息大小矩阵
-    uint32_t m_tree_num_chunks; // Tree AllReduce的分块数量
-    uint64_t m_chunk_size; // 每个chunk的大小
+    uint32_t m_tree_num_chunks;                                  // Tree AllReduce的分块数量
+    uint64_t m_chunk_size;                                       // 每个chunk的大小
     ns3::hb::AiWorkloadScenario m_normalizedScenario;
 
     std::unordered_map<uint32_t, NodeState> m_node_states;
@@ -259,7 +396,7 @@ public:
     uint32_t m_total_flows_per_round;
     uint32_t m_nodes_finished_round;
 
-     // 存储对象而非指针
+    // 存储对象而非指针
     ns3::NodeContainer m_all_nodes;
     std::vector<ns3::Ipv4Address> m_server_addresses;
     std::unordered_map<uint32_t, uint16_t> m_sport_map;
@@ -268,16 +405,19 @@ public:
     uint32_t m_window;
     uint64_t m_rtt;
     ns3::Time m_stop_time;
+    std::function<int32_t(uint32_t, uint32_t, uint16_t, uint16_t, uint16_t)> m_ecmp_spine_resolver;
 
-    std::unordered_map<uint32_t, uint32_t> m_node_to_group_map;     // 节点ID到组ID的映射
+    std::unordered_map<uint32_t, uint32_t> m_node_to_group_map; // 节点ID到组ID的映射
     std::vector<uint32_t> m_completed_flows_in_group; // [AllToAll] 按组追踪完成的流数量
     std::vector<uint32_t> m_total_flows_per_group;    // [AllToAll] 每组AllToAll所需的总流数
-    
+
     ns3::Time m_round_start_time; // 记录每轮的开始时间
     std::vector<ns3::Time> m_group_round_start_times;
     std::vector<uint32_t> m_nodes_finished_in_group; // 按组追踪完成的节点数
     std::string m_jct_output_file;
-    FILE* m_jct_output;
+    FILE* m_jct_output = nullptr;
+    std::string m_flow_output_file;
+    FILE* m_flow_output = nullptr;
 
     // 注：chunk ID现在从端口编码中解码，不再需要流计数器
 };

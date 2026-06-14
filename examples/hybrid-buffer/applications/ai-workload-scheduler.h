@@ -3,6 +3,7 @@
 
 #include "ai-workload-scenario.h"
 
+#include <functional>
 #include <vector>
 #include <string>
 #include <unordered_map>
@@ -25,6 +26,7 @@ struct AiWorkloadRuntimeContext
     uint32_t window = 0;
     uint64_t rtt = 0;
     ns3::Time stopTime = ns3::Seconds(0);
+    std::function<int32_t(uint32_t, uint32_t, uint16_t, uint16_t, uint16_t)> ecmpSpineResolver;
 };
 
 class AiWorkloadScheduler

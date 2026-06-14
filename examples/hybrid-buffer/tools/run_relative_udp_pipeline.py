@@ -2,10 +2,12 @@
 
 import argparse
 import re
+import shlex
 import subprocess
 import sys
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from pathlib import Path
+from typing import NamedTuple
 
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
@@ -17,13 +19,35 @@ DEFAULT_RESULTS_ROOT = DEFAULT_TRACE_ROOT
 DEFAULT_SIM_OUTPUT_ROOT = DEFAULT_RESULT_BASE / "runs" / TEST_NAME
 TRACE_BATCH_SCRIPT = REPO_ROOT / "examples/hybrid-buffer/tools/batch_sample_single_node_backbone_segments.py"
 SUMMARY_PLOT_SCRIPT = REPO_ROOT / "examples/hybrid-buffer/tools/plot_relative_udp_drop_summary.py"
+SCENARIO_SUMMARY_PLOT_SCRIPT = REPO_ROOT / "examples/hybrid-buffer/tools/plot_relative_udp_scenario_summary.py"
 DEFAULT_BINARY = REPO_ROOT / "build" / "examples" / "hybrid-buffer" / "ns3.37-star-sim-backbone-trace-optimized"
 PLOT_SCRIPT = REPO_ROOT / "scripts" / "plot-stats.py"
 SPLIT_SCRIPT = REPO_ROOT / "scripts" / "split-stats.py"
 
 # Must stay in sync with ConfigBufferManagement() in
 # examples/hybrid-buffer/star-sim-backbone-tests/star-sim-backbone-trace.cc
-VALID_BMS = ("dt-evict", "bbm", "occamy", "pushout", "dt-spill", "themis")
+VALID_BMS = ("dt-sram", "dt-evict", "bbm", "occamy", "pushout", "dt-spill", "themis")
+
+
+class LoadTarget(NamedTuple):
+    load_percent: float
+    target_gbps: float
+
+
+def format_number(value: float) -> str:
+    return f"{value:g}"
+
+
+def trace_duration_ms(args: argparse.Namespace) -> int:
+    return (args.segment_us * args.segments_per_trace) // 1000
+
+
+def trace_dir_name(link_gbps: float, load_percent: float, segment_ms: int) -> str:
+    return f"{format_number(link_gbps)}G-{format_number(load_percent)}%-{segment_ms}ms"
+
+
+def uses_legacy_gbps_range(args: argparse.Namespace) -> bool:
+    return getattr(args, "start_gbps", None) is not None or getattr(args, "end_gbps", None) is not None or getattr(args, "step_gbps", None) is not None
 
 
 def infer_test_name(binary: Path) -> str:
@@ -101,10 +125,15 @@ def parse_args() -> argparse.Namespace:
     )
     parser.add_argument("--binary", type=Path, default=DEFAULT_BINARY, help="Path to the built star-sim binary")
     parser.add_argument("--topology-yaml", type=Path, default=None, help="Topology YAML passed to the trace scenario")
-    parser.add_argument("--start-gbps", type=int, default=30, help="Inclusive start Gbps")
-    parser.add_argument("--end-gbps", type=int, default=90, help="Inclusive end Gbps")
-    parser.add_argument("--step-gbps", type=int, default=10, help="Gbps step")
-    parser.add_argument("--num-segments", type=int, default=32, help="Number of sampled segments")
+    parser.add_argument("--link-gbps", type=float, default=100.0, help="Fixed link rate in Gbps")
+    parser.add_argument("--start-load-percent", type=float, default=20.0, help="Inclusive start offered load percentage")
+    parser.add_argument("--end-load-percent", type=float, default=90.0, help="Inclusive end offered load percentage")
+    parser.add_argument("--step-load-percent", type=float, default=10.0, help="Offered load percentage step")
+    parser.add_argument("--start-gbps", type=float, default=None, help=argparse.SUPPRESS)
+    parser.add_argument("--end-gbps", type=float, default=None, help=argparse.SUPPRESS)
+    parser.add_argument("--step-gbps", type=float, default=None, help=argparse.SUPPRESS)
+    parser.add_argument("--num-segments", type=int, default=32, help="Number of trace files / ports")
+    parser.add_argument("--segments-per-trace", type=int, default=1, help="Number of sampled segments concatenated into each trace file")
     parser.add_argument("--segment-us", type=int, default=1000, help="Segment length in microseconds")
     parser.add_argument("--input-bin-us", type=int, default=10, help="Input bin size in microseconds")
     parser.add_argument("--scale-window-us", type=int, default=1000, help="Scaling window in microseconds")
@@ -147,14 +176,28 @@ def parse_args() -> argparse.Namespace:
 
 
 def validate_args(args: argparse.Namespace) -> None:
-    if args.start_gbps <= 0:
-        raise ValueError("start-gbps must be positive")
-    if args.end_gbps < args.start_gbps:
-        raise ValueError("end-gbps must be greater than or equal to start-gbps")
-    if args.step_gbps <= 0:
-        raise ValueError("step-gbps must be positive")
+    if args.link_gbps <= 0:
+        raise ValueError("link-gbps must be positive")
+    if uses_legacy_gbps_range(args):
+        if args.start_gbps is None or args.end_gbps is None or args.step_gbps is None:
+            raise ValueError("legacy --start-gbps/--end-gbps/--step-gbps must be supplied together")
+        if args.start_gbps <= 0:
+            raise ValueError("start-gbps must be positive")
+        if args.end_gbps < args.start_gbps:
+            raise ValueError("end-gbps must be greater than or equal to start-gbps")
+        if args.step_gbps <= 0:
+            raise ValueError("step-gbps must be positive")
+    else:
+        if args.start_load_percent <= 0:
+            raise ValueError("start-load-percent must be positive")
+        if args.end_load_percent < args.start_load_percent:
+            raise ValueError("end-load-percent must be greater than or equal to start-load-percent")
+        if args.step_load_percent <= 0:
+            raise ValueError("step-load-percent must be positive")
     if args.jobs <= 0:
         raise ValueError("jobs must be positive")
+    if args.segments_per_trace <= 0:
+        raise ValueError("segments-per-trace must be positive")
     if args.default_traffic_class < 0:
         raise ValueError("default-traffic-class must be non-negative")
     if not args.input.exists() and not args.skip_generate:
@@ -166,10 +209,21 @@ def validate_args(args: argparse.Namespace) -> None:
 
 
 def iter_targets(args: argparse.Namespace):
-    target = args.start_gbps
-    while target <= args.end_gbps:
-        yield target
-        target += args.step_gbps
+    if uses_legacy_gbps_range(args):
+        target = args.start_gbps
+        assert target is not None and args.end_gbps is not None and args.step_gbps is not None
+        while target <= args.end_gbps + 1e-9:
+            yield LoadTarget(load_percent=target / args.link_gbps * 100.0, target_gbps=target)
+            target += args.step_gbps
+        return
+
+    load_percent = args.start_load_percent
+    while load_percent <= args.end_load_percent + 1e-9:
+        yield LoadTarget(
+            load_percent=load_percent,
+            target_gbps=args.link_gbps * load_percent / 100.0,
+        )
+        load_percent += args.step_load_percent
 
 
 def build_trace_generate_command(args: argparse.Namespace) -> list[str]:
@@ -180,14 +234,32 @@ def build_trace_generate_command(args: argparse.Namespace) -> list[str]:
         str(args.input),
         "--results-root",
         str(args.results_root),
-        "--start-gbps",
-        str(args.start_gbps),
-        "--end-gbps",
-        str(args.end_gbps),
-        "--step-gbps",
-        str(args.step_gbps),
+        "--link-gbps",
+        format_number(args.link_gbps),
+    ]
+    if uses_legacy_gbps_range(args):
+        cmd.extend([
+            "--start-gbps",
+            format_number(args.start_gbps),
+            "--end-gbps",
+            format_number(args.end_gbps),
+            "--step-gbps",
+            format_number(args.step_gbps),
+        ])
+    else:
+        cmd.extend([
+            "--start-load-percent",
+            format_number(args.start_load_percent),
+            "--end-load-percent",
+            format_number(args.end_load_percent),
+            "--step-load-percent",
+            format_number(args.step_load_percent),
+        ])
+    cmd.extend([
         "--num-segments",
         str(args.num_segments),
+        "--segments-per-trace",
+        str(args.segments_per_trace),
         "--segment-us",
         str(args.segment_us),
         "--input-bin-us",
@@ -198,29 +270,35 @@ def build_trace_generate_command(args: argparse.Namespace) -> list[str]:
         str(args.min_total_bytes),
         "--seed",
         str(args.seed),
-    ]
+        "--port-count",
+        str(args.port_count),
+    ])
     if args.progress:
         cmd.append("--progress")
     return cmd
 
 
-def build_run_dir(args: argparse.Namespace, target_gbps: int, bm: str) -> Path:
-    return args.sim_output_root / bm / f"{target_gbps}g-{args.segment_us // 1000}ms"
+def build_run_dir(args: argparse.Namespace, target: LoadTarget, bm: str) -> Path:
+    return args.sim_output_root / bm / trace_dir_name(
+        args.link_gbps,
+        target.load_percent,
+        trace_duration_ms(args),
+    )
 
 
-def build_run_grid(args: argparse.Namespace) -> list[tuple[str, int]]:
+def build_run_grid(args: argparse.Namespace) -> list[tuple[str, LoadTarget]]:
     return [(bm, target) for bm in args.bm for target in iter_targets(args)]
 
 
-def build_sim_command(args: argparse.Namespace, target_gbps: int, bm: str) -> list[str]:
+def build_sim_command(args: argparse.Namespace, target: LoadTarget, bm: str) -> list[str]:
     default_traffic_class = args.bm_default_traffic_class.get(bm, args.default_traffic_class)
     test_name = infer_test_name(args.binary)
     cmd = [
         str(args.binary),
-        f"--CsvDir={args.results_root / f'random-segment-traces-{target_gbps}g-{args.segment_us // 1000}ms'}",
+        f"--CsvDir={args.results_root / trace_dir_name(args.link_gbps, target.load_percent, trace_duration_ms(args))}",
         f"--SimName={test_name}",
-        f"--OutputDir={build_run_dir(args, target_gbps, bm)}",
-        f"--PortRateGbps={target_gbps}",
+        f"--OutputDir={build_run_dir(args, target, bm)}",
+        f"--PortRateGbps={format_number(args.link_gbps)}",
         f"--PortCount={args.port_count}",
         f"--LinkDelayUs={args.link_delay_us}",
         f"--Mtu={args.mtu}",
@@ -237,6 +315,10 @@ def build_sim_command(args: argparse.Namespace, target_gbps: int, bm: str) -> li
     return cmd
 
 
+def build_summary_output_dir(args: argparse.Namespace) -> Path:
+    return args.sim_output_root / f"summary-{format_number(args.link_gbps)}G"
+
+
 def build_summary_command(args: argparse.Namespace, test_name: str) -> list[str]:
     return [
         sys.executable,
@@ -244,9 +326,32 @@ def build_summary_command(args: argparse.Namespace, test_name: str) -> list[str]
         "--results-root",
         str(args.sim_output_root),
         "--output-dir",
-        str(args.sim_output_root / "summary"),
+        str(build_summary_output_dir(args)),
         "--segment-ms",
-        str(args.segment_us // 1000),
+        str(trace_duration_ms(args)),
+        "--link-gbps",
+        format_number(args.link_gbps),
+        "--bm",
+        ",".join(args.bm),
+        "--test-name",
+        test_name,
+    ]
+
+
+def build_scenario_summary_command(args: argparse.Namespace, test_name: str) -> list[str]:
+    return [
+        sys.executable,
+        str(SCENARIO_SUMMARY_PLOT_SCRIPT),
+        "--results-root",
+        str(args.sim_output_root),
+        "--output-dir",
+        str(build_summary_output_dir(args)),
+        "--segment-ms",
+        str(trace_duration_ms(args)),
+        "--link-gbps",
+        format_number(args.link_gbps),
+        "--bm",
+        ",".join(args.bm),
         "--test-name",
         test_name,
     ]
@@ -254,12 +359,30 @@ def build_summary_command(args: argparse.Namespace, test_name: str) -> list[str]
 
 def run_command(cmd: list[str], log_path: Path | None = None) -> None:
     if log_path is None:
-        subprocess.run(cmd, check=True)
+        subprocess.run(cmd, check=True, cwd=REPO_ROOT)
         return
 
     log_path.parent.mkdir(parents=True, exist_ok=True)
     with log_path.open("w", encoding="utf-8") as handle:
-        subprocess.run(cmd, check=True, stdout=handle, stderr=subprocess.STDOUT)
+        handle.write("[command]\n")
+        handle.write(" ".join(shlex.quote(part) for part in cmd))
+        handle.write("\n\n")
+        handle.write(f"[cwd]\n{REPO_ROOT}\n\n")
+        handle.write("[output]\n")
+        handle.flush()
+        try:
+            subprocess.run(
+                cmd,
+                check=True,
+                cwd=REPO_ROOT,
+                stdout=handle,
+                stderr=subprocess.STDOUT,
+            )
+        except subprocess.CalledProcessError as exc:
+            handle.write("\n[failed]\n")
+            handle.write(f"returncode={exc.returncode}\n")
+            handle.flush()
+            raise
 
 
 def append_log(log_path: Path, message: str) -> None:
@@ -490,16 +613,25 @@ def postprocess_one_run(run_dir: Path, test_name: str) -> None:
     postprocess_run(run_dir, test_name)
 
 
-def postprocess_all_runs(args: argparse.Namespace, grid: list[tuple[str, int]], test_name: str) -> None:
+def postprocess_all_runs(args: argparse.Namespace, grid: list[tuple[str, LoadTarget]], test_name: str) -> None:
     if not args.enable_tracing or not args.postprocess:
         return
 
     summary_cmd = build_summary_command(args, test_name)
     print("[summary]", flush=True)
     print(" ".join(summary_cmd), flush=True)
-    run_command(summary_cmd, args.sim_output_root / "summary" / "summary.log")
+    summary_output_dir = build_summary_output_dir(args)
+    run_command(summary_cmd, summary_output_dir / "summary.log")
 
-    failures: list[tuple[str, int]] = []
+    scenario_summary_cmd = build_scenario_summary_command(args, test_name)
+    print("[scenario-summary]", flush=True)
+    print(" ".join(scenario_summary_cmd), flush=True)
+    run_command(
+        scenario_summary_cmd,
+        summary_output_dir / "scenario-summary.log",
+    )
+
+    failures: list[tuple[str, LoadTarget]] = []
     with ThreadPoolExecutor(max_workers=args.jobs) as executor:
         in_flight: dict = {}
         grid_iter = iter(grid)
@@ -507,48 +639,50 @@ def postprocess_all_runs(args: argparse.Namespace, grid: list[tuple[str, int]], 
         while True:
             while len(in_flight) < args.jobs:
                 try:
-                    bm, target_gbps = next(grid_iter)
+                    bm, target = next(grid_iter)
                 except StopIteration:
                     break
-                run_dir = build_run_dir(args, target_gbps, bm)
-                print(f"[postprocess] bm={bm} {target_gbps}Gbps", flush=True)
+                run_dir = build_run_dir(args, target, bm)
+                print(f"[postprocess] bm={bm} load={format_number(target.load_percent)}% target={format_number(target.target_gbps)}Gbps", flush=True)
                 future = executor.submit(postprocess_one_run, run_dir, test_name)
-                in_flight[future] = (bm, target_gbps)
+                in_flight[future] = (bm, target)
 
             if not in_flight:
                 break
 
             done, _ = wait(in_flight.keys(), return_when=FIRST_COMPLETED)
             for future in done:
-                bm, target_gbps = in_flight.pop(future)
+                bm, target = in_flight.pop(future)
                 try:
                     future.result()
-                    print(f"[postprocess-done] bm={bm} {target_gbps}Gbps", flush=True)
+                    print(f"[postprocess-done] bm={bm} load={format_number(target.load_percent)}% target={format_number(target.target_gbps)}Gbps", flush=True)
                 except Exception:
-                    failures.append((bm, target_gbps))
-                    print(f"[postprocess-failed] bm={bm} {target_gbps}Gbps", file=sys.stderr, flush=True)
+                    failures.append((bm, target))
+                    print(f"[postprocess-failed] bm={bm} load={format_number(target.load_percent)}% target={format_number(target.target_gbps)}Gbps", file=sys.stderr, flush=True)
 
     if failures:
-        formatted = ", ".join(f"{bm}@{gbps}Gbps" for bm, gbps in sorted(failures))
+        formatted = ", ".join(f"{bm}@{format_number(target.load_percent)}%/{format_number(target.target_gbps)}Gbps" for bm, target in sorted(failures, key=lambda item: (item[0], item[1].target_gbps)))
         raise RuntimeError(f"postprocess failed for: {formatted}")
 
 
-def run_simulations(args: argparse.Namespace, grid: list[tuple[str, int]], test_name: str) -> None:
+def run_simulations(args: argparse.Namespace, grid: list[tuple[str, LoadTarget]], test_name: str) -> None:
     args.sim_output_root.mkdir(parents=True, exist_ok=True)
 
     if args.dry_run:
-        for bm, target_gbps in grid:
-            cmd = build_sim_command(args, target_gbps, bm)
-            print(f"[run] bm={bm} {target_gbps}Gbps", flush=True)
+        for bm, target in grid:
+            cmd = build_sim_command(args, target, bm)
+            print(f"[run] bm={bm} link={format_number(args.link_gbps)}Gbps load={format_number(target.load_percent)}% target={format_number(target.target_gbps)}Gbps", flush=True)
             print(" ".join(cmd), flush=True)
         if args.enable_tracing and args.postprocess:
             print("[summary]", flush=True)
             print(" ".join(build_summary_command(args, test_name)), flush=True)
-            for bm, target_gbps in grid:
-                print(f"[postprocess] bm={bm} {target_gbps}Gbps", flush=True)
+            print("[scenario-summary]", flush=True)
+            print(" ".join(build_scenario_summary_command(args, test_name)), flush=True)
+            for bm, target in grid:
+                print(f"[postprocess] bm={bm} load={format_number(target.load_percent)}% target={format_number(target.target_gbps)}Gbps", flush=True)
         return
 
-    failures: list[tuple[str, int]] = []
+    failures: list[tuple[str, LoadTarget]] = []
     with ThreadPoolExecutor(max_workers=args.jobs) as executor:
         in_flight: dict = {}
         grid_iter = iter(grid)
@@ -556,35 +690,41 @@ def run_simulations(args: argparse.Namespace, grid: list[tuple[str, int]], test_
         while True:
             while len(in_flight) < args.jobs:
                 try:
-                    bm, target_gbps = next(grid_iter)
+                    bm, target = next(grid_iter)
                 except StopIteration:
                     break
-                run_dir = build_run_dir(args, target_gbps, bm)
-                cmd = build_sim_command(args, target_gbps, bm)
-                print(f"[run] bm={bm} {target_gbps}Gbps", flush=True)
+                run_dir = build_run_dir(args, target, bm)
+                cmd = build_sim_command(args, target, bm)
+                print(f"[run] bm={bm} link={format_number(args.link_gbps)}Gbps load={format_number(target.load_percent)}% target={format_number(target.target_gbps)}Gbps", flush=True)
                 print(" ".join(cmd), flush=True)
                 future = executor.submit(
                     run_one_target,
                     cmd,
                     run_dir / "run.log",
                 )
-                in_flight[future] = (bm, target_gbps)
+                in_flight[future] = (bm, target)
 
             if not in_flight:
                 break
 
             done, _ = wait(in_flight.keys(), return_when=FIRST_COMPLETED)
             for future in done:
-                bm, target_gbps = in_flight.pop(future)
+                bm, target = in_flight.pop(future)
                 try:
                     future.result()
-                    print(f"[done] bm={bm} {target_gbps}Gbps", flush=True)
+                    print(f"[done] bm={bm} load={format_number(target.load_percent)}% target={format_number(target.target_gbps)}Gbps", flush=True)
                 except Exception:
-                    failures.append((bm, target_gbps))
-                    print(f"[failed] bm={bm} {target_gbps}Gbps", file=sys.stderr, flush=True)
+                    failures.append((bm, target))
+                    run_dir = build_run_dir(args, target, bm)
+                    print(
+                        f"[failed] bm={bm} load={format_number(target.load_percent)}% "
+                        f"target={format_number(target.target_gbps)}Gbps log={run_dir / 'run.log'}",
+                        file=sys.stderr,
+                        flush=True,
+                    )
 
     if failures:
-        formatted = ", ".join(f"{bm}@{gbps}Gbps" for bm, gbps in sorted(failures))
+        formatted = ", ".join(f"{bm}@{format_number(target.load_percent)}%/{format_number(target.target_gbps)}Gbps" for bm, target in sorted(failures, key=lambda item: (item[0], item[1].target_gbps)))
         raise RuntimeError(f"simulations failed for: {formatted}")
 
 

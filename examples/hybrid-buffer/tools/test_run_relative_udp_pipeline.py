@@ -29,10 +29,15 @@ def make_args(module, tmp: Path, **overrides):
         "sim_output_root": tmp / "sim-results",
         "binary": tmp / "binary",
         "topology_yaml": None,
-        "start_gbps": 30,
-        "end_gbps": 90,
-        "step_gbps": 10,
+        "link_gbps": 100.0,
+        "start_load_percent": 20.0,
+        "end_load_percent": 90.0,
+        "step_load_percent": 10.0,
+        "start_gbps": None,
+        "end_gbps": None,
+        "step_gbps": None,
         "num_segments": 32,
+        "segments_per_trace": 1,
         "segment_us": 1000,
         "input_bin_us": 10,
         "scale_window_us": 1000,
@@ -71,16 +76,18 @@ class RunRelativeUdpPipelineTest(unittest.TestCase):
             self.assertEqual(cmd[0], module.sys.executable)
             self.assertEqual(cmd[1], str(module.TRACE_BATCH_SCRIPT))
             self.assertIn("--progress", cmd)
+            self.assertIn("--segments-per-trace", cmd)
 
     def test_build_sim_command_points_to_matching_trace_and_output_dirs(self):
         module = load_script_module()
         with tempfile.TemporaryDirectory() as tmpdir:
             tmp = Path(tmpdir)
-            args = make_args(module, tmp, bm=["bbm", "occamy"], enable_tracing=True)
-            cmd = module.build_sim_command(args, 70, "bbm")
+            args = make_args(module, tmp, bm=["bbm", "occamy"], enable_tracing=True, segments_per_trace=10)
+            cmd = module.build_sim_command(args, module.LoadTarget(load_percent=70.0, target_gbps=70.0), "bbm")
             self.assertEqual(cmd[0], str(args.binary))
-            self.assertIn("--CsvDir=" + str(tmp / "results/random-segment-traces-70g-1ms"), cmd)
-            self.assertIn("--OutputDir=" + str(tmp / "sim-results/bbm/70g-1ms"), cmd)
+            self.assertIn("--CsvDir=" + str(tmp / "results/100G-70%-10ms"), cmd)
+            self.assertIn("--OutputDir=" + str(tmp / "sim-results/bbm/100G-70%-10ms"), cmd)
+            self.assertIn("--PortRateGbps=100", cmd)
             self.assertIn("--bm=bbm", cmd)
             self.assertIn("--Enable8Qos=0", cmd)
             self.assertIn("--DefaultTrafficClass=7", cmd)
@@ -119,7 +126,7 @@ class RunRelativeUdpPipelineTest(unittest.TestCase):
                 default_traffic_class=7,
                 bm_default_traffic_class={"bbm": 3},
             )
-            cmd = module.build_sim_command(args, 30, "bbm")
+            cmd = module.build_sim_command(args, module.LoadTarget(load_percent=30.0, target_gbps=30.0), "bbm")
             self.assertIn(f"--TopologyYaml={topology}", cmd)
             self.assertIn("--Enable8Qos=1", cmd)
             self.assertIn("--DefaultTrafficClass=3", cmd)
@@ -135,13 +142,36 @@ class RunRelativeUdpPipelineTest(unittest.TestCase):
             self.assertIn("--results-root", cmd)
             self.assertIn(str(tmp / "sim-results"), cmd)
             self.assertIn("--output-dir", cmd)
-            self.assertIn(str(tmp / "sim-results" / "summary"), cmd)
+            self.assertIn(str(tmp / "sim-results" / "summary-100G"), cmd)
             self.assertIn("--segment-ms", cmd)
             self.assertIn("1", cmd)
+            self.assertIn("--link-gbps", cmd)
+            self.assertIn("100", cmd)
+            self.assertIn("--bm", cmd)
+            self.assertIn("bbm,occamy", cmd)
+
+    def test_build_scenario_summary_command_targets_summary_dir_under_sim_output_root(self):
+        module = load_script_module()
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp = Path(tmpdir)
+            args = make_args(module, tmp, bm=["bbm", "occamy"], enable_tracing=True)
+            cmd = module.build_scenario_summary_command(args, "star-sim-backbone-trace")
+            self.assertEqual(cmd[0], module.sys.executable)
+            self.assertEqual(cmd[1], str(module.SCENARIO_SUMMARY_PLOT_SCRIPT))
+            self.assertIn("--results-root", cmd)
+            self.assertIn(str(tmp / "sim-results"), cmd)
+            self.assertIn("--output-dir", cmd)
+            self.assertIn(str(tmp / "sim-results" / "summary-100G"), cmd)
+            self.assertIn("--segment-ms", cmd)
+            self.assertIn("1", cmd)
+            self.assertIn("--link-gbps", cmd)
+            self.assertIn("100", cmd)
+            self.assertIn("--bm", cmd)
+            self.assertIn("bbm,occamy", cmd)
 
     def test_parse_bm_list_validates_and_dedupes(self):
         module = load_script_module()
-        self.assertEqual(module.parse_bm_list("dt-evict,bbm"), ["dt-evict", "bbm"])
+        self.assertEqual(module.parse_bm_list("dt-sram,dt-evict,bbm"), ["dt-sram", "dt-evict", "bbm"])
         self.assertEqual(module.parse_bm_list("BBM, bbm , Occamy, PUSHOUT"), ["bbm", "occamy", "pushout"])
         with self.assertRaises(module.argparse.ArgumentTypeError):
             module.parse_bm_list("dt-evict,bogus")
@@ -160,7 +190,7 @@ class RunRelativeUdpPipelineTest(unittest.TestCase):
                 postprocess=True,
                 jobs=2,
             )
-            grid = [("bbm", 30), ("occamy", 40)]
+            grid = [("bbm", module.LoadTarget(30.0, 30.0)), ("occamy", module.LoadTarget(40.0, 40.0))]
             barrier = threading.Barrier(len(grid))
             lock = threading.Lock()
             events: list[tuple[str, str]] = []
@@ -178,7 +208,8 @@ class RunRelativeUdpPipelineTest(unittest.TestCase):
 
             def fake_run_command(cmd: list[str], log_path: Path | None = None) -> None:
                 with lock:
-                    events.append(("summary", str(log_path)))
+                    name = "scenario-summary" if log_path and log_path.name == "scenario-summary.log" else "summary"
+                    events.append((name, str(log_path)))
 
             module.append_log = fake_append_log
             module.postprocess_run = fake_postprocess_run
@@ -187,9 +218,13 @@ class RunRelativeUdpPipelineTest(unittest.TestCase):
             module.postprocess_all_runs(args, grid, "star-sim-backbone-trace")
 
             summary_index = next(i for i, event in enumerate(events) if event[0] == "summary")
+            scenario_summary_index = next(
+                i for i, event in enumerate(events) if event[0] == "scenario-summary"
+            )
             start_indices = [i for i, event in enumerate(events) if event[0] == "start"]
             self.assertEqual(len(start_indices), len(grid))
-            self.assertLess(summary_index, min(start_indices))
+            self.assertLess(summary_index, scenario_summary_index)
+            self.assertLess(scenario_summary_index, min(start_indices))
 
     def test_run_simulations_dry_run_prints_summary_before_postprocess_stage(self):
         module = load_script_module()
@@ -199,12 +234,12 @@ class RunRelativeUdpPipelineTest(unittest.TestCase):
                 module,
                 tmp,
                 bm=["bbm"],
-                end_gbps=40,
+                end_load_percent=40.0,
                 enable_tracing=True,
                 postprocess=True,
                 dry_run=True,
             )
-            grid = [("bbm", 30), ("bbm", 40)]
+            grid = [("bbm", module.LoadTarget(30.0, 30.0)), ("bbm", module.LoadTarget(40.0, 40.0))]
             stdout = io.StringIO()
 
             with contextlib.redirect_stdout(stdout):
@@ -213,8 +248,12 @@ class RunRelativeUdpPipelineTest(unittest.TestCase):
             lines = stdout.getvalue().splitlines()
             postprocess_indices = [i for i, line in enumerate(lines) if line.startswith("[postprocess]")]
             summary_index = next(i for i, line in enumerate(lines) if line == "[summary]")
+            scenario_summary_index = next(
+                i for i, line in enumerate(lines) if line == "[scenario-summary]"
+            )
             self.assertEqual(len(postprocess_indices), len(grid))
-            self.assertLess(summary_index, min(postprocess_indices))
+            self.assertLess(summary_index, scenario_summary_index)
+            self.assertLess(scenario_summary_index, min(postprocess_indices))
 
     def test_run_simulations_dry_run_omits_postprocess_stage_by_default(self):
         module = load_script_module()
@@ -224,11 +263,11 @@ class RunRelativeUdpPipelineTest(unittest.TestCase):
                 module,
                 tmp,
                 bm=["bbm"],
-                end_gbps=40,
+                end_load_percent=40.0,
                 enable_tracing=True,
                 dry_run=True,
             )
-            grid = [("bbm", 30), ("bbm", 40)]
+            grid = [("bbm", module.LoadTarget(30.0, 30.0)), ("bbm", module.LoadTarget(40.0, 40.0))]
             stdout = io.StringIO()
 
             with contextlib.redirect_stdout(stdout):
@@ -236,6 +275,7 @@ class RunRelativeUdpPipelineTest(unittest.TestCase):
 
             lines = stdout.getvalue().splitlines()
             self.assertFalse(any(line == "[summary]" for line in lines))
+            self.assertFalse(any(line == "[scenario-summary]" for line in lines))
             self.assertFalse(any(line.startswith("[postprocess]") for line in lines))
 
 

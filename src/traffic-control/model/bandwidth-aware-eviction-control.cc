@@ -99,7 +99,7 @@ BandwidthAwareEvictionControl::DoCheckEviction()
         uint32_t tc = tm->MapVOQTC(id);
         uint64_t sramBufferOccupy = voqManager->GetNSramBufferOccupy(id);
         uint64_t evictLowTh = voqManager->GetEvictLowTh(id);
-        uint64_t evictHighTh = voqManager->GetEvictHighTh(id);
+        uint64_t evictHighTh = 1 << 20; // 1M bytes, for test, can be configured
         double congestionAlpha = tm->GetPriorityDTEvictAlpha(tc);
         VirtualOutputQueue::State state = voqManager->GetState(id);
 
@@ -109,13 +109,13 @@ BandwidthAwareEvictionControl::DoCheckEviction()
             //     voqManager->SetState(id, VirtualOutputQueue::State::CONGEST);
             // }
             // low evict th
-            if (totalBytes >= evictLowTh) {
-                voqManager->SetState(id, VirtualOutputQueue::State::CONGEST);
-            }
-            // high evict th
-            // if (totalBytes >= evictHighTh) {
+            // if (totalBytes >= evictLowTh) {
             //     voqManager->SetState(id, VirtualOutputQueue::State::CONGEST);
             // }
+            // high evict th
+            if (totalBytes >= evictHighTh) {
+                voqManager->SetState(id, VirtualOutputQueue::State::CONGEST);
+            }
         } else if (state == VirtualOutputQueue::State::CONGEST) {
             if (totalBytes < evictLowTh) {
                 voqManager->SetState(id, VirtualOutputQueue::State::STABLE);

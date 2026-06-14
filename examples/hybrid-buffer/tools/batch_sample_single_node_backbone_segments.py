@@ -6,6 +6,7 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+from typing import NamedTuple
 
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
@@ -14,12 +15,35 @@ DEFAULT_RESULTS_ROOT = REPO_ROOT / "results"
 SCALE_SCRIPT = REPO_ROOT / "examples/hybrid-buffer/tools/scale_single_node_backbone_csv.py"
 
 
-def build_output_dir(results_root: Path, target_gbps: int, segment_us: int) -> Path:
-    segment_ms = segment_us // 1000
-    return results_root / f"random-segment-traces-{target_gbps}g-{segment_ms}ms"
+class LoadTarget(NamedTuple):
+    load_percent: float
+    target_gbps: float
 
 
-def build_command(args: argparse.Namespace, target_gbps: int) -> list[str]:
+def format_number(value: float) -> str:
+    return f"{value:g}"
+
+
+def trace_duration_ms(segment_us: int, segments_per_trace: int) -> int:
+    return (segment_us * segments_per_trace) // 1000
+
+
+def trace_dir_name(link_gbps: float, load_percent: float, segment_ms: int) -> str:
+    return f"{format_number(link_gbps)}G-{format_number(load_percent)}%-{segment_ms}ms"
+
+
+def build_output_dir(
+    results_root: Path,
+    link_gbps: float,
+    load_percent: float,
+    segment_us: int,
+    segments_per_trace: int = 1,
+) -> Path:
+    segment_ms = trace_duration_ms(segment_us, segments_per_trace)
+    return results_root / trace_dir_name(link_gbps, load_percent, segment_ms)
+
+
+def build_command(args: argparse.Namespace, target: LoadTarget) -> list[str]:
     cmd = [
         sys.executable,
         str(SCALE_SCRIPT),
@@ -27,15 +51,27 @@ def build_command(args: argparse.Namespace, target_gbps: int) -> list[str]:
         "--input",
         str(args.input),
         "--output-dir",
-        str(build_output_dir(args.results_root, target_gbps, args.segment_us)),
+        str(
+            build_output_dir(
+                args.results_root,
+                args.link_gbps,
+                target.load_percent,
+                args.segment_us,
+                args.segments_per_trace,
+            )
+        ),
         "--num-segments",
         str(args.num_segments),
+        "--segments-per-trace",
+        str(args.segments_per_trace),
         "--segment-us",
         str(args.segment_us),
         "--input-bin-us",
         str(args.input_bin_us),
         "--target-gbps",
-        str(target_gbps),
+        format_number(target.target_gbps),
+        "--port-count",
+        str(args.port_count),
         "--scale-window-us",
         str(args.scale_window_us),
         "--min-total-bytes",
@@ -50,19 +86,63 @@ def build_command(args: argparse.Namespace, target_gbps: int) -> list[str]:
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description="Batch-run sampled single-node backbone trace generation across a Gbps range."
+        description=(
+            "Batch-run sampled single-node backbone trace generation across a fixed "
+            "link rate and load-percent range."
+        )
     )
     parser.add_argument("--input", type=Path, default=DEFAULT_INPUT, help="Input wide CSV")
     parser.add_argument(
         "--results-root",
         type=Path,
         default=DEFAULT_RESULTS_ROOT,
-        help="Root directory under which per-bandwidth output directories are created",
+        help="Root directory under which per-load output directories are created",
     )
-    parser.add_argument("--start-gbps", type=int, default=30, help="Inclusive starting target Gbps")
-    parser.add_argument("--end-gbps", type=int, default=90, help="Inclusive ending target Gbps")
-    parser.add_argument("--step-gbps", type=int, default=10, help="Step size in Gbps")
-    parser.add_argument("--num-segments", type=int, default=32, help="Number of sampled segments")
+    parser.add_argument("--link-gbps", type=float, default=100.0, help="Fixed link rate in Gbps")
+    parser.add_argument(
+        "--start-load-percent",
+        type=float,
+        default=20.0,
+        help="Inclusive starting offered load percentage of --link-gbps",
+    )
+    parser.add_argument(
+        "--end-load-percent",
+        type=float,
+        default=90.0,
+        help="Inclusive ending offered load percentage of --link-gbps",
+    )
+    parser.add_argument(
+        "--step-load-percent",
+        type=float,
+        default=10.0,
+        help="Load percentage step",
+    )
+    parser.add_argument(
+        "--start-gbps",
+        type=float,
+        default=None,
+        help=argparse.SUPPRESS,
+    )
+    parser.add_argument(
+        "--end-gbps",
+        type=float,
+        default=None,
+        help=argparse.SUPPRESS,
+    )
+    parser.add_argument(
+        "--step-gbps",
+        type=float,
+        default=None,
+        help=argparse.SUPPRESS,
+    )
+    parser.add_argument("--num-segments", type=int, default=32, help="Number of trace files to generate")
+    parser.add_argument("--segments-per-trace", type=int, default=1, help="Number of sampled segments concatenated into each trace file")
+    parser.add_argument(
+        "--port-count",
+        type=int,
+        default=32,
+        help="Number of switch ports. Input/output has port-count - 1 relative destination columns.",
+    )
     parser.add_argument("--segment-us", type=int, default=1000, help="Segment length in microseconds")
     parser.add_argument("--input-bin-us", type=int, default=10, help="Input bin size in microseconds")
     parser.add_argument("--scale-window-us", type=int, default=1000, help="Scaling window in microseconds")
@@ -79,28 +159,61 @@ def parse_args() -> argparse.Namespace:
         action="store_true",
         help=(
             "Force the old behavior of invoking scale_single_node_backbone_csv.py once per "
-            "target Gbps. The default fixed-bin fast path extracts segments once and reuses them."
+            "target. The default fixed-bin fast path extracts segments once and reuses them."
         ),
     )
     return parser.parse_args()
 
 
+def uses_legacy_gbps_range(args: argparse.Namespace) -> bool:
+    return args.start_gbps is not None or args.end_gbps is not None or args.step_gbps is not None
+
+
 def validate_args(args: argparse.Namespace) -> None:
-    if args.start_gbps <= 0:
-        raise ValueError("start-gbps must be positive")
-    if args.end_gbps < args.start_gbps:
-        raise ValueError("end-gbps must be greater than or equal to start-gbps")
-    if args.step_gbps <= 0:
-        raise ValueError("step-gbps must be positive")
+    if args.link_gbps <= 0:
+        raise ValueError("link-gbps must be positive")
+    if args.port_count < 2:
+        raise ValueError("port-count must be at least 2")
+    if args.segments_per_trace <= 0:
+        raise ValueError("segments-per-trace must be positive")
     if not args.input.exists():
         raise ValueError(f"input CSV does not exist: {args.input}")
 
+    if uses_legacy_gbps_range(args):
+        if args.start_gbps is None or args.end_gbps is None or args.step_gbps is None:
+            raise ValueError("legacy --start-gbps/--end-gbps/--step-gbps must be supplied together")
+        if args.start_gbps <= 0:
+            raise ValueError("start-gbps must be positive")
+        if args.end_gbps < args.start_gbps:
+            raise ValueError("end-gbps must be greater than or equal to start-gbps")
+        if args.step_gbps <= 0:
+            raise ValueError("step-gbps must be positive")
+        return
+
+    if args.start_load_percent <= 0:
+        raise ValueError("start-load-percent must be positive")
+    if args.end_load_percent < args.start_load_percent:
+        raise ValueError("end-load-percent must be greater than or equal to start-load-percent")
+    if args.step_load_percent <= 0:
+        raise ValueError("step-load-percent must be positive")
+
 
 def iter_targets(args: argparse.Namespace):
-    current = args.start_gbps
-    while current <= args.end_gbps:
-        yield current
-        current += args.step_gbps
+    if uses_legacy_gbps_range(args):
+        current = args.start_gbps
+        assert current is not None and args.end_gbps is not None and args.step_gbps is not None
+        while current <= args.end_gbps + 1e-9:
+            yield LoadTarget(load_percent=current / args.link_gbps * 100.0, target_gbps=current)
+            current += args.step_gbps
+        return
+
+    current = args.start_load_percent
+    while current <= args.end_load_percent + 1e-9:
+        yield LoadTarget(
+            load_percent=current,
+            target_gbps=args.link_gbps * current / 100.0,
+        )
+        current += args.step_load_percent
 
 
 def _load_scale_module():
@@ -111,10 +224,10 @@ def _load_scale_module():
     return module
 
 
-def run_shared_extract_pipeline(args: argparse.Namespace, targets: list[int]) -> None:
-    """Extract once with awk, then scale per target in-process.
+def run_shared_extract_pipeline(args: argparse.Namespace, targets: list[LoadTarget]) -> None:
+    """Extract once with awk, then scale per load target in-process.
 
-    The fixed-bin sampler picks the same row blocks for every target Gbps
+    The fixed-bin sampler picks the same row blocks for every target
     (selection only depends on seed/total_rows/num_segments), so the costly
     awk scan over the wide CSV can be done a single time and the cheap
     per-target scaling reuses the extracted segment files.
@@ -122,36 +235,53 @@ def run_shared_extract_pipeline(args: argparse.Namespace, targets: list[int]) ->
     scale = _load_scale_module()
 
     rows_per_segment = scale.validate_fixed_bin_args(args.segment_us, args.input_bin_us)
-    total_rows = scale.count_data_rows(args.input, progress=args.progress)
+    total_rows = scale.count_data_rows(args.input, progress=args.progress, port_count=args.port_count)
     segments = scale.sample_fixed_bin_row_blocks(
         total_rows=total_rows,
         rows_per_segment=rows_per_segment,
         input_bin_us=args.input_bin_us,
-        num_segments=args.num_segments,
+        num_segments=args.num_segments * args.segments_per_trace,
+        seed=args.seed,
+    )
+    segment_groups = scale.group_segments_for_traces(
+        segments,
+        num_traces=args.num_segments,
+        segments_per_trace=args.segments_per_trace,
         seed=args.seed,
     )
 
     args.results_root.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=args.results_root, prefix="shared-extract-") as tmpdir:
         temp_dir = Path(tmpdir)
-        temp_paths = scale.extract_fixed_bin_segments_with_awk(
+        temp_path_groups = scale.extract_fixed_bin_segment_groups_with_awk(
             input_csv=args.input,
-            segments=segments,
+            segment_groups=segment_groups,
             output_dir=temp_dir,
             input_bin_us=args.input_bin_us,
             progress=args.progress,
         )
 
-        for target_gbps in targets:
-            output_dir = build_output_dir(args.results_root, target_gbps, args.segment_us)
-            print(f"[scale] target={target_gbps}Gbps output={output_dir}")
-            scale.scale_extracted_segments(
-                temp_paths=temp_paths,
+        for target in targets:
+            output_dir = build_output_dir(
+                args.results_root,
+                args.link_gbps,
+                target.load_percent,
+                args.segment_us,
+                args.segments_per_trace,
+            )
+            print(
+                f"[scale] link={format_number(args.link_gbps)}Gbps "
+                f"load={format_number(target.load_percent)}% "
+                f"target={format_number(target.target_gbps)}Gbps output={output_dir}"
+            )
+            scale.scale_extracted_segment_groups(
+                temp_path_groups=temp_path_groups,
                 output_dir=output_dir,
-                target_gbps=float(target_gbps),
+                target_gbps=float(target.target_gbps),
                 scale_window_us=args.scale_window_us,
-                zero_base_time=True,
+                segment_us=args.segment_us,
                 progress=args.progress,
+                port_count=args.port_count,
             )
 
 
@@ -163,9 +293,14 @@ def main() -> int:
     args.results_root.mkdir(parents=True, exist_ok=True)
 
     if args.dry_run or args.legacy_per_target_subprocess:
-        for target_gbps in targets:
-            cmd = build_command(args, target_gbps)
-            print(f"[run] target={target_gbps}Gbps output={build_output_dir(args.results_root, target_gbps, args.segment_us)}")
+        for target in targets:
+            cmd = build_command(args, target)
+            print(
+                f"[run] link={format_number(args.link_gbps)}Gbps "
+                f"load={format_number(target.load_percent)}% "
+                f"target={format_number(target.target_gbps)}Gbps "
+                f"output={build_output_dir(args.results_root, args.link_gbps, target.load_percent, args.segment_us, args.segments_per_trace)}"
+            )
             print(" ".join(cmd))
             if args.dry_run:
                 continue

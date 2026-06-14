@@ -24,10 +24,10 @@ TrafficManager:
     dramConfigPath: hbmLeafSpine16x16x16Leaf.yaml
     wcacheChunkSize: 1024
     wcacheChunkNum: 64
-    downlinkEgressBufferSize: 0
-    uplinkEgressBufferSize: 0
-    downlinkVoqMaxQueueSize: 0
-    uplinkVoqMaxQueueSize: 0
+    downlinkEgressBufferSize: 131072
+    uplinkEgressBufferSize: 131072
+    downlinkVoqMaxQueueSize: 268435456
+    uplinkVoqMaxQueueSize: 268435456
     hostQueueDiscBytes: 1536000
 
   spine:
@@ -42,5 +42,5 @@ TrafficManager:
     dramConfigPath: hbmLeafSpine16x16x16Spine.yaml
     wcacheChunkSize: 1024
     wcacheChunkNum: 64
-    egressBufferSize: 0
-    voqMaxQueueSize: 0
+    egressBufferSize: 131072
+    voqMaxQueueSize: 268435456
