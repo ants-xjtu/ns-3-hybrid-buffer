@@ -13,8 +13,9 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 
 
-BM_ORDER = ["dt-evict", "bbm", "occamy", "pushout", "themis"]
+BM_ORDER = ["dt-sram", "dt-evict", "bbm", "occamy", "pushout", "themis"]
 BM_LABELS = {
+    "dt-sram": "DT-SRAM",
     "dt-evict": "DT-EVICT",
     "bbm": "BBM",
     "occamy": "OCCAMY",
@@ -22,24 +23,34 @@ BM_LABELS = {
     "themis": "THEMIS",
 }
 BM_STYLES = {
+    "dt-sram": {"color": "#404040", "marker": "s"},
     "dt-evict": {"color": "#a00000", "marker": "o"},
     "bbm": {"color": "#00a000", "marker": "x"},
     "occamy": {"color": "#5060d0", "marker": ">"},
     "pushout": {"color": "#f25900", "marker": "+"},
     "themis": {"color": "#500050", "marker": "*"},
 }
+FALLBACK_MARKERS = ["o", "s", "^", "D", "v", "P", "X", "<", ">", "*"]
+FALLBACK_COLORS = [
+    "#1f77b4",
+    "#ff7f0e",
+    "#2ca02c",
+    "#d62728",
+    "#9467bd",
+    "#8c564b",
+    "#e377c2",
+    "#7f7f7f",
+    "#bcbd22",
+    "#17becf",
+]
 JCT_TRACE_PATTERN = re.compile(r"^ai-jct-(?P<sim_name>.+)\.csv$")
 SCENARIO_SIZE_PATTERN = re.compile(r"^(?P<scenario>.+)-(?:rx|msg)(?P<message_size_mb>\d+)mb$", re.IGNORECASE)
-MMU_TRACE_PATTERN = re.compile(
-    r"^mmu-stats-(?P<sim_name>.+)-(?P<role>leaf|spine)-(?P<index>\d+)\.csv$"
-)
 TIME_UNITS = {
     "ns": (1.0, "ns"),
     "us": (1_000.0, "us"),
     "ms": (1_000_000.0, "ms"),
     "s": (1_000_000_000.0, "s"),
 }
-BUFFER_BYTES_SCALE = 1024.0 * 1024.0
 METRIC_SPECS = [
     {
         "field": "p99_fct_ns",
@@ -64,50 +75,6 @@ METRIC_SPECS = [
         "title": "Leaf-Spine Average JCT vs Message Size",
         "ylabel": "Average JCT",
         "output_stem": "leaf-spine-avg-jct-vs-msgsize",
-    },
-]
-SWITCH_METRIC_SPECS = [
-    {
-        "field": "total_dropped_pkts",
-        "title": "Dropped Packets",
-        "ylabel": "Packets",
-        "scale": 1.0,
-    },
-    {
-        "field": "drop_rate",
-        "title": "Drop Rate",
-        "ylabel": "Fraction",
-        "scale": 1.0,
-    },
-    {
-        "field": "sram_dropped_pkts",
-        "title": "SRAM Dropped Packets",
-        "ylabel": "Packets",
-        "scale": 1.0,
-    },
-    {
-        "field": "dram_dropped_pkts",
-        "title": "DRAM Dropped Packets",
-        "ylabel": "Packets",
-        "scale": 1.0,
-    },
-    {
-        "field": "avg_total_buffered_bytes",
-        "title": "Average Buffer Bytes",
-        "ylabel": "MiB",
-        "scale": BUFFER_BYTES_SCALE,
-    },
-    {
-        "field": "avg_sram_buffered_bytes",
-        "title": "Average SRAM Buffer Bytes",
-        "ylabel": "MiB",
-        "scale": BUFFER_BYTES_SCALE,
-    },
-    {
-        "field": "avg_dram_buffered_bytes",
-        "title": "Average DRAM Buffer Bytes",
-        "ylabel": "MiB",
-        "scale": BUFFER_BYTES_SCALE,
     },
 ]
 
@@ -155,6 +122,15 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="Only summarize one scenario prefix such as alltoallv-g8-skew08.",
     )
     parser.add_argument(
+        "--bm",
+        action="append",
+        default=[],
+        help=(
+            "Only summarize matching BM base names. May be repeated or comma-separated, "
+            "for example --bm dt-evict --bm bbm or --bm bbm,occamy."
+        ),
+    )
+    parser.add_argument(
         "--min-message-size-mb",
         "--min-rx-mb",
         dest="min_rx_mb",
@@ -182,6 +158,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         or args.results_dir
         or Path("results/leaf-spine-ai-workload/leaf-spine-ai-workload-8x8x16-message-size-sweep")
     )
+    args.bm = [bm.strip().lower() for entry in args.bm for bm in entry.split(",") if bm.strip()]
     delattr(args, "results_dir_flag")
     return args
 
@@ -196,24 +173,42 @@ def natural_sort_key(value: str) -> list[int | str]:
     return key
 
 
+def bm_base_name(bm: str) -> str | None:
+    for base in BM_ORDER:
+        if bm == base or bm.startswith(f"{base}-"):
+            return base
+    return None
+
+
 def bm_sort_key(bm: str) -> tuple[int, str]:
-    try:
-        return (BM_ORDER.index(bm), bm)
-    except ValueError:
-        return (len(BM_ORDER), bm)
+    base = bm_base_name(bm)
+    if base is not None:
+        return (BM_ORDER.index(base), bm)
+    return (len(BM_ORDER), bm)
 
 
-def role_sort_key(role: str) -> tuple[int, str]:
-    order = {"leaf": 0, "spine": 1}
-    return (order.get(role, len(order)), role)
+def bm_label(bm: str) -> str:
+    base = bm_base_name(bm)
+    if base is None:
+        return bm.lower()
+    return base
 
 
-def role_label(role: str) -> str:
-    return "Leaf" if role == "leaf" else "Spine"
+def bm_matches_filter(bm: str, bm_filter: set[str]) -> bool:
+    base = bm_base_name(bm)
+    return bm in bm_filter or (base is not None and base in bm_filter)
 
 
-def sanitize_filename(value: str) -> str:
-    return re.sub(r"[^0-9A-Za-z_.-]+", "-", value)
+def bm_style(bm: str) -> dict[str, str]:
+    base = bm_base_name(bm)
+    if base is not None:
+        return BM_STYLES[base]
+
+    style_index = sum(ord(char) for char in bm)
+    return {
+        "color": FALLBACK_COLORS[style_index % len(FALLBACK_COLORS)],
+        "marker": FALLBACK_MARKERS[style_index % len(FALLBACK_MARKERS)],
+    }
 
 
 def discover_sweep_traces(
@@ -221,14 +216,19 @@ def discover_sweep_traces(
     min_rx_mb: int,
     max_rx_mb: int,
     scenario: str | None = None,
+    bms: list[str] | None = None,
 ) -> list[SweepTrace]:
     traces: list[SweepTrace] = []
+    bm_filter = set(bms or [])
     for jct_path in sorted(results_dir.rglob("ai-jct-*.csv")):
         match = JCT_TRACE_PATTERN.fullmatch(jct_path.name)
         if match is None:
             continue
 
         bm_dir = jct_path.parent
+        if bm_filter and not bm_matches_filter(bm_dir.name, bm_filter):
+            continue
+
         scenario_rx_dir = bm_dir.parent
         scenario_match = SCENARIO_SIZE_PATTERN.fullmatch(scenario_rx_dir.name)
         if scenario_match is None:
@@ -283,66 +283,6 @@ def load_metric_values(csv_path: Path, column: str) -> list[int]:
     return values
 
 
-def load_csv_rows(csv_path: Path) -> list[dict[str, str]]:
-    with csv_path.open(newline="", encoding="ascii") as handle:
-        reader = csv.DictReader(handle)
-        if reader.fieldnames is None:
-            raise ValueError(f"{csv_path} is missing a CSV header")
-        return list(reader)
-
-
-def average_numeric(values: list[float | int]) -> float | int:
-    average = sum(float(value) for value in values) / len(values)
-    return int(average) if average.is_integer() else average
-
-
-def summarize_mmu_file(csv_path: Path) -> dict[str, float | int] | None:
-    required_columns = {
-        "sram_buffered_bytes",
-        "dram_buffered_bytes",
-        "total_buffered_bytes",
-        "total_dropped_pkts",
-        "sram_dropped_pkts",
-        "dram_dropped_pkts",
-    }
-    with csv_path.open(newline="", encoding="ascii") as handle:
-        reader = csv.DictReader(handle)
-        if reader.fieldnames is None:
-            raise ValueError(f"{csv_path} is missing a CSV header")
-        missing = required_columns.difference(reader.fieldnames)
-        if missing:
-            missing_list = ", ".join(sorted(missing))
-            raise ValueError(f"{csv_path} is missing required columns: {missing_list}")
-
-        row_count = 0
-        total_buffer_sum = 0.0
-        sram_buffer_sum = 0.0
-        dram_buffer_sum = 0.0
-        total_dropped_pkts = 0
-        sram_dropped_pkts = 0
-        dram_dropped_pkts = 0
-
-        for row in reader:
-            row_count += 1
-            total_buffer_sum += float(row["total_buffered_bytes"])
-            sram_buffer_sum += float(row["sram_buffered_bytes"])
-            dram_buffer_sum += float(row["dram_buffered_bytes"])
-            total_dropped_pkts = max(total_dropped_pkts, int(float(row["total_dropped_pkts"])))
-            sram_dropped_pkts = max(sram_dropped_pkts, int(float(row["sram_dropped_pkts"])))
-            dram_dropped_pkts = max(dram_dropped_pkts, int(float(row["dram_dropped_pkts"])))
-
-    if row_count == 0:
-        return None
-
-    return {
-        "total_dropped_pkts": total_dropped_pkts,
-        "sram_dropped_pkts": sram_dropped_pkts,
-        "dram_dropped_pkts": dram_dropped_pkts,
-        "avg_total_buffered_bytes": total_buffer_sum / row_count,
-        "avg_sram_buffered_bytes": sram_buffer_sum / row_count,
-        "avg_dram_buffered_bytes": dram_buffer_sum / row_count,
-    }
-
 
 def percentile_lower(values: list[int], fraction: float) -> int:
     if not values:
@@ -389,109 +329,6 @@ def summarize_sweep_traces(traces: list[SweepTrace]) -> list[dict[str, object]]:
     return rows
 
 
-def summarize_switch_trace(trace: SweepTrace) -> list[dict[str, object]]:
-    mmu_dir = trace.run_dir / "mmu"
-    if not mmu_dir.is_dir():
-        return []
-
-    rows: list[dict[str, object]] = []
-    for mmu_path in sorted(mmu_dir.glob(f"mmu-stats-{trace.sim_name}-*.csv")):
-        match = MMU_TRACE_PATTERN.fullmatch(mmu_path.name)
-        if match is None:
-            continue
-        mmu_summary = summarize_mmu_file(mmu_path)
-        if mmu_summary is None:
-            continue
-        rows.append(
-            {
-                "scenario": trace.scenario,
-                "message_size_mb": trace.rx_size_mb,
-                "rx_size_mb": trace.rx_size_mb,
-                "bm": trace.bm,
-                "sim_name": trace.sim_name,
-                "role": match.group("role"),
-                "index": int(match.group("index")),
-                "total_dropped_pkts": mmu_summary["total_dropped_pkts"],
-                "sram_dropped_pkts": mmu_summary["sram_dropped_pkts"],
-                "dram_dropped_pkts": mmu_summary["dram_dropped_pkts"],
-                "avg_total_buffered_bytes": mmu_summary["avg_total_buffered_bytes"],
-                "avg_sram_buffered_bytes": mmu_summary["avg_sram_buffered_bytes"],
-                "avg_dram_buffered_bytes": mmu_summary["avg_dram_buffered_bytes"],
-                # Current message-size sweep outputs include node-local drop counters but not per-node
-                # forwarded packet totals, so drop_rate falls back to the node's share of all
-                # switch drops within the same run.
-                "drop_rate": 0.0,
-                "drop_rate_method": "share_of_run_drops",
-            }
-        )
-
-    total_run_drops = sum(int(row["total_dropped_pkts"]) for row in rows)
-    for row in rows:
-        row["drop_rate"] = (
-            float(row["total_dropped_pkts"]) / total_run_drops if total_run_drops else 0.0
-        )
-    return rows
-
-
-def summarize_switch_traces(traces: list[SweepTrace]) -> list[dict[str, object]]:
-    grouped: dict[tuple[str, int, str, str, int], list[dict[str, object]]] = {}
-    for trace in traces:
-        for row in summarize_switch_trace(trace):
-            key = (
-                str(row["scenario"]),
-                int(row["rx_size_mb"]),
-                str(row["bm"]),
-                str(row["role"]),
-                int(row["index"]),
-            )
-            grouped.setdefault(key, []).append(row)
-
-    summary_rows: list[dict[str, object]] = []
-    for scenario, rx_size_mb, bm, role, index in sorted(
-        grouped,
-        key=lambda item: (
-            natural_sort_key(item[0][0]),
-            item[0][1],
-            bm_sort_key(item[0][2]),
-            role_sort_key(item[0][3]),
-            item[0][4],
-        ),
-    ):
-        group_rows = grouped[(scenario, rx_size_mb, bm, role, index)]
-        summary_rows.append(
-            {
-                "scenario": scenario,
-                "message_size_mb": rx_size_mb,
-                "rx_size_mb": rx_size_mb,
-                "bm": bm,
-                "role": role,
-                "index": index,
-                "run_count": len(group_rows),
-                "total_dropped_pkts": average_numeric(
-                    [row["total_dropped_pkts"] for row in group_rows]
-                ),
-                "drop_rate": sum(float(row["drop_rate"]) for row in group_rows) / len(group_rows),
-                "sram_dropped_pkts": average_numeric(
-                    [row["sram_dropped_pkts"] for row in group_rows]
-                ),
-                "dram_dropped_pkts": average_numeric(
-                    [row["dram_dropped_pkts"] for row in group_rows]
-                ),
-                "avg_total_buffered_bytes": average_numeric(
-                    [row["avg_total_buffered_bytes"] for row in group_rows]
-                ),
-                "avg_sram_buffered_bytes": average_numeric(
-                    [row["avg_sram_buffered_bytes"] for row in group_rows]
-                ),
-                "avg_dram_buffered_bytes": average_numeric(
-                    [row["avg_dram_buffered_bytes"] for row in group_rows]
-                ),
-                "drop_rate_method": str(group_rows[0]["drop_rate_method"]),
-            }
-        )
-    return summary_rows
-
-
 def write_summary_csv(rows: list[dict[str, object]], output_csv: Path) -> None:
     output_csv.parent.mkdir(parents=True, exist_ok=True)
     with output_csv.open("w", newline="", encoding="ascii") as handle:
@@ -509,33 +346,6 @@ def write_summary_csv(rows: list[dict[str, object]], output_csv: Path) -> None:
                 "avg_fct_ns",
                 "p99_jct_ns",
                 "avg_jct_ns",
-            ],
-        )
-        writer.writeheader()
-        writer.writerows(rows)
-
-
-def write_switch_summary_csv(rows: list[dict[str, object]], output_csv: Path) -> None:
-    output_csv.parent.mkdir(parents=True, exist_ok=True)
-    with output_csv.open("w", newline="", encoding="ascii") as handle:
-        writer = csv.DictWriter(
-            handle,
-            fieldnames=[
-                "scenario",
-                "message_size_mb",
-                "rx_size_mb",
-                "bm",
-                "role",
-                "index",
-                "run_count",
-                "total_dropped_pkts",
-                "drop_rate",
-                "sram_dropped_pkts",
-                "dram_dropped_pkts",
-                "avg_total_buffered_bytes",
-                "avg_sram_buffered_bytes",
-                "avg_dram_buffered_bytes",
-                "drop_rate_method",
             ],
         )
         writer.writeheader()
@@ -581,17 +391,16 @@ def plot_metric(
                 y_values,
                 linewidth=1.8,
                 markersize=7,
-                label=BM_LABELS.get(bm, bm),
-                **BM_STYLES.get(bm, {}),
+                label=bm_label(bm),
+                **bm_style(bm),
             )
-            label = BM_LABELS.get(bm, bm)
+            label = bm_label(bm)
             if label not in legend_labels:
                 legend_handles.append(line)
                 legend_labels.append(label)
 
         axis.set_title(scenario)
         axis.set_ylabel(f"{metric_spec['ylabel']} ({time_unit_label})")
-        axis.set_xscale("log", base=2)
         axis.set_xticks(rx_ticks, [f"{tick}MB" for tick in rx_ticks])
         axis.grid(True, linestyle=":", linewidth=0.8, alpha=0.7)
         axis.set_axisbelow(True)
@@ -599,10 +408,8 @@ def plot_metric(
     axes[-1].set_xlabel("Message Size")
     fig.suptitle(metric_spec["title"])
     if legend_handles:
-        fig.legend(legend_handles, legend_labels, loc="upper center", ncol=len(legend_labels))
-        fig.tight_layout(rect=(0, 0, 1, 0.93))
-    else:
-        fig.tight_layout()
+        axes[0].legend(legend_handles, legend_labels, loc="best", frameon=True)
+    fig.tight_layout(rect=(0, 0, 1, 0.95))
 
     output_png.parent.mkdir(parents=True, exist_ok=True)
     output_pdf = output_png.with_suffix(".pdf")
@@ -610,97 +417,6 @@ def plot_metric(
     fig.savefig(output_pdf)
     plt.close(fig)
     return output_png
-
-
-def plot_switch_summary(
-    rows: list[dict[str, object]],
-    scenario: str,
-    role: str,
-    index: int,
-    output_png: Path,
-) -> Path:
-    node_rows = [
-        row
-        for row in rows
-        if str(row["scenario"]) == scenario
-        and str(row["role"]) == role
-        and int(row["index"]) == index
-    ]
-    if not node_rows:
-        raise ValueError(f"no switch summary rows supplied for {scenario} {role} {index}")
-
-    rx_ticks = sorted({int(row["rx_size_mb"]) for row in node_rows})
-    fig, axes = plt.subplots(nrows=4, ncols=2, sharex=True, figsize=(11.5, 12.5))
-    axes_list = axes.flatten().tolist()
-
-    legend_handles = []
-    legend_labels: list[str] = []
-    for axis, metric_spec in zip(axes_list, SWITCH_METRIC_SPECS):
-        field = metric_spec["field"]
-        for bm in sorted({str(row["bm"]) for row in node_rows}, key=bm_sort_key):
-            bm_rows = sorted(
-                [row for row in node_rows if str(row["bm"]) == bm],
-                key=lambda row: int(row["rx_size_mb"]),
-            )
-            x_values = [int(row["rx_size_mb"]) for row in bm_rows]
-            y_values = [float(row[field]) / float(metric_spec["scale"]) for row in bm_rows]
-            (line,) = axis.plot(
-                x_values,
-                y_values,
-                linewidth=1.8,
-                markersize=7,
-                label=BM_LABELS.get(bm, bm),
-                **BM_STYLES.get(bm, {}),
-            )
-            label = BM_LABELS.get(bm, bm)
-            if label not in legend_labels:
-                legend_handles.append(line)
-                legend_labels.append(label)
-
-        axis.set_title(metric_spec["title"])
-        axis.set_ylabel(metric_spec["ylabel"])
-        axis.set_xscale("log", base=2)
-        axis.set_xticks(rx_ticks, [f"{tick}MB" for tick in rx_ticks])
-        axis.grid(True, linestyle=":", linewidth=0.8, alpha=0.7)
-        axis.set_axisbelow(True)
-
-    for axis in axes_list[len(SWITCH_METRIC_SPECS) :]:
-        axis.set_visible(False)
-
-    for axis in axes[-1]:
-        if axis.get_visible():
-            axis.set_xlabel("Message Size")
-
-    fig.suptitle(f"{scenario} {role_label(role)} {index} Summary")
-    if legend_handles:
-        fig.legend(legend_handles, legend_labels, loc="upper center", ncol=len(legend_labels))
-        fig.tight_layout(rect=(0, 0, 1, 0.95))
-    else:
-        fig.tight_layout()
-
-    output_png.parent.mkdir(parents=True, exist_ok=True)
-    output_pdf = output_png.with_suffix(".pdf")
-    fig.savefig(output_png, dpi=300)
-    fig.savefig(output_pdf)
-    plt.close(fig)
-    return output_png
-
-
-def write_switch_summary_plots(rows: list[dict[str, object]], output_dir: Path) -> list[Path]:
-    output_paths: list[Path] = []
-    node_keys = sorted(
-        {
-            (str(row["scenario"]), str(row["role"]), int(row["index"]))
-            for row in rows
-        },
-        key=lambda item: (natural_sort_key(item[0]), role_sort_key(item[1]), item[2]),
-    )
-    for scenario, role, index in node_keys:
-        output_png = output_dir / (
-            f"leaf-spine-switch-summary-{sanitize_filename(scenario)}-{role}-{index}.png"
-        )
-        output_paths.append(plot_switch_summary(rows, scenario, role, index, output_png))
-    return output_paths
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -711,6 +427,7 @@ def main(argv: list[str] | None = None) -> int:
         args.min_rx_mb,
         args.max_rx_mb,
         args.scenario,
+        args.bm,
     )
     if not traces:
         raise SystemExit(
@@ -730,16 +447,6 @@ def main(argv: list[str] | None = None) -> int:
         plot_path = plot_metric(summary_rows, metric_spec, output_png, args.time_unit)
         print(f"[plot] {plot_path}")
 
-    switch_summary_rows = summarize_switch_traces(traces)
-    if switch_summary_rows:
-        switch_summary_csv = output_dir / "leaf-spine-switch-summary.csv"
-        write_switch_summary_csv(switch_summary_rows, switch_summary_csv)
-        print(f"[summary] {switch_summary_csv}")
-        for plot_path in write_switch_summary_plots(
-            switch_summary_rows,
-            output_dir / "switch-summary",
-        ):
-            print(f"[plot] {plot_path}")
     return 0
 
 

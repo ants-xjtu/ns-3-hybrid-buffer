@@ -7,7 +7,6 @@
 #include "ns3/queue.h"
 #include "ns3/queue-item.h"
 #include <cstdint>
-#include <unordered_set>
 #include <vector>
 
 namespace ns3 
@@ -169,7 +168,6 @@ class VirtualOutputQueue : public Object
     uint64_t m_evictLowTh;
 
     Ptr<DramBundle> m_lastDramBundle;
-    std::unordered_set<uint64_t> m_seenDequeuePacketUids;
   private:
     virtual bool CheckConfig() = 0;
 

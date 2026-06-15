@@ -156,8 +156,11 @@ void
 DramRequestScheduler::DoDispose()
 {
     NS_LOG_FUNCTION(this);
+    m_lastSchduledReq = nullptr;
     m_readQueue.clear();
     m_writeQueue = {};
+    m_rankList.clear();
+    m_addrMap.clear();
     Object::DoDispose();
 }
 
@@ -175,10 +178,12 @@ DramRequestScheduler::EnqueueReq(Ptr<DramRequest> req)
 
     if (req->GetType() == DramRequest::READ) {
         // check map first
-        if (m_addrMap[{req->GetChannelId(), req->GetBaseAddr()}]) {
+        auto key = std::make_pair(req->GetChannelId(), req->GetBaseAddr());
+        auto addr = m_addrMap.find(key);
+        if (addr != m_addrMap.end() && addr->second) {
             // forward from wcache
             // update map
-            m_addrMap[{req->GetChannelId(), req->GetBaseAddr()}] = false;
+            m_addrMap.erase(addr);
             
             FinishedRequest finishedReq;
             finishedReq.type = DramRequest::READ;
@@ -252,7 +257,8 @@ DramRequestScheduler::ScheduleNextReq()
         m_lastSchduledReq = m_writeQueue.top();
         // skip canceled write
         while ((m_lastSchduledReq != nullptr) &&
-            (!m_addrMap[{m_lastSchduledReq->GetChannelId(), m_lastSchduledReq->GetBaseAddr()}])) {
+            (m_addrMap.find({m_lastSchduledReq->GetChannelId(),
+                             m_lastSchduledReq->GetBaseAddr()}) == m_addrMap.end())) {
             NS_ASSERT_MSG(!m_writeQueue.empty(), "DramRequestScheduler::ScheduleNextReq: write queue is empty!");
             m_writeQueue.pop();
 
@@ -303,7 +309,8 @@ DramRequestScheduler::ScheduleNextReq()
                     m_virtualTime = m_lastSchduledReq->GetRank();
 
                     // update map
-                    m_addrMap[{m_lastSchduledReq->GetChannelId(), m_lastSchduledReq->GetBaseAddr()}] = false;
+                    m_addrMap.erase({m_lastSchduledReq->GetChannelId(),
+                                     m_lastSchduledReq->GetBaseAddr()});
 
                     // update rank array
                     NS_ASSERT_MSG(!m_rankList.empty(), "DramRequestScheduler::ScheduleNextReq: rank list is empty!");

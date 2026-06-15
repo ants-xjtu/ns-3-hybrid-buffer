@@ -142,18 +142,7 @@ OffChipBuffer::DoInitialize()
     NS_LOG_FUNCTION(this);
 
     for (uint32_t i = 0; i < m_dramBufferNum; i++) {
-        Ptr<DramBundle> bundle = Create<DramBundle>();
-
-        bundle->SetDramBundleId(i);
-        bundle->SetBaseAddr(i * GetWcacheChunckSize());
-
-        bundle->SetCurrentSize(0);
-        bundle->SetNextOffset(0);
-        bundle->SetWcacheChunckOccupy(0);
-        bundle->SetRank(0);
-        bundle->SetNextMapOffset(0);
-        
-        m_freeDramBundleBuffer.emplace_back(bundle);
+        m_freeDramBundleBuffer.emplace_back(i);
     }
 
     NS_ASSERT_MSG(m_scheduler, "OffChipBuffer::DoInitialize: dram scheduler not set");
@@ -169,6 +158,10 @@ void
 OffChipBuffer::DoDispose()
 {
     NS_LOG_FUNCTION(this);
+    m_freeDramBundleBuffer.clear();
+    m_allocatedDramBundleBuffer.clear();
+    m_themisReadbackBundles.clear();
+    m_scheduler = nullptr;
     m_memorySystem = nullptr;
     Object::DoDispose();
 }
@@ -339,8 +332,9 @@ OffChipBuffer::GetDramBundle(uint32_t id)
 {
     NS_LOG_FUNCTION(this);
 
-    if (m_allocatedDramBundleBuffer.count(id)) {
-        return m_allocatedDramBundleBuffer[id];
+    auto bundle = m_allocatedDramBundleBuffer.find(id);
+    if (bundle != m_allocatedDramBundleBuffer.end()) {
+        return bundle->second;
     }
 
     return nullptr;
@@ -350,18 +344,25 @@ Ptr<DramBundle>
 OffChipBuffer::AllocDramBundle()
 {
     NS_LOG_FUNCTION(this);
-    NS_ASSERT_MSG(!m_freeDramBundleBuffer.empty(), 
-        "OffChipBuffer::AllocDramBundle: no more bundles");
-    
-    Ptr<DramBundle> bundle = m_freeDramBundleBuffer.front();
+    NS_ASSERT_MSG(!m_freeDramBundleBuffer.empty(),
+                  "OffChipBuffer::AllocDramBundle: no more bundles");
+
+    uint32_t id = m_freeDramBundleBuffer.front();
     m_freeDramBundleBuffer.pop_front();
 
+    Ptr<DramBundle> bundle = Create<DramBundle>();
     NS_ASSERT_MSG(bundle, "OffChipBuffer::AllocDramBundle: alloc bundle failed");
 
-    uint32_t id = bundle->GetDramBundleId();
+    bundle->SetDramBundleId(id);
+    bundle->SetBaseAddr(id * GetWcacheChunckSize());
+    bundle->SetCurrentSize(0);
+    bundle->SetNextOffset(0);
+    bundle->SetWcacheChunckOccupy(0);
+    bundle->SetRank(0);
+    bundle->SetNextMapOffset(0);
 
     m_allocatedDramBundleBuffer[id] = bundle;
-    // std::cout << "alloc bundle with id: " << id << std::endl; 
+    // std::cout << "alloc bundle with id: " << id << std::endl;
 
     // trace dram alloc
     m_stats.m_nAllocatedDramBuffer += 1;
@@ -374,14 +375,16 @@ void
 OffChipBuffer::FreeDramBundle(Ptr<DramBundle> bundle)
 {
     NS_LOG_FUNCTION(this);
+    NS_ASSERT_MSG(bundle, "OffChipBuffer::FreeDramBundle: bundle should not be null");
 
     uint32_t id = bundle->GetDramBundleId();
     bundle->CleanUp();
 
-    m_allocatedDramBundleBuffer[id] = nullptr;
-    m_freeDramBundleBuffer.emplace_back(bundle);
+    NS_ASSERT_MSG(m_allocatedDramBundleBuffer.erase(id) == 1,
+                  "OffChipBuffer::FreeDramBundle: bundle is not allocated");
+    m_freeDramBundleBuffer.emplace_back(id);
 
-    // std::cout << "free bundle with id: " << id << std::endl; 
+    // std::cout << "free bundle with id: " << id << std::endl;
 
     m_stats.m_nAllocatedDramBuffer -= 1;
     m_traceDramBufferFree(GetObject<Node>());

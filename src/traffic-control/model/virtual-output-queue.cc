@@ -228,7 +228,6 @@ VirtualOutputQueue::DoDispose()
 {
     NS_LOG_FUNCTION(this);
     m_primaryQueue = nullptr;
-    m_seenDequeuePacketUids.clear();
     Object::DoDispose();
 }
 
@@ -472,39 +471,15 @@ VirtualOutputQueue::Dequeue(uint32_t &credit, std::vector<Ptr<QueueDiscItem>>& i
 {
     NS_LOG_FUNCTION(this);
 
-    Ptr<const QueueDiscItem> headBefore =
-        m_primaryQueue != nullptr ? m_primaryQueue->Peek() : nullptr;
-    auto recordUniqueDequeue = [this](Ptr<Packet> packet) {
-        if (packet == nullptr) {
-            return;
-        }
-
-        auto [it, inserted] = m_seenDequeuePacketUids.insert(packet->GetUid());
-        if (!inserted) {
-            return;
-        }
-
-        if (packet->GetLocation() == Packet::Location::SRAM) {
-            m_stats.nSramUniqueDequeuedPackets += 1;
-        } else if (packet->GetLocation() == Packet::Location::DRAM) {
-            m_stats.nDramUniqueDequeuedPackets += 1;
-        }
-    };
-
     bool success = DoDequeue(credit, items);
     if (success) {
         // Themis uses `true + empty items` as a port-block sentinel.
         if (items.empty()) {
-            if (headBefore != nullptr) {
-                recordUniqueDequeue(headBefore->GetPacket());
-            }
             return true;
         }
 
         bool dequeueDram = false;
         for (auto item : items) {
-            recordUniqueDequeue(item->GetPacket());
-
             NS_ASSERT_MSG(m_stats.nTotalBytes >= item->GetSize(), "VirtualOutputQueue::Dequeue: voq total bytes error");
             NS_ASSERT_MSG(m_stats.nTotalPackets >= 1, "VirtualOutputQueue::Dequeue: voq total pkts error");
             m_stats.nTotalBytes -= item->GetSize();
@@ -523,9 +498,11 @@ VirtualOutputQueue::Dequeue(uint32_t &credit, std::vector<Ptr<QueueDiscItem>>& i
                 m_stats.nSramTotalBytes -= item->GetSize();
                 m_stats.nSramTotalPackets -= 1;
                 m_stats.nSramBufferOccupy -= item->GetPacket()->GetSramBufferOccupy();
+                m_stats.nSramUniqueDequeuedPackets += 1;
             } else {
                 // dequeue from dram
                 dequeueDram = true;
+                m_stats.nDramUniqueDequeuedPackets += 1;
             }
         }
 

@@ -34,7 +34,9 @@
 #include "ns3/memory-system.h"
 
 #include <cstdint>
+#include <deque>
 #include <sys/stat.h>
+#include <unordered_map>
 #include <unordered_set>
 #include <vector>
 
@@ -211,7 +213,7 @@ class OffChipBuffer : public Object
     ThemisReadbackCompleteCallback m_themisReadbackComplete;
     std::unordered_set<uint32_t> m_themisReadbackBundles;
 
-    using FreeBufferPool = std::deque<Ptr<DramBundle>>;
+    using FreeBufferPool = std::deque<uint32_t>;
     using AllocatedBufferPool = std::unordered_map<uint32_t, Ptr<DramBundle>>;
     
     FreeBufferPool m_freeDramBundleBuffer; //<! Free buffer pool

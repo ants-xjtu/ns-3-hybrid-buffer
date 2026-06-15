@@ -137,7 +137,7 @@ def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description="Convert packet CSV into a binned single-node backbone demand table."
     )
-    parser.add_argument("input_csv", type=Path, help="Input packet CSV")
+    parser.add_argument("--input", type=Path, required=True, help="Input packet CSV")
     parser.add_argument("--output", type=Path, required=True, help="Output wide CSV")
     parser.add_argument(
         "--port-count",
@@ -162,7 +162,7 @@ def parse_args() -> argparse.Namespace:
 def main() -> int:
     args = parse_args()
     rows = iter_packet_csv_bins(
-        args.input_csv,
+        args.input,
         bin_size_us=args.bin_size_us,
         zero_base_time=args.zero_base_time,
         port_count=args.port_count,
