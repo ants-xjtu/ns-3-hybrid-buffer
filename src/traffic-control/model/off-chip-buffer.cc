@@ -34,6 +34,35 @@
 
 #include <cstdint>
 #include <cstdlib>
+#include <iostream>
+
+namespace
+{
+
+bool
+HbStallTraceEnabled()
+{
+    const char* value = std::getenv("HB_STALL_TRACE");
+    return value && value[0] != '\0' && !(value[0] == '0' && value[1] == '\0');
+}
+
+bool
+HbStallTraceNow()
+{
+    if (!HbStallTraceEnabled())
+    {
+        return false;
+    }
+
+    static const int64_t afterNs = []() {
+        const char* value = std::getenv("HB_STALL_TRACE_AFTER_NS");
+        return value ? std::strtoll(value, nullptr, 10) : 0;
+    }();
+
+    return ns3::Simulator::Now().GetNanoSeconds() >= afterNs;
+}
+
+} // namespace
 
 namespace ns3 
 {
@@ -304,6 +333,18 @@ OffChipBuffer::Read(Ptr<QueueDiscItem> item)
     NS_ASSERT_MSG(bundle, "OffChipBuffer::Read: cannot get dram bundle");
 
     uint32_t wcacheChunckOccupy = item->GetPacket()->GetWcacheChunckOccupy();
+    if (HbStallTraceNow())
+    {
+        std::cout << "[HB_STALL] offchip-read-start"
+                  << " time_ns=" << Simulator::Now().GetNanoSeconds()
+                  << " bundle=" << dramBundleId
+                  << " uid=" << item->GetPacket()->GetUid()
+                  << " port=" << item->GetPacket()->GetTmDstPort()
+                  << " offset=" << item->GetPacket()->GetDramBundleOffset()
+                  << " chunks=" << wcacheChunckOccupy
+                  << " bundle_current=" << bundle->GetCurrentSize()
+                  << std::endl;
+    }
 
     // send read batch to scheduler
     for (uint32_t i = 0; i < wcacheChunckOccupy; i++) {
@@ -380,7 +421,8 @@ OffChipBuffer::FreeDramBundle(Ptr<DramBundle> bundle)
     uint32_t id = bundle->GetDramBundleId();
     bundle->CleanUp();
 
-    NS_ASSERT_MSG(m_allocatedDramBundleBuffer.erase(id) == 1,
+    auto erased = m_allocatedDramBundleBuffer.erase(id);
+    NS_ASSERT_MSG(erased == 1,
                   "OffChipBuffer::FreeDramBundle: bundle is not allocated");
     m_freeDramBundleBuffer.emplace_back(id);
 
@@ -517,7 +559,21 @@ OffChipBuffer::RequestDone(FinishedRequest req)
         uint32_t id = req.bufferId;
         Ptr<DramBundle> bundle = GetDramBundle(id);
         NS_ASSERT_MSG(bundle, "OffChipBuffer::RequestDone: cannot get dram bundle");
+        uint32_t beforeSize = bundle->GetCurrentSize();
         bundle->Free(req.size);
+        if (HbStallTraceNow())
+        {
+            std::cout << "[HB_STALL] offchip-read-done"
+                      << " time_ns=" << Simulator::Now().GetNanoSeconds()
+                      << " bundle=" << id
+                      << " req_size=" << req.size
+                      << " before=" << beforeSize
+                      << " after=" << bundle->GetCurrentSize()
+                      << " forward=" << req.reqForward
+                      << " req_start_ns=" << req.startTime.GetNanoSeconds()
+                      << " req_finish_ns=" << req.finishTime.GetNanoSeconds()
+                      << std::endl;
+        }
 
         if (bundle->GetCurrentSize() == 0) {
             auto items = bundle->GetItems();
@@ -530,6 +586,14 @@ OffChipBuffer::RequestDone(FinishedRequest req)
                 FreeDramBundle(bundle);
             } else {
                 // free this bundle
+                if (HbStallTraceNow())
+                {
+                    std::cout << "[HB_STALL] offchip-bundle-complete"
+                              << " time_ns=" << Simulator::Now().GetNanoSeconds()
+                              << " bundle=" << id
+                              << " items=" << items.size()
+                              << std::endl;
+                }
                 FreeDramBundle(bundle);
 
                 // callback

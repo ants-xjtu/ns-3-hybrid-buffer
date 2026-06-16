@@ -5,6 +5,37 @@
 #include "ns3/object-factory.h"
 #include "ns3/simulator.h"
 
+#include <cstdlib>
+#include <iostream>
+
+namespace
+{
+
+bool
+HbStallTraceEnabled()
+{
+    const char* value = std::getenv("HB_STALL_TRACE");
+    return value && value[0] != '\0' && !(value[0] == '0' && value[1] == '\0');
+}
+
+bool
+HbStallTraceNow()
+{
+    if (!HbStallTraceEnabled())
+    {
+        return false;
+    }
+
+    static const int64_t afterNs = []() {
+        const char* value = std::getenv("HB_STALL_TRACE_AFTER_NS");
+        return value ? std::strtoll(value, nullptr, 10) : 0;
+    }();
+
+    return ns3::Simulator::Now().GetNanoSeconds() >= afterNs;
+}
+
+} // namespace
+
 namespace ns3
 {
 
@@ -79,7 +110,24 @@ OutputQueueDisc::DoDequeue()
     // whether packet exist in prefetch buffer
     if (!item->GetPacket()->GetTmReadComplete())
     {
-        // std::cout << "oq packet does not read complete" << std::endl;
+        if (HbStallTraceNow())
+        {
+            static uint64_t blockedPrints = 0;
+            if (blockedPrints < 200000)
+            {
+                ++blockedPrints;
+                std::cout << "[HB_STALL] oq-head-blocked"
+                          << " time_ns=" << Simulator::Now().GetNanoSeconds()
+                          << " uid=" << item->GetPacket()->GetUid()
+                          << " port=" << item->GetPacket()->GetTmDstPort()
+                          << " bundle=" << item->GetPacket()->GetDramBundleId()
+                          << " offset=" << item->GetPacket()->GetDramBundleOffset()
+                          << " chunks=" << item->GetPacket()->GetWcacheChunckOccupy()
+                          << " queue_packets=" << GetInternalQueue(0)->GetNPackets()
+                          << " queue_bytes=" << GetInternalQueue(0)->GetNBytes()
+                          << std::endl;
+            }
+        }
         NS_LOG_LOGIC("Packet has not fetched from MMU");
         return nullptr;
     }

@@ -10,7 +10,37 @@
 #include "ns3/string.h"
 #include "ns3/callback.h"
 
+#include <cstdlib>
 #include <cstdint>
+#include <iostream>
+
+namespace
+{
+
+bool
+HbStallTraceEnabled()
+{
+    const char* value = std::getenv("HB_STALL_TRACE");
+    return value && value[0] != '\0' && !(value[0] == '0' && value[1] == '\0');
+}
+
+bool
+HbStallTraceNow()
+{
+    if (!HbStallTraceEnabled())
+    {
+        return false;
+    }
+
+    static const int64_t afterNs = []() {
+        const char* value = std::getenv("HB_STALL_TRACE_AFTER_NS");
+        return value ? std::strtoll(value, nullptr, 10) : 0;
+    }();
+
+    return ns3::Simulator::Now().GetNanoSeconds() >= afterNs;
+}
+
+} // namespace
 
 namespace ns3 {
 
@@ -193,6 +223,16 @@ DramRequestScheduler::EnqueueReq(Ptr<DramRequest> req)
             finishedReq.startTime = Simulator::Now();
             finishedReq.finishTime = Simulator::Now();
 
+            if (HbStallTraceNow())
+            {
+                std::cout << "[HB_STALL] dram-scheduler-read-forward"
+                          << " time_ns=" << Simulator::Now().GetNanoSeconds()
+                          << " bundle=" << req->GetBufferId()
+                          << " channel=" << req->GetChannelId()
+                          << " size=" << req->GetSize()
+                          << std::endl;
+            }
+
             // mark read done
             Simulator::ScheduleNow(&DramRequestScheduler::m_reqDoneCallback, 
                 this,
@@ -209,6 +249,16 @@ DramRequestScheduler::EnqueueReq(Ptr<DramRequest> req)
 
         // enqueue to read queue
         m_readQueue.emplace_back(req);
+        if (HbStallTraceNow())
+        {
+            std::cout << "[HB_STALL] dram-scheduler-read-enqueue"
+                      << " time_ns=" << Simulator::Now().GetNanoSeconds()
+                      << " bundle=" << req->GetBufferId()
+                      << " channel=" << req->GetChannelId()
+                      << " size=" << req->GetSize()
+                      << " read_queue=" << m_readQueue.size()
+                      << std::endl;
+        }
 
         // update stats
         m_stats.nTotalReceivedReadBytes += req->GetSize();
@@ -283,6 +333,16 @@ DramRequestScheduler::ScheduleNextReq()
         if (!m_sendRequest.IsNull()) {
             if (m_sendRequest(m_lastSchduledReq)) {
                 sendSuccess = true;
+                if (HbStallTraceNow() && m_lastSchduledReq->GetType() == DramRequest::READ)
+                {
+                    std::cout << "[HB_STALL] dram-scheduler-read-issue"
+                              << " time_ns=" << Simulator::Now().GetNanoSeconds()
+                              << " bundle=" << m_lastSchduledReq->GetBufferId()
+                              << " channel=" << m_lastSchduledReq->GetChannelId()
+                              << " size=" << m_lastSchduledReq->GetSize()
+                              << " read_queue_before_pop=" << m_readQueue.size()
+                              << std::endl;
+                }
                 // std::cout << "send batch success" << std::endl;
                 if (m_lastSchduledReq->GetType() == DramRequest::READ) {
                     // std::cout << "pop out read req" << std::endl;
@@ -326,6 +386,16 @@ DramRequestScheduler::ScheduleNextReq()
 
                 m_tracedDequeue();
             } else {
+                if (HbStallTraceNow() && m_lastSchduledReq->GetType() == DramRequest::READ)
+                {
+                    std::cout << "[HB_STALL] dram-scheduler-read-issue-failed"
+                              << " time_ns=" << Simulator::Now().GetNanoSeconds()
+                              << " bundle=" << m_lastSchduledReq->GetBufferId()
+                              << " channel=" << m_lastSchduledReq->GetChannelId()
+                              << " size=" << m_lastSchduledReq->GetSize()
+                              << " read_queue=" << m_readQueue.size()
+                              << std::endl;
+                }
                 // std::cout << "send failed" << std::endl;
             }
         } else {

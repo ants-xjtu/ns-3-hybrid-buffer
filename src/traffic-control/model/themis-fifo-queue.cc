@@ -66,4 +66,16 @@ ThemisFifoQueue::RemoveItem(Ptr<QueueDiscItem> item)
     return nullptr;
 }
 
+bool
+ThemisFifoQueue::ContainsItem(Ptr<QueueDiscItem> item) const
+{
+    for (auto it = GetContainer().begin(); it != GetContainer().end(); ++it) {
+        if (*it == item) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
 } // namespace ns3

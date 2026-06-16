@@ -2,6 +2,36 @@
 #include "ns3/pointer.h"
 #include "ns3/simulator.h"
 #include <cstdint>
+#include <cstdlib>
+#include <iostream>
+
+namespace
+{
+
+bool
+HbStallTraceEnabled()
+{
+    const char* value = std::getenv("HB_STALL_TRACE");
+    return value && value[0] != '\0' && !(value[0] == '0' && value[1] == '\0');
+}
+
+bool
+HbStallTraceNow()
+{
+    if (!HbStallTraceEnabled())
+    {
+        return false;
+    }
+
+    static const int64_t afterNs = []() {
+        const char* value = std::getenv("HB_STALL_TRACE_AFTER_NS");
+        return value ? std::strtoll(value, nullptr, 10) : 0;
+    }();
+
+    return ns3::Simulator::Now().GetNanoSeconds() >= afterNs;
+}
+
+} // namespace
 
 namespace ns3 
 {
@@ -109,8 +139,36 @@ OutputQueueManager::Enqueue(Ptr<QueueDiscItem> item)
     //     return false;
     // }
 
+    if (HbStallTraceNow())
+    {
+        std::cout << "[HB_STALL] oqm-enqueue"
+                  << " time_ns=" << Simulator::Now().GetNanoSeconds()
+                  << " port=" << m_portId
+                  << " uid=" << item->GetPacket()->GetUid()
+                  << " bundle=" << item->GetPacket()->GetDramBundleId()
+                  << " read_complete=" << item->GetPacket()->GetTmReadComplete()
+                  << " queue_size=" << m_queueDisc->GetCurrentSize().GetValue()
+                  << " egress_occupy=" << m_stats.egressBufferOccupy
+                  << " egress_remain=" << GetEgressBufferRemain()
+                  << std::endl;
+    }
+
     // dequeue batch to net device
     m_queueDisc->Run();
+
+    if (HbStallTraceNow())
+    {
+        std::cout << "[HB_STALL] oqm-run-after-enqueue"
+                  << " time_ns=" << Simulator::Now().GetNanoSeconds()
+                  << " port=" << m_portId
+                  << " uid=" << item->GetPacket()->GetUid()
+                  << " bundle=" << item->GetPacket()->GetDramBundleId()
+                  << " read_complete=" << item->GetPacket()->GetTmReadComplete()
+                  << " queue_size=" << m_queueDisc->GetCurrentSize().GetValue()
+                  << " egress_occupy=" << m_stats.egressBufferOccupy
+                  << " egress_remain=" << GetEgressBufferRemain()
+                  << std::endl;
+    }
 
     return true; 
 }
@@ -142,7 +200,18 @@ OutputQueueManager::CreditGrant()
     NS_LOG_FUNCTION(this);
 
     uint32_t creditRemain = m_creditSize;
-    if (!m_sendCredit.IsNull() && GetEgressBufferRemain() >= m_creditSize) {
+    uint64_t egressRemain = GetEgressBufferRemain();
+    if (!m_sendCredit.IsNull() && egressRemain >= m_creditSize) {
+        if (HbStallTraceNow())
+        {
+            std::cout << "[HB_STALL] oqm-credit-grant"
+                      << " time_ns=" << Simulator::Now().GetNanoSeconds()
+                      << " port=" << m_portId
+                      << " credit_size=" << m_creditSize
+                      << " egress_occupy_before=" << m_stats.egressBufferOccupy
+                      << " egress_remain_before=" << egressRemain
+                      << std::endl;
+        }
         m_stats.egressBufferOccupy += m_creditSize;
         m_sendCredit(m_portId, creditRemain);
         // std::cout << "credit remain: " << creditRemain << std::endl;
@@ -151,10 +220,29 @@ OutputQueueManager::CreditGrant()
             std::cout << Simulator::Now() << " credit usage: " << m_stats.egressBufferOccupy << ", " << creditRemain << std::endl;
         }
         m_stats.egressBufferOccupy -= creditRemain;
+        if (HbStallTraceNow())
+        {
+            std::cout << "[HB_STALL] oqm-credit-return"
+                      << " time_ns=" << Simulator::Now().GetNanoSeconds()
+                      << " port=" << m_portId
+                      << " credit_unused=" << creditRemain
+                      << " egress_occupy_after=" << m_stats.egressBufferOccupy
+                      << " egress_remain_after=" << GetEgressBufferRemain()
+                      << std::endl;
+        }
         
         // if (m_stats.egressBufferOccupy > m_queueDisc->GetCurrentSize().GetValue()) {
         //     std::cout << Simulator::Now() << "credit usage: " << m_stats.egressBufferOccupy << ", " << m_queueDisc->GetCurrentSize() << std::endl;
         // }
+    } else if (HbStallTraceNow()) {
+        std::cout << "[HB_STALL] oqm-credit-skip"
+                  << " time_ns=" << Simulator::Now().GetNanoSeconds()
+                  << " port=" << m_portId
+                  << " credit_size=" << m_creditSize
+                  << " egress_occupy=" << m_stats.egressBufferOccupy
+                  << " egress_remain=" << egressRemain
+                  << " has_callback=" << !m_sendCredit.IsNull()
+                  << std::endl;
     }
 
     m_traceEgressBufferUsage(m_portId);
@@ -186,7 +274,20 @@ void
 OutputQueueManager::PacketDequeued(Ptr<const QueueDiscItem> item)
 {
     NS_LOG_FUNCTION(this);
+    uint64_t beforeOccupy = m_stats.egressBufferOccupy;
     m_stats.egressBufferOccupy -= item->GetSize();
+    if (HbStallTraceNow())
+    {
+        std::cout << "[HB_STALL] oqm-packet-dequeued"
+                  << " time_ns=" << Simulator::Now().GetNanoSeconds()
+                  << " port=" << m_portId
+                  << " uid=" << item->GetPacket()->GetUid()
+                  << " size=" << item->GetSize()
+                  << " egress_occupy_before=" << beforeOccupy
+                  << " egress_occupy_after=" << m_stats.egressBufferOccupy
+                  << " egress_remain_after=" << GetEgressBufferRemain()
+                  << std::endl;
+    }
     // m_traceEgressBufferUsage(m_portId);
     Simulator::ScheduleNow(&OutputQueueManager::CreditGrant, this);
 }

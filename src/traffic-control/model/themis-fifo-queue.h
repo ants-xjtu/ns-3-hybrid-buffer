@@ -21,6 +21,7 @@ class ThemisFifoQueue : public Queue<QueueDiscItem>
     Ptr<const QueueDiscItem> Peek() const override;
 
     Ptr<QueueDiscItem> RemoveItem(Ptr<QueueDiscItem> item);
+    bool ContainsItem(Ptr<QueueDiscItem> item) const;
 
   private:
     using Queue<QueueDiscItem>::DoDequeue;

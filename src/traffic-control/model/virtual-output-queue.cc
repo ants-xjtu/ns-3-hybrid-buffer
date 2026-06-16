@@ -2,8 +2,39 @@
 #include "dram-bundle.h"
 
 #include "ns3/packet.h"
+#include "ns3/simulator.h"
 
 #include <cstdint>
+#include <cstdlib>
+#include <iostream>
+
+namespace
+{
+
+bool
+HbStallTraceEnabled()
+{
+    const char* value = std::getenv("HB_STALL_TRACE");
+    return value && value[0] != '\0' && !(value[0] == '0' && value[1] == '\0');
+}
+
+bool
+HbStallTraceNow()
+{
+    if (!HbStallTraceEnabled())
+    {
+        return false;
+    }
+
+    static const int64_t afterNs = []() {
+        const char* value = std::getenv("HB_STALL_TRACE_AFTER_NS");
+        return value ? std::strtoll(value, nullptr, 10) : 0;
+    }();
+
+    return ns3::Simulator::Now().GetNanoSeconds() >= afterNs;
+}
+
+} // namespace
 
 namespace ns3
 {
@@ -471,7 +502,103 @@ VirtualOutputQueue::Dequeue(uint32_t &credit, std::vector<Ptr<QueueDiscItem>>& i
 {
     NS_LOG_FUNCTION(this);
 
+    uint32_t creditBefore = credit;
+    uint32_t itemsBefore = items.size();
+    Ptr<InternalQueue> queue = GetPrimaryQueue();
+    Ptr<const QueueDiscItem> headBefore = nullptr;
+    bool queueEmptyBefore = true;
+    if (queue)
+    {
+        queueEmptyBefore = queue->IsEmpty();
+        if (!queueEmptyBefore)
+        {
+            headBefore = queue->Peek();
+        }
+    }
+
+    if (HbStallTraceNow())
+    {
+        std::cout << "[HB_STALL] voq-dequeue-enter"
+                  << " time_ns=" << Simulator::Now().GetNanoSeconds()
+                  << " voq=" << GetId()
+                  << " voq_type=" << GetInstanceTypeId().GetName()
+                  << " credit=" << credit
+                  << " items_before=" << itemsBefore
+                  << " state=" << static_cast<uint32_t>(GetState())
+                  << " sram_bytes=" << GetNSramTotalBytes()
+                  << " dram_bytes=" << GetNDramTotalBytes()
+                  << " total_bytes=" << GetNTotalBytes()
+                  << " sram_pkts=" << GetNSramTotalPackets()
+                  << " dram_pkts=" << GetNDramTotalPackets()
+                  << " total_pkts=" << GetNTotalPackets()
+                  << " queue_null=" << (queue == nullptr)
+                  << " queue_empty=" << queueEmptyBefore;
+        if (headBefore)
+        {
+            std::cout << " head_uid=" << headBefore->GetPacket()->GetUid()
+                      << " head_size=" << headBefore->GetSize()
+                      << " head_location="
+                      << static_cast<uint32_t>(headBefore->GetPacket()->GetLocation())
+                      << " head_bundle=" << headBefore->GetPacket()->GetDramBundleId()
+                      << " head_port=" << headBefore->GetPacket()->GetTmDstPort()
+                      << " head_tc=" << headBefore->GetPacket()->GetTmTrafficClass()
+                      << " head_rank=" << headBefore->GetPacket()->GetRank()
+                      << " head_sram_occupy="
+                      << headBefore->GetPacket()->GetSramBufferOccupy()
+                      << " head_wcache_occupy="
+                      << headBefore->GetPacket()->GetWcacheChunckOccupy()
+                      << " head_read_complete="
+                      << headBefore->GetPacket()->GetTmReadComplete();
+        }
+        std::cout << std::endl;
+    }
+
     bool success = DoDequeue(credit, items);
+    if (HbStallTraceNow())
+    {
+        Ptr<const QueueDiscItem> headAfter = nullptr;
+        bool queueEmptyAfter = true;
+        if (queue)
+        {
+            queueEmptyAfter = queue->IsEmpty();
+            if (!queueEmptyAfter)
+            {
+                headAfter = queue->Peek();
+            }
+        }
+
+        std::cout << "[HB_STALL] voq-dequeue-do-return"
+                  << " time_ns=" << Simulator::Now().GetNanoSeconds()
+                  << " voq=" << GetId()
+                  << " ok=" << success
+                  << " credit_before=" << creditBefore
+                  << " credit_after=" << credit
+                  << " items_before=" << itemsBefore
+                  << " items_after=" << items.size()
+                  << " items_added=" << (items.size() - itemsBefore)
+                  << " sram_bytes=" << GetNSramTotalBytes()
+                  << " dram_bytes=" << GetNDramTotalBytes()
+                  << " total_bytes=" << GetNTotalBytes()
+                  << " queue_empty=" << queueEmptyAfter;
+        if (headAfter)
+        {
+            std::cout << " head_uid=" << headAfter->GetPacket()->GetUid()
+                      << " head_size=" << headAfter->GetSize()
+                      << " head_location="
+                      << static_cast<uint32_t>(headAfter->GetPacket()->GetLocation())
+                      << " head_bundle=" << headAfter->GetPacket()->GetDramBundleId()
+                      << " head_port=" << headAfter->GetPacket()->GetTmDstPort()
+                      << " head_tc=" << headAfter->GetPacket()->GetTmTrafficClass()
+                      << " head_rank=" << headAfter->GetPacket()->GetRank()
+                      << " head_sram_occupy="
+                      << headAfter->GetPacket()->GetSramBufferOccupy()
+                      << " head_wcache_occupy="
+                      << headAfter->GetPacket()->GetWcacheChunckOccupy()
+                      << " head_read_complete="
+                      << headAfter->GetPacket()->GetTmReadComplete();
+        }
+        std::cout << std::endl;
+    }
     if (success) {
         // Themis uses `true + empty items` as a port-block sentinel.
         if (items.empty()) {
@@ -520,6 +647,55 @@ VirtualOutputQueue::Dequeue(uint32_t &credit, std::vector<Ptr<QueueDiscItem>>& i
         }
 
         m_tracePacketDequeued(GetId());
+    }
+
+    if (HbStallTraceNow())
+    {
+        bool queueEmptyAfterStats = true;
+        Ptr<const QueueDiscItem> headAfterStats = nullptr;
+        if (queue)
+        {
+            queueEmptyAfterStats = queue->IsEmpty();
+            if (!queueEmptyAfterStats)
+            {
+                headAfterStats = queue->Peek();
+            }
+        }
+
+        std::cout << "[HB_STALL] voq-dequeue-exit"
+                  << " time_ns=" << Simulator::Now().GetNanoSeconds()
+                  << " voq=" << GetId()
+                  << " ok=" << success
+                  << " credit_before=" << creditBefore
+                  << " credit_after=" << credit
+                  << " items_before=" << itemsBefore
+                  << " items_after=" << items.size()
+                  << " items_added=" << (items.size() - itemsBefore)
+                  << " sram_bytes=" << GetNSramTotalBytes()
+                  << " dram_bytes=" << GetNDramTotalBytes()
+                  << " total_bytes=" << GetNTotalBytes()
+                  << " sram_pkts=" << GetNSramTotalPackets()
+                  << " dram_pkts=" << GetNDramTotalPackets()
+                  << " total_pkts=" << GetNTotalPackets()
+                  << " queue_empty=" << queueEmptyAfterStats;
+        if (headAfterStats)
+        {
+            std::cout << " head_uid=" << headAfterStats->GetPacket()->GetUid()
+                      << " head_size=" << headAfterStats->GetSize()
+                      << " head_location="
+                      << static_cast<uint32_t>(headAfterStats->GetPacket()->GetLocation())
+                      << " head_bundle=" << headAfterStats->GetPacket()->GetDramBundleId()
+                      << " head_port=" << headAfterStats->GetPacket()->GetTmDstPort()
+                      << " head_tc=" << headAfterStats->GetPacket()->GetTmTrafficClass()
+                      << " head_rank=" << headAfterStats->GetPacket()->GetRank()
+                      << " head_sram_occupy="
+                      << headAfterStats->GetPacket()->GetSramBufferOccupy()
+                      << " head_wcache_occupy="
+                      << headAfterStats->GetPacket()->GetWcacheChunckOccupy()
+                      << " head_read_complete="
+                      << headAfterStats->GetPacket()->GetTmReadComplete();
+        }
+        std::cout << std::endl;
     }
 
     return success;

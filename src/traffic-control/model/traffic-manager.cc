@@ -30,6 +30,9 @@
 #include "traffic-manager-config.h"
 #include "virtual-output-queue-manager.h"
 
+#include <cstdlib>
+#include <iostream>
+
 #include "ns3/simulator.h"
 #include "ns3/boolean.h"
 #include "ns3/enum.h"
@@ -49,6 +52,34 @@
 #include <set>
 #include <string>
 #include <vector>
+
+namespace
+{
+
+bool
+HbStallTraceEnabled()
+{
+    const char* value = std::getenv("HB_STALL_TRACE");
+    return value && value[0] != '\0' && !(value[0] == '0' && value[1] == '\0');
+}
+
+bool
+HbStallTraceNow()
+{
+    if (!HbStallTraceEnabled())
+    {
+        return false;
+    }
+
+    static const int64_t afterNs = []() {
+        const char* value = std::getenv("HB_STALL_TRACE_AFTER_NS");
+        return value ? std::strtoll(value, nullptr, 10) : 0;
+    }();
+
+    return ns3::Simulator::Now().GetNanoSeconds() >= afterNs;
+}
+
+} // namespace
 
 namespace ns3
 {
@@ -1022,8 +1053,26 @@ TrafficManager::CreditReceived(uint32_t port, uint32_t& credit)
     Ptr<ScheduleNode> scheduler = GetCreditScheduler(port);
 
     items.clear();
+    uint32_t creditBefore = credit;
     // std::cout << "credit remain before: " << credit << std::endl;
     bool ok = scheduler->Schedule(credit, items);
+    if (HbStallTraceNow())
+    {
+        std::cout << "[HB_STALL] tm-credit-received"
+                  << " time_ns=" << Simulator::Now().GetNanoSeconds()
+                  << " port=" << port
+                  << " credit_before=" << creditBefore
+                  << " credit_after=" << credit
+                  << " schedule_ok=" << ok
+                  << " items=" << items.size();
+        if (!items.empty())
+        {
+            std::cout << " first_uid=" << items.front()->GetPacket()->GetUid()
+                      << " first_bundle=" << items.front()->GetPacket()->GetDramBundleId()
+                      << " first_location=" << static_cast<uint32_t>(items.front()->GetPacket()->GetLocation());
+        }
+        std::cout << std::endl;
+    }
     // std::cout << "credit remain after: " << credit << std::endl;
     if (ok && !items.empty()) {
         // send to egress
@@ -1114,12 +1163,29 @@ TrafficManager::PacketEvicted(std::vector<Ptr<QueueDiscItem>> &items)
     uint32_t dramBundleId = bundle->GetDramBundleId();
     // std::cout << "alloc bundle: " << dramBundleId << std::endl;
     uint32_t wcacheChunckSize = m_offChipBuffer->GetWcacheChunckSize();
+    std::set<uint32_t> touchedPorts;
 
     for (auto &item : items) {
         uint32_t offset = bundle->GetNextOffset();
         uint32_t occupy = item->GetPacket()->GetWcacheChunckOccupy();
+        uint32_t port = item->GetPacket()->GetTmDstPort();
+        uint32_t tc = item->GetPacket()->GetTmTrafficClass();
+        touchedPorts.insert(port);
         item->GetPacket()->SetDramBundleId(dramBundleId);
         item->GetPacket()->SetDramBundleOffset(offset);
+        if (HbStallTraceNow())
+        {
+            std::cout << "[HB_STALL] tm-packet-evicted"
+                      << " time_ns=" << Simulator::Now().GetNanoSeconds()
+                      << " uid=" << item->GetPacket()->GetUid()
+                      << " port=" << port
+                      << " tc=" << tc
+                      << " voq=" << MapVOQId(port, tc)
+                      << " bundle=" << dramBundleId
+                      << " offset=" << offset
+                      << " chunks=" << occupy
+                      << std::endl;
+        }
 
         // add item to bundle
         bundle->AddOneItem(item, wcacheChunckSize, occupy);
@@ -1146,6 +1212,21 @@ TrafficManager::PacketEvicted(std::vector<Ptr<QueueDiscItem>> &items)
         "TrafficManager::PacketEnqueued: buffered bytes stats error");
     NS_ASSERT_MSG(m_stats.nTotalSramBufferedPackets + m_stats.nTotalDramBufferedPackets == m_stats.nTotalBufferedPackets, 
         "TrafficManager::PacketEnqueued: buffered pkts stats error");
+
+    for (uint32_t port : touchedPorts) {
+        Ptr<OutputQueueManager> oqManager = GetOQManager(port);
+        if (oqManager) {
+            if (HbStallTraceNow())
+            {
+                std::cout << "[HB_STALL] tm-evict-credit-request"
+                          << " time_ns=" << Simulator::Now().GetNanoSeconds()
+                          << " port=" << port
+                          << " bundle=" << dramBundleId
+                          << std::endl;
+            }
+            oqManager->CreditRequest();
+        }
+    }
 }
 
 void
@@ -1165,6 +1246,17 @@ TrafficManager::ReadComplete(Ptr<QueueDiscItem> item)
 
     item->GetPacket()->SetTmReadComplete(true);
     item->GetPacket()->SetLocation(Packet::Location::NOTINBUFFER);
+    if (HbStallTraceNow())
+    {
+        std::cout << "[HB_STALL] tm-read-complete-callback"
+                  << " time_ns=" << Simulator::Now().GetNanoSeconds()
+                  << " uid=" << item->GetPacket()->GetUid()
+                  << " port=" << port
+                  << " bundle=" << item->GetPacket()->GetDramBundleId()
+                  << " read_start_ns=" << item->GetPacket()->GetReadStart().GetNanoSeconds()
+                  << " read_end_ns=" << item->GetPacket()->GetReadEnd().GetNanoSeconds()
+                  << std::endl;
+    }
 
     m_tracePacketReadLatency(item, GetObject<Node>());
 
@@ -1448,9 +1540,11 @@ TrafficManager::OnThemisBundleReadComplete(Ptr<DramBundle> bundle,
     std::set<Ptr<QueueDiscItem>> incomingDrops(selection.incomingDrops.begin(),
                                                selection.incomingDrops.end());
     std::set<uint32_t> touchedVoqs;
+    std::set<uint32_t> touchedPorts;
     for (auto& item : items) {
-        uint32_t voqId = MapVOQId(item->GetPacket()->GetTmDstPort(),
-                                  item->GetPacket()->GetTmTrafficClass());
+        uint32_t port = item->GetPacket()->GetTmDstPort();
+        uint32_t tc = item->GetPacket()->GetTmTrafficClass();
+        uint32_t voqId = MapVOQId(port, tc);
         Ptr<VirtualOutputQueue> voq = m_voqManager->GetInternalQueue(voqId);
         NS_ASSERT_MSG(voq, "TrafficManager::OnThemisBundleReadComplete: can not get voq");
 
@@ -1461,6 +1555,7 @@ TrafficManager::OnThemisBundleReadComplete(Ptr<DramBundle> bundle,
         }
 
         voq->MoveItemToSram(item, removeDramBuffer);
+        touchedPorts.insert(port);
         if (voq->GetDramBundle() == bundle) {
             voq->SetDramBundle(nullptr);
         }
@@ -1468,6 +1563,7 @@ TrafficManager::OnThemisBundleReadComplete(Ptr<DramBundle> bundle,
         item->GetPacket()->SetDramBundleId(0);
         item->GetPacket()->SetDramBundleOffset(0);
         item->GetPacket()->SetWcacheChunckOccupy(0);
+        item->GetPacket()->SetLocation(Packet::Location::SRAM);
         m_onChipBuffer->Write(item);
 
         NS_ASSERT_MSG(m_stats.nTotalDramBufferedBytes >= item->GetSize(),
@@ -1496,9 +1592,21 @@ TrafficManager::OnThemisBundleReadComplete(Ptr<DramBundle> bundle,
         UnblockThemisPort(port, bundleId);
     }
 
-    for (uint32_t port : ctx.waitingPorts) {
+    std::set<uint32_t> wakePorts = ctx.waitingPorts;
+    wakePorts.insert(touchedPorts.begin(), touchedPorts.end());
+    for (uint32_t port : wakePorts) {
         Ptr<OutputQueueManager> oqManager = GetOQManager(port);
         if (oqManager) {
+            if (HbStallTraceNow())
+            {
+                std::cout << "[HB_STALL] themis-readback-credit-request"
+                          << " time_ns=" << Simulator::Now().GetNanoSeconds()
+                          << " port=" << port
+                          << " bundle=" << bundleId
+                          << " waiting=" << (ctx.waitingPorts.count(port) != 0)
+                          << " touched=" << (touchedPorts.count(port) != 0)
+                          << std::endl;
+            }
             oqManager->CreditRequest();
         }
     }
@@ -1593,9 +1701,11 @@ TrafficManager::DropThemisBufferedSramItem(Ptr<QueueDiscItem> item)
     Ptr<ThemisFifoQueue> queue = DynamicCast<ThemisFifoQueue>(voq->GetPrimaryQueue());
     NS_ASSERT_MSG(queue,
                   "TrafficManager::DropThemisBufferedSramItem: themis fifo queue not found");
-    NS_ASSERT_MSG(RemoveThemisSramItem(item),
+    bool removedFromSramIndex = RemoveThemisSramItem(item);
+    NS_ASSERT_MSG(removedFromSramIndex,
                   "TrafficManager::DropThemisBufferedSramItem: sram index remove failed");
-    NS_ASSERT_MSG(queue->RemoveItem(item) == item,
+    Ptr<QueueDiscItem> removedItem = queue->RemoveItem(item);
+    NS_ASSERT_MSG(removedItem == item,
                   "TrafficManager::DropThemisBufferedSramItem: voq remove failed");
 
     voq->DropBufferedSramItem(item);
@@ -1643,7 +1753,8 @@ TrafficManager::DropThemisBufferedDramItem(Ptr<QueueDiscItem> item,
     Ptr<ThemisFifoQueue> queue = DynamicCast<ThemisFifoQueue>(voq->GetPrimaryQueue());
     NS_ASSERT_MSG(queue,
                   "TrafficManager::DropThemisBufferedDramItem: themis fifo queue not found");
-    NS_ASSERT_MSG(queue->RemoveItem(item) == item,
+    Ptr<QueueDiscItem> removedItem = queue->RemoveItem(item);
+    NS_ASSERT_MSG(removedItem == item,
                   "TrafficManager::DropThemisBufferedDramItem: voq remove failed");
 
     voq->DropBufferedDramItem(item, removeDramBuffer);

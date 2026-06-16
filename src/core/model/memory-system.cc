@@ -17,9 +17,39 @@
 #include "ns3/string.h"
 
 #include <cstddef>
+#include <cstdlib>
 #include <cstdint>
+#include <iostream>
 #include <string>
 #include <vector>
+
+namespace
+{
+
+bool
+HbStallTraceEnabled()
+{
+    const char* value = std::getenv("HB_STALL_TRACE");
+    return value && value[0] != '\0' && !(value[0] == '0' && value[1] == '\0');
+}
+
+bool
+HbStallTraceNow()
+{
+    if (!HbStallTraceEnabled())
+    {
+        return false;
+    }
+
+    static const int64_t afterNs = []() {
+        const char* value = std::getenv("HB_STALL_TRACE_AFTER_NS");
+        return value ? std::strtoll(value, nullptr, 10) : 0;
+    }();
+
+    return ns3::Simulator::Now().GetNanoSeconds() >= afterNs;
+}
+
+} // namespace
 
 namespace ns3
 {
@@ -415,6 +445,19 @@ MemorySystem::Send(Ptr<DramRequest> req)
     Ptr<TxnQueue> queue = m_txnQueueInterface->GetTxnQueue(req->GetChannelId());
     NS_ASSERT_MSG(queue, "MemorySystem::Send: txnQueue not set");
     if ((queue->GetMaxQueueSize() - queue->GetCurrentQueueSize()) < m_batchSize) {
+        if (HbStallTraceNow() && req->GetType() == DramRequest::READ)
+        {
+            std::cout << "[HB_STALL] memory-send-read-failed"
+                      << " time_ns=" << Simulator::Now().GetNanoSeconds()
+                      << " mem_time_ns=" << GetCurrentTime().GetNanoSeconds()
+                      << " bundle=" << req->GetBufferId()
+                      << " channel=" << req->GetChannelId()
+                      << " size=" << req->GetSize()
+                      << " queue_current=" << queue->GetCurrentQueueSize()
+                      << " queue_max=" << queue->GetMaxQueueSize()
+                      << " batch_size=" << m_batchSize
+                      << std::endl;
+        }
         // can not send
         // std::cout << "txn queue is full" << std::endl;
         return false;    
@@ -437,6 +480,17 @@ MemorySystem::Send(Ptr<DramRequest> req)
     // std::cout << "batch size: " << batch_req.size() << ", channel: " << i << std::endl;
     bool ok = m_memorySystem->send_batch(batchReq, req->GetChannelId());
     NS_ASSERT_MSG(ok, "MemorySystem::Send: send batch failed");
+    if (HbStallTraceNow() && req->GetType() == DramRequest::READ)
+    {
+        std::cout << "[HB_STALL] memory-send-read"
+                  << " time_ns=" << Simulator::Now().GetNanoSeconds()
+                  << " mem_time_ns=" << GetCurrentTime().GetNanoSeconds()
+                  << " bundle=" << req->GetBufferId()
+                  << " channel=" << req->GetChannelId()
+                  << " size=" << req->GetSize()
+                  << " atomic_ops=" << opsize
+                  << std::endl;
+    }
 
     return true;
 }
@@ -539,6 +593,23 @@ MemorySystem::RequestFinished(Ramulator::Request req)
     if (req.type_id == 0) {
         // read
         finishedReq.type = DramRequest::READ;
+        if (HbStallTraceNow())
+        {
+            static uint64_t readDonePrints = 0;
+            if (readDonePrints < 1000000)
+            {
+                ++readDonePrints;
+                std::cout << "[HB_STALL] memory-read-finished"
+                          << " time_ns=" << Simulator::Now().GetNanoSeconds()
+                          << " mem_time_ns=" << GetCurrentTime().GetNanoSeconds()
+                          << " bundle=" << finishedReq.bufferId
+                          << " size=" << finishedReq.size
+                          << " forward=" << finishedReq.reqForward
+                          << " req_start_ns=" << finishedReq.startTime.GetNanoSeconds()
+                          << " req_finish_ns=" << finishedReq.finishTime.GetNanoSeconds()
+                          << std::endl;
+            }
+        }
         m_reqDoneCallback(finishedReq);
     } else if (req.type_id == 1) {
         // write

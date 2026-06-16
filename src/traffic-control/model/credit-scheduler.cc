@@ -1,6 +1,109 @@
 #include "credit-scheduler.h"
 #include "virtual-output-queue.h"
 
+#include "ns3/simulator.h"
+
+#include <cstdlib>
+#include <iostream>
+
+namespace
+{
+
+bool
+HbStallTraceEnabled()
+{
+    const char* value = std::getenv("HB_STALL_TRACE");
+    return value && value[0] != '\0' && !(value[0] == '0' && value[1] == '\0');
+}
+
+bool
+HbStallTraceNow()
+{
+    if (!HbStallTraceEnabled())
+    {
+        return false;
+    }
+
+    static const int64_t afterNs = []() {
+        const char* value = std::getenv("HB_STALL_TRACE_AFTER_NS");
+        return value ? std::strtoll(value, nullptr, 10) : 0;
+    }();
+
+    return ns3::Simulator::Now().GetNanoSeconds() >= afterNs;
+}
+
+const char*
+HbPolicyName(ns3::ScheduleNode::Policy policy)
+{
+    switch (policy)
+    {
+    case ns3::ScheduleNode::Policy::RR:
+        return "rr";
+    case ns3::ScheduleNode::Policy::SP:
+        return "sp";
+    }
+    return "unknown";
+}
+
+void
+HbLogLeafScheduleBefore(ns3::ScheduleNode::Policy policy,
+                        uint32_t childIndex,
+                        ns3::Ptr<ns3::VirtualOutputQueue> voq,
+                        uint32_t credit,
+                        uint32_t itemsBefore)
+{
+    if (!HbStallTraceNow())
+    {
+        return;
+    }
+
+    ns3::Ptr<ns3::VirtualOutputQueue::InternalQueue> queue = voq->GetPrimaryQueue();
+    bool queueEmpty = true;
+    ns3::Ptr<const ns3::QueueDiscItem> head = nullptr;
+    if (queue)
+    {
+        queueEmpty = queue->IsEmpty();
+        if (!queueEmpty)
+        {
+            head = queue->Peek();
+        }
+    }
+
+    std::cout << "[HB_STALL] leaf-schedule-before"
+              << " time_ns=" << ns3::Simulator::Now().GetNanoSeconds()
+              << " policy=" << HbPolicyName(policy)
+              << " child_index=" << childIndex
+              << " voq=" << voq->GetId()
+              << " voq_type=" << voq->GetInstanceTypeId().GetName()
+              << " credit=" << credit
+              << " items_before=" << itemsBefore
+              << " voq_state=" << static_cast<uint32_t>(voq->GetState())
+              << " voq_sram_bytes=" << voq->GetNSramTotalBytes()
+              << " voq_dram_bytes=" << voq->GetNDramTotalBytes()
+              << " voq_total_bytes=" << voq->GetNTotalBytes()
+              << " voq_sram_pkts=" << voq->GetNSramTotalPackets()
+              << " voq_dram_pkts=" << voq->GetNDramTotalPackets()
+              << " voq_total_pkts=" << voq->GetNTotalPackets()
+              << " queue_null=" << (queue == nullptr)
+              << " queue_empty=" << queueEmpty;
+    if (head)
+    {
+        std::cout << " head_uid=" << head->GetPacket()->GetUid()
+                  << " head_size=" << head->GetSize()
+                  << " head_location=" << static_cast<uint32_t>(head->GetPacket()->GetLocation())
+                  << " head_bundle=" << head->GetPacket()->GetDramBundleId()
+                  << " head_port=" << head->GetPacket()->GetTmDstPort()
+                  << " head_tc=" << head->GetPacket()->GetTmTrafficClass()
+                  << " head_rank=" << head->GetPacket()->GetRank()
+                  << " head_sram_occupy=" << head->GetPacket()->GetSramBufferOccupy()
+                  << " head_wcache_occupy=" << head->GetPacket()->GetWcacheChunckOccupy()
+                  << " head_read_complete=" << head->GetPacket()->GetTmReadComplete();
+    }
+    std::cout << std::endl;
+}
+
+} // namespace
+
 namespace ns3 {
 
 NS_LOG_COMPONENT_DEFINE("ScheduleNode");
@@ -200,7 +303,28 @@ LeafNode::DoSchedule(uint32_t &credit, std::vector<Ptr<QueueDiscItem>>& items)
             uint32_t current = (startIdx + i) % m_children.size();
             
             Ptr<VirtualOutputQueue> voq = m_children[current];
+            uint32_t creditBefore = credit;
+            uint32_t itemsBefore = items.size();
+            HbLogLeafScheduleBefore(m_policy, current, voq, creditBefore, itemsBefore);
             bool ok = voq->Dequeue(credit, items);
+            if (HbStallTraceNow())
+            {
+                std::cout << "[HB_STALL] leaf-schedule-attempt"
+                          << " time_ns=" << Simulator::Now().GetNanoSeconds()
+                          << " policy=" << HbPolicyName(m_policy)
+                          << " child_index=" << current
+                          << " voq=" << voq->GetId()
+                          << " voq_type=" << voq->GetInstanceTypeId().GetName()
+                          << " ok=" << ok
+                          << " items_added=" << (items.size() - itemsBefore)
+                          << " credit_before=" << creditBefore
+                          << " credit_after=" << credit
+                          << " voq_state=" << static_cast<uint32_t>(voq->GetState())
+                          << " voq_sram_bytes=" << voq->GetNSramTotalBytes()
+                          << " voq_dram_bytes=" << voq->GetNDramTotalBytes()
+                          << " voq_total_bytes=" << voq->GetNTotalBytes()
+                          << std::endl;
+            }
             if (ok && !items.empty()) {
                 m_rrIndex = (current + 1) % m_children.size();
                 return true;
@@ -212,7 +336,28 @@ LeafNode::DoSchedule(uint32_t &credit, std::vector<Ptr<QueueDiscItem>>& items)
     } else if (m_policy == Policy::SP) {
         for (uint32_t i = 0; i < m_children.size(); ++i) {           
             Ptr<VirtualOutputQueue> voq = m_children[i];
+            uint32_t creditBefore = credit;
+            uint32_t itemsBefore = items.size();
+            HbLogLeafScheduleBefore(m_policy, i, voq, creditBefore, itemsBefore);
             bool ok = voq->Dequeue(credit, items);
+            if (HbStallTraceNow())
+            {
+                std::cout << "[HB_STALL] leaf-schedule-attempt"
+                          << " time_ns=" << Simulator::Now().GetNanoSeconds()
+                          << " policy=" << HbPolicyName(m_policy)
+                          << " child_index=" << i
+                          << " voq=" << voq->GetId()
+                          << " voq_type=" << voq->GetInstanceTypeId().GetName()
+                          << " ok=" << ok
+                          << " items_added=" << (items.size() - itemsBefore)
+                          << " credit_before=" << creditBefore
+                          << " credit_after=" << credit
+                          << " voq_state=" << static_cast<uint32_t>(voq->GetState())
+                          << " voq_sram_bytes=" << voq->GetNSramTotalBytes()
+                          << " voq_dram_bytes=" << voq->GetNDramTotalBytes()
+                          << " voq_total_bytes=" << voq->GetNTotalBytes()
+                          << std::endl;
+            }
             if (ok && !items.empty()) {
                 return true;
             }
