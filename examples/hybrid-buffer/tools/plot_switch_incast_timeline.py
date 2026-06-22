@@ -56,7 +56,11 @@ def infer_trace_dir(run_dir: Path) -> Path:
         raise ValueError(f"Unable to infer trace directory from run directory name: {run_dir}")
     target_gbps = float(match.group(1))
     ms = int(match.group(2))
-    pattern = re.compile(rf"^([0-9]+(?:\.[0-9]+)?)G-([0-9]+(?:\.[0-9]+)?)%-{ms}ms$", re.IGNORECASE)
+    pattern = re.compile(
+        rf"^([0-9]+(?:\.[0-9]+)?)G-([0-9]+(?:\.[0-9]+)?)%-"
+        rf"(?:(?:[0-9]+(?:\.[0-9]+)?)(?:us|ms)-)?{ms}ms$",
+        re.IGNORECASE,
+    )
     candidates = []
     for path in DEFAULT_TRACE_ROOT.iterdir() if DEFAULT_TRACE_ROOT.is_dir() else []:
         dir_match = pattern.match(path.name)

@@ -71,7 +71,11 @@ def infer_trace_dir(run_dir: Path, segment_ms: int | None = None) -> Path:
     rate = match.group(1)
     ms = segment_ms if segment_ms is not None else int(match.group(2))
     candidates = []
-    pattern = re.compile(rf"^([0-9]+(?:\.[0-9]+)?)G-([0-9]+(?:\.[0-9]+)?)%-{ms}ms$", re.IGNORECASE)
+    pattern = re.compile(
+        rf"^([0-9]+(?:\.[0-9]+)?)G-([0-9]+(?:\.[0-9]+)?)%-"
+        rf"(?:(?:[0-9]+(?:\.[0-9]+)?)(?:us|ms)-)?{ms}ms$",
+        re.IGNORECASE,
+    )
     for path in DEFAULT_TRACE_ROOT.iterdir() if DEFAULT_TRACE_ROOT.is_dir() else []:
         dir_match = pattern.match(path.name)
         if not dir_match or not path.is_dir():

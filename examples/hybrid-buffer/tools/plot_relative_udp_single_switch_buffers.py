@@ -22,7 +22,11 @@ DEFAULT_RUNS_ROOT = (
 DEFAULT_TRACE_ROOT = REPO_ROOT / "examples" / "hybrid-buffer" / "star-sim-backbone-tests" / "traces"
 DEFAULT_TEST_NAME = "star-sim-backbone-trace"
 SINGLE_SWITCH_SCRIPT = Path(__file__).resolve().with_name("plot_single_switch_buffer.py")
-LOAD_RE = re.compile(r"^(?:[0-9]+(?:\.[0-9]+)?g|[0-9]+(?:\.[0-9]+)?G-[0-9]+(?:\.[0-9]+)?%)-[0-9]+ms$", re.IGNORECASE)
+LOAD_RE = re.compile(
+    r"^(?:[0-9]+(?:\.[0-9]+)?g|[0-9]+(?:\.[0-9]+)?G-[0-9]+(?:\.[0-9]+)?%)-"
+    r"(?:[0-9]+(?:\.[0-9]+)?(?:us|ms)-)?[0-9]+ms$",
+    re.IGNORECASE,
+)
 
 
 @dataclass
@@ -80,7 +84,12 @@ def infer_trace_dir(trace_root: Path, load: str) -> Path | None:
     if direct.is_dir():
         return direct
 
-    new_match = re.match(r"^([0-9]+(?:\.[0-9]+)?)G-([0-9]+(?:\.[0-9]+)?)%-([0-9]+)ms$", load, re.IGNORECASE)
+    new_match = re.match(
+        r"^([0-9]+(?:\.[0-9]+)?)G-([0-9]+(?:\.[0-9]+)?)%-"
+        r"(?:[0-9]+(?:\.[0-9]+)?(?:us|ms)-)?([0-9]+)ms$",
+        load,
+        re.IGNORECASE,
+    )
     if new_match:
         return None
 
@@ -89,7 +98,11 @@ def infer_trace_dir(trace_root: Path, load: str) -> Path | None:
         return None
     target_gbps = float(match.group(1))
     ms = match.group(2)
-    pattern = re.compile(rf"^([0-9]+(?:\.[0-9]+)?)G-([0-9]+(?:\.[0-9]+)?)%-{ms}ms$", re.IGNORECASE)
+    pattern = re.compile(
+        rf"^([0-9]+(?:\.[0-9]+)?)G-([0-9]+(?:\.[0-9]+)?)%-"
+        rf"(?:(?:[0-9]+(?:\.[0-9]+)?)(?:us|ms)-)?{ms}ms$",
+        re.IGNORECASE,
+    )
     candidates = []
     for path in trace_root.iterdir() if trace_root.is_dir() else []:
         dir_match = pattern.match(path.name)

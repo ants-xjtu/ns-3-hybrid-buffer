@@ -22,9 +22,11 @@ class BatchSampleSingleNodeBackboneSegmentsTest(unittest.TestCase):
     def test_build_output_dir_uses_results_root_bandwidth_and_total_duration(self):
         module = load_script_module()
         output_dir = module.build_output_dir(Path("/tmp/results"), 100.0, 50.0, 1000)
-        self.assertEqual(output_dir, Path("/tmp/results/100G-50%-1ms"))
-        output_dir = module.build_output_dir(Path("/tmp/results"), 100.0, 50.0, 1000, 10)
-        self.assertEqual(output_dir, Path("/tmp/results/100G-50%-10ms"))
+        self.assertEqual(output_dir, Path("/tmp/results/100G-50%-10us-1ms"))
+        output_dir = module.build_output_dir(Path("/tmp/results"), 100.0, 50.0, 1000, 10, 100)
+        self.assertEqual(output_dir, Path("/tmp/results/100G-50%-100us-10ms"))
+        output_dir = module.build_output_dir(Path("/tmp/results"), 100.0, 50.0, 1000, 1, 1000)
+        self.assertEqual(output_dir, Path("/tmp/results/100G-50%-1000us-1ms"))
 
     def test_build_command_matches_scale_script_interface(self):
         module = load_script_module()
@@ -62,7 +64,7 @@ class BatchSampleSingleNodeBackboneSegmentsTest(unittest.TestCase):
             self.assertEqual(cmd[1], str(module.SCALE_SCRIPT))
             self.assertIn("--sample-segments", cmd)
             self.assertIn("--progress", cmd)
-            self.assertIn(str(tmp_path / "results/100G-60%-10ms"), cmd)
+            self.assertIn(str(tmp_path / "results/100G-60%-10us-10ms"), cmd)
             self.assertIn("--segments-per-trace", cmd)
             self.assertIn("10", cmd)
             self.assertIn("--target-gbps", cmd)

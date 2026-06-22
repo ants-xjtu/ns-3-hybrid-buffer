@@ -24,12 +24,34 @@ def format_number(value: float) -> str:
     return f"{value:g}"
 
 
+def trace_duration_us(segment_us: int, segments_per_trace: int) -> int:
+    return segment_us * segments_per_trace
+
+
 def trace_duration_ms(segment_us: int, segments_per_trace: int) -> int:
-    return (segment_us * segments_per_trace) // 1000
+    return trace_duration_us(segment_us, segments_per_trace) // 1000
 
 
-def trace_dir_name(link_gbps: float, load_percent: float, segment_ms: int) -> str:
-    return f"{format_number(link_gbps)}G-{format_number(load_percent)}%-{segment_ms}ms"
+def format_duration_us(duration_us: int) -> str:
+    if duration_us % 1000 == 0:
+        return f"{duration_us // 1000}ms"
+    return f"{duration_us}us"
+
+
+def format_input_bin_us(input_bin_us: int) -> str:
+    return f"{input_bin_us}us"
+
+
+def trace_dir_name(
+    link_gbps: float,
+    load_percent: float,
+    input_bin_us: int,
+    total_us: int,
+) -> str:
+    return (
+        f"{format_number(link_gbps)}G-{format_number(load_percent)}%-"
+        f"{format_input_bin_us(input_bin_us)}-{format_duration_us(total_us)}"
+    )
 
 
 def build_output_dir(
@@ -38,9 +60,14 @@ def build_output_dir(
     load_percent: float,
     segment_us: int,
     segments_per_trace: int = 1,
+    input_bin_us: int = 10,
 ) -> Path:
-    segment_ms = trace_duration_ms(segment_us, segments_per_trace)
-    return results_root / trace_dir_name(link_gbps, load_percent, segment_ms)
+    return results_root / trace_dir_name(
+        link_gbps,
+        load_percent,
+        input_bin_us,
+        trace_duration_us(segment_us, segments_per_trace),
+    )
 
 
 def build_command(args: argparse.Namespace, target: LoadTarget) -> list[str]:
@@ -58,6 +85,7 @@ def build_command(args: argparse.Namespace, target: LoadTarget) -> list[str]:
                 target.load_percent,
                 args.segment_us,
                 args.segments_per_trace,
+                args.input_bin_us,
             )
         ),
         "--num-segments",
@@ -268,6 +296,7 @@ def run_shared_extract_pipeline(args: argparse.Namespace, targets: list[LoadTarg
                 target.load_percent,
                 args.segment_us,
                 args.segments_per_trace,
+                args.input_bin_us,
             )
             print(
                 f"[scale] link={format_number(args.link_gbps)}Gbps "
@@ -295,11 +324,19 @@ def main() -> int:
     if args.dry_run or args.legacy_per_target_subprocess:
         for target in targets:
             cmd = build_command(args, target)
+            output_dir = build_output_dir(
+                args.results_root,
+                args.link_gbps,
+                target.load_percent,
+                args.segment_us,
+                args.segments_per_trace,
+                args.input_bin_us,
+            )
             print(
                 f"[run] link={format_number(args.link_gbps)}Gbps "
                 f"load={format_number(target.load_percent)}% "
                 f"target={format_number(target.target_gbps)}Gbps "
-                f"output={build_output_dir(args.results_root, args.link_gbps, target.load_percent, args.segment_us, args.segments_per_trace)}"
+                f"output={output_dir}"
             )
             print(" ".join(cmd))
             if args.dry_run:

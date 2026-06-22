@@ -40,7 +40,13 @@ def parse_args() -> argparse.Namespace:
         "--segment-ms",
         type=int,
         default=1,
-        help="Segment length encoded in result directory names, e.g. 1 for <link>G-<load>%-1ms",
+        help="Total trace length encoded in result directory names, e.g. 1 for <link>G-<load>%-10us-1ms",
+    )
+    parser.add_argument(
+        "--input-bin-us",
+        type=int,
+        default=10,
+        help="Input trace bin size used in result directory names. Default: 10",
     )
     parser.add_argument(
         "--link-gbps",
@@ -71,13 +77,19 @@ def parse_args() -> argparse.Namespace:
 def main() -> int:
     args = parse_args()
     common.configure_logging(getattr(args, "log_level", "INFO"))
-    args.output_dir = common.resolve_output_dir(args.output_dir, args.link_gbps)
+    args.output_dir = common.resolve_output_dir(
+        args.output_dir,
+        args.link_gbps,
+        getattr(args, "input_bin_us", 10),
+        args.segment_ms,
+    )
     LOGGER.info(
         "Starting relative UDP scenario summary: results_root=%s output_dir=%s "
-        "segment_ms=%d link_gbps=%s bm=%s test_name=%s",
+        "segment_ms=%d input_bin_us=%s link_gbps=%s bm=%s test_name=%s",
         args.results_root,
         args.output_dir,
         args.segment_ms,
+        args.input_bin_us,
         args.link_gbps,
         args.bm,
         args.test_name,
@@ -88,6 +100,7 @@ def main() -> int:
         args.test_name,
         args.link_gbps,
         args.bm,
+        args.input_bin_us,
     )
     if not rows:
         raise ValueError(f"no matching relative-UDP run directories found under {args.results_root}")

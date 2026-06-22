@@ -38,12 +38,50 @@ def format_number(value: float) -> str:
     return f"{value:g}"
 
 
+def trace_duration_us(args: argparse.Namespace) -> int:
+    return args.segment_us * args.segments_per_trace
+
+
 def trace_duration_ms(args: argparse.Namespace) -> int:
-    return (args.segment_us * args.segments_per_trace) // 1000
+    return trace_duration_us(args) // 1000
 
 
-def trace_dir_name(link_gbps: float, load_percent: float, segment_ms: int) -> str:
-    return f"{format_number(link_gbps)}G-{format_number(load_percent)}%-{segment_ms}ms"
+def format_duration_us(duration_us: int) -> str:
+    if duration_us % 1000 == 0:
+        return f"{duration_us // 1000}ms"
+    return f"{duration_us}us"
+
+
+def format_input_bin_us(input_bin_us: int) -> str:
+    return f"{input_bin_us}us"
+
+
+def trace_dir_name(
+    link_gbps: float,
+    load_percent: float,
+    input_bin_us: int,
+    total_us: int,
+) -> str:
+    return (
+        f"{format_number(link_gbps)}G-{format_number(load_percent)}%-"
+        f"{format_input_bin_us(input_bin_us)}-{format_duration_us(total_us)}"
+    )
+
+
+def trace_dir_name_for_args(args: argparse.Namespace, target: LoadTarget) -> str:
+    return trace_dir_name(
+        args.link_gbps,
+        target.load_percent,
+        args.input_bin_us,
+        trace_duration_us(args),
+    )
+
+
+def summary_dir_name(args: argparse.Namespace) -> str:
+    return (
+        f"summary-{format_number(args.link_gbps)}G-"
+        f"{format_duration_us(args.input_bin_us)}-{format_duration_us(trace_duration_us(args))}"
+    )
 
 
 def uses_legacy_gbps_range(args: argparse.Namespace) -> bool:
@@ -279,11 +317,7 @@ def build_trace_generate_command(args: argparse.Namespace) -> list[str]:
 
 
 def build_run_dir(args: argparse.Namespace, target: LoadTarget, bm: str) -> Path:
-    return args.sim_output_root / bm / trace_dir_name(
-        args.link_gbps,
-        target.load_percent,
-        trace_duration_ms(args),
-    )
+    return args.sim_output_root / bm / trace_dir_name_for_args(args, target)
 
 
 def build_run_grid(args: argparse.Namespace) -> list[tuple[str, LoadTarget]]:
@@ -295,7 +329,7 @@ def build_sim_command(args: argparse.Namespace, target: LoadTarget, bm: str) -> 
     test_name = infer_test_name(args.binary)
     cmd = [
         str(args.binary),
-        f"--CsvDir={args.results_root / trace_dir_name(args.link_gbps, target.load_percent, trace_duration_ms(args))}",
+        f"--CsvDir={args.results_root / trace_dir_name_for_args(args, target)}",
         f"--SimName={test_name}",
         f"--OutputDir={build_run_dir(args, target, bm)}",
         f"--PortRateGbps={format_number(args.link_gbps)}",
@@ -316,7 +350,7 @@ def build_sim_command(args: argparse.Namespace, target: LoadTarget, bm: str) -> 
 
 
 def build_summary_output_dir(args: argparse.Namespace) -> Path:
-    return args.sim_output_root / f"summary-{format_number(args.link_gbps)}G"
+    return args.sim_output_root / summary_dir_name(args)
 
 
 def build_summary_command(args: argparse.Namespace, test_name: str) -> list[str]:
@@ -329,6 +363,8 @@ def build_summary_command(args: argparse.Namespace, test_name: str) -> list[str]
         str(build_summary_output_dir(args)),
         "--segment-ms",
         str(trace_duration_ms(args)),
+        "--input-bin-us",
+        str(args.input_bin_us),
         "--link-gbps",
         format_number(args.link_gbps),
         "--bm",
@@ -348,6 +384,8 @@ def build_scenario_summary_command(args: argparse.Namespace, test_name: str) -> 
         str(build_summary_output_dir(args)),
         "--segment-ms",
         str(trace_duration_ms(args)),
+        "--input-bin-us",
+        str(args.input_bin_us),
         "--link-gbps",
         format_number(args.link_gbps),
         "--bm",

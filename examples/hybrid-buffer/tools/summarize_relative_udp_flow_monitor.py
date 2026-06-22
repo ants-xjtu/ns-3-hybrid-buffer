@@ -2,6 +2,7 @@
 
 import argparse
 import csv
+import re
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
@@ -68,6 +69,45 @@ def derive_drop_totals(totals: dict[str, int]) -> tuple[int, int]:
     return dropped_packets, dropped_bytes
 
 
+DURATION_RE = r"([0-9]+(?:\.[0-9]+)?)(us|ms)"
+
+
+def parse_duration_us(value: str, unit: str) -> int:
+    multiplier = 1 if unit.lower() == "us" else 1000
+    return int(round(float(value) * multiplier))
+
+
+def parse_run_gbps(run_dir: Path, segment_ms: int) -> float | None:
+    detailed_match = re.match(
+        rf"^([0-9]+(?:\.[0-9]+)?)G-([0-9]+(?:\.[0-9]+)?)%-{DURATION_RE}-{DURATION_RE}$",
+        run_dir.name,
+        re.IGNORECASE,
+    )
+    if detailed_match:
+        total_us = parse_duration_us(detailed_match.group(5), detailed_match.group(6))
+        if total_us != segment_ms * 1000:
+            return None
+        return float(detailed_match.group(1)) * float(detailed_match.group(2)) / 100.0
+
+    load_match = re.match(
+        r"^([0-9]+(?:\.[0-9]+)?)G-([0-9]+(?:\.[0-9]+)?)%-([0-9]+)ms$",
+        run_dir.name,
+        re.IGNORECASE,
+    )
+    if load_match:
+        if int(load_match.group(3)) != segment_ms:
+            return None
+        return float(load_match.group(1)) * float(load_match.group(2)) / 100.0
+
+    legacy_match = re.match(r"^([0-9]+(?:\.[0-9]+)?)g-([0-9]+)ms$", run_dir.name, re.IGNORECASE)
+    if legacy_match:
+        if int(legacy_match.group(2)) != segment_ms:
+            return None
+        return float(legacy_match.group(1))
+
+    return None
+
+
 def collect_rows(results_root: Path, segment_ms: int) -> list[dict[str, object]]:
     rows: list[dict[str, object]] = []
     for bm in BMS:
@@ -75,8 +115,10 @@ def collect_rows(results_root: Path, segment_ms: int) -> list[dict[str, object]]
         if not bm_dir.is_dir():
             continue
 
-        for run_dir in sorted(bm_dir.glob(f"*g-{segment_ms}ms")):
-            gbps = int(run_dir.name.split("g-", 1)[0])
+        for run_dir in sorted(path for path in bm_dir.iterdir() if path.is_dir()):
+            gbps = parse_run_gbps(run_dir, segment_ms)
+            if gbps is None:
+                continue
             xml_path = run_dir / "flow-monitor" / f"flow-monitor-{TEST_NAME}.xml"
             if not xml_path.is_file():
                 continue

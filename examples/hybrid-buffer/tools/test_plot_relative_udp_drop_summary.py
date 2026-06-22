@@ -40,9 +40,17 @@ class PlotRelativeUdpDropSummaryTest(unittest.TestCase):
 
     def test_parse_run_scenario_supports_new_and_legacy_names(self):
         module = load_script_module()
+        detailed = module.parse_run_scenario(Path("/tmp/400G-20%-100us-10ms"), 10)
+        self.assertIsNotNone(detailed)
+        self.assertEqual(detailed.run_name, "400G-20%-100us-10ms")
+        self.assertEqual(detailed.gbps, 80.0)
+        self.assertEqual(detailed.link_gbps, 400.0)
+        self.assertEqual(detailed.load_percent, 20.0)
+        self.assertEqual(detailed.bin_us, 100)
+        self.assertEqual(detailed.total_us, 10000)
+
         new = module.parse_run_scenario(Path("/tmp/400G-20%-10ms"), 10)
         self.assertIsNotNone(new)
-        self.assertEqual(new.run_name, "400G-20%-10ms")
         self.assertEqual(new.gbps, 80.0)
         self.assertEqual(new.link_gbps, 400.0)
         self.assertEqual(new.load_percent, 20.0)
@@ -53,7 +61,15 @@ class PlotRelativeUdpDropSummaryTest(unittest.TestCase):
         self.assertIsNone(legacy.link_gbps)
         self.assertIsNone(legacy.load_percent)
 
-        self.assertIsNone(module.parse_run_scenario(Path("/tmp/400G-20%-1ms"), 10))
+        self.assertIsNone(module.parse_run_scenario(Path("/tmp/400G-20%-10us-1ms"), 10))
+
+    def test_title_link_context_reports_link_rate(self):
+        module = load_script_module()
+        rows = [
+            {"load_percent": 20.0, "gbps": 80.0, "link_gbps": 400.0},
+            {"load_percent": 90.0, "gbps": 360.0, "link_gbps": 400.0},
+        ]
+        self.assertEqual(module.title_link_context(rows), "at 400Gbps")
 
     def write_usage_csv(self, path: Path, value_key: str, values: list[tuple[float, int]]) -> None:
         fieldnames = {
@@ -228,6 +244,14 @@ class PlotRelativeUdpDropSummaryTest(unittest.TestCase):
     def test_resolve_output_dir_appends_link_rate_for_default_summary_dir(self):
         module = load_script_module()
         self.assertEqual(
+            module.resolve_output_dir(Path("/tmp/results/summary"), 100.0, 10, 1),
+            Path("/tmp/results/summary-100G-10us-1ms"),
+        )
+        self.assertEqual(
+            module.resolve_output_dir(Path("/tmp/results/summary"), 100.0, 1000, 1),
+            Path("/tmp/results/summary-100G-1000us-1ms"),
+        )
+        self.assertEqual(
             module.resolve_output_dir(Path("/tmp/results/summary"), 100.0),
             Path("/tmp/results/summary-100G"),
         )
@@ -284,6 +308,37 @@ class PlotRelativeUdpDropSummaryTest(unittest.TestCase):
             self.assertEqual(rows[0]["gbps"], 80.0)
             self.assertEqual(rows[0]["link_gbps"], 100.0)
             self.assertEqual(rows[0]["load_percent"], 80.0)
+            self.assertEqual(set(scenario_usage), {80.0})
+
+    def test_collect_rows_filters_by_input_bin_and_segment_ms(self):
+        module = load_script_module()
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            for run_name in (
+                "100G-80%-10us-1ms",
+                "100G-80%-100us-1ms",
+                "100G-80%-10us-10ms",
+                "100G-80%-1ms",
+            ):
+                run_dir = root / "bbm" / run_name
+                run_dir.mkdir(parents=True)
+                self.write_tm_stats_csv(
+                    run_dir / f"tm-stats-{module.TEST_NAME}.csv",
+                    [(0.1, 100)],
+                    [(0.1, 200)],
+                )
+
+            rows, scenario_usage = module.collect_rows(
+                root,
+                1,
+                module.TEST_NAME,
+                link_gbps=100.0,
+                input_bin_us=10,
+            )
+
+            self.assertEqual(len(rows), 1)
+            self.assertEqual(rows[0]["run_name"], "100G-80%-10us-1ms")
+            self.assertEqual(rows[0]["segment_ms"], 1)
             self.assertEqual(set(scenario_usage), {80.0})
 
     def test_write_usage_csv_outputs_long_format_rows(self):
@@ -346,19 +401,20 @@ class PlotRelativeUdpDropSummaryTest(unittest.TestCase):
                 results_root=root,
                 output_dir=output_dir,
                 segment_ms=1,
+                input_bin_us=None,
                 link_gbps=None,
                 bm=list(module.BMS),
                 test_name=module.TEST_NAME,
             )
             self.assertEqual(module.main(), 0)
-            self.assertTrue((output_dir / "sram-dropped-pkts-vs-gbps.png").is_file())
-            self.assertTrue((output_dir / "sram-dropped-pkts-vs-gbps.pdf").is_file())
-            self.assertTrue((output_dir / "dram-dropped-pkts-vs-gbps.png").is_file())
-            self.assertTrue((output_dir / "dram-dropped-pkts-vs-gbps.pdf").is_file())
-            self.assertTrue((output_dir / "avg-total-buffered-bytes-vs-gbps.png").is_file())
-            self.assertTrue((output_dir / "avg-total-buffered-bytes-vs-gbps.pdf").is_file())
-            self.assertTrue((output_dir / "avg-wcache-usage-bytes-vs-gbps.png").is_file())
-            self.assertTrue((output_dir / "avg-wcache-usage-bytes-vs-gbps.pdf").is_file())
+            self.assertTrue((output_dir / "sram-dropped-pkts-vs-load.png").is_file())
+            self.assertTrue((output_dir / "sram-dropped-pkts-vs-load.pdf").is_file())
+            self.assertTrue((output_dir / "dram-dropped-pkts-vs-load.png").is_file())
+            self.assertTrue((output_dir / "dram-dropped-pkts-vs-load.pdf").is_file())
+            self.assertTrue((output_dir / "avg-total-buffered-bytes-vs-load.png").is_file())
+            self.assertTrue((output_dir / "avg-total-buffered-bytes-vs-load.pdf").is_file())
+            self.assertTrue((output_dir / "avg-wcache-usage-bytes-vs-load.png").is_file())
+            self.assertTrue((output_dir / "avg-wcache-usage-bytes-vs-load.pdf").is_file())
             self.assertFalse((output_dir / "scenario-usage").exists())
 
     def test_scenario_main_writes_per_bandwidth_usage_outputs(self):
@@ -396,6 +452,7 @@ class PlotRelativeUdpDropSummaryTest(unittest.TestCase):
                 results_root=root,
                 output_dir=output_dir,
                 segment_ms=1,
+                input_bin_us=None,
                 link_gbps=None,
                 bm=list(common.BMS),
                 test_name=common.TEST_NAME,
