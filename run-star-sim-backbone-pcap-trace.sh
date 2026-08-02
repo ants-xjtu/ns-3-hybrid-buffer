@@ -4,12 +4,12 @@ set -euo pipefail
 shopt -s nullglob
 
 REPO_ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
-PIPELINE_SCRIPT="$REPO_ROOT/examples/hybrid-buffer/tools/run_relative_udp_pipeline.py"
+PIPELINE_SCRIPT="$REPO_ROOT/examples/hybrid-buffer/tools/run_pcap_trace_pipeline.py"
 TRACE_SCRIPT="$REPO_ROOT/examples/hybrid-buffer/tools/batch_sample_single_node_backbone_segments.py"
 DEFAULT_INPUT=""
-RESULT_BASE="$REPO_ROOT/results/star-sim-backbone-tests/relative-udp-variants"
+RESULT_BASE="$REPO_ROOT/results/star-sim-backbone/pcap-trace"
 TRACE_ROOT="$REPO_ROOT/examples/hybrid-buffer/star-sim-backbone-tests/traces"
-RUN_ROOT="$RESULT_BASE/runs"
+RUN_ROOT="$RESULT_BASE"
 BINARY_DIR="$REPO_ROOT/build/examples/hybrid-buffer"
 PROGRAM="star-sim-backbone-trace"
 TOPOLOGY_SRAM256MB="$REPO_ROOT/examples/hybrid-buffer/star-sim-backbone-tests/scenarios/topologyBackboneStar32PortSram256MB.yaml"
@@ -17,8 +17,12 @@ TOPOLOGY_SRAM32MB_DRAM8GB="$REPO_ROOT/examples/hybrid-buffer/star-sim-backbone-t
 INPUT="$DEFAULT_INPUT"
 CAPACITIES="sram32MB-dram8GB"
 PROFILES="default"
-BMS="dt-evict bbm occamy pushout themis"
-BM_PROFILES="dt-sram=dt-2,dt-evict=dt-2,bbm=dt-2,occamy=dt-8,pushout=dt-2,dt-spill=dt-2,themis=dt-2"
+COMPARISON_BMS="dt-evict bbm occamy pushout themis"
+ABLATION_BMS="dt-evict dt-spill dt-bandwidth-aware dt-proactive bbm bbm-reactive bbm-pushout bbm-bandwidth-agnostic"
+BMS="$COMPARISON_BMS"
+RUN_ABLATION="0"
+BM_OVERRIDE="0"
+BM_PROFILES="dt-sram=dt-2,dt-evict=dt-2,bbm=dt-2,bbm-reactive=dt-2,bbm-pushout=dt-2,bbm-bandwidth-agnostic=dt-2,bbm-no-bandwidth=dt-2,occamy=dt-8,pushout=dt-2,dt-spill=dt-2,dt-bandwidth-aware=dt-2,dt-proactive=dt-2,themis=dt-2"
 LINK_GBPS="100"
 START_LOAD_PERCENT="20"
 END_LOAD_PERCENT="90"
@@ -30,16 +34,17 @@ INPUT_BIN_US="10"
 SCALE_WINDOW_US="1000"
 MIN_TOTAL_BYTES="1"
 SEED="11"
-JOBS="35"
-PARALLEL="2"
+PARALLEL="35"
 PORT_COUNT="64"
 LINK_DELAY_US="1"
-MTU="1000"
-PKT_SIZE="972"
+MTU="1024"
+PKT_SIZE="996"
 HOST_QUEUE_MB="64"
 DRAIN_GUARD_US="10000"
 ENABLE_TRACING="1"
 POSTPROCESS="${POSTPROCESS:-0}"
+AUTO_SUMMARY="0"
+AGGREGATE="0"
 PROGRESS="0"
 SKIP_GENERATE="1"
 DRY_RUN="0"
@@ -48,18 +53,19 @@ usage() {
   cat <<EOF
 usage: $0 [options]
 
-Generate relative-UDP traces once, then run all selected backbone scenario variants by reusing
-examples/hybrid-buffer/tools/run_relative_udp_pipeline.py underneath.
+Generate pcap-trace traces once, then run all selected backbone scenario variants by reusing
+examples/hybrid-buffer/tools/run_pcap_trace_pipeline.py underneath.
 
 Options:
   --input FILE              Wide backbone CSV input. Only used when --skip-generate=0.
   --result-base DIR         Root for per-scenario outputs. Default: $RESULT_BASE
-  --trace-root DIR          Trace root shared by relative-udp scenarios. Default: $TRACE_ROOT
+  --trace-root DIR          Trace root shared by pcap-trace scenarios. Default: $TRACE_ROOT
   --run-root DIR            Root for per-scenario simulation outputs. Default: $RUN_ROOT
   --binary-dir DIR          Directory containing built scenario binaries. Default: $BINARY_DIR
   --capacities "LIST"       Space-separated scenarios: sram256MB sram32MB-dram8GB. Default: "$CAPACITIES"
   --profiles "LIST"         Space-separated profiles: default 8qos dt-8 dt-4 dt-2. Default: "$PROFILES"
-  --bm "LIST"               Space-separated buffer managers. Default: "$BMS"
+  --bm "LIST"               Space-separated buffer managers. Overrides the mode-specific default list.
+  --ablation                Run the BBM ablation BM list and add -ablation to each scenario directory.
   --bm-profiles "MAP"       Per-BM default profile map used by --profiles default.
                             Default: "$BM_PROFILES"
   --link-gbps N             Fixed link rate in Gbps. Default: $LINK_GBPS
@@ -73,8 +79,7 @@ Options:
   --scale-window-us N       Scaling window in microseconds. Default: $SCALE_WINDOW_US
   --min-total-bytes N       Minimum bytes per sampled segment. Default: $MIN_TOTAL_BYTES
   --seed N                  Sampling seed. Default: $SEED
-  --jobs N                  Parallel jobs inside each scenario pipeline. Default: $JOBS
-  --parallel N              Number of scenario pipelines to run concurrently. Default: $PARALLEL
+  --parallel N              Maximum concurrent ns-3 runs across selected BMs and loads. Default: $PARALLEL
   --port-count N            Number of star ports / hosts. Default: $PORT_COUNT
   --link-delay-us N         One-way link delay. Default: $LINK_DELAY_US
   --mtu BYTES               Link MTU. Default: $MTU
@@ -85,6 +90,8 @@ Options:
   --topology-sram32mb-dram8gb FILE  Topology YAML for 32MB SRAM + 8GB DRAM scenario. Default: $TOPOLOGY_SRAM32MB_DRAM8GB
   --enable-tracing 0|1      Enable scenario tracing and postprocess. Default: $ENABLE_TRACING
   --postprocess 0|1         Split traces, render plots, and summarize runs after simulation. Default: $POSTPROCESS
+  --auto-summary             Automatically render summary plots after simulations complete.
+  --aggregate                Aggregate all segment/bin bytes into one flow per source/destination.
   --progress 0|1            Pass progress output to trace generation. Default: $PROGRESS
   --skip-generate 0|1       Reuse existing traces in --trace-root. Default: $SKIP_GENERATE
   --dry-run                 Print commands without executing them.
@@ -92,7 +99,7 @@ Options:
 
 Examples:
   $0 --trace-root /path/to/generated-traces
-  $0 --trace-root /path/to/generated-traces --parallel 2 --jobs 3
+  $0 --trace-root /path/to/generated-traces --parallel 3
   $0 --trace-root /path/to/generated-traces --capacities "sram256MB sram32MB-dram8GB" --profiles "default 8qos" --bm "dt-sram dt-evict occamy themis"
 EOF
 }
@@ -119,7 +126,7 @@ validate_profile() {
 
 validate_bm() {
   case "$1" in
-    dt-sram|dt-evict|bbm|occamy|pushout|dt-spill|themis) ;;
+    dt-sram|dt-evict|bbm|bbm-reactive|bbm-pushout|bbm-bandwidth-agnostic|bbm-no-bandwidth|occamy|pushout|dt-spill|dt-bandwidth-aware|dt-proactive|themis) ;;
     *)
       echo "unsupported bm: $1" >&2
       exit 1
@@ -135,7 +142,7 @@ while [[ $# -gt 0 ]]; do
       ;;
     --result-base)
       RESULT_BASE="$2"
-      RUN_ROOT="$RESULT_BASE/runs"
+      RUN_ROOT="$RESULT_BASE"
       shift 2
       ;;
     --trace-root)
@@ -160,7 +167,12 @@ while [[ $# -gt 0 ]]; do
       ;;
     --bm)
       BMS="$2"
+      BM_OVERRIDE="1"
       shift 2
+      ;;
+    --ablation)
+      RUN_ABLATION="1"
+      shift
       ;;
     --bm-profiles)
       BM_PROFILES="$2"
@@ -222,10 +234,6 @@ while [[ $# -gt 0 ]]; do
       SEED="$2"
       shift 2
       ;;
-    --jobs)
-      JOBS="$2"
-      shift 2
-      ;;
     --parallel)
       PARALLEL="$2"
       shift 2
@@ -266,6 +274,14 @@ while [[ $# -gt 0 ]]; do
       ENABLE_TRACING="$2"
       shift 2
       ;;
+    --auto-summary)
+      AUTO_SUMMARY="1"
+      shift
+      ;;
+    --aggregate)
+      AGGREGATE="1"
+      shift
+      ;;
     --postprocess)
       POSTPROCESS="$2"
       shift 2
@@ -293,6 +309,10 @@ while [[ $# -gt 0 ]]; do
       ;;
   esac
 done
+
+if [[ "$RUN_ABLATION" == "1" && "$BM_OVERRIDE" != "1" ]]; then
+  BMS="$ABLATION_BMS"
+fi
 
 for required in "$PIPELINE_SCRIPT" "$TRACE_SCRIPT"; do
   if [[ ! -f "$required" ]]; then
@@ -339,7 +359,7 @@ case "$SKIP_GENERATE" in
     ;;
 esac
 
-for numeric_name in LINK_GBPS START_LOAD_PERCENT END_LOAD_PERCENT STEP_LOAD_PERCENT NUM_SEGMENTS SEGMENTS_PER_TRACE SEGMENT_US INPUT_BIN_US SCALE_WINDOW_US MIN_TOTAL_BYTES SEED JOBS PARALLEL PORT_COUNT LINK_DELAY_US MTU PKT_SIZE HOST_QUEUE_MB DRAIN_GUARD_US; do
+for numeric_name in LINK_GBPS START_LOAD_PERCENT END_LOAD_PERCENT STEP_LOAD_PERCENT NUM_SEGMENTS SEGMENTS_PER_TRACE SEGMENT_US INPUT_BIN_US SCALE_WINDOW_US MIN_TOTAL_BYTES SEED PARALLEL PORT_COUNT LINK_DELAY_US MTU PKT_SIZE HOST_QUEUE_MB DRAIN_GUARD_US; do
   numeric_value="${!numeric_name}"
   if ! [[ "$numeric_value" =~ ^[0-9]+$ ]] || [[ "$numeric_value" -lt 1 ]]; then
     echo "${numeric_name,,} must be a positive integer" >&2
@@ -542,17 +562,23 @@ bm_default_traffic_class_map_for_profile() {
   done
 }
 
-declare -A PID_TO_SCENARIO=()
-declare -A PID_TO_LOG=()
-
-drain_running_jobs() {
-  local pid=""
-  for pid in "${!PID_TO_SCENARIO[@]}"; do
-    kill "$pid" 2>/dev/null || true
-  done
+format_duration_us() {
+  local duration_us="$1"
+  if (( duration_us % 1000 == 0 )); then
+    printf '%sms' "$((duration_us / 1000))"
+  else
+    printf '%sus' "$duration_us"
+  fi
 }
 
-trap 'drain_running_jobs' INT TERM
+scenario_config_dir_name() {
+  local total_us=$((SEGMENT_US * SEGMENTS_PER_TRACE))
+  local name="${LINK_GBPS}G-$(format_duration_us "$INPUT_BIN_US")-$(format_duration_us "$total_us")"
+  if [[ "$AGGREGATE" == "1" ]]; then
+    name+="-aggregate"
+  fi
+  printf '%s' "$name"
+}
 
 run_pipeline() {
   local scenario="$1"
@@ -586,7 +612,7 @@ run_pipeline() {
     "--scale-window-us" "$SCALE_WINDOW_US"
     "--min-total-bytes" "$MIN_TOTAL_BYTES"
     "--seed" "$SEED"
-    "--jobs" "$JOBS"
+    "--parallel" "$PARALLEL"
     "--port-count" "$PORT_COUNT"
     "--link-delay-us" "$LINK_DELAY_US"
     "--mtu" "$MTU"
@@ -609,6 +635,15 @@ run_pipeline() {
   if [[ "$ENABLE_TRACING" == "1" ]]; then
     cmd+=("--enable-tracing")
   fi
+  if [[ "$RUN_ABLATION" == "1" ]]; then
+    cmd+=("--ablation")
+  fi
+  if [[ "$AUTO_SUMMARY" == "1" ]]; then
+    cmd+=("--auto-summary")
+  fi
+  if [[ "$AGGREGATE" == "1" ]]; then
+    cmd+=("--aggregate")
+  fi
   if [[ "$POSTPROCESS" == "1" ]]; then
     cmd+=("--postprocess")
   fi
@@ -627,55 +662,20 @@ run_pipeline() {
     return 0
   fi
 
-  mkdir -p "$sim_output_root"
-  (
+  mkdir -p "$(dirname "$log_file")"
+  if (
     set -euo pipefail
     "${cmd[@]}"
-  ) >"$log_file" 2>&1 &
-
-  local pid=$!
-  PID_TO_SCENARIO["$pid"]="$scenario"
-  PID_TO_LOG["$pid"]="$log_file"
-}
-
-wait_for_one() {
-  local pid=""
-  local status=0
-
-  while true; do
-    if wait -n -p pid; then
-      status=0
-    else
-      status=$?
-    fi
-
-    if [[ -z "$pid" ]]; then
-      echo "wait returned without a child pid" >&2
-      return "$status"
-    fi
-
-    if [[ -z "${PID_TO_SCENARIO[$pid]+x}" ]]; then
-      continue
-    fi
-
-    break
-  done
-
-  local scenario="${PID_TO_SCENARIO[$pid]}"
-  local log_file="${PID_TO_LOG[$pid]}"
-  unset "PID_TO_SCENARIO[$pid]"
-  unset "PID_TO_LOG[$pid]"
-
-  if [[ "$status" -eq 0 ]]; then
+  ) >"$log_file" 2>&1; then
     printf '[done] %s\n' "$scenario"
     return 0
   fi
 
   printf '[fail] %s\n' "$scenario" >&2
   printf '  log: %s\n' "$log_file" >&2
-  drain_running_jobs
-  return "$status"
+  return 1
 }
+
 generate_traces() {
   local trace_root="$1"
 
@@ -739,19 +739,12 @@ for capacity in "${capacities[@]}"; do
     topology_yaml=$(topology_yaml_for_capacity "$capacity")
     enable_8qos=$(enable_8qos_for_profile "$profile")
     bm_default_profile_map=$(bm_default_traffic_class_map_for_profile "$profile")
-    log_file="$RUN_ROOT/$scenario/pipeline.log"
     sim_output_root="$RUN_ROOT/$scenario"
+    log_file="$sim_output_root/$(scenario_config_dir_name)/pipeline.log"
     run_pipeline "$scenario" "$binary" "$log_file" "$sim_output_root" "$TRACE_ROOT" "$topology_yaml" "$enable_8qos" "$bm_default_profile_map"
     scenario_count=$((scenario_count + 1))
 
-    while [[ ${#PID_TO_SCENARIO[@]} -ge $PARALLEL ]]; do
-      wait_for_one
-    done
   done
 done
 
-while [[ ${#PID_TO_SCENARIO[@]} -gt 0 ]]; do
-  wait_for_one
-done
-
-printf '[summary] launched %d scenario pipeline(s), %d total ns-3 runs\n' "$scenario_count" "$run_count"
+printf '[summary] completed %d scenario pipeline(s), %d total ns-3 runs\n' "$scenario_count" "$run_count"

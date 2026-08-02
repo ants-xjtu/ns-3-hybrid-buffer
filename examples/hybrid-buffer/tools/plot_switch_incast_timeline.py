@@ -230,29 +230,29 @@ def plot_timeline(output_dir: Path, rows: list[dict]) -> Path:
 
     fig, axes = plt.subplots(4, 1, figsize=(11, 8), sharex=True)
     axes[0].plot(x_ms, offered, color="#303030", linewidth=1.5)
-    axes[0].set_ylabel("offered\nGbps")
+    axes[0].set_ylabel("offered rate\n(Gbps)")
     axes[0].grid(True, alpha=0.25)
 
-    axes[1].plot(x_ms, max_fanin, label="max fan-in", color="#c03030", linewidth=1.4)
-    axes[1].plot(x_ms, weighted_fanin, label="byte-weighted fan-in", color="#3050b0", linewidth=1.2)
-    axes[1].set_ylabel("fan-in")
+    axes[1].plot(x_ms, max_fanin, label="max fan-in\n(sources)", color="#c03030", linewidth=1.4)
+    axes[1].plot(x_ms, weighted_fanin, label="byte-weighted fan-in\n(sources)", color="#3050b0", linewidth=1.2)
+    axes[1].set_ylabel("fan-in\n(sources)")
     axes[1].legend(loc="upper right", fontsize=8)
     axes[1].grid(True, alpha=0.25)
 
-    axes[2].plot(x_ms, incast_share, label="fanin >= 2 byte share", color="#c07000", linewidth=1.4)
-    axes[2].plot(x_ms, fan4_share, label="fanin >= 4 byte share", color="#008060", linewidth=1.2)
+    axes[2].plot(x_ms, incast_share, label="fanin >= 2 byte byte share\n(fraction)", color="#c07000", linewidth=1.4)
+    axes[2].plot(x_ms, fan4_share, label="fanin >= 4 byte byte share\n(fraction)", color="#008060", linewidth=1.2)
     axes[2].set_ylim(0, 1.05)
-    axes[2].set_ylabel("share")
+    axes[2].set_ylabel("byte share\n(fraction)")
     axes[2].legend(loc="upper right", fontsize=8)
     axes[2].grid(True, alpha=0.25)
 
     if any(occupancy_mb):
         axes[3].plot(x_ms, occupancy_mb, color="#6060a0", linewidth=1.5)
-    axes[3].set_ylabel("global VOQ\nMB")
+    axes[3].set_ylabel("global VOQ\noccupancy (MB)")
     axes[3].set_xlabel("time (ms)")
     axes[3].grid(True, alpha=0.25)
 
-    fig.suptitle("Switch-level incast timeline")
+    fig.suptitle("PCAP Trace - Switch-Level Incast Timeline")
     fig.tight_layout()
     path = output_dir / "switch-incast-timeline.png"
     fig.savefig(path, dpi=150)

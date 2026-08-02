@@ -77,6 +77,8 @@ BandwidthAwareAdmissionControl::DoCheckAdmission(Ptr<QueueDiscItem> item)
     uint64_t virtualTime = offChipBuffer->GetVirtualTime();
 
     uint64_t maxQueueSize = voqManager->GetMaxQueueSize(voqId);
+    bool bandwidthAware = tm->GetConfig().bbmWcachePolicy ==
+                          TrafficManagerConfig::BbmWcachePolicy::BANDWIDTH_AWARE;
 
     if (voqManager->GetNTotalBytes(voqId) + item->GetSize() > maxQueueSize) {
         // AQM drop
@@ -124,6 +126,12 @@ BandwidthAwareAdmissionControl::DoCheckAdmission(Ptr<QueueDiscItem> item)
             // std::cout << "step: " << step << std::endl;
 
             if (wcacheChunckRemain >= wcacheChunckRequired) {
+                if (!bandwidthAware) {
+                    item->GetPacket()->SetRank(0);
+                    item->GetPacket()->SetWcacheChunckOccupy(wcacheChunckRequired);
+                    return {AdmissionCheckResult::ENQUEUE_DRAM, DropClass::NONE};
+                }
+
                 if (wcacheChunckRemain > wcacheChunckAlloc) {
                     // wcache usage < 50%, push directly
                     // std::cout << "wcache < 50 %" << std::endl;
@@ -157,12 +165,12 @@ BandwidthAwareAdmissionControl::DoCheckAdmission(Ptr<QueueDiscItem> item)
         } else {
             newRank = bundle->GetRank();
 
-            // push into wcache directly
-            // do not update rank
             if (wcacheChunckRemain >= wcacheChunckRequired) {
-                // std::cout << "enqueue wcache and reuse current bundle" << std::endl;
-                // std::cout << "reuse rank: " << newRank << std::endl;
-                item->GetPacket()->SetRank(newRank);
+                if (!bandwidthAware) {
+                    item->GetPacket()->SetRank(0);
+                } else {
+                    item->GetPacket()->SetRank(newRank);
+                }
                 item->GetPacket()->SetWcacheChunckOccupy(wcacheChunckRequired);
                 return {AdmissionCheckResult::ENQUEUE_DRAM, DropClass::NONE};
             } else {

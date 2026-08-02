@@ -71,7 +71,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--trace-dir", type=Path, default=None, help="Optional relative-port trace directory")
     parser.add_argument("--port-count", type=int, default=32, help="Port count for trace reconstruction")
     parser.add_argument("--default-traffic-class", type=int, default=7, help="Default traffic class")
-    parser.add_argument("--enable-8qos", action="store_true", help="Map relative UDP flows to TC=dport%%8")
+    parser.add_argument("--enable-8qos", action="store_true", help="Map pcap-trace flows to TC=dport % 8")
     parser.add_argument("--top-voq", type=int, default=0, help="Plot top N VOQs by peak total bytes; 0 plots all")
     parser.add_argument("--summary-only", action="store_true", help="Write CSVs but skip PNG/PDF plots")
     return parser.parse_args()
@@ -408,7 +408,7 @@ def plot_tm_timeline(
     style_time_axis(ax)
     color_y_axis(ax, "#303030")
     place_legend(ax, ncol=3)
-    ax.set_title("Traffic-manager buffer occupancy", pad=28)
+    ax.set_title("PCAP Trace - Traffic-manager buffer occupancy", pad=28)
     save_figure(fig, output_dir / "tm-buffer.png")
 
     fig, ax1 = plt.subplots(figsize=(12, 5.8))
@@ -422,10 +422,10 @@ def plot_tm_timeline(
     color_y_axis(ax1, "#303030")
     ax2 = ax1.twinx()
     ax2.plot(x_ms, [row["drop_pkts"] for row in tm_rows], label="total pkts", color="#500050", linestyle="--")
-    ax2.set_ylabel("dropped packets")
+    ax2.set_ylabel("dropped packets (packets)")
     color_y_axis(ax2, "#500050")
     place_legend(ax1, ax2, ncol=3)
-    ax1.set_title("Traffic-manager drops by category", pad=28)
+    ax1.set_title("PCAP Trace - Traffic-manager drops by category", pad=28)
     save_figure(fig, output_dir / "tm-drop.png")
 
 
@@ -502,7 +502,7 @@ def plot_memory_device(
     color_y_axis(ax_occ, "#00a000")
 
     place_legend(ax_bw, ax_occ, ncol=4)
-    ax_bw.set_title(f"{display_name} bandwidth and buffer occupancy", pad=28)
+    ax_bw.set_title(f"PCAP Trace - {display_name} bandwidth and buffer occupancy", pad=28)
     save_figure(fig, output_dir / f"{name}-buffer.png")
 
 
@@ -819,7 +819,7 @@ def plot_voq(path: Path, port: int, tc: int, voq_id: int, rows: list[dict], bin_
     color_y_axis(ax_occ, "#00a000")
 
     place_legend(ax_bw, ax_occ, ncol=3)
-    ax_bw.set_title(f"VOQ port {port} tc {tc} id {voq_id}: bandwidth and buffer", pad=28)
+    ax_bw.set_title(f"PCAP Trace - VOQ port {port} tc {tc} id {voq_id}: bandwidth and buffer", pad=28)
     save_figure(fig, path)
 
 
@@ -844,11 +844,11 @@ def plot_voq_drop(path: Path, port: int, tc: int, voq_id: int, rows: list[dict])
 
     ax_pkts = ax_bytes.twinx()
     ax_pkts.plot(x_ms, [row["total_drop_pkts"] for row in rows], label="total drop packets", color="#5060d0", linestyle="--")
-    ax_pkts.set_ylabel("dropped packets")
+    ax_pkts.set_ylabel("dropped packets (packets)")
     color_y_axis(ax_pkts, "#5060d0")
 
     place_legend(ax_bytes, ax_pkts, ncol=2)
-    ax_bytes.set_title(f"VOQ port {port} tc {tc} id {voq_id}: drops", pad=28)
+    ax_bytes.set_title(f"PCAP Trace - VOQ port {port} tc {tc} id {voq_id}: drops", pad=28)
     save_figure(fig, path)
 
 

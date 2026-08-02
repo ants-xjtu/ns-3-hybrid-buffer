@@ -46,7 +46,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--bin-us", type=int, default=10, help="Bandwidth aggregation bin in microseconds. Default: 10")
     parser.add_argument("--port-rate-gbps", type=float, default=None, help="Per-port line rate. Inferred from run-dir name when omitted.")
     parser.add_argument("--default-traffic-class", type=int, default=7, help="Traffic class when --enable-8qos is not set. Default: 7")
-    parser.add_argument("--enable-8qos", action="store_true", help="Map reconstructed UDP destination ports to TC=dport%%8")
+    parser.add_argument("--enable-8qos", action="store_true", help="Map reconstructed UDP destination ports to TC=dport % 8")
     parser.add_argument("--top-n", type=int, default=0, help="Plot only top N VOQs by peak occupancy. 0 means all active VOQs.")
     parser.add_argument("--summary-only", action="store_true", help="Write CSV summary but skip PNG plots")
     return parser.parse_args()
@@ -379,7 +379,7 @@ def plot_voq(output_dir: Path, port: int, tc: int, voq_id: int, rows: list[dict]
     lines1, labels1 = ax1.get_legend_handles_labels()
     lines2, labels2 = ax2.get_legend_handles_labels()
     ax1.legend(lines1 + lines2, labels1 + labels2, loc="upper right", fontsize=8)
-    ax1.set_title(f"VOQ port {port} tc {tc} id {voq_id}")
+    ax1.set_title(f"PCAP Trace - VOQ port {port} tc {tc} id {voq_id}")
     fig.tight_layout()
 
     path = output_dir / f"voq-port-{port:02d}-tc-{tc}-bandwidth.png"

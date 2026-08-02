@@ -142,6 +142,25 @@ class PacketCsvToSingleNodeBackboneTest(unittest.TestCase):
             self.assertEqual(sum(rows[0][f"port{i}_bytes"] for i in range(31)), 100)
             self.assertEqual(sum(rows[1][f"port{i}_bytes"] for i in range(31)), 80)
 
+    def test_iter_packet_csv_bins_sorts_out_of_order_packets_before_aggregation(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp_path = Path(tmpdir)
+            input_csv = tmp_path / "packets.csv"
+            input_csv.write_text(
+                "packet_size,time,sip,dip,sport,dport\n"
+                "80,1.000002,10.0.0.1,10.0.0.2,1000,2000\n"
+                "50,1.000001,10.0.0.3,10.0.0.4,3000,4000\n"
+                "25,1.0000019,10.0.0.5,10.0.0.6,5000,6000\n",
+                encoding="ascii",
+            )
+
+            module = load_script_module()
+            rows = list(module.iter_packet_csv_bins(input_csv))
+
+            self.assertEqual([row["time_us"] for row in rows], [1000001, 1000002])
+            self.assertEqual(sum(rows[0][f"port{i}_bytes"] for i in range(31)), 75)
+            self.assertEqual(sum(rows[1][f"port{i}_bytes"] for i in range(31)), 80)
+
     def test_iter_packet_csv_bins_streams_rows_in_time_order(self):
         with tempfile.TemporaryDirectory() as tmpdir:
             tmp_path = Path(tmpdir)

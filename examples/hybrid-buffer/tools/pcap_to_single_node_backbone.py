@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 
 import argparse
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -37,6 +38,30 @@ def build_pcap_to_packet_command(pcap: Path, packet_csv: Path) -> list[str]:
     return [sys.executable, str(PCAP_TO_PACKET_SCRIPT), str(pcap), "--output", str(packet_csv)]
 
 
+def temporary_packet_csv_path(packet_csv: Path) -> Path:
+    return packet_csv.with_name(f"{packet_csv.stem}.unsorted{packet_csv.suffix}")
+
+
+def sort_packet_csv(input_path: Path, output_path: Path, dry_run: bool) -> None:
+    command = ["sort", "--stable", "-t,", "-k2,2n", str(input_path)]
+    print("[sort] " + " ".join(command) + f" > {output_path}")
+    if dry_run:
+        return
+
+    temporary_output = output_path.with_name(f"{output_path.name}.sorting")
+    environment = {**os.environ, "LC_ALL": "C"}
+    try:
+        with temporary_output.open("w", encoding="ascii") as handle:
+            subprocess.run(command, check=True, stdout=handle, env=environment)
+        with temporary_output.open(encoding="ascii") as handle:
+            header = handle.readline().rstrip("\n")
+        if header != "packet_size,time,sip,dip,sport,dport":
+            raise RuntimeError(f"Timestamp sort did not preserve the packet CSV header: {input_path}")
+        temporary_output.replace(output_path)
+    finally:
+        temporary_output.unlink(missing_ok=True)
+
+
 def build_packet_to_backbone_command(
     packet_csv: Path,
     backbone_csv: Path,
@@ -57,6 +82,7 @@ def build_packet_to_backbone_command(
     ]
     if zero_base_time:
         cmd.append("--zero-base-time")
+    cmd.append("--assume-time-sorted")
     return cmd
 
 
@@ -166,6 +192,7 @@ def main() -> int:
     zero_base_time = not args.no_zero_base_time
     for pcap in pcaps:
         packet_csv = default_packet_csv_path(pcap, args.packet_csv_dir)
+        unsorted_packet_csv = temporary_packet_csv_path(packet_csv)
         backbone_csv = args.output or default_backbone_csv_path(
             pcap,
             args.output_dir,
@@ -175,7 +202,10 @@ def main() -> int:
         print(f"[convert] pcap={pcap}")
         print(f"          packet-csv={packet_csv}")
         print(f"          backbone-csv={backbone_csv}")
-        run_command(build_pcap_to_packet_command(pcap, packet_csv), args.dry_run)
+        run_command(build_pcap_to_packet_command(pcap, unsorted_packet_csv), args.dry_run)
+        sort_packet_csv(unsorted_packet_csv, packet_csv, args.dry_run)
+        if not args.dry_run:
+            unsorted_packet_csv.unlink(missing_ok=True)
         run_command(
             build_packet_to_backbone_command(
                 packet_csv,

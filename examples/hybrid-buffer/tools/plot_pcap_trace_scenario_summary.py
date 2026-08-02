@@ -9,18 +9,18 @@ SCRIPT_DIR = Path(__file__).resolve().parent
 if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
-import plot_relative_udp_drop_summary as common
+import plot_pcap_trace_drop_summary as common
 
 
 DEFAULT_RESULTS_ROOT = common.DEFAULT_RESULTS_ROOT
 DEFAULT_OUTPUT_DIR = common.DEFAULT_OUTPUT_DIR
-LOGGER = logging.getLogger("relative_udp_scenario_summary")
+LOGGER = logging.getLogger("pcap_trace_scenario_summary")
 
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description=(
-            "Generate per-bandwidth relative-UDP SRAM/DRAM/WCACHE usage summaries "
+            "Generate per-bandwidth pcap-trace SRAM/DRAM/WCACHE usage summaries "
             "with all BM modes on the same figure."
         )
     )
@@ -28,7 +28,7 @@ def parse_args() -> argparse.Namespace:
         "--results-root",
         type=Path,
         default=DEFAULT_RESULTS_ROOT,
-        help="Root directory containing <bm>/<gbps>g-1ms results",
+        help="Root directory containing <bm>/<load>% results",
     )
     parser.add_argument(
         "--output-dir",
@@ -41,6 +41,12 @@ def parse_args() -> argparse.Namespace:
         type=int,
         default=1,
         help="Total trace length encoded in result directory names, e.g. 1 for <link>G-<load>%-10us-1ms",
+    )
+    parser.add_argument(
+        "--segment-us",
+        type=int,
+        default=None,
+        help="Total trace length in microseconds. Overrides --segment-ms and supports sub-millisecond traces.",
     )
     parser.add_argument(
         "--input-bin-us",
@@ -57,7 +63,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--bm",
         type=common.parse_bm_filter,
-        default=list(common.BMS),
+        default=list(common.SUMMARY_BMS),
         help="BM list to include, comma- or space-separated. Default: all known BMs",
     )
     parser.add_argument(
@@ -77,18 +83,19 @@ def parse_args() -> argparse.Namespace:
 def main() -> int:
     args = parse_args()
     common.configure_logging(getattr(args, "log_level", "INFO"))
+    total_us = args.segment_us if args.segment_us is not None else args.segment_ms * 1000
     args.output_dir = common.resolve_output_dir(
         args.output_dir,
         args.link_gbps,
         getattr(args, "input_bin_us", 10),
-        args.segment_ms,
+        total_us,
     )
     LOGGER.info(
-        "Starting relative UDP scenario summary: results_root=%s output_dir=%s "
-        "segment_ms=%d input_bin_us=%s link_gbps=%s bm=%s test_name=%s",
+        "Starting pcap-trace scenario summary: results_root=%s output_dir=%s "
+        "total_us=%d input_bin_us=%s link_gbps=%s bm=%s test_name=%s",
         args.results_root,
         args.output_dir,
-        args.segment_ms,
+        total_us,
         args.input_bin_us,
         args.link_gbps,
         args.bm,
@@ -96,18 +103,18 @@ def main() -> int:
     )
     rows, scenario_usage = common.collect_rows(
         args.results_root,
-        args.segment_ms,
+        total_us,
         args.test_name,
         args.link_gbps,
         args.bm,
         args.input_bin_us,
     )
     if not rows:
-        raise ValueError(f"no matching relative-UDP run directories found under {args.results_root}")
+        raise ValueError(f"no matching pcap-trace run directories found under {args.results_root}")
 
     common.write_scenario_usage_outputs(scenario_usage, args.output_dir)
     scenario_dir = args.output_dir / "scenario-usage"
-    LOGGER.info("Finished relative UDP scenario summary for %s", args.results_root)
+    LOGGER.info("Finished pcap-trace scenario summary for %s", args.results_root)
     print(f"Wrote per-scenario usage plots to {scenario_dir}")
     return 0
 

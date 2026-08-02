@@ -22,8 +22,6 @@ class MatrixStarSimHelper : public StarSimHelper
     void SetTrafficMatrixScenario(const TrafficMatrixScenario& scenario);
     void SetPktSize(uint32_t size);
     void SetMatrixRateScale(double scale);
-    void SetMeanOnTime(Time meanOnTime);
-    void SetParetoHurst(double hurst);
     void CreateTraffic() override;
 
   private:
@@ -31,8 +29,6 @@ class MatrixStarSimHelper : public StarSimHelper
     TrafficMatrixScenario m_scenario;
     uint32_t m_pktSize;
     double m_matrixRateScale;
-    Time m_meanOnTime;
-    double m_paretoHurst;
 };
 
 } // namespace hb

@@ -9,18 +9,18 @@ from pathlib import Path
 
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
-SCRIPT = REPO_ROOT / "examples/hybrid-buffer/tools/plot_random_onoff_summary.py"
+SCRIPT = REPO_ROOT / "examples/hybrid-buffer/tools/plot_traffic_matrix_summary.py"
 
 
 def load_script_module():
-    spec = importlib.util.spec_from_file_location("plot_random_onoff_summary", SCRIPT)
+    spec = importlib.util.spec_from_file_location("plot_traffic_matrix_summary", SCRIPT)
     module = importlib.util.module_from_spec(spec)
     assert spec.loader is not None
     spec.loader.exec_module(module)
     return module
 
 
-class PlotRandomOnOffSummaryTest(unittest.TestCase):
+class PlotTrafficMatrixSummaryTest(unittest.TestCase):
     def write_usage_csv(self, path: Path, value_key: str, values: list[tuple[float, int]]) -> None:
         fieldnames = {
             "allocated_wbuffer_bytes": [
@@ -102,16 +102,28 @@ class PlotRandomOnOffSummaryTest(unittest.TestCase):
                     }
                 )
 
+    def test_parse_load_dir_name_supports_rate_and_percent(self):
+        module = load_script_module()
+        self.assertEqual(module.parse_load_dir_name("100G-90%"), ("90", 90.0))
+        self.assertEqual(module.parse_load_dir_name("100.5G-37.5%"), ("37.5", 37.5))
+
     def test_collect_rows_reads_kind_load_and_epoch_manifest(self):
         module = load_script_module()
         with tempfile.TemporaryDirectory() as tmpdir:
             root = Path(tmpdir)
-            run_dir = root / "germany50" / "BBM" / "load-0.3"
+            run_dir = (
+                root
+                / "germany50"
+                / "random-oversubscribed_dst-100G"
+                / "BBM"
+                / "load-0.3"
+            )
             run_dir.mkdir(parents=True)
             (run_dir / "case.status").write_text("OK\n", encoding="ascii")
             (run_dir / "input-epochs.txt").write_text("part-001.txt\npart-002.txt\n", encoding="ascii")
 
-            flow_monitor = run_dir / f"flow-monitor-{module.TEST_NAME}.xml"
+            flow_monitor = run_dir / "flow-monitor" / f"flow-monitor-{module.TEST_NAME}.xml"
+            flow_monitor.parent.mkdir()
             root_node = ET.Element("FlowMonitor")
             flow_stats = ET.SubElement(root_node, "FlowStats")
             ET.SubElement(
@@ -149,7 +161,7 @@ class PlotRandomOnOffSummaryTest(unittest.TestCase):
                 [(0.1, 64), (0.2, 256)],
             )
 
-            rows, epoch_rows, scenario_usage = module.collect_rows(root, module.TEST_NAME)
+            rows, epoch_rows, scenario_usage = module.collect_rows(root, None)
             self.assertEqual(
                 rows,
                 [
@@ -178,6 +190,7 @@ class PlotRandomOnOffSummaryTest(unittest.TestCase):
                         "avg_wcache_usage_bytes": 160.0,
                         "peak_sram_buffered_bytes": 512.0,
                         "peak_dram_buffered_bytes": 4096.0,
+                        "peak_total_buffered_bytes": 4224.0,
                         "peak_wcache_bytes": 256.0,
                     }
                 ],
@@ -211,6 +224,7 @@ class PlotRandomOnOffSummaryTest(unittest.TestCase):
                         "avg_wcache_usage_bytes": 160.0,
                         "peak_sram_buffered_bytes": 512,
                         "peak_dram_buffered_bytes": 4096,
+                        "peak_total_buffered_bytes": 4224,
                         "peak_wcache_bytes": 256,
                     }
                 ],
@@ -331,9 +345,10 @@ class PlotRandomOnOffSummaryTest(unittest.TestCase):
                         "avg_dram_buffered_bytes": 1250.0,
                         "avg_total_buffered_bytes": 1525.0,
                         "avg_wcache_usage_bytes": 50.0,
-                        "peak_sram_buffered_bytes": 400.0,
-                        "peak_dram_buffered_bytes": 1750.0,
-                        "peak_wcache_bytes": 65.0,
+                        "peak_sram_buffered_bytes": 500.0,
+                        "peak_dram_buffered_bytes": 2000.0,
+                        "peak_total_buffered_bytes": 2300.0,
+                        "peak_wcache_bytes": 70.0,
                     }
                 ],
             )
@@ -366,6 +381,7 @@ class PlotRandomOnOffSummaryTest(unittest.TestCase):
                         "avg_wcache_usage_bytes": 50.0,
                         "peak_sram_buffered_bytes": 300,
                         "peak_dram_buffered_bytes": 2000,
+                        "peak_total_buffered_bytes": 2300,
                         "peak_wcache_bytes": 60,
                     },
                     {
@@ -394,6 +410,7 @@ class PlotRandomOnOffSummaryTest(unittest.TestCase):
                         "avg_wcache_usage_bytes": 50.0,
                         "peak_sram_buffered_bytes": 500,
                         "peak_dram_buffered_bytes": 1500,
+                        "peak_total_buffered_bytes": 2000,
                         "peak_wcache_bytes": 70,
                     },
                 ],
@@ -451,11 +468,28 @@ class PlotRandomOnOffSummaryTest(unittest.TestCase):
 
             module.write_kind_outputs("germany50", rows, [], scenario_usage, output_dir)
 
-            self.assertTrue((output_dir / "random-onoff-summary.csv").is_file())
-            self.assertTrue((output_dir / "random-onoff-epoch-summary.csv").is_file())
+            self.assertTrue((output_dir / "traffic-matrix-summary.csv").is_file())
+            self.assertTrue((output_dir / "traffic-matrix-epoch-summary.csv").is_file())
             self.assertTrue((output_dir / "drop-pkts-vs-load.png").is_file())
             self.assertTrue((output_dir / "drop-pkts-vs-load.pdf").is_file())
             self.assertFalse((output_dir / "scenario-usage").exists())
+
+    def test_summarize_flow_monitor_rejects_nonzero_lost_packets(self):
+        module = load_script_module()
+        with tempfile.TemporaryDirectory() as tmpdir:
+            xml_path = Path(tmpdir) / "flow-monitor.xml"
+            xml_path.write_text(
+                """<FlowMonitor>
+<FlowStats>
+  <Flow flowId="7" txBytes="100" rxBytes="90" txPackets="10" rxPackets="9" lostPackets="1"/>
+</FlowStats>
+</FlowMonitor>
+""",
+                encoding="ascii",
+            )
+
+            with self.assertRaisesRegex(ValueError, r"lostPackets must be zero.*flowId=7"):
+                module.summarize_flow_monitor(xml_path)
 
 
 if __name__ == "__main__":

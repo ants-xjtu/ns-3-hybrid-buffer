@@ -2,6 +2,7 @@
  * Copyright (c) 2026
  */
 
+#include "../applications/traffic-matrix-app-helper.h"
 #include "../applications/traffic-matrix-scenario.h"
 #include "../helper/matrix-star-sim-helper.h"
 #include "../helper/topology-config.h"
@@ -14,6 +15,11 @@
 #include "ns3/traffic-control-module.h"
 
 #include <algorithm>
+#include <cmath>
+#include <filesystem>
+#include <fstream>
+#include <iomanip>
+#include <iostream>
 #include <sstream>
 #include <string>
 #include <strings.h>
@@ -25,6 +31,52 @@ namespace
 {
 
 constexpr char kSimName[] = "star-sim-backbone-matrix";
+
+class BackboneMatrixSimHelper : public ns3::hb::MatrixStarSimHelper
+{
+  public:
+    BackboneMatrixSimHelper(const std::string& simName, Time start, Time stop)
+        : ns3::hb::MatrixStarSimHelper(simName, start, stop),
+          m_defaultTrafficClass(7)
+    {
+    }
+
+    void SetDefaultTrafficClass(uint32_t defaultTrafficClass)
+    {
+        m_defaultTrafficClass = defaultTrafficClass;
+    }
+
+    void SetupRouterPacketFilter() override
+    {
+        const uint32_t nTrafficClass = GetNTrafficClass();
+        NS_ABORT_MSG_IF(nTrafficClass == 0, "TrafficManager nTrafficClass must be > 0");
+        NS_ABORT_MSG_IF(m_defaultTrafficClass >= nTrafficClass,
+                        "DefaultTrafficClass " << m_defaultTrafficClass
+                                               << " must be smaller than nTrafficClass "
+                                               << nTrafficClass);
+
+        Ptr<TrafficControlLayer> tc = m_router->GetObject<TrafficControlLayer>();
+        for (uint32_t port = 0; port < m_nHost; ++port)
+        {
+            Ptr<QueueDisc> rootQdisc = tc->GetRootQueueDiscOnDevice(m_routerDevices.Get(port));
+            Ptr<FiveTuplePacketFilter> rootFilter = CreateObject<FiveTuplePacketFilter>();
+            rootFilter->AddClassifyRule(UdpL4Protocol::PROT_NUMBER,
+                                        Ipv4Address::GetZero(),
+                                        Ipv4Address::GetZero(),
+                                        Ipv4Mask::GetZero(),
+                                        Ipv4Mask::GetZero(),
+                                        0,
+                                        0xffff,
+                                        0,
+                                        0xffff,
+                                        m_defaultTrafficClass);
+            rootQdisc->AddPacketFilter(rootFilter);
+        }
+    }
+
+  private:
+    uint32_t m_defaultTrafficClass;
+};
 
 struct DefaultMemoryConfig
 {
@@ -66,18 +118,122 @@ ExpectedPortsForMatrixKind(const std::string& matrixKind)
     return 0;
 }
 
-void
-ApplyStarTopologyConfigWithRate(ns3::hb::MatrixStarSimHelper& simHelper,
-                                const ns3::hb::TopologyYamlConfig& topologyConfig,
-                                double portRateGbps)
+bool
+HasCommandLineValue(int argc, char* argv[], const std::string& name)
 {
-    ns3::hb::ApplyStarTopologyConfig(simHelper, topologyConfig);
-    const DataRate portRate(RateToString(portRateGbps));
-    simHelper.ConfigTopology(topologyConfig.topology.numHosts,
-                             portRate,
-                             portRate,
-                             MicroSeconds(topologyConfig.links.delayUs));
-    simHelper.SetMTU(topologyConfig.links.mtu);
+    const std::string flag = "--" + name;
+    const std::string flagWithEquals = flag + "=";
+    for (int i = 1; i < argc; ++i)
+    {
+        const std::string arg(argv[i]);
+        if (arg == flag || arg.rfind(flagWithEquals, 0) == 0)
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
+void
+ApplyStarTopologyOverrides(ns3::hb::TopologyYamlConfig& topologyConfig,
+                           double portRateGbps,
+                           bool overridePortRate,
+                           uint32_t linkDelayUs,
+                           bool overrideLinkDelay,
+                           uint32_t mtu,
+                           bool overrideMtu,
+                           uint32_t hostQueueMb,
+                           bool overrideHostQueue)
+{
+    if (overridePortRate)
+    {
+        const std::string portRate = RateToString(portRateGbps);
+        topologyConfig.links.hostToSwitchRate = portRate;
+        topologyConfig.links.switchToHostRate = portRate;
+    }
+    if (overrideLinkDelay)
+    {
+        topologyConfig.links.delayUs = linkDelayUs;
+    }
+    if (overrideMtu)
+    {
+        topologyConfig.links.mtu = mtu;
+    }
+    if (overrideHostQueue)
+    {
+        topologyConfig.starTrafficManager.hostQueueDiscBytes = static_cast<uint64_t>(hostQueueMb)
+                                                               << 20;
+    }
+}
+
+std::string
+FormatFlowSize(uint64_t bytes)
+{
+    constexpr const char* units[] = {"B", "KB", "MB", "GB", "TB"};
+    double value = static_cast<double>(bytes);
+    uint32_t unitIndex = 0;
+    while (value >= 1000.0 && unitIndex < std::size(units) - 1)
+    {
+        value /= 1000.0;
+        ++unitIndex;
+    }
+
+    std::ostringstream stream;
+    stream << std::fixed
+           << std::setprecision(value < 10.0    ? 2
+                                : value < 100.0 ? 1
+                                                : 0)
+           << value << units[unitIndex];
+    return stream.str();
+}
+
+void
+PrintGeneratedTrafficPlans(const ns3::hb::TrafficMatrixScenario& scenario,
+                           uint32_t pktSize,
+                           uint32_t mtu,
+                           double matrixRateScale,
+                           double senderLinkRateGbps,
+                           Time flowStartTime,
+                           Time flowStopTime,
+                           const std::string& outputDir)
+{
+    const auto plans = ns3::hb::BuildRandomizedUdpMatrixFlowPlans(scenario,
+                                                                  pktSize,
+                                                                  matrixRateScale,
+                                                                  senderLinkRateGbps,
+                                                                  flowStartTime,
+                                                                  flowStopTime);
+
+    std::ofstream flowCsv;
+    if (!outputDir.empty())
+    {
+        std::filesystem::create_directories(outputDir);
+        const std::filesystem::path flowCsvPath =
+            std::filesystem::path(outputDir) / "generated-traffic-flows.csv";
+        flowCsv.open(flowCsvPath);
+        NS_ABORT_MSG_IF(!flowCsv.is_open(), "Failed to open " << flowCsvPath);
+        flowCsv
+            << "src_port,dst_port,start_time_us,flow_size_bytes,pkt_size_bytes,mtu_size_bytes\n";
+    }
+
+    for (const auto& plan : plans)
+    {
+        const long double payloadBudget = static_cast<long double>(plan.targetWireBytes) *
+                                          static_cast<long double>(plan.pktSize) /
+                                          static_cast<long double>(mtu);
+        const uint64_t maxBytes =
+            std::max<uint64_t>(1, static_cast<uint64_t>(std::llround(payloadBudget)));
+
+        std::cout << "[traffic-flow] src_port=" << plan.srcId << " dst_port=" << plan.dstId
+                  << " start_time=" << plan.startTime.GetMicroSeconds() << "us"
+                  << " flow_size=" << FormatFlowSize(maxBytes) << " pkt_size=" << plan.pktSize
+                  << "B" << " mtu_size=" << mtu << "B" << std::endl;
+        if (flowCsv.is_open())
+        {
+            flowCsv << plan.srcId << ',' << plan.dstId << ',' << plan.startTime.GetMicroSeconds()
+                    << ',' << maxBytes << ',' << plan.pktSize << ',' << mtu << '\n';
+        }
+    }
 }
 
 void
@@ -98,17 +254,11 @@ ConfigBufferManagement(ns3::hb::MatrixStarSimHelper& simHelper,
         simHelper.SetDramConfigPath(dramConfigPath);
     }
 
-    if (strcasecmp(bm.c_str(), "dt-evict") == 0)
+    if (simHelper.ConfigureDtVariant(bm))
     {
-        simHelper.SetBufferModel(TrafficManagerConfig::BufferModel::SRAM_EVICT_DRAM);
-        simHelper.SetBMPolicy(TrafficManagerConfig::BufferManagerPolicy::DT);
-        simHelper.SetAdminPolicy(TrafficManagerConfig::AdmissionPolicy::SRAM_ONLY);
     }
-    else if (strcasecmp(bm.c_str(), "bbm") == 0)
+    else if (simHelper.ConfigureBbmVariant(bm))
     {
-        simHelper.SetBufferModel(TrafficManagerConfig::BufferModel::DRAM_DIRECT);
-        simHelper.SetBMPolicy(TrafficManagerConfig::BufferManagerPolicy::BANDWIDTH_AWARE);
-        simHelper.SetAdminPolicy(TrafficManagerConfig::AdmissionPolicy::HYBRID);
     }
     else if (strcasecmp(bm.c_str(), "occamy") == 0)
     {
@@ -121,12 +271,6 @@ ConfigBufferManagement(ns3::hb::MatrixStarSimHelper& simHelper,
         simHelper.SetBufferModel(TrafficManagerConfig::BufferModel::SRAM_EVICT_DRAM);
         simHelper.SetBMPolicy(TrafficManagerConfig::BufferManagerPolicy::PUSHOUT);
         simHelper.SetAdminPolicy(TrafficManagerConfig::AdmissionPolicy::SRAM_ONLY);
-    }
-    else if (strcasecmp(bm.c_str(), "dt-spill") == 0)
-    {
-        simHelper.SetBufferModel(TrafficManagerConfig::BufferModel::DRAM_DIRECT);
-        simHelper.SetBMPolicy(TrafficManagerConfig::BufferManagerPolicy::DT);
-        simHelper.SetAdminPolicy(TrafficManagerConfig::AdmissionPolicy::HYBRID);
     }
     else if (strcasecmp(bm.c_str(), "themis") == 0)
     {
@@ -163,15 +307,22 @@ main(int argc, char* argv[])
     std::string topologyYaml;
     double portRateGbps = 100.0;
     uint32_t linkDelayUs = 1;
-    uint32_t pktSize = 1000;
+    uint32_t mtu = 1000;
+    uint32_t pktSize = 972;
+    uint32_t defaultTrafficClass = 7;
     uint32_t measureWindowUs = 1;
     uint32_t tracePortCount = 3;
-    uint32_t meanOnTimeUs = 50;
+    uint32_t portCount = 0;
     uint32_t hostQueueMb = 64;
+    uint32_t drainGuardUs = 10000;
     bool enableTracing = true;
     bool selfTest = false;
     double matrixRateScale = 1.0;
-    double paretoHurst = 0.8;
+
+    const bool overridePortRate = HasCommandLineValue(argc, argv, "PortRateGbps");
+    const bool overrideLinkDelay = HasCommandLineValue(argc, argv, "LinkDelayUs");
+    const bool overrideMtu = HasCommandLineValue(argc, argv, "Mtu");
+    const bool overrideHostQueue = HasCommandLineValue(argc, argv, "HostQueueMb");
 
     CommandLine cmd(__FILE__);
     cmd.AddValue("SelfTest", "Run local script self-tests only.", selfTest);
@@ -181,25 +332,33 @@ main(int argc, char* argv[])
     cmd.AddValue("bm", "Type of buffer management scheme.", bm);
     cmd.AddValue("OutputDir", "Directory for flow monitor and trace outputs.", outputDir);
     cmd.AddValue("TopologyYaml", "Topology/links/TrafficManager YAML file.", topologyYaml);
-    cmd.AddValue("PortRateGbps", "Per-port simulation line rate in Gbps.", portRateGbps);
+    cmd.AddValue("PortRateGbps",
+                 "Per-port line rate in Gbps; overrides TopologyYaml when supplied.",
+                 portRateGbps);
     cmd.AddValue("LinkDelayUs",
-                 "One-way link delay in microseconds when TopologyYaml is empty.",
+                 "One-way link delay in microseconds; overrides TopologyYaml when supplied.",
                  linkDelayUs);
+    cmd.AddValue("Mtu", "Link MTU in bytes; overrides TopologyYaml when supplied.", mtu);
     cmd.AddValue("PktSize", "UDP payload size in bytes.", pktSize);
+    cmd.AddValue("DefaultTrafficClass",
+                 "Traffic class assigned to all matrix UDP flows.",
+                 defaultTrafficClass);
     cmd.AddValue("MeasureWindowUs", "Tracing measure window in microseconds.", measureWindowUs);
     cmd.AddValue("TracePortCount", "Number of initial switch ports to trace.", tracePortCount);
-    cmd.AddValue("MatrixRateScale",
-                 "Multiplier applied to each traffic-matrix entry before building OnOff traffic.",
-                 matrixRateScale);
-    cmd.AddValue("MeanOnTimeUs",
-                 "Mean OnTime in microseconds for Pareto On periods.",
-                 meanOnTimeUs);
-    cmd.AddValue("ParetoHurst",
-                 "Target Hurst parameter used to derive the Pareto shape for OnTime.",
-                 paretoHurst);
+    cmd.AddValue("PortCount",
+                 "Number of logical ports; values above matrix ports preserve one-to-one mappings "
+                 "and leave extra ports idle; 0 keeps all matrix ports.",
+                 portCount);
+    cmd.AddValue(
+        "MatrixRateScale",
+        "Multiplier applied to each traffic-matrix entry before building MaxBytes UDP flows.",
+        matrixRateScale);
     cmd.AddValue("HostQueueMb",
-                 "Per-host sender queue size in MiB when TopologyYaml is empty.",
+                 "Per-host sender queue size in MiB; overrides TopologyYaml when supplied.",
                  hostQueueMb);
+    cmd.AddValue("DrainGuardUs",
+                 "Extra drain guard time after the last traffic epoch in microseconds.",
+                 drainGuardUs);
     cmd.AddValue("EnableTracing", "Enable the normal star-sim tracing path.", enableTracing);
     cmd.Parse(argc, argv);
 
@@ -211,40 +370,67 @@ main(int argc, char* argv[])
     NS_ABORT_MSG_IF(matrixFile.empty(), "MatrixFile is required");
     NS_ABORT_MSG_IF(portRateGbps <= 0.0, "PortRateGbps must be positive");
 
-    const auto scenario = ns3::hb::LoadTrafficMatrixScenario(matrixFile);
+    const auto originalScenario = ns3::hb::LoadTrafficMatrixScenario(matrixFile);
     const uint32_t expectedPorts = ExpectedPortsForMatrixKind(matrixKind);
-    NS_ABORT_MSG_IF(expectedPorts != 0 && scenario.numPorts != expectedPorts,
+    NS_ABORT_MSG_IF(expectedPorts != 0 && originalScenario.numPorts != expectedPorts,
                     "MatrixKind " << matrixKind << " expects " << expectedPorts
-                                  << " ports, but MatrixFile has " << scenario.numPorts);
-    NS_ABORT_MSG_IF(scenario.epochs.empty(), "MatrixFile has no epochs");
+                                  << " ports, but MatrixFile has " << originalScenario.numPorts);
+    NS_ABORT_MSG_IF(originalScenario.epochs.empty(), "MatrixFile has no epochs");
+    if (portCount == 0)
+    {
+        portCount = originalScenario.numPorts;
+    }
+    const auto portSelection = ns3::hb::ReduceTrafficMatrixPorts(originalScenario, portCount);
+    const auto& scenario = portSelection.scenario;
 
     const Time simStart = Seconds(0);
-    const Time simStop = scenario.epochs.back().stopTime + scenario.epochDuration;
-    ns3::hb::MatrixStarSimHelper simHelper(simName, simStart, simStop);
+    const Time simStop = scenario.epochs.back().stopTime + MicroSeconds(drainGuardUs);
+    BackboneMatrixSimHelper simHelper(simName, simStart, simStop);
+    uint32_t effectiveMtu = mtu;
+    double effectivePortRateGbps = portRateGbps;
 
     if (!topologyYaml.empty())
     {
         const auto topologyConfig = ns3::hb::LoadTopologyYaml(topologyYaml);
-        NS_ABORT_MSG_IF(topologyConfig.topology.numHosts != scenario.numPorts,
-                        "TopologyYaml numHosts must match MatrixFile num_ports");
-        ApplyStarTopologyConfigWithRate(simHelper, topologyConfig, portRateGbps);
+        auto selectedTopologyConfig = topologyConfig;
+        selectedTopologyConfig.topology.numHosts = scenario.numPorts;
+        ApplyStarTopologyOverrides(selectedTopologyConfig,
+                                   portRateGbps,
+                                   overridePortRate,
+                                   linkDelayUs,
+                                   overrideLinkDelay,
+                                   mtu,
+                                   overrideMtu,
+                                   hostQueueMb,
+                                   overrideHostQueue);
+        ns3::hb::ApplyStarTopologyConfig(simHelper, selectedTopologyConfig);
+        effectiveMtu = selectedTopologyConfig.links.mtu;
+        effectivePortRateGbps =
+            DataRate(selectedTopologyConfig.links.hostToSwitchRate).GetBitRate() / 1e9;
     }
     else
     {
         const DataRate portRate(RateToString(portRateGbps));
         simHelper.ConfigTopology(scenario.numPorts, portRate, portRate, MicroSeconds(linkDelayUs));
-        simHelper.SetMTU(pktSize);
+        simHelper.SetMTU(mtu);
         simHelper.SetHostQueueDiscBytes(static_cast<uint64_t>(hostQueueMb) << 20);
     }
 
     simHelper.SetPktSize(pktSize);
+    simHelper.SetDefaultTrafficClass(defaultTrafficClass);
     if (!outputDir.empty())
     {
         simHelper.SetOutputDir(outputDir);
     }
     simHelper.SetMatrixRateScale(matrixRateScale);
-    simHelper.SetMeanOnTime(MicroSeconds(meanOnTimeUs));
-    simHelper.SetParetoHurst(paretoHurst);
+    PrintGeneratedTrafficPlans(scenario,
+                               pktSize,
+                               effectiveMtu,
+                               matrixRateScale,
+                               effectivePortRateGbps,
+                               simStart,
+                               simStop,
+                               outputDir);
     ConfigBufferManagement(simHelper, bm, !topologyYaml.empty());
     simHelper.SetTrafficMatrixScenario(scenario);
 

@@ -68,6 +68,7 @@ DramRequest::DramRequest()
     m_batchSize(0),
     m_baseAddr(0),
     m_rank(0),
+    m_enqueueSequence(0),
     m_lastChunck(false)
 {
     NS_LOG_FUNCTION(this);
@@ -160,6 +161,20 @@ DramRequest::GetRank() const
 {
     NS_LOG_FUNCTION(this);
     return m_rank;
+}
+
+void
+DramRequest::SetEnqueueSequence(uint64_t sequence)
+{
+    NS_LOG_FUNCTION(this);
+    m_enqueueSequence = sequence;
+}
+
+uint64_t
+DramRequest::GetEnqueueSequence() const
+{
+    NS_LOG_FUNCTION(this);
+    return m_enqueueSequence;
 }
 
 void 

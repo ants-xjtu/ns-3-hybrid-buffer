@@ -26,7 +26,7 @@
  *    l0    l1    l2    l3
  *     |     |     |     |   edge link(10Gpbs)
  *    s0    s0    s0    s0
- *    s1    s1    s1    s1  
+ *    s1    s1    s1    s1
  *    s2    s2    s2    s2
  *    s3    s3    s3    s3
  *
@@ -58,23 +58,15 @@ ConfigureBufferModel(ns3::hb::LeafSpineSimHelper& simHelper, const std::string& 
     TrafficManagerConfig leafConfig = simHelper.GetLeafConfig();
     TrafficManagerConfig spineConfig = simHelper.GetSpineConfig();
 
-    if (strcasecmp(bm.c_str(), "dt-evict") == 0)
+    if (leafConfig.ConfigureDtVariant(bm))
     {
-        leafConfig.bufferModel = TrafficManagerConfig::BufferModel::SRAM_EVICT_DRAM;
-        spineConfig.bufferModel = TrafficManagerConfig::BufferModel::SRAM_EVICT_DRAM;
-        leafConfig.bmPolicy = TrafficManagerConfig::BufferManagerPolicy::DT;
-        spineConfig.bmPolicy = TrafficManagerConfig::BufferManagerPolicy::DT;
-        leafConfig.admissionPolicy = TrafficManagerConfig::AdmissionPolicy::SRAM_ONLY;
-        spineConfig.admissionPolicy = TrafficManagerConfig::AdmissionPolicy::SRAM_ONLY;
+        spineConfig.ConfigureDtVariant(bm);
+        leafConfig.sramBufferNum = 64 << 10;
+        spineConfig.sramBufferNum = 64 << 10;
     }
-    else if (strcasecmp(bm.c_str(), "bbm") == 0)
+    else if (leafConfig.ConfigureBbmVariant(bm))
     {
-        leafConfig.bufferModel = TrafficManagerConfig::BufferModel::DRAM_DIRECT;
-        spineConfig.bufferModel = TrafficManagerConfig::BufferModel::DRAM_DIRECT;
-        leafConfig.bmPolicy = TrafficManagerConfig::BufferManagerPolicy::BANDWIDTH_AWARE;
-        spineConfig.bmPolicy = TrafficManagerConfig::BufferManagerPolicy::BANDWIDTH_AWARE;
-        leafConfig.admissionPolicy = TrafficManagerConfig::AdmissionPolicy::HYBRID;
-        spineConfig.admissionPolicy = TrafficManagerConfig::AdmissionPolicy::HYBRID;
+        spineConfig.ConfigureBbmVariant(bm);
     }
     else if (strcasecmp(bm.c_str(), "occamy") == 0)
     {
@@ -93,15 +85,6 @@ ConfigureBufferModel(ns3::hb::LeafSpineSimHelper& simHelper, const std::string& 
         spineConfig.bmPolicy = TrafficManagerConfig::BufferManagerPolicy::PUSHOUT;
         leafConfig.admissionPolicy = TrafficManagerConfig::AdmissionPolicy::SRAM_ONLY;
         spineConfig.admissionPolicy = TrafficManagerConfig::AdmissionPolicy::SRAM_ONLY;
-    }
-    else if (strcasecmp(bm.c_str(), "dt-spill") == 0)
-    {
-        leafConfig.bufferModel = TrafficManagerConfig::BufferModel::DRAM_DIRECT;
-        spineConfig.bufferModel = TrafficManagerConfig::BufferModel::DRAM_DIRECT;
-        leafConfig.bmPolicy = TrafficManagerConfig::BufferManagerPolicy::DT;
-        spineConfig.bmPolicy = TrafficManagerConfig::BufferManagerPolicy::DT;
-        leafConfig.admissionPolicy = TrafficManagerConfig::AdmissionPolicy::HYBRID;
-        spineConfig.admissionPolicy = TrafficManagerConfig::AdmissionPolicy::HYBRID;
     }
     else
     {
@@ -131,7 +114,7 @@ class LeafSpineSimHelperTc101 : public LeafSpineSimHelper
     LeafSpineSimHelperTc101(std::string simName, Time start = Seconds(0), Time stop = Seconds(1));
     ~LeafSpineSimHelperTc101() override;
 
-    //void SetupRouterPacketFilter() override;
+    // void SetupRouterPacketFilter() override;
 };
 
 LeafSpineSimHelperTc101::LeafSpineSimHelperTc101(std::string simName, Time start, Time stop)
@@ -218,7 +201,8 @@ main(int argc, char* argv[])
     // LogComponentEnable("PacketSink", LOG_LEVEL_ALL);
 
     std::string csvFile;
-    std::string rdmaFlowFile = "examples/hybrid-buffer/leaf-spine-basic-tests/hybrid-buffer-test-leaf-spine-tc1-01-rdma.csv";
+    std::string rdmaFlowFile = "examples/hybrid-buffer/leaf-spine-basic-tests/"
+                               "hybrid-buffer-test-leaf-spine-tc1-01-rdma.csv";
     std::string simName = "test-tc1-01";
     std::string bm = "dt-evict";
     std::string outputDir;
@@ -266,10 +250,8 @@ main(int argc, char* argv[])
                              coreLinkDelay,
                              edgeLinkDelay);
 
-    std::cout << "The traffic cdf file is " << csvFile 
-              << " the load is " << load 
-              << " and the trafficduration is Millisecond " << trafficDuration 
-              << std::endl;
+    std::cout << "The traffic cdf file is " << csvFile << " the load is " << load
+              << " and the trafficduration is Millisecond " << trafficDuration << std::endl;
 
     ConfigureBufferModel(simHelper, bm);
 
@@ -278,7 +260,7 @@ main(int argc, char* argv[])
         std::cout << "Using RDMA flow file " << rdmaFlowFile << std::endl;
         simHelper.ConfigRdmaTraffic(rdmaFlowFile);
     }
-    
+
     // use the fundamental traffic set.
     // simHelper.ConfigTraffic(load, csvFile, MilliSeconds(trafficDuration));
 

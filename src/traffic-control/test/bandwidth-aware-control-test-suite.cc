@@ -24,8 +24,8 @@
 #include "ns3/packet.h"
 #include "ns3/queue-item.h"
 #include "ns3/test.h"
-#include "ns3/traffic-manager.h"
 #include "ns3/traffic-manager-config.h"
+#include "ns3/traffic-manager.h"
 #include "ns3/unified-virtual-output-queue.h"
 #include "ns3/virtual-output-queue-manager.h"
 
@@ -61,7 +61,8 @@ class BandwidthAwareControlTestItem : public QueueDiscItem
 class BandwidthAwareControlFixture
 {
   public:
-    BandwidthAwareControlFixture()
+    explicit BandwidthAwareControlFixture(TrafficManagerConfig::DramTriggerMode trigger =
+                                              TrafficManagerConfig::DramTriggerMode::PROACTIVE)
     {
         TrafficManagerConfig config;
         config.nPort = 2;
@@ -75,6 +76,7 @@ class BandwidthAwareControlFixture
         config.wcacheChunckNum = 32;
         config.dramBufferSize = 8192;
         config.dramBufferNum = 8;
+        config.dramTriggerMode = trigger;
 
         m_tm = CreateObject<TrafficManager>();
         m_tm->SetConfig(config);
@@ -186,22 +188,24 @@ class BandwidthAwareEvictionUsesDtEvictThresholdTestCase : public TestCase
 {
   public:
     BandwidthAwareEvictionUsesDtEvictThresholdTestCase()
-        : TestCase("Bandwidth-aware eviction enters congestion when SRAM occupancy exceeds DT evict threshold")
+        : TestCase("Bandwidth-aware eviction enters congestion when SRAM occupancy exceeds DT "
+                   "evict threshold")
     {
     }
 
   private:
     void DoRun() override
     {
-        BandwidthAwareControlFixture fixture;
+        BandwidthAwareControlFixture fixture(TrafficManagerConfig::DramTriggerMode::REACTIVE);
         fixture.SetPriorityDTEvictAlpha(1.0);
         fixture.PreloadSram(11 * 256, 11);
 
         fixture.GetEviction()->CheckEviction();
 
-        NS_TEST_ASSERT_MSG_EQ(ToInt(fixture.GetState()),
-                              ToInt(VirtualOutputQueue::State::CONGEST),
-                              "Bandwidth-aware eviction should use DT evict alpha to enter congestion");
+        NS_TEST_ASSERT_MSG_EQ(
+            ToInt(fixture.GetState()),
+            ToInt(VirtualOutputQueue::State::CONGEST),
+            "Bandwidth-aware eviction should use DT evict alpha to enter congestion");
     }
 };
 
@@ -209,14 +213,15 @@ class BandwidthAwareEvictionKeepsStableAtEqualThresholdTestCase : public TestCas
 {
   public:
     BandwidthAwareEvictionKeepsStableAtEqualThresholdTestCase()
-        : TestCase("Bandwidth-aware eviction keeps queues stable when SRAM occupancy equals the DT evict threshold")
+        : TestCase("Bandwidth-aware eviction keeps queues stable when SRAM occupancy equals the DT "
+                   "evict threshold")
     {
     }
 
   private:
     void DoRun() override
     {
-        BandwidthAwareControlFixture fixture;
+        BandwidthAwareControlFixture fixture(TrafficManagerConfig::DramTriggerMode::REACTIVE);
         fixture.SetPriorityDTEvictAlpha(1.0);
         fixture.PreloadSram(10 * 256, 10);
 
@@ -224,7 +229,8 @@ class BandwidthAwareEvictionKeepsStableAtEqualThresholdTestCase : public TestCas
 
         NS_TEST_ASSERT_MSG_EQ(ToInt(fixture.GetState()),
                               ToInt(VirtualOutputQueue::State::STABLE),
-                              "Bandwidth-aware eviction should require SRAM occupancy to be strictly greater than the DT evict threshold");
+                              "Bandwidth-aware eviction should require SRAM occupancy to be "
+                              "strictly greater than the DT evict threshold");
     }
 };
 
@@ -232,7 +238,8 @@ class BandwidthAwareEvictionClearsCongestionBelowLowThresholdTestCase : public T
 {
   public:
     BandwidthAwareEvictionClearsCongestionBelowLowThresholdTestCase()
-        : TestCase("Bandwidth-aware eviction clears congestion once the queue falls below evict low threshold")
+        : TestCase("Bandwidth-aware eviction clears congestion once the queue falls below evict "
+                   "low threshold")
     {
     }
 
@@ -247,7 +254,8 @@ class BandwidthAwareEvictionClearsCongestionBelowLowThresholdTestCase : public T
 
         NS_TEST_ASSERT_MSG_EQ(ToInt(fixture.GetState()),
                               ToInt(VirtualOutputQueue::State::STABLE),
-                              "Bandwidth-aware eviction should clear congestion when total bytes fall below evict low threshold");
+                              "Bandwidth-aware eviction should clear congestion when total bytes "
+                              "fall below evict low threshold");
     }
 };
 
@@ -255,7 +263,8 @@ class BandwidthAwareEvictionKeepsCongestionAtEqualLowThresholdTestCase : public 
 {
   public:
     BandwidthAwareEvictionKeepsCongestionAtEqualLowThresholdTestCase()
-        : TestCase("Bandwidth-aware eviction keeps congestion when total bytes equal evict low threshold")
+        : TestCase("Bandwidth-aware eviction keeps congestion when total bytes equal evict low "
+                   "threshold")
     {
     }
 
@@ -271,7 +280,8 @@ class BandwidthAwareEvictionKeepsCongestionAtEqualLowThresholdTestCase : public 
 
         NS_TEST_ASSERT_MSG_EQ(ToInt(fixture.GetState()),
                               ToInt(VirtualOutputQueue::State::CONGEST),
-                              "Bandwidth-aware eviction should require total bytes to be strictly below evict low threshold before leaving congestion");
+                              "Bandwidth-aware eviction should require total bytes to be strictly "
+                              "below evict low threshold before leaving congestion");
     }
 };
 
@@ -279,7 +289,8 @@ class BandwidthAwareAdmissionStableUsesSramAboveLowThresholdTestCase : public Te
 {
   public:
     BandwidthAwareAdmissionStableUsesSramAboveLowThresholdTestCase()
-        : TestCase("Bandwidth-aware admission keeps stable queues in SRAM even above evict low threshold")
+        : TestCase("Bandwidth-aware admission keeps stable queues in SRAM even above evict low "
+                   "threshold")
     {
     }
 
@@ -293,12 +304,14 @@ class BandwidthAwareAdmissionStableUsesSramAboveLowThresholdTestCase : public Te
         Ptr<QueueDiscItem> item = fixture.CreateItem(256);
         auto result = fixture.GetAdmission()->CheckAdmission(item);
 
-        NS_TEST_ASSERT_MSG_EQ(result.result,
-                              AdmissionControl::AdmissionCheckResult::ENQUEUE_SRAM,
-                              "Stable queues should enqueue into SRAM regardless of evict low threshold");
-        NS_TEST_ASSERT_MSG_EQ(static_cast<int>(result.dropClass),
-                              static_cast<int>(AdmissionControl::DropClass::NONE),
-                              "Successful bandwidth-aware SRAM admission should not set a drop class");
+        NS_TEST_ASSERT_MSG_EQ(
+            result.result,
+            AdmissionControl::AdmissionCheckResult::ENQUEUE_SRAM,
+            "Stable queues should enqueue into SRAM regardless of evict low threshold");
+        NS_TEST_ASSERT_MSG_EQ(
+            static_cast<int>(result.dropClass),
+            static_cast<int>(AdmissionControl::DropClass::NONE),
+            "Successful bandwidth-aware SRAM admission should not set a drop class");
         NS_TEST_ASSERT_MSG_EQ(item->GetPacket()->GetSramBufferOccupy(),
                               1u,
                               "A 256-byte packet should reserve one SRAM slot");
@@ -312,7 +325,8 @@ class BandwidthAwareAdmissionCongestedUsesDramTestCase : public TestCase
 {
   public:
     BandwidthAwareAdmissionCongestedUsesDramTestCase()
-        : TestCase("Bandwidth-aware admission sends congested queues through the existing DRAM path")
+        : TestCase(
+              "Bandwidth-aware admission sends congested queues through the existing DRAM path")
     {
     }
 
@@ -325,12 +339,14 @@ class BandwidthAwareAdmissionCongestedUsesDramTestCase : public TestCase
         Ptr<QueueDiscItem> item = fixture.CreateItem(2048);
         auto result = fixture.GetAdmission()->CheckAdmission(item);
 
-        NS_TEST_ASSERT_MSG_EQ(result.result,
-                              AdmissionControl::AdmissionCheckResult::ENQUEUE_DRAM,
-                              "Congested queues should enqueue into DRAM under bandwidth-aware admission");
-        NS_TEST_ASSERT_MSG_EQ(static_cast<int>(result.dropClass),
-                              static_cast<int>(AdmissionControl::DropClass::NONE),
-                              "Successful bandwidth-aware DRAM admission should not set a drop class");
+        NS_TEST_ASSERT_MSG_EQ(
+            result.result,
+            AdmissionControl::AdmissionCheckResult::ENQUEUE_DRAM,
+            "Congested queues should enqueue into DRAM under bandwidth-aware admission");
+        NS_TEST_ASSERT_MSG_EQ(
+            static_cast<int>(result.dropClass),
+            static_cast<int>(AdmissionControl::DropClass::NONE),
+            "Successful bandwidth-aware DRAM admission should not set a drop class");
         NS_TEST_ASSERT_MSG_EQ(item->GetPacket()->GetWcacheChunckOccupy(),
                               2u,
                               "A 2048-byte packet should reserve two write-cache chunks");
@@ -341,7 +357,8 @@ class BandwidthAwareAdmissionStableDropsWhenSramIsFullTestCase : public TestCase
 {
   public:
     BandwidthAwareAdmissionStableDropsWhenSramIsFullTestCase()
-        : TestCase("Bandwidth-aware admission drops stable queues when SRAM is full instead of spilling to DRAM")
+        : TestCase("Bandwidth-aware admission drops stable queues when SRAM is full instead of "
+                   "spilling to DRAM")
     {
     }
 
@@ -354,15 +371,18 @@ class BandwidthAwareAdmissionStableDropsWhenSramIsFullTestCase : public TestCase
         Ptr<QueueDiscItem> item = fixture.CreateItem(256);
         auto result = fixture.GetAdmission()->CheckAdmission(item);
 
-        NS_TEST_ASSERT_MSG_EQ(result.result,
-                              AdmissionControl::AdmissionCheckResult::DROP,
-                              "Stable queues should drop when SRAM is full instead of spilling to DRAM");
-        NS_TEST_ASSERT_MSG_EQ(static_cast<int>(result.dropClass),
-                              static_cast<int>(AdmissionControl::DropClass::SRAM),
-                              "Stable bandwidth-aware SRAM admission failures should count as SRAM drops");
-        NS_TEST_ASSERT_MSG_EQ(item->GetPacket()->GetWcacheChunckOccupy(),
-                              0u,
-                              "Stable queues should not allocate write-cache chunks when SRAM admission fails");
+        NS_TEST_ASSERT_MSG_EQ(
+            result.result,
+            AdmissionControl::AdmissionCheckResult::DROP,
+            "Stable queues should drop when SRAM is full instead of spilling to DRAM");
+        NS_TEST_ASSERT_MSG_EQ(
+            static_cast<int>(result.dropClass),
+            static_cast<int>(AdmissionControl::DropClass::SRAM),
+            "Stable bandwidth-aware SRAM admission failures should count as SRAM drops");
+        NS_TEST_ASSERT_MSG_EQ(
+            item->GetPacket()->GetWcacheChunckOccupy(),
+            0u,
+            "Stable queues should not allocate write-cache chunks when SRAM admission fails");
     }
 };
 
@@ -384,12 +404,14 @@ class BandwidthAwareAdmissionProtectedQueueStaysInSramTestCase : public TestCase
         Ptr<QueueDiscItem> item = fixture.CreateItem(256);
         auto result = fixture.GetAdmission()->CheckAdmission(item);
 
-        NS_TEST_ASSERT_MSG_EQ(result.result,
-                              AdmissionControl::AdmissionCheckResult::ENQUEUE_SRAM,
-                              "Protected queues should not be redirected to DRAM by bandwidth-aware admission");
-        NS_TEST_ASSERT_MSG_EQ(static_cast<int>(result.dropClass),
-                              static_cast<int>(AdmissionControl::DropClass::NONE),
-                              "Successful protected bandwidth-aware SRAM admission should not set a drop class");
+        NS_TEST_ASSERT_MSG_EQ(
+            result.result,
+            AdmissionControl::AdmissionCheckResult::ENQUEUE_SRAM,
+            "Protected queues should not be redirected to DRAM by bandwidth-aware admission");
+        NS_TEST_ASSERT_MSG_EQ(
+            static_cast<int>(result.dropClass),
+            static_cast<int>(AdmissionControl::DropClass::NONE),
+            "Successful protected bandwidth-aware SRAM admission should not set a drop class");
         NS_TEST_ASSERT_MSG_EQ(item->GetPacket()->GetWcacheChunckOccupy(),
                               0u,
                               "Protected queues should not allocate write-cache chunks");
@@ -411,7 +433,8 @@ static class BandwidthAwareControlTestSuite : public TestSuite
         : TestSuite("bandwidth-aware-control", UNIT)
     {
         AddTestCase(new BandwidthAwareEvictionUsesDtEvictThresholdTestCase(), TestCase::QUICK);
-        AddTestCase(new BandwidthAwareEvictionKeepsStableAtEqualThresholdTestCase(), TestCase::QUICK);
+        AddTestCase(new BandwidthAwareEvictionKeepsStableAtEqualThresholdTestCase(),
+                    TestCase::QUICK);
         AddTestCase(new BandwidthAwareEvictionClearsCongestionBelowLowThresholdTestCase(),
                     TestCase::QUICK);
         AddTestCase(new BandwidthAwareEvictionKeepsCongestionAtEqualLowThresholdTestCase(),

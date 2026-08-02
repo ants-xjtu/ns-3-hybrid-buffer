@@ -100,6 +100,7 @@ class DramRequestScheduler : public Object
 
     std::vector<uint64_t> m_rankList;
     uint64_t m_virtualTime; // last dequeued rank
+    uint64_t m_nextEnqueueSequence;
 
     Stats m_stats;
 

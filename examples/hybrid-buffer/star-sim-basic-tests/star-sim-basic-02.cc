@@ -106,35 +106,31 @@ main(int argc, char* argv[])
     }
     else
     {
-        simHelper.ConfigTopology(nHost,
-                                 recvLinkCapacity,
-                                 sendLinkCapacity,
-                                 linkDelay);
-        simHelper.SetDramClockPeriod(PicoSeconds(1250)); // 1.25ns 
+        simHelper.ConfigTopology(nHost, recvLinkCapacity, sendLinkCapacity, linkDelay);
+        simHelper.SetDramClockPeriod(PicoSeconds(1250)); // 1.25ns
         simHelper.SetMTU(1000);
     }
 
-    if (strcasecmp(bm.c_str(), "dt-evict") == 0) {
-        simHelper.SetBufferModel(TrafficManagerConfig::BufferModel::SRAM_EVICT_DRAM);
-        simHelper.SetBMPolicy(TrafficManagerConfig::BufferManagerPolicy::DT);
-        simHelper.SetAdminPolicy(TrafficManagerConfig::AdmissionPolicy::SRAM_ONLY);
-    } else if (strcasecmp(bm.c_str(), "bbm") == 0) {
-        simHelper.SetBufferModel(TrafficManagerConfig::BufferModel::DRAM_DIRECT);
-        simHelper.SetBMPolicy(TrafficManagerConfig::BufferManagerPolicy::BANDWIDTH_AWARE);
-        simHelper.SetAdminPolicy(TrafficManagerConfig::AdmissionPolicy::HYBRID);
-    } else if (strcasecmp(bm.c_str(), "occamy") == 0) {
+    if (simHelper.ConfigureDtVariant(bm))
+    {
+    }
+    else if (simHelper.ConfigureBbmVariant(bm))
+    {
+    }
+    else if (strcasecmp(bm.c_str(), "occamy") == 0)
+    {
         simHelper.SetBufferModel(TrafficManagerConfig::BufferModel::SRAM_EVICT_DRAM);
         simHelper.SetBMPolicy(TrafficManagerConfig::BufferManagerPolicy::OCCAMY);
         simHelper.SetAdminPolicy(TrafficManagerConfig::AdmissionPolicy::SRAM_ONLY);
-    } else if (strcasecmp(bm.c_str(), "pushout") == 0) {
+    }
+    else if (strcasecmp(bm.c_str(), "pushout") == 0)
+    {
         simHelper.SetBufferModel(TrafficManagerConfig::BufferModel::SRAM_EVICT_DRAM);
         simHelper.SetBMPolicy(TrafficManagerConfig::BufferManagerPolicy::PUSHOUT);
         simHelper.SetAdminPolicy(TrafficManagerConfig::AdmissionPolicy::SRAM_ONLY);
-    } else if (strcasecmp(bm.c_str(), "dt-spill") == 0) {
-        simHelper.SetBufferModel(TrafficManagerConfig::BufferModel::DRAM_DIRECT);
-        simHelper.SetBMPolicy(TrafficManagerConfig::BufferManagerPolicy::DT);
-        simHelper.SetAdminPolicy(TrafficManagerConfig::AdmissionPolicy::HYBRID);
-    } else {
+    }
+    else
+    {
         // fallback to default router BM config
     }
 

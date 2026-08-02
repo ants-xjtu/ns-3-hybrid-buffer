@@ -188,6 +188,76 @@ Behavior:
 - auto-derives `epoch_duration_us` from XML `granularity`
 - prints a short conversion summary including input/output paths and emitted epoch ranges
 
+To derive each source port's traffic distribution from SNDlib demands, use `zipf_incast`:
+
+```bash
+python3 examples/hybrid-buffer/tools/convert-sndlib-xml-to-backbone-matrix.py \
+  --input-dir examples/hybrid-buffer/sndlib/directed-germany50-DFN-aggregated-5min-over-1day \
+  --output-dir /tmp/germany50-zipf \
+  --mode zipf_incast \
+  --target-switch-load 0.7
+```
+
+For every source port, the converter sorts all non-self destinations by their SNDlib demand in
+descending bandwidth order (missing demands are zero; destination index breaks ties), assigns Zipf
+weights to that order, and normalizes every source row to
+`target_switch_load * port_rate_gbps`. `--zipf-alpha` defaults to `0.8`.
+
+To preserve each source port's original SNDlib demand proportions while fixing its offered load, use `demand_weighted`:
+
+```bash
+python3 examples/hybrid-buffer/tools/convert-sndlib-xml-to-backbone-matrix.py \
+  --input-dir examples/hybrid-buffer/sndlib/directed-germany50-DFN-aggregated-5min-over-1day \
+  --output-dir /tmp/germany50-demand-weighted \
+  --mode demand_weighted \
+  --port-rate-gbps 200 \
+  --target-switch-load 0.7
+```
+
+For source `i` and destination `j`, this emits
+`M[i][j] = target_switch_load * port_rate_gbps * D[i][j] / sum_j(D[i][j])`.
+Thus every source row sums to the requested load while its non-zero OD demand ratios are unchanged.
+If a source has no non-self demand in an epoch, its requested load is divided uniformly over the
+other destinations.
+
+`demand_weighted` can smooth this distribution with one parameter:
+`p' = (1 - uniform_mix) * p + uniform_mix / (num_ports - 1)`.
+`--uniform-mix` defaults to `0`, which preserves the raw demand proportions. Use
+`--uniform-mix 0.5` for an equal blend of raw demand proportions and uniform traffic.
+
+`demand_fitted` uses iterative proportional fitting (IPF/RAS). It fixes every source port's
+outgoing traffic at `target_switch_load * port_rate_gbps`, preserves the original demand's
+global destination shares, and fits the KL-closest OD matrix to that prior. This retains the
+overall demand structure more closely than independent row normalization:
+
+```bash
+python3 examples/hybrid-buffer/tools/convert-sndlib-xml-to-backbone-matrix.py \
+  --input-dir examples/hybrid-buffer/sndlib/directed-germany50-DFN-aggregated-5min-over-1day \
+  --output-dir /tmp/germany50-demand-fitted \
+  --mode demand_fitted \
+  --port-rate-gbps 200 \
+  --target-switch-load 0.7
+```
+
+For this mode, `--uniform-mix` blends the OD-fitting prior with global uniform off-diagonal
+traffic. A positive value gives every OD pair support when a sparse raw matrix would otherwise
+make IPF infeasible.
+
+`--destination-uniform-mix` independently smooths the IPF destination targets. For raw
+column shares `q_j`, it uses `q'_j = (1 - lambda) * q_j + lambda / num_ports`.
+It defaults to `0`; use `0.5` to blend each original destination share equally with a uniform
+share. This reduces destination hotspots while preserving every source port's offered load.
+
+Pass `--auto-summary` to make the backbone traffic-matrix runner write plots below
+`<results-root>/<kind>/<feature>/traffic-matrix-heat-map/<rate-load>/`, where `feature` identifies
+the epoch-selection strategy, matrix mode, port rate, and any logical-port override. This directory contains a matched
+raw-versus-converted heatmap for each selected epoch (`part-XXX-raw-vs-fitted.png`) and an
+all-port destination-hotspot distribution (`hotspot-share-distribution.png`). The latter ranks
+all destination ports by their average ingress share across the selected epochs; its matching CSV
+contains the rank, port index, average ingress, and share. Both heatmap panels use percentage of
+total OD demand with a shared color scale, so their distributions remain comparable despite
+different absolute bandwidth scales.
+
 Example for GEANT:
 
 ```bash

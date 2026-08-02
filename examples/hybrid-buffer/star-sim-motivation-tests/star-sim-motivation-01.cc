@@ -67,7 +67,8 @@ StarSimHelperTc104::SetupRouterPacketFilter()
         Ptr<QueueDisc> rootQdisc = tc->GetRootQueueDiscOnDevice(m_routerDevices.Get(i));
         // root classify rule: one flow goto hp, another goto lp
         Ptr<FiveTuplePacketFilter> rootFilter = CreateObject<FiveTuplePacketFilter>();
-        for (uint32_t dport = 0; dport <= 65535; dport++) {
+        for (uint32_t dport = 0; dport <= 65535; dport++)
+        {
             rootFilter->AddClassifyRule(UdpL4Protocol::PROT_NUMBER,
                                         Ipv4Address::GetZero(),
                                         Ipv4Address::GetZero(),
@@ -129,56 +130,58 @@ main(int argc, char* argv[])
         simHelper.SetOutputDir(outputDir);
     }
 
-    simHelper.ConfigTopology(nHost,
-                             recvLinkCapacity,
-                             sendLinkCapacity,
-                             linkDelay);
+    simHelper.ConfigTopology(nHost, recvLinkCapacity, sendLinkCapacity, linkDelay);
 
-    simHelper.SetDramClockPeriod(PicoSeconds(1250)); // 1.25ns 
+    simHelper.SetDramClockPeriod(PicoSeconds(1250)); // 1.25ns
     simHelper.SetMTU(1000);
 
-    if (strcasecmp(bm.c_str(), "dt-evict") == 0) {
-        simHelper.SetBufferModel(TrafficManagerConfig::BufferModel::SRAM_EVICT_DRAM);
-        simHelper.SetBMPolicy(TrafficManagerConfig::BufferManagerPolicy::DT);
-        simHelper.SetAdminPolicy(TrafficManagerConfig::AdmissionPolicy::SRAM_ONLY);
-    } else if (strcasecmp(bm.c_str(), "bbm") == 0) {
-        simHelper.SetBufferModel(TrafficManagerConfig::BufferModel::DRAM_DIRECT);
-        simHelper.SetBMPolicy(TrafficManagerConfig::BufferManagerPolicy::BANDWIDTH_AWARE);
-        simHelper.SetAdminPolicy(TrafficManagerConfig::AdmissionPolicy::HYBRID);
-    } else if (strcasecmp(bm.c_str(), "occamy") == 0) {
+    if (simHelper.ConfigureDtVariant(bm))
+    {
+    }
+    else if (simHelper.ConfigureBbmVariant(bm))
+    {
+    }
+    else if (strcasecmp(bm.c_str(), "occamy") == 0)
+    {
         simHelper.SetBufferModel(TrafficManagerConfig::BufferModel::SRAM_EVICT_DRAM);
         simHelper.SetBMPolicy(TrafficManagerConfig::BufferManagerPolicy::OCCAMY);
         simHelper.SetAdminPolicy(TrafficManagerConfig::AdmissionPolicy::SRAM_ONLY);
-    } else if (strcasecmp(bm.c_str(), "pushout") == 0) {
+    }
+    else if (strcasecmp(bm.c_str(), "pushout") == 0)
+    {
         simHelper.SetBufferModel(TrafficManagerConfig::BufferModel::SRAM_EVICT_DRAM);
         simHelper.SetBMPolicy(TrafficManagerConfig::BufferManagerPolicy::PUSHOUT);
         simHelper.SetAdminPolicy(TrafficManagerConfig::AdmissionPolicy::SRAM_ONLY);
-    } else if (strcasecmp(bm.c_str(), "dt-spill") == 0) {
-        simHelper.SetBufferModel(TrafficManagerConfig::BufferModel::DRAM_DIRECT);
-        simHelper.SetBMPolicy(TrafficManagerConfig::BufferManagerPolicy::DT);
-        simHelper.SetAdminPolicy(TrafficManagerConfig::AdmissionPolicy::HYBRID);
-    } else if (strcasecmp(bm.c_str(), "dt-1s") == 0) {
+    }
+    else if (strcasecmp(bm.c_str(), "dt-1s") == 0)
+    {
         simHelper.SetBufferModel(TrafficManagerConfig::BufferModel::SRAM_EVICT_DRAM);
         simHelper.SetBMPolicy(TrafficManagerConfig::BufferManagerPolicy::DT);
         simHelper.SetAdminPolicy(TrafficManagerConfig::AdmissionPolicy::SRAM_ONLY);
 
         simHelper.AddProtectedQueue(0, 7);
-    } else if (strcasecmp(bm.c_str(), "dt-2s") == 0) {
+    }
+    else if (strcasecmp(bm.c_str(), "dt-2s") == 0)
+    {
         simHelper.SetBufferModel(TrafficManagerConfig::BufferModel::SRAM_EVICT_DRAM);
         simHelper.SetBMPolicy(TrafficManagerConfig::BufferManagerPolicy::DT);
         simHelper.SetAdminPolicy(TrafficManagerConfig::AdmissionPolicy::SRAM_ONLY);
-        
+
         simHelper.AddProtectedQueue(0, 7);
         simHelper.AddProtectedQueue(1, 7);
-    } else if (strcasecmp(bm.c_str(), "dt-3s") == 0) {
+    }
+    else if (strcasecmp(bm.c_str(), "dt-3s") == 0)
+    {
         simHelper.SetBufferModel(TrafficManagerConfig::BufferModel::SRAM_EVICT_DRAM);
         simHelper.SetBMPolicy(TrafficManagerConfig::BufferManagerPolicy::DT);
         simHelper.SetAdminPolicy(TrafficManagerConfig::AdmissionPolicy::SRAM_ONLY);
-    
+
         simHelper.AddProtectedQueue(0, 7);
         simHelper.AddProtectedQueue(1, 7);
         simHelper.AddProtectedQueue(2, 7);
-    } else {
+    }
+    else
+    {
         // fallback to default router BM config
     }
 
@@ -188,33 +191,28 @@ main(int argc, char* argv[])
     uint32_t incastRecvNode = 4;
     uint32_t srcId = RecvNode;
 
-    // burst 
-    for (uint32_t dstId = 0; dstId < incastRecvNode; dstId++) {
-        for (uint32_t i = 0; i < incastSendNode; i++) {
-            simHelper.AddFlow(
-                srcId,
-                dstId,
-                MicroSeconds(0), 
-                MicroSeconds(1000), 
-                DataRate("100Gbps"),
-                0,
-                burstOnTime200G,
-                burstOffTime200G
-            );
+    // burst
+    for (uint32_t dstId = 0; dstId < incastRecvNode; dstId++)
+    {
+        for (uint32_t i = 0; i < incastSendNode; i++)
+        {
+            simHelper.AddFlow(srcId,
+                              dstId,
+                              MicroSeconds(0),
+                              MicroSeconds(1000),
+                              DataRate("100Gbps"),
+                              0,
+                              burstOnTime200G,
+                              burstOffTime200G);
             std::cout << "add flow from server " << srcId << " to server " << dstId << std::endl;
             srcId++;
         }
     }
 
     // stable
-    for (uint32_t dstId = incastRecvNode; dstId < RecvNode; dstId++) {
-        simHelper.AddFlow(
-                srcId,
-                dstId,
-                MicroSeconds(0), 
-                MicroSeconds(1000), 
-                DataRate("100Gbps")
-        );
+    for (uint32_t dstId = incastRecvNode; dstId < RecvNode; dstId++)
+    {
+        simHelper.AddFlow(srcId, dstId, MicroSeconds(0), MicroSeconds(1000), DataRate("100Gbps"));
         std::cout << "add flow from server " << srcId << " to server " << dstId << std::endl;
         srcId++;
     }

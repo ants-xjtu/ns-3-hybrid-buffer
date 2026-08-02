@@ -37,25 +37,15 @@ ConfigureBufferModel(LeafSpineSimHelper& simHelper, const std::string& bm)
     TrafficManagerConfig leafConfig = simHelper.GetLeafConfig();
     TrafficManagerConfig spineConfig = simHelper.GetSpineConfig();
 
-    if (strcasecmp(bm.c_str(), "dt-evict") == 0)
+    if (leafConfig.ConfigureDtVariant(bm))
     {
-        leafConfig.bufferModel = TrafficManagerConfig::BufferModel::SRAM_EVICT_DRAM;
-        spineConfig.bufferModel = TrafficManagerConfig::BufferModel::SRAM_EVICT_DRAM;
-        leafConfig.bmPolicy = TrafficManagerConfig::BufferManagerPolicy::DT;
-        spineConfig.bmPolicy = TrafficManagerConfig::BufferManagerPolicy::DT;
-        leafConfig.admissionPolicy = TrafficManagerConfig::AdmissionPolicy::SRAM_ONLY;
-        spineConfig.admissionPolicy = TrafficManagerConfig::AdmissionPolicy::SRAM_ONLY;
+        spineConfig.ConfigureDtVariant(bm);
         leafConfig.sramBufferNum = 64 << 10;
         spineConfig.sramBufferNum = 64 << 10;
     }
-    else if (strcasecmp(bm.c_str(), "bbm") == 0)
+    else if (leafConfig.ConfigureBbmVariant(bm))
     {
-        leafConfig.bufferModel = TrafficManagerConfig::BufferModel::DRAM_DIRECT;
-        spineConfig.bufferModel = TrafficManagerConfig::BufferModel::DRAM_DIRECT;
-        leafConfig.bmPolicy = TrafficManagerConfig::BufferManagerPolicy::BANDWIDTH_AWARE;
-        spineConfig.bmPolicy = TrafficManagerConfig::BufferManagerPolicy::BANDWIDTH_AWARE;
-        leafConfig.admissionPolicy = TrafficManagerConfig::AdmissionPolicy::HYBRID;
-        spineConfig.admissionPolicy = TrafficManagerConfig::AdmissionPolicy::HYBRID;
+        spineConfig.ConfigureBbmVariant(bm);
         leafConfig.sramBufferNum = 64 << 10;
         spineConfig.sramBufferNum = 64 << 10;
     }
@@ -78,17 +68,6 @@ ConfigureBufferModel(LeafSpineSimHelper& simHelper, const std::string& bm)
         spineConfig.bmPolicy = TrafficManagerConfig::BufferManagerPolicy::PUSHOUT;
         leafConfig.admissionPolicy = TrafficManagerConfig::AdmissionPolicy::SRAM_ONLY;
         spineConfig.admissionPolicy = TrafficManagerConfig::AdmissionPolicy::SRAM_ONLY;
-        leafConfig.sramBufferNum = 64 << 10;
-        spineConfig.sramBufferNum = 64 << 10;
-    }
-    else if (strcasecmp(bm.c_str(), "dt-spill") == 0)
-    {
-        leafConfig.bufferModel = TrafficManagerConfig::BufferModel::DRAM_DIRECT;
-        spineConfig.bufferModel = TrafficManagerConfig::BufferModel::DRAM_DIRECT;
-        leafConfig.bmPolicy = TrafficManagerConfig::BufferManagerPolicy::DT;
-        spineConfig.bmPolicy = TrafficManagerConfig::BufferManagerPolicy::DT;
-        leafConfig.admissionPolicy = TrafficManagerConfig::AdmissionPolicy::HYBRID;
-        spineConfig.admissionPolicy = TrafficManagerConfig::AdmissionPolicy::HYBRID;
         leafConfig.sramBufferNum = 64 << 10;
         spineConfig.sramBufferNum = 64 << 10;
     }
@@ -240,7 +219,8 @@ main(int argc, char* argv[])
     }
     simHelper.SetMTU(1500);
     ConfigureBufferModel(simHelper, bm);
-    simHelper.SetRdmaWindow(static_cast<uint32_t>(ResolveRdmaWindowBytes(rdmaWindowBytes, simHelper)));
+    simHelper.SetRdmaWindow(
+        static_cast<uint32_t>(ResolveRdmaWindowBytes(rdmaWindowBytes, simHelper)));
     if (!rdmaInitialRate.empty())
     {
         simHelper.SetRdmaInitialRate(DataRate(rdmaInitialRate));
@@ -262,7 +242,8 @@ main(int argc, char* argv[])
                                                 "rdma-fct-" + simName + ".csv")
                            : ("rdma-fct-" + simName + ".csv");
     std::ifstream fctInput(expectedFctPath);
-    NS_ABORT_MSG_IF(!fctInput.is_open(), "Expected RDMA FCT trace file to exist: " << expectedFctPath);
+    NS_ABORT_MSG_IF(!fctInput.is_open(),
+                    "Expected RDMA FCT trace file to exist: " << expectedFctPath);
 
     return 0;
 }

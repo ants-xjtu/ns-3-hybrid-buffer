@@ -5,7 +5,7 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 RESULTS_ROOT="${ROOT_DIR}/results/star-sim-basic"
 PROGRAMS_STR="${PROGRAMS:-star-sim-basic-01 star-sim-basic-02 star-sim-basic-03}"
-BMS_STR="${BMS:-dt-evict dt-spill occamy pushout bbm}"
+BMS_STR="${BMS:-dt-evict dt-spill dt-bandwidth-aware dt-proactive occamy pushout bbm bbm-reactive bbm-pushout bbm-bandwidth-agnostic}"
 MAX_PARALLEL="${MAX_PARALLEL:-35}"
 TOPOLOGY_YAML="${TOPOLOGY_YAML:-}"
 

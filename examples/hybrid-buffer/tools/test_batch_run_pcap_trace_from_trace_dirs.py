@@ -7,11 +7,11 @@ from pathlib import Path
 
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
-SCRIPT = REPO_ROOT / "examples/hybrid-buffer/tools/batch_run_relative_udp_from_trace_dirs.py"
+SCRIPT = REPO_ROOT / "examples/hybrid-buffer/tools/batch_run_pcap_trace_from_trace_dirs.py"
 
 
 def load_script_module():
-    spec = importlib.util.spec_from_file_location("batch_run_relative_udp_from_trace_dirs", SCRIPT)
+    spec = importlib.util.spec_from_file_location("batch_run_pcap_trace_from_trace_dirs", SCRIPT)
     module = importlib.util.module_from_spec(spec)
     assert spec.loader is not None
     spec.loader.exec_module(module)

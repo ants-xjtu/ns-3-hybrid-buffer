@@ -24,8 +24,8 @@
 #include "ns3/packet.h"
 #include "ns3/queue-item.h"
 #include "ns3/test.h"
-#include "ns3/traffic-manager.h"
 #include "ns3/traffic-manager-config.h"
+#include "ns3/traffic-manager.h"
 #include "ns3/unified-virtual-output-queue.h"
 #include "ns3/virtual-output-queue-manager.h"
 
@@ -62,7 +62,9 @@ class DtControlFixture
 {
   public:
     DtControlFixture(TrafficManagerConfig::BufferModel bufferModel,
-                     TrafficManagerConfig::AdmissionPolicy admissionPolicy)
+                     TrafficManagerConfig::AdmissionPolicy admissionPolicy,
+                     TrafficManagerConfig::DramTriggerMode triggerMode =
+                         TrafficManagerConfig::DramTriggerMode::REACTIVE)
     {
         TrafficManagerConfig config;
         config.nPort = 2;
@@ -70,6 +72,7 @@ class DtControlFixture
         config.bufferModel = bufferModel;
         config.bmPolicy = TrafficManagerConfig::BufferManagerPolicy::DT;
         config.admissionPolicy = admissionPolicy;
+        config.dramTriggerMode = triggerMode;
         config.sramBufferSize = 256;
         config.sramBufferNum = 20;
         config.wcacheChunckSize = 1024;
@@ -175,9 +178,15 @@ class DtControlFixture
         return m_eviction;
     }
 
+    uint32_t GetEvictCount() const
+    {
+        return m_evictCount;
+    }
+
   private:
     void IgnoreEvict()
     {
+        ++m_evictCount;
     }
 
     Ptr<TrafficManager> m_tm;
@@ -186,13 +195,14 @@ class DtControlFixture
     Ptr<VirtualOutputQueueManager> m_voqManager;
     Ptr<DTAdmissionControl> m_admission;
     Ptr<DTEvictionControl> m_eviction;
+    uint32_t m_evictCount{0};
 };
 
-class DtEvictionUsesEvictAlphaForSramEvictDramTestCase : public TestCase
+class DtReactiveTriggerUsesEvictAlphaForSramEvictDramTestCase : public TestCase
 {
   public:
-    DtEvictionUsesEvictAlphaForSramEvictDramTestCase()
-        : TestCase("DT eviction uses evict alpha to mark SRAM_EVICT_DRAM queues congested")
+    DtReactiveTriggerUsesEvictAlphaForSramEvictDramTestCase()
+        : TestCase("DT reactive trigger uses evict alpha for SRAM_EVICT_DRAM")
     {
     }
 
@@ -212,11 +222,11 @@ class DtEvictionUsesEvictAlphaForSramEvictDramTestCase : public TestCase
     }
 };
 
-class DtEvictionUsesDropAlphaForDramDirectTestCase : public TestCase
+class DtReactiveTriggerUsesEvictAlphaForDramDirectTestCase : public TestCase
 {
   public:
-    DtEvictionUsesDropAlphaForDramDirectTestCase()
-        : TestCase("DT eviction uses drop alpha to mark DRAM_DIRECT queues congested")
+    DtReactiveTriggerUsesEvictAlphaForDramDirectTestCase()
+        : TestCase("DT reactive trigger uses evict alpha for DRAM_DIRECT")
     {
     }
 
@@ -231,8 +241,42 @@ class DtEvictionUsesDropAlphaForDramDirectTestCase : public TestCase
         fixture.GetEviction()->CheckEviction();
 
         NS_TEST_ASSERT_MSG_EQ(ToInt(fixture.GetState()),
+                              ToInt(VirtualOutputQueue::State::CONGEST),
+                              "Reactive congestion detection must not depend on BufferModel");
+
+        NS_TEST_ASSERT_MSG_EQ(fixture.GetEvictCount(),
+                              0u,
+                              "DT spill must not push existing SRAM packets into DRAM");
+    }
+};
+
+class DtProactiveTriggerUsesQueueThresholdTestCase : public TestCase
+{
+  public:
+    DtProactiveTriggerUsesQueueThresholdTestCase()
+        : TestCase("DT proactive trigger uses the fixed per-queue byte threshold")
+    {
+    }
+
+  private:
+    void DoRun() override
+    {
+        DtControlFixture fixture(TrafficManagerConfig::BufferModel::SRAM_EVICT_DRAM,
+                                 TrafficManagerConfig::AdmissionPolicy::SRAM_ONLY,
+                                 TrafficManagerConfig::DramTriggerMode::PROACTIVE);
+        fixture.SetEvictLowTh(1);
+        fixture.PreloadSram(14 * 256, 14);
+
+        fixture.GetEviction()->CheckEviction();
+        NS_TEST_ASSERT_MSG_EQ(ToInt(fixture.GetState()),
                               ToInt(VirtualOutputQueue::State::STABLE),
-                              "DRAM_DIRECT should stay stable when only the evict-alpha threshold passes");
+                              "Proactive mode must ignore the reactive occupancy threshold");
+
+        fixture.PreloadSram((1 << 20) - (14 * 256), 1);
+        fixture.GetEviction()->CheckEviction();
+        NS_TEST_ASSERT_MSG_EQ(ToInt(fixture.GetState()),
+                              ToInt(VirtualOutputQueue::State::CONGEST),
+                              "Proactive mode should enter congestion at 1 MiB");
     }
 };
 
@@ -254,9 +298,10 @@ class DtEvictionClearsCongestionAtLowThresholdTestCase : public TestCase
 
         fixture.GetEviction()->CheckEviction();
 
-        NS_TEST_ASSERT_MSG_EQ(ToInt(fixture.GetState()),
-                              ToInt(VirtualOutputQueue::State::STABLE),
-                              "DT eviction should clear congestion when the queue is below the low threshold");
+        NS_TEST_ASSERT_MSG_EQ(
+            ToInt(fixture.GetState()),
+            ToInt(VirtualOutputQueue::State::STABLE),
+            "DT eviction should clear congestion when the queue is below the low threshold");
     }
 };
 
@@ -278,9 +323,10 @@ class DtAdmissionSramOnlyUsesDropThresholdTestCase : public TestCase
         Ptr<QueueDiscItem> item = fixture.CreateItem(256);
         auto result = fixture.GetAdmission()->CheckAdmission(item);
 
-        NS_TEST_ASSERT_MSG_EQ(result.result,
-                              AdmissionControl::AdmissionCheckResult::DROP,
-                              "SRAM_ONLY DT admission should drop when the drop-alpha threshold fails");
+        NS_TEST_ASSERT_MSG_EQ(
+            result.result,
+            AdmissionControl::AdmissionCheckResult::DROP,
+            "SRAM_ONLY DT admission should drop when the drop-alpha threshold fails");
         NS_TEST_ASSERT_MSG_EQ(static_cast<int>(result.dropClass),
                               static_cast<int>(AdmissionControl::DropClass::SRAM),
                               "SRAM_ONLY DT threshold failures should count as SRAM drops");
@@ -307,9 +353,10 @@ class DtAdmissionHybridStableUsesSramTestCase : public TestCase
         Ptr<QueueDiscItem> item = fixture.CreateItem(256);
         auto result = fixture.GetAdmission()->CheckAdmission(item);
 
-        NS_TEST_ASSERT_MSG_EQ(result.result,
-                              AdmissionControl::AdmissionCheckResult::ENQUEUE_SRAM,
-                              "Stable queues should enqueue new packets into SRAM under DT HYBRID admission");
+        NS_TEST_ASSERT_MSG_EQ(
+            result.result,
+            AdmissionControl::AdmissionCheckResult::ENQUEUE_SRAM,
+            "Stable queues should enqueue new packets into SRAM under DT HYBRID admission");
         NS_TEST_ASSERT_MSG_EQ(static_cast<int>(result.dropClass),
                               static_cast<int>(AdmissionControl::DropClass::NONE),
                               "Successful DT SRAM admission should not set a drop class");
@@ -337,9 +384,10 @@ class DtAdmissionHybridCongestUsesDramTestCase : public TestCase
         Ptr<QueueDiscItem> item = fixture.CreateItem(2048);
         auto result = fixture.GetAdmission()->CheckAdmission(item);
 
-        NS_TEST_ASSERT_MSG_EQ(result.result,
-                              AdmissionControl::AdmissionCheckResult::ENQUEUE_DRAM,
-                              "Congested queues should enqueue into DRAM under DT HYBRID admission");
+        NS_TEST_ASSERT_MSG_EQ(
+            result.result,
+            AdmissionControl::AdmissionCheckResult::ENQUEUE_DRAM,
+            "Congested queues should enqueue into DRAM under DT HYBRID admission");
         NS_TEST_ASSERT_MSG_EQ(static_cast<int>(result.dropClass),
                               static_cast<int>(AdmissionControl::DropClass::NONE),
                               "Successful DT DRAM admission should not set a drop class");
@@ -367,9 +415,10 @@ class DtAdmissionHybridStableDoesNotSpillTestCase : public TestCase
         Ptr<QueueDiscItem> item = fixture.CreateItem(256);
         auto result = fixture.GetAdmission()->CheckAdmission(item);
 
-        NS_TEST_ASSERT_MSG_EQ(result.result,
-                              AdmissionControl::AdmissionCheckResult::DROP,
-                              "Stable queues should drop when SRAM is full instead of spilling to DRAM");
+        NS_TEST_ASSERT_MSG_EQ(
+            result.result,
+            AdmissionControl::AdmissionCheckResult::DROP,
+            "Stable queues should drop when SRAM is full instead of spilling to DRAM");
         NS_TEST_ASSERT_MSG_EQ(static_cast<int>(result.dropClass),
                               static_cast<int>(AdmissionControl::DropClass::SRAM),
                               "Stable DT SRAM admission failures should count as SRAM drops");
@@ -380,7 +429,8 @@ class DtAdmissionProtectedQueueStaysInSramTestCase : public TestCase
 {
   public:
     DtAdmissionProtectedQueueStaysInSramTestCase()
-        : TestCase("DT protected SRAM-only queues keep using the SRAM threshold under HYBRID admission")
+        : TestCase(
+              "DT protected SRAM-only queues keep using the SRAM threshold under HYBRID admission")
     {
     }
 
@@ -395,12 +445,68 @@ class DtAdmissionProtectedQueueStaysInSramTestCase : public TestCase
         Ptr<QueueDiscItem> item = fixture.CreateItem(256);
         auto result = fixture.GetAdmission()->CheckAdmission(item);
 
-        NS_TEST_ASSERT_MSG_EQ(result.result,
-                              AdmissionControl::AdmissionCheckResult::ENQUEUE_SRAM,
-                              "Protected queues should not be redirected to DRAM by DT HYBRID admission");
+        NS_TEST_ASSERT_MSG_EQ(
+            result.result,
+            AdmissionControl::AdmissionCheckResult::ENQUEUE_SRAM,
+            "Protected queues should not be redirected to DRAM by DT HYBRID admission");
         NS_TEST_ASSERT_MSG_EQ(static_cast<int>(result.dropClass),
                               static_cast<int>(AdmissionControl::DropClass::NONE),
                               "Successful protected DT SRAM admission should not set a drop class");
+    }
+};
+
+class DtVariantConfigurationTestCase : public TestCase
+{
+  public:
+    DtVariantConfigurationTestCase()
+        : TestCase("DT variants map to independent trigger, buffer, and bandwidth modes")
+    {
+    }
+
+  private:
+    void DoRun() override
+    {
+        TrafficManagerConfig config;
+
+        NS_TEST_ASSERT_MSG_EQ(config.ConfigureDtVariant("dt-evict"), true, "dt-evict missing");
+        NS_TEST_ASSERT_MSG_EQ(static_cast<int>(config.bmPolicy),
+                              static_cast<int>(TrafficManagerConfig::BufferManagerPolicy::DT),
+                              "dt-evict must use DT control");
+        NS_TEST_ASSERT_MSG_EQ(static_cast<int>(config.bufferModel),
+                              static_cast<int>(TrafficManagerConfig::BufferModel::SRAM_EVICT_DRAM),
+                              "dt-evict must push SRAM packets to DRAM");
+        NS_TEST_ASSERT_MSG_EQ(static_cast<int>(config.dramTriggerMode),
+                              static_cast<int>(TrafficManagerConfig::DramTriggerMode::REACTIVE),
+                              "dt-evict must use reactive congestion detection");
+
+        NS_TEST_ASSERT_MSG_EQ(config.ConfigureDtVariant("dt-spill"), true, "dt-spill missing");
+        NS_TEST_ASSERT_MSG_EQ(static_cast<int>(config.bufferModel),
+                              static_cast<int>(TrafficManagerConfig::BufferModel::DRAM_DIRECT),
+                              "dt-spill must send new congested arrivals directly to DRAM");
+        NS_TEST_ASSERT_MSG_EQ(static_cast<int>(config.admissionPolicy),
+                              static_cast<int>(TrafficManagerConfig::AdmissionPolicy::HYBRID),
+                              "dt-spill must allow direct DRAM admission");
+
+        NS_TEST_ASSERT_MSG_EQ(config.ConfigureDtVariant("dt-bandwidth-aware"),
+                              true,
+                              "dt-bandwidth-aware missing");
+        NS_TEST_ASSERT_MSG_EQ(
+            static_cast<int>(config.bmPolicy),
+            static_cast<int>(TrafficManagerConfig::BufferManagerPolicy::DT_BANDWIDTH_AWARE),
+            "dt-bandwidth-aware must use the isolated DT bandwidth-aware controller");
+        NS_TEST_ASSERT_MSG_EQ(static_cast<int>(config.dramTriggerMode),
+                              static_cast<int>(TrafficManagerConfig::DramTriggerMode::REACTIVE),
+                              "dt-bandwidth-aware must retain reactive DT congestion detection");
+
+        NS_TEST_ASSERT_MSG_EQ(config.ConfigureDtVariant("dt-proactive"),
+                              true,
+                              "dt-proactive missing");
+        NS_TEST_ASSERT_MSG_EQ(static_cast<int>(config.bmPolicy),
+                              static_cast<int>(TrafficManagerConfig::BufferManagerPolicy::DT),
+                              "dt-proactive must retain ordinary DT scheduling");
+        NS_TEST_ASSERT_MSG_EQ(static_cast<int>(config.dramTriggerMode),
+                              static_cast<int>(TrafficManagerConfig::DramTriggerMode::PROACTIVE),
+                              "dt-proactive must use the 1 MiB proactive trigger");
     }
 };
 
@@ -418,8 +524,10 @@ static class DtControlTestSuite : public TestSuite
     DtControlTestSuite()
         : TestSuite("dt-control", UNIT)
     {
-        AddTestCase(new DtEvictionUsesEvictAlphaForSramEvictDramTestCase(), TestCase::QUICK);
-        AddTestCase(new DtEvictionUsesDropAlphaForDramDirectTestCase(), TestCase::QUICK);
+        AddTestCase(new DtVariantConfigurationTestCase(), TestCase::QUICK);
+        AddTestCase(new DtReactiveTriggerUsesEvictAlphaForSramEvictDramTestCase(), TestCase::QUICK);
+        AddTestCase(new DtReactiveTriggerUsesEvictAlphaForDramDirectTestCase(), TestCase::QUICK);
+        AddTestCase(new DtProactiveTriggerUsesQueueThresholdTestCase(), TestCase::QUICK);
         AddTestCase(new DtEvictionClearsCongestionAtLowThresholdTestCase(), TestCase::QUICK);
         AddTestCase(new DtAdmissionSramOnlyUsesDropThresholdTestCase(), TestCase::QUICK);
         AddTestCase(new DtAdmissionHybridStableUsesSramTestCase(), TestCase::QUICK);

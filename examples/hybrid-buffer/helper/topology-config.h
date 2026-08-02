@@ -54,6 +54,7 @@ struct TopologyYamlConfig
         uint32_t wcacheChunkSize = 0;
         uint32_t wcacheChunkNum = 0;
         uint64_t egressBufferSize = 0;
+        uint64_t maxVOQSize = 0;
         uint64_t hostQueueDiscBytes = 0;
         std::string dramConfigPath;
     };

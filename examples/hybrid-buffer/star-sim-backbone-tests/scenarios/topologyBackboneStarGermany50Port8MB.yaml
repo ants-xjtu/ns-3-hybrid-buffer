@@ -10,8 +10,8 @@ Links:
 
 TrafficManager:
   nTrafficClass: 8
-  sramBufferSize: 256
-  sramBufferNum: 32768
+  sramBufferSize: 512
+  sramBufferNum: 65536
   dramBufferSize: 16384
   dramBufferNum: 524288
   dramAtomicOpsize: 32
@@ -19,6 +19,7 @@ TrafficManager:
   dramClockPeriodPs: 1000
   dramConfigPath: hbmStar32Ch.yaml
   wcacheChunkSize: 512
-  wcacheChunkNum: 1024
-  egressBufferSize: 65536
+  wcacheChunkNum: 2048
+  egressBufferSize: 32768
+  maxVOQSize: 500000000
   hostQueueDiscBytes: 67108864

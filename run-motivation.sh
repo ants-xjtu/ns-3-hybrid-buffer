@@ -16,10 +16,10 @@ declare -A DEFAULT_SIM_NAME=(
 )
 
 declare -A DEFAULT_BMS=(
-  [star-sim-motivation-01]="dt-evict dt-1s dt-2s dt-3s dt-spill bbm"
-  [star-sim-motivation-02]="dt-evict dt-small-sram dt-large-sram dt-spill bbm"
-  [star-sim-motivation-03]="dt-evict dt-1s dt-spill bbm"
-  [star-sim-motivation-04]="dt-evict dt-1s dt-spill bbm"
+  [star-sim-motivation-01]="dt-evict dt-1s dt-2s dt-3s dt-spill dt-bandwidth-aware dt-proactive bbm bbm-reactive bbm-pushout bbm-bandwidth-agnostic"
+  [star-sim-motivation-02]="dt-evict dt-small-sram dt-large-sram dt-spill dt-bandwidth-aware dt-proactive bbm bbm-reactive bbm-pushout bbm-bandwidth-agnostic"
+  [star-sim-motivation-03]="dt-evict dt-1s dt-spill dt-bandwidth-aware dt-proactive bbm bbm-reactive bbm-pushout bbm-bandwidth-agnostic"
+  [star-sim-motivation-04]="dt-evict dt-1s dt-spill dt-bandwidth-aware dt-proactive bbm bbm-reactive bbm-pushout bbm-bandwidth-agnostic"
 )
 
 if ! [[ "${MAX_PARALLEL}" =~ ^[0-9]+$ ]] || [[ "${MAX_PARALLEL}" -lt 1 ]]; then

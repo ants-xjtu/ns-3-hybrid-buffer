@@ -40,7 +40,7 @@ class StarSimHelperTc105 : public StarSimHelper
   public:
     StarSimHelperTc105(std::string simName, Time start = Seconds(0), Time stop = Seconds(1));
     ~StarSimHelperTc105() override;
-    
+
     void SetupRouterPacketFilter() override;
 };
 
@@ -67,7 +67,8 @@ StarSimHelperTc105::SetupRouterPacketFilter() // priority 0
         Ptr<QueueDisc> rootQdisc = tc->GetRootQueueDiscOnDevice(m_routerDevices.Get(i));
         // root classify rule: one flow goto hp, another goto lp
         Ptr<FiveTuplePacketFilter> rootFilter = CreateObject<FiveTuplePacketFilter>();
-        for (uint32_t dport = 0; dport <= 65535; dport++) {
+        for (uint32_t dport = 0; dport <= 65535; dport++)
+        {
             rootFilter->AddClassifyRule(UdpL4Protocol::PROT_NUMBER,
                                         Ipv4Address::GetZero(),
                                         Ipv4Address::GetZero(),
@@ -91,7 +92,7 @@ main(int argc, char* argv[])
 {
     // config time
     Time::SetResolution(Time::PS);
-    
+
     // config router
     uint32_t nHost = 22;
     std::string simName = "star-sim-test-05";
@@ -112,7 +113,7 @@ main(int argc, char* argv[])
     {
         return 0;
     }
-    
+
     // config topo
     DataRate recvLinkCapacity = DataRate("100Gbps");
     DataRate sendLinkCapacity = DataRate("100Gbps");
@@ -132,47 +133,47 @@ main(int argc, char* argv[])
         simHelper.SetOutputDir(outputDir);
     }
 
-    simHelper.ConfigTopology(nHost,
-                             recvLinkCapacity,
-                             sendLinkCapacity,
-                             linkDelay);
+    simHelper.ConfigTopology(nHost, recvLinkCapacity, sendLinkCapacity, linkDelay);
 
-    simHelper.SetDramClockPeriod(PicoSeconds(1250)); // 1.25ns 
+    simHelper.SetDramClockPeriod(PicoSeconds(1250)); // 1.25ns
     simHelper.SetMTU(1000);
 
-    if (strcasecmp(bm.c_str(), "dt-evict") == 0) {
-        simHelper.SetBufferModel(TrafficManagerConfig::BufferModel::SRAM_EVICT_DRAM);
-        simHelper.SetBMPolicy(TrafficManagerConfig::BufferManagerPolicy::DT);
-        simHelper.SetAdminPolicy(TrafficManagerConfig::AdmissionPolicy::SRAM_ONLY);
-    } else if (strcasecmp(bm.c_str(), "bbm") == 0) {
-        simHelper.SetBufferModel(TrafficManagerConfig::BufferModel::DRAM_DIRECT);
-        simHelper.SetBMPolicy(TrafficManagerConfig::BufferManagerPolicy::BANDWIDTH_AWARE);
-        simHelper.SetAdminPolicy(TrafficManagerConfig::AdmissionPolicy::HYBRID);
-    } else if (strcasecmp(bm.c_str(), "occamy") == 0) {
+    if (simHelper.ConfigureDtVariant(bm))
+    {
+    }
+    else if (simHelper.ConfigureBbmVariant(bm))
+    {
+    }
+    else if (strcasecmp(bm.c_str(), "occamy") == 0)
+    {
         simHelper.SetBufferModel(TrafficManagerConfig::BufferModel::SRAM_EVICT_DRAM);
         simHelper.SetBMPolicy(TrafficManagerConfig::BufferManagerPolicy::OCCAMY);
         simHelper.SetAdminPolicy(TrafficManagerConfig::AdmissionPolicy::SRAM_ONLY);
-    } else if (strcasecmp(bm.c_str(), "pushout") == 0) {
+    }
+    else if (strcasecmp(bm.c_str(), "pushout") == 0)
+    {
         simHelper.SetBufferModel(TrafficManagerConfig::BufferModel::SRAM_EVICT_DRAM);
         simHelper.SetBMPolicy(TrafficManagerConfig::BufferManagerPolicy::PUSHOUT);
         simHelper.SetAdminPolicy(TrafficManagerConfig::AdmissionPolicy::SRAM_ONLY);
-    } else if (strcasecmp(bm.c_str(), "dt-spill") == 0) {
-        simHelper.SetBufferModel(TrafficManagerConfig::BufferModel::DRAM_DIRECT);
-        simHelper.SetBMPolicy(TrafficManagerConfig::BufferManagerPolicy::DT);
-        simHelper.SetAdminPolicy(TrafficManagerConfig::AdmissionPolicy::HYBRID);
-    } else if (strcasecmp(bm.c_str(), "dt-small-sram") == 0) {
+    }
+    else if (strcasecmp(bm.c_str(), "dt-small-sram") == 0)
+    {
         simHelper.SetBufferModel(TrafficManagerConfig::BufferModel::SRAM_EVICT_DRAM);
         simHelper.SetBMPolicy(TrafficManagerConfig::BufferManagerPolicy::DT);
         simHelper.SetAdminPolicy(TrafficManagerConfig::AdmissionPolicy::SRAM_ONLY);
 
         simHelper.AddProtectedQueue(0, 7);
-    } else if (strcasecmp(bm.c_str(), "dt-large-sram") == 0) {
+    }
+    else if (strcasecmp(bm.c_str(), "dt-large-sram") == 0)
+    {
         simHelper.SetBufferModel(TrafficManagerConfig::BufferModel::SRAM_EVICT_DRAM);
         simHelper.SetBMPolicy(TrafficManagerConfig::BufferManagerPolicy::DT);
         simHelper.SetAdminPolicy(TrafficManagerConfig::AdmissionPolicy::SRAM_ONLY);
 
         simHelper.AddProtectedQueue(1, 7);
-    } else {
+    }
+    else
+    {
         // fallback to default router BM config
     }
 

@@ -340,11 +340,11 @@ SimHelper::Run()
     std::cout << "Run Simulation." << std::endl;
     time_t start = time(nullptr);
     Simulator::Run();
+    Finish();
     std::cout << "Simulation Done at sim time: " << Simulator::Now().GetMilliSeconds() << " ms"
               << std::endl;
     time_t end = time(nullptr);
     std::cout << "Real time: " << end - start << "s, " << (end - start) / 60 << "min" << std::endl;
-    Finish();
     Simulator::Destroy();
 }
 

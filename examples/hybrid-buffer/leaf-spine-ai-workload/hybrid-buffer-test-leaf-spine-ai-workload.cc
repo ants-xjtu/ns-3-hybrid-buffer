@@ -242,21 +242,15 @@ ConfigureSingleBufferModel(TrafficManagerConfig config,
             config.sramBufferNum = kPureSramBufferNum;
         }
     }
-    else if (strcasecmp(bm.c_str(), "dt-evict") == 0)
+    else if (config.ConfigureDtVariant(bm))
     {
-        config.bufferModel = TrafficManagerConfig::BufferModel::SRAM_EVICT_DRAM;
-        config.bmPolicy = TrafficManagerConfig::BufferManagerPolicy::DT;
-        config.admissionPolicy = TrafficManagerConfig::AdmissionPolicy::SRAM_ONLY;
         if (!keepFixedConfig)
         {
             config.sramBufferNum = 64 << 10;
         }
     }
-    else if (strcasecmp(bm.c_str(), "bbm") == 0)
+    else if (config.ConfigureBbmVariant(bm))
     {
-        config.bufferModel = TrafficManagerConfig::BufferModel::DRAM_DIRECT;
-        config.bmPolicy = TrafficManagerConfig::BufferManagerPolicy::BANDWIDTH_AWARE;
-        config.admissionPolicy = TrafficManagerConfig::AdmissionPolicy::HYBRID;
         if (!keepFixedConfig)
         {
             config.sramBufferNum = 64 << 10;
@@ -277,16 +271,6 @@ ConfigureSingleBufferModel(TrafficManagerConfig config,
         config.bufferModel = TrafficManagerConfig::BufferModel::SRAM_EVICT_DRAM;
         config.bmPolicy = TrafficManagerConfig::BufferManagerPolicy::PUSHOUT;
         config.admissionPolicy = TrafficManagerConfig::AdmissionPolicy::SRAM_ONLY;
-        if (!keepFixedConfig)
-        {
-            config.sramBufferNum = 64 << 10;
-        }
-    }
-    else if (strcasecmp(bm.c_str(), "dt-spill") == 0)
-    {
-        config.bufferModel = TrafficManagerConfig::BufferModel::DRAM_DIRECT;
-        config.bmPolicy = TrafficManagerConfig::BufferManagerPolicy::DT;
-        config.admissionPolicy = TrafficManagerConfig::AdmissionPolicy::HYBRID;
         if (!keepFixedConfig)
         {
             config.sramBufferNum = 64 << 10;

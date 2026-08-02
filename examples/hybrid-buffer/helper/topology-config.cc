@@ -81,6 +81,30 @@ Require(const YAML::Node& node,
     }
 }
 
+template <typename T>
+T
+Optional(const YAML::Node& node,
+         const std::string& key,
+         const std::string& path,
+         const std::string& sourcePath,
+         const T& defaultValue)
+{
+    const YAML::Node child = node[key];
+    if (!child)
+    {
+        return defaultValue;
+    }
+    try
+    {
+        return child.as<T>();
+    }
+    catch (const YAML::Exception& ex)
+    {
+        AbortYaml(sourcePath,
+                  "invalid value for '" + NodePath(path, key) + "': " + ex.what());
+    }
+}
+
 Type
 ParseType(const std::string& value, const std::string& sourcePath)
 {
@@ -260,6 +284,7 @@ ParseStarTrafficManager(const YAML::Node& node, const std::string& sourcePath)
 {
     auto keys = BaseTmKeys();
     keys.insert("egressBufferSize");
+    keys.insert("maxVOQSize");
     keys.insert("hostQueueDiscBytes");
     RejectUnknownKeys(node, keys, "TrafficManager", sourcePath);
 
@@ -279,6 +304,7 @@ ParseStarTrafficManager(const YAML::Node& node, const std::string& sourcePath)
                       tm.wcacheChunkNum,
                       tm.dramConfigPath);
     tm.egressBufferSize = Require<uint64_t>(node, "egressBufferSize", "TrafficManager", sourcePath);
+    tm.maxVOQSize = Optional<uint64_t>(node, "maxVOQSize", "TrafficManager", sourcePath, 0);
     tm.hostQueueDiscBytes =
         Require<uint64_t>(node, "hostQueueDiscBytes", "TrafficManager", sourcePath);
     return tm;

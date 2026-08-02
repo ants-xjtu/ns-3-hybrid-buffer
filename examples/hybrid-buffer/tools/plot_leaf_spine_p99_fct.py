@@ -13,11 +13,17 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 
 
-BM_ORDER = ["dt-sram", "dt-evict", "bbm", "occamy", "pushout", "themis"]
+BM_ORDER = ["dt-sram", "dt-evict", "bbm", "occamy", "pushout", "themis", "dt-spill", "dt-bandwidth-aware", "dt-proactive", "bbm-reactive", "bbm-pushout", "bbm-bandwidth-agnostic"]
 BM_LABELS = {
     "dt-sram": "DT-SRAM",
     "dt-evict": "DT-EVICT",
+    "dt-spill": "DT-SPILL",
+    "dt-bandwidth-aware": "DT-Bandwidth-Aware",
+    "dt-proactive": "DT-Proactive",
     "bbm": "BBM",
+    "bbm-reactive": "BBM-Reactive",
+    "bbm-pushout": "BBM-Pushout",
+    "bbm-bandwidth-agnostic": "BBM-Bandwidth-Agnostic",
     "occamy": "OCCAMY",
     "pushout": "PUSHOUT",
     "themis": "THEMIS",
@@ -25,7 +31,13 @@ BM_LABELS = {
 BM_STYLES = {
     "dt-sram": {"color": "#404040", "marker": "s"},
     "dt-evict": {"color": "#a00000", "marker": "o"},
+    "dt-spill": {"color": "#0072b2", "marker": "v"},
+    "dt-bandwidth-aware": {"color": "#d55e00", "marker": "h"},
+    "dt-proactive": {"color": "#009e73", "marker": "<"},
     "bbm": {"color": "#00a000", "marker": "x"},
+    "bbm-reactive": {"color": "#00bfc4", "marker": "^"},
+    "bbm-pushout": {"color": "#cc79a7", "marker": "D"},
+    "bbm-bandwidth-agnostic": {"color": "#4d4d4d", "marker": "P"},
     "occamy": {"color": "#5060d0", "marker": ">"},
     "pushout": {"color": "#f25900", "marker": "+"},
     "themis": {"color": "#500050", "marker": "*"},
@@ -408,8 +420,16 @@ def plot_metric(
     axes[-1].set_xlabel("Message Size")
     fig.suptitle(metric_spec["title"])
     if legend_handles:
-        axes[0].legend(legend_handles, legend_labels, loc="best", frameon=True)
-    fig.tight_layout(rect=(0, 0, 1, 0.95))
+        fig.legend(
+            legend_handles,
+            legend_labels,
+            loc="lower center",
+            bbox_to_anchor=(0.5, 0.01),
+            ncol=min(3, len(legend_handles)),
+            frameon=True,
+            fontsize="small",
+        )
+    fig.tight_layout(rect=(0, 0.15, 1, 0.95))
 
     output_png.parent.mkdir(parents=True, exist_ok=True)
     output_pdf = output_png.with_suffix(".pdf")

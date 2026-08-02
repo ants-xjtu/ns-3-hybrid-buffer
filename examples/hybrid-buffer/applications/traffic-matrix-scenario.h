@@ -31,9 +31,17 @@ struct TrafficMatrixScenario
     std::vector<TrafficMatrixEpoch> epochs;
 };
 
+struct TrafficMatrixPortSelection
+{
+    TrafficMatrixScenario scenario;
+    std::vector<uint32_t> originalPortToReducedPort;
+};
+
 TrafficMatrixScenario LoadTrafficMatrixScenario(const std::string& matrixFile);
 void ValidateTrafficMatrixScenario(const TrafficMatrixScenario& scenario,
                                    const std::string& sourcePath);
+TrafficMatrixPortSelection ReduceTrafficMatrixPorts(const TrafficMatrixScenario& scenario,
+                                                     uint32_t portCount);
 
 } // namespace hb
 

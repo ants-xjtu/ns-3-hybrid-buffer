@@ -5,6 +5,7 @@ import copy
 import csv
 import logging
 import os
+import re
 import shutil
 import xml.etree.ElementTree as ET
 from collections import defaultdict
@@ -21,20 +22,32 @@ from matplotlib.markers import MarkerStyle
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 DEFAULT_RESULTS_ROOT = (
-    REPO_ROOT / "results" / "star-sim-backbone-random-onoff" / "star-sim-backbone-matrix"
+    REPO_ROOT
+    / "results"
+    / "star-sim-backbone"
+    / "traffic-matrix"
 )
 DEFAULT_OUTPUT_DIR = DEFAULT_RESULTS_ROOT / "summary"
 TEST_NAME = "star-sim-backbone-matrix"
-TOPOLOGY_KINDS = ("geant22", "germany50")
-BMS = ["dt-evict", "bbm", "occamy", "pushout", "themis"]
+TOPOLOGY_KINDS = ("brain", "geant22", "germany17", "germany50")
+BMS = ["dt-evict", "bbm", "occamy", "pushout", "themis", "dt-spill", "dt-bandwidth-aware", "dt-proactive", "bbm-reactive", "bbm-pushout", "bbm-bandwidth-agnostic"]
+DT_VARIANT_BMS = ("dt-spill", "dt-bandwidth-aware", "dt-proactive")
+BBM_VARIANT_BMS = ("bbm-reactive", "bbm-pushout", "bbm-bandwidth-agnostic")
+SUMMARY_BMS = [bm for bm in BMS if bm not in DT_VARIANT_BMS + BBM_VARIANT_BMS]
 BM_DIR_NAMES = {
     "dt-evict": "DT-EVICT",
+    "dt-spill": "DT-SPILL",
+    "dt-bandwidth-aware": "DT-BANDWIDTH-AWARE",
+    "dt-proactive": "DT-PROACTIVE",
     "bbm": "BBM",
+    "bbm-reactive": "BBM-Reactive",
+    "bbm-pushout": "BBM-Pushout",
+    "bbm-bandwidth-agnostic": "BBM-Bandwidth-Agnostic",
     "occamy": "OCCAMY",
     "pushout": "PUSHOUT",
     "themis": "THEMIS",
 }
-markers = ("o", "x", ">", "+", "*")
+markers = ("o", "x", ">", "+", "*", "v", "h", "<", "^", "D", "P")
 mstyles = []
 for marker in markers:
     mstyle = MarkerStyle(
@@ -50,41 +63,24 @@ colors = (
     "#5060d0",
     "#f25900",
     "#500050",
-    "#ffb700",
-    "#000000",
-    "#808080",
+    "#0072b2",
+    "#d55e00",
+    "#009e73",
+    "#00bfc4",
+    "#cc79a7",
+    "#4d4d4d",
 )
-markerstyles = (
+markerstyles = tuple(
     {
-        "marker": mstyles[0],
+        "marker": mstyles[index],
         "markevery": 1,
         "markersize": 15,
         "markerfacecolor": "None",
-    },
-    {
-        "marker": mstyles[1],
-        "markevery": 1,
-        "markerfacecolor": "None",
-    },
-    {
-        "marker": mstyles[2],
-        "markersize": 15,
-        "markevery": 1,
-    },
-    {
-        "marker": mstyles[3],
-        "markevery": 1,
-        "markersize": 20,
-        "markerfacecolor": "None",
-    },
-    {
-        "marker": mstyles[4],
-        "markevery": 1,
-        "markersize": 20,
-    },
+    }
+    for index in range(len(BMS))
 )
 style_fname = "paper.mplstyle"
-LOGGER = logging.getLogger("random_onoff_summary")
+LOGGER = logging.getLogger("traffic_matrix_summary")
 BM_STYLES = {
     bm: {
         "color": colors[index],
@@ -92,6 +88,25 @@ BM_STYLES = {
     }
     for index, bm in enumerate(BMS)
 }
+
+
+def add_compact_legend(fig, ax) -> None:
+    handles, labels = ax.get_legend_handles_labels()
+    if handles:
+        fig.legend(
+            handles,
+            labels,
+            loc="lower center",
+            bbox_to_anchor=(0.5, 0.01),
+            ncol=min(3, len(handles)),
+            frameon=True,
+            fontsize="small",
+        )
+        fig.tight_layout(rect=(0, 0.17, 1, 1), pad=1.4)
+    else:
+        fig.tight_layout(pad=1.4)
+
+
 USAGE_SPECS = {
     "sram": {
         "file_prefix": "tm-stats",
@@ -125,56 +140,81 @@ SUMMARY_PLOTS = (
     {
         "metric": "total_dropped_pkts",
         "output_png": "drop-pkts-vs-load.png",
-        "title": "Random OnOff Total Dropped Packets vs Load",
-        "ylabel": "Total Dropped Packets",
+        "title": "Total Dropped Packets vs. Load",
+        "ylabel": "Total Dropped Packets (packets)",
     },
     {
         "metric": "total_dropped_bytes",
         "output_png": "drop-bytes-vs-load.png",
-        "title": "Random OnOff Total Dropped Bytes vs Load",
-        "ylabel": "Total Dropped Bytes",
+        "title": "Total Dropped Bytes vs. Load",
+        "ylabel": "Total Dropped Bytes (B)",
     },
     {
         "metric": "drop_rate",
         "output_png": "drop-rate-vs-load.png",
-        "title": "Random OnOff Drop Rate vs Load",
-        "ylabel": "Drop Rate",
+        "title": "Drop Rate vs. Load",
+        "ylabel": "Drop Rate (%)",
+        "scale": 100.0,
     },
     {
         "metric": "sram_dropped_pkts",
         "output_png": "sram-dropped-pkts-vs-load.png",
-        "title": "Random OnOff SRAM Dropped Packets vs Load",
-        "ylabel": "SRAM Dropped Packets",
+        "title": "SRAM Dropped Packets vs. Load",
+        "ylabel": "SRAM Dropped Packets (packets)",
     },
     {
         "metric": "dram_dropped_pkts",
         "output_png": "dram-dropped-pkts-vs-load.png",
-        "title": "Random OnOff DRAM Dropped Packets vs Load",
-        "ylabel": "DRAM Dropped Packets",
+        "title": "DRAM Dropped Packets vs. Load",
+        "ylabel": "DRAM Dropped Packets (packets)",
     },
     {
         "metric": "avg_sram_buffered_bytes",
         "output_png": "avg-sram-buffered-bytes-vs-load.png",
-        "title": "Random OnOff Average SRAM Buffered Bytes vs Load",
-        "ylabel": "Average SRAM Buffered Bytes",
+        "title": "Average SRAM Buffered Bytes vs. Load",
+        "ylabel": "Average SRAM Buffered Bytes (B)",
     },
     {
         "metric": "avg_dram_buffered_bytes",
         "output_png": "avg-dram-buffered-bytes-vs-load.png",
-        "title": "Random OnOff Average DRAM Buffered Bytes vs Load",
-        "ylabel": "Average DRAM Buffered Bytes",
+        "title": "Average DRAM Buffered Bytes vs. Load",
+        "ylabel": "Average DRAM Buffered Bytes (B)",
     },
     {
         "metric": "avg_total_buffered_bytes",
         "output_png": "avg-total-buffered-bytes-vs-load.png",
-        "title": "Random OnOff Average Total Buffered Bytes vs Load",
-        "ylabel": "Average Total Buffered Bytes",
+        "title": "Average Total Buffered Bytes vs. Load",
+        "ylabel": "Average Total Buffered Bytes (B)",
     },
     {
         "metric": "avg_wcache_usage_bytes",
         "output_png": "avg-wcache-usage-bytes-vs-load.png",
-        "title": "Random OnOff Average WCACHE Usage vs Load",
-        "ylabel": "Average WCACHE Usage Bytes",
+        "title": "Average WCACHE Usage vs. Load",
+        "ylabel": "Average WCACHE Usage (B)",
+    },
+    {
+        "metric": "peak_sram_buffered_bytes",
+        "output_png": "peak-sram-buffered-bytes-vs-load.png",
+        "title": "Peak SRAM Buffered Bytes vs. Load",
+        "ylabel": "Peak SRAM Buffered Bytes (B)",
+    },
+    {
+        "metric": "peak_dram_buffered_bytes",
+        "output_png": "peak-dram-buffered-bytes-vs-load.png",
+        "title": "Peak DRAM Buffered Bytes vs. Load",
+        "ylabel": "Peak DRAM Buffered Bytes (B)",
+    },
+    {
+        "metric": "peak_total_buffered_bytes",
+        "output_png": "peak-total-buffered-bytes-vs-load.png",
+        "title": "Peak Total Buffered Bytes vs. Load",
+        "ylabel": "Peak Total Buffered Bytes (B)",
+    },
+    {
+        "metric": "peak_wcache_bytes",
+        "output_png": "peak-wcache-usage-bytes-vs-load.png",
+        "title": "Peak WCACHE Usage vs. Load",
+        "ylabel": "Peak WCACHE Usage (B)",
     },
 )
 
@@ -245,8 +285,6 @@ class LinePlot(Plot):
         plot_args.update(kwargs)
         lines = self.axes[axid].plot(x, y, **plot_args)
         self.n_lines[axid] += 1
-        if "label" in plot_args:
-            self.axes[axid].legend(loc="best")
         return lines
 
 
@@ -270,10 +308,18 @@ def get_bm_plot_args(bm: str, markevery: int = 1) -> dict[str, object]:
     return plot_args
 
 
+def parse_bm_filter(value: str) -> list[str]:
+    requested = [item.strip().lower() for item in value.replace(",", " ").split() if item.strip()]
+    invalid = [bm for bm in requested if bm not in BMS]
+    if invalid:
+        raise argparse.ArgumentTypeError(f"invalid BM(s): {invalid}; valid options: {BMS}")
+    return list(dict.fromkeys(requested))
+
+
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description=(
-            "Summarize random-onoff backbone runs and generate per-kind load-vs-metric plots "
+            "Summarize traffic-matrix backbone runs and generate overall load-vs-metric plots "
             "with all BM modes on the same figure."
         )
     )
@@ -281,7 +327,11 @@ def parse_args() -> argparse.Namespace:
         "--results-root",
         type=Path,
         default=DEFAULT_RESULTS_ROOT,
-        help="Root directory containing <kind>/<BM>/load-<value> results",
+        help=(
+            "Root directory containing traffic-matrix runs. Supports legacy <kind>/<BM>/load-*, "
+            "<scenario>/<bm>/<rate>G-<load>%, and "
+            "<scenario>/<feature>/<bm>/<rate>G-<load>% layouts"
+        ),
     )
     parser.add_argument(
         "--output-dir",
@@ -293,6 +343,12 @@ def parse_args() -> argparse.Namespace:
         "--test-name",
         default=None,
         help="Scenario test name. Defaults to auto-detect per run directory.",
+    )
+    parser.add_argument(
+        "--bm",
+        type=parse_bm_filter,
+        default=list(SUMMARY_BMS),
+        help="BM list to include, comma- or space-separated. Default: non-BBM-ablation modes.",
     )
     parser.add_argument(
         "--log-level",
@@ -316,9 +372,11 @@ def infer_test_name(run_dir: Path, explicit_test_name: str | None) -> str:
         return explicit_test_name
 
     for prefix in ["flow-monitor-", "tm-stats-", "wcache-usage-"]:
-        matches = sorted(run_dir.glob(f"{prefix}*.xml")) if prefix == "flow-monitor-" else sorted(
-            run_dir.glob(f"{prefix}*.csv")
-        )
+        if prefix == "flow-monitor-":
+            matches = sorted((run_dir / "flow-monitor").glob(f"{prefix}*.xml"))
+            matches.extend(sorted(run_dir.glob(f"{prefix}*.xml")))
+        else:
+            matches = sorted(run_dir.glob(f"{prefix}*.csv"))
         if matches:
             return matches[0].stem.removeprefix(prefix)
 
@@ -339,11 +397,18 @@ def summarize_flow_monitor(xml_path: Path) -> dict[str, int | float]:
         "xml_lost_packets": 0,
     }
     for flow in flow_stats:
+        lost_packets = int(flow.attrib.get("lostPackets", 0))
+        if lost_packets != 0:
+            flow_id = flow.attrib.get("flowId", "unknown")
+            raise ValueError(
+                f"FlowMonitor lostPackets must be zero: {xml_path} "
+                f"(flowId={flow_id}, lostPackets={lost_packets})"
+            )
         totals["tx_packets"] += int(flow.attrib.get("txPackets", 0))
         totals["rx_packets"] += int(flow.attrib.get("rxPackets", 0))
         totals["tx_bytes"] += int(flow.attrib.get("txBytes", 0))
         totals["rx_bytes"] += int(flow.attrib.get("rxBytes", 0))
-        totals["xml_lost_packets"] += int(flow.attrib.get("lostPackets", 0))
+        totals["xml_lost_packets"] += lost_packets
 
     totals["total_dropped_pkts"] = totals["tx_packets"] - totals["rx_packets"]
     totals["total_dropped_bytes"] = totals["tx_bytes"] - totals["rx_bytes"]
@@ -395,7 +460,9 @@ def build_usage_path(run_dir: Path, test_name: str, usage_key: str) -> Path:
 
 
 def build_flow_monitor_path(run_dir: Path, test_name: str) -> Path:
-    return run_dir / f"flow-monitor-{test_name}.xml"
+    filename = f"flow-monitor-{test_name}.xml"
+    paths = (run_dir / "flow-monitor" / filename, run_dir / filename)
+    return next((path for path in paths if path.is_file()), paths[0])
 
 
 def read_case_status(run_dir: Path) -> str:
@@ -482,6 +549,7 @@ def summarize_single_run(
     load_label: str,
     run_dir: Path,
     test_name: str | None,
+    bms: list[str] | None = None,
 ) -> tuple[dict[str, object], dict[str, list[tuple[float, int]]]] | None:
     run_test_name = infer_test_name(run_dir, test_name)
     sampled_epochs = read_sampled_epochs(run_dir)
@@ -532,6 +600,7 @@ def summarize_single_run(
         "peak_wcache_bytes": 0,
         "peak_sram_buffered_bytes": 0,
         "peak_dram_buffered_bytes": 0,
+        "peak_total_buffered_bytes": 0,
         "avg_sram_buffered_bytes": 0.0,
         "avg_dram_buffered_bytes": 0.0,
         "avg_total_buffered_bytes": 0.0,
@@ -543,6 +612,10 @@ def summarize_single_run(
         row["avg_total_buffered_bytes"] = compute_average_from_rows(
             tm_stats_rows,
             "total_buffered_bytes",
+        )
+        row["peak_total_buffered_bytes"] = max(
+            (value for _, value in read_time_series_from_rows(tm_stats_rows, "total_buffered_bytes")),
+            default=0,
         )
 
     usage_series: dict[str, list[tuple[float, int]]] = {}
@@ -600,8 +673,11 @@ def aggregate_run_group(
         "avg_dram_buffered_bytes",
         "avg_total_buffered_bytes",
         "avg_wcache_usage_bytes",
+    )
+    peak_fields = (
         "peak_sram_buffered_bytes",
         "peak_dram_buffered_bytes",
+        "peak_total_buffered_bytes",
         "peak_wcache_bytes",
     )
 
@@ -616,6 +692,8 @@ def aggregate_run_group(
     }
     for field in average_fields:
         row[field] = sum(float(run_row[field]) for run_row in run_rows) / len(run_rows)
+    for field in peak_fields:
+        row[field] = max(float(run_row.get(field, 0.0)) for run_row in run_rows)
 
     aggregated_usage = {
         usage_key: aggregate_usage_series(
@@ -630,9 +708,85 @@ def aggregate_run_group(
     return row, aggregated_usage
 
 
+def infer_kind_from_path(path: Path) -> str | None:
+    for candidate in (path, *path.parents):
+        name = candidate.name.lower()
+        for kind in TOPOLOGY_KINDS:
+            if kind in name:
+                return kind
+    return None
+
+
+def add_bm_layout(
+    layouts: list[tuple[str, str, Path]],
+    seen: set[tuple[str, str, str]],
+    kind: str,
+    bm: str,
+    bm_dir: Path,
+) -> None:
+    key = (kind, bm, str(bm_dir.resolve()))
+    if key in seen or not bm_dir.is_dir():
+        return
+    seen.add(key)
+    layouts.append((kind, bm, bm_dir))
+
+
+def discover_bm_layouts(results_root: Path) -> list[tuple[str, str, Path]]:
+    layouts: list[tuple[str, str, Path]] = []
+    seen: set[tuple[str, str, str]] = set()
+
+    # Legacy layout: <results-root>/<kind>/<BM>/load-*.
+    for kind in TOPOLOGY_KINDS:
+        kind_dir = results_root / kind
+        for bm in BMS:
+            add_bm_layout(layouts, seen, kind, bm, kind_dir / BM_DIR_NAMES[bm])
+
+    # New single-scenario layout: <scenario>/<bm>/<rate>G-<load>%.
+    direct_kind = infer_kind_from_path(results_root)
+    if direct_kind is not None:
+        for bm in BMS:
+            add_bm_layout(layouts, seen, direct_kind, bm, results_root / bm)
+            add_bm_layout(layouts, seen, direct_kind, bm, results_root / BM_DIR_NAMES[bm])
+
+    # New run-root layouts: <run-root>/<scenario>/<bm>/<rate>G-<load>% and
+    # <run-root>/<scenario>/<feature>/<bm>/<rate>G-<load>%.
+    if results_root.is_dir():
+        for scenario_dir in sorted(path for path in results_root.iterdir() if path.is_dir()):
+            scenario_kind = infer_kind_from_path(scenario_dir)
+            if scenario_kind is None:
+                continue
+            for bm in BMS:
+                add_bm_layout(layouts, seen, scenario_kind, bm, scenario_dir / bm)
+                add_bm_layout(layouts, seen, scenario_kind, bm, scenario_dir / BM_DIR_NAMES[bm])
+            for feature_dir in sorted(path for path in scenario_dir.iterdir() if path.is_dir()):
+                for bm in BMS:
+                    add_bm_layout(layouts, seen, scenario_kind, bm, feature_dir / bm)
+                    add_bm_layout(layouts, seen, scenario_kind, bm, feature_dir / BM_DIR_NAMES[bm])
+
+    return layouts
+
+
+def parse_load_dir_name(name: str) -> tuple[str, float]:
+    if name.startswith("load-"):
+        return name.removeprefix("load-"), float(name.removeprefix("load-"))
+
+    match = re.fullmatch(r"[0-9]+(?:\.[0-9]+)?G-([0-9]+(?:\.[0-9]+)?)%", name)
+    if match is None:
+        raise ValueError(f"unsupported load directory name: {name}")
+    return match.group(1), float(match.group(1))
+
+
+def load_dir_sort_key(path: Path) -> float:
+    try:
+        return parse_load_dir_name(path.name)[1]
+    except ValueError:
+        return float("inf")
+
+
 def collect_rows(
     results_root: Path,
     test_name: str | None,
+    bms: list[str] | None = None,
 ) -> tuple[
     list[dict[str, object]],
     list[dict[str, object]],
@@ -644,94 +798,93 @@ def collect_rows(
         lambda: defaultdict(kind_scenario_usage_factory)
     )
 
-    LOGGER.info("Scanning random-onoff results root %s", results_root)
-    for kind in TOPOLOGY_KINDS:
-        kind_dir = results_root / kind
-        if not kind_dir.is_dir():
-            LOGGER.info("Skipping kind %s: directory not found at %s", kind, kind_dir)
-            continue
+    LOGGER.info("Scanning traffic-matrix results root %s", results_root)
+    bm_layouts = discover_bm_layouts(results_root)
+    LOGGER.info("Discovered %d BM result directory(s)", len(bm_layouts))
 
-        for bm in BMS:
-            bm_dir = kind_dir / BM_DIR_NAMES[bm]
-            if not bm_dir.is_dir():
-                LOGGER.info("Skipping BM %s for %s: directory not found at %s", bm, kind, bm_dir)
+    selected_bms = set(BMS if bms is None else bms)
+    for kind, bm, bm_dir in bm_layouts:
+        if bm not in selected_bms:
+            continue
+        run_dirs = sorted(
+            [
+                path
+                for path in bm_dir.iterdir()
+                if path.is_dir() and load_dir_sort_key(path) != float("inf")
+            ],
+            key=load_dir_sort_key,
+        )
+        LOGGER.info("Found %d load directory(s) for %s/%s at %s", len(run_dirs), kind, bm, bm_dir)
+        for load_index, load_dir in enumerate(run_dirs, start=1):
+            load_label, _ = parse_load_dir_name(load_dir.name)
+            epoch_run_dirs = discover_run_dirs(load_dir)
+            if not epoch_run_dirs:
+                LOGGER.warning("Skipping %s: no completed epoch runs found", load_dir)
                 continue
 
-            run_dirs = sorted(
-                [path for path in bm_dir.iterdir() if path.is_dir() and path.name.startswith("load-")],
-                key=lambda path: float(path.name.removeprefix("load-")),
+            LOGGER.info(
+                "Processing %s %s load %d/%d: %s with %d epoch run(s)",
+                kind,
+                bm,
+                load_index,
+                len(run_dirs),
+                load_dir,
+                len(epoch_run_dirs),
             )
-            LOGGER.info("Found %d load directory(s) for %s/%s", len(run_dirs), kind, bm)
-            for load_index, load_dir in enumerate(run_dirs, start=1):
-                load_label = load_dir.name.removeprefix("load-")
-                epoch_run_dirs = discover_run_dirs(load_dir)
-                if not epoch_run_dirs:
-                    LOGGER.warning("Skipping %s: no completed epoch runs found", load_dir)
-                    continue
 
-                LOGGER.info(
-                    "Processing %s %s load %d/%d: %s with %d epoch run(s)",
-                    kind,
-                    bm,
-                    load_index,
-                    len(run_dirs),
-                    load_dir,
-                    len(epoch_run_dirs),
-                )
-
-                load_rows: list[dict[str, object]] = []
-                load_usage_maps: list[dict[str, list[tuple[float, int]]]] = []
-                for epoch_index, run_dir in enumerate(epoch_run_dirs, start=1):
-                    status = read_case_status(run_dir)
-                    if status != "OK":
-                        LOGGER.warning(
-                            "Skipping %s: case.status=%r (expected 'OK')",
-                            run_dir,
-                            status,
-                        )
-                        continue
-
-                    LOGGER.info(
-                        "Processing %s %s epoch %d/%d: %s",
-                        kind,
-                        bm,
-                        epoch_index,
-                        len(epoch_run_dirs),
+            load_rows: list[dict[str, object]] = []
+            load_usage_maps: list[dict[str, list[tuple[float, int]]]] = []
+            for epoch_index, run_dir in enumerate(epoch_run_dirs, start=1):
+                status = read_case_status(run_dir)
+                if status != "OK":
+                    LOGGER.warning(
+                        "Skipping %s: case.status=%r (expected 'OK')",
                         run_dir,
+                        status,
                     )
-                    run_summary = summarize_single_run(kind, bm, load_label, run_dir, test_name)
-                    if run_summary is None:
-                        continue
-                    run_row, usage_map = run_summary
-                    epoch_rows.append(run_row)
-                    load_rows.append(run_row)
-                    load_usage_maps.append(usage_map)
-
-                if not load_rows:
-                    LOGGER.warning("Skipping %s: no usable epoch runs found", load_dir)
                     continue
 
-                row, aggregated_usage = aggregate_run_group(
-                    kind,
-                    bm,
-                    load_label,
-                    load_dir,
-                    load_rows,
-                    load_usage_maps,
-                )
-                rows.append(row)
-                for usage_key, series in aggregated_usage.items():
-                    if series:
-                        scenario_usage[kind][load_label][usage_key][bm] = series
                 LOGGER.info(
-                    "Finished %s %s load=%s: total_drop_pkts=%s sram_drop_pkts=%s dram_drop_pkts=%s",
+                    "Processing %s %s epoch %d/%d: %s",
                     kind,
                     bm,
-                    load_label,
-                    row["total_dropped_pkts"],
-                    row["sram_dropped_pkts"],
-                    row["dram_dropped_pkts"],
+                    epoch_index,
+                    len(epoch_run_dirs),
+                    run_dir,
                 )
+                run_summary = summarize_single_run(kind, bm, load_label, run_dir, test_name)
+                if run_summary is None:
+                    continue
+                run_row, usage_map = run_summary
+                epoch_rows.append(run_row)
+                load_rows.append(run_row)
+                load_usage_maps.append(usage_map)
+
+            if not load_rows:
+                LOGGER.warning("Skipping %s: no usable epoch runs found", load_dir)
+                continue
+
+            row, aggregated_usage = aggregate_run_group(
+                kind,
+                bm,
+                load_label,
+                load_dir,
+                load_rows,
+                load_usage_maps,
+            )
+            rows.append(row)
+            for usage_key, series in aggregated_usage.items():
+                if series:
+                    scenario_usage[kind][load_label][usage_key][bm] = series
+            LOGGER.info(
+                "Finished %s %s load=%s: total_drop_pkts=%s sram_drop_pkts=%s dram_drop_pkts=%s",
+                kind,
+                bm,
+                load_label,
+                row["total_dropped_pkts"],
+                row["sram_dropped_pkts"],
+                row["dram_dropped_pkts"],
+            )
 
     rows.sort(key=lambda row: (str(row["kind"]), str(row["bm"]), float(row["load"])))
     epoch_rows.sort(
@@ -742,8 +895,8 @@ def collect_rows(
             str(row.get("epoch_label", "")),
         )
     )
-    LOGGER.info("Collected %d random-onoff summary row(s)", len(rows))
-    LOGGER.info("Collected %d random-onoff epoch summary row(s)", len(epoch_rows))
+    LOGGER.info("Collected %d traffic-matrix summary row(s)", len(rows))
+    LOGGER.info("Collected %d traffic-matrix epoch summary row(s)", len(epoch_rows))
     return rows, epoch_rows, {
         kind: dict(load_map)
         for kind, load_map in sorted(scenario_usage.items())
@@ -780,6 +933,7 @@ def write_summary_csv(rows: list[dict[str, object]], output_csv: Path, include_k
             "avg_wcache_usage_bytes",
             "peak_sram_buffered_bytes",
             "peak_dram_buffered_bytes",
+            "peak_total_buffered_bytes",
             "peak_wcache_bytes",
         ]
     )
@@ -793,184 +947,83 @@ def write_summary_csv(rows: list[dict[str, object]], output_csv: Path, include_k
         writer.writerows(rows)
 
 
-def plot_metric(rows: list[dict[str, object]], metric: str, output_png: Path, title: str, ylabel: str) -> None:
+def scenario_label(rows: list[dict[str, object]]) -> str:
+    """Return the topology name(s) represented by the current summary."""
+    return ", ".join(sorted({str(row["kind"]) for row in rows}))
+
+
+def plot_metric(
+    rows: list[dict[str, object]],
+    metric: str,
+    output_png: Path,
+    title: str,
+    ylabel: str,
+    scenario: str,
+    scale: float = 1.0,
+) -> None:
     LOGGER.info("Plotting summary metric %s to %s", metric, output_png)
     plot = LinePointPlot()
-    for bm in BMS:
-        bm_rows = [row for row in rows if row["bm"] == bm]
-        if not bm_rows:
-            continue
-        x = [float(row["load"]) for row in bm_rows]
-        y = [float(row[metric]) for row in bm_rows]
-        plot.plot(
-            x,
-            y,
-            label=bm,
-            **get_bm_plot_args(bm),
-        )
+    kinds = sorted({str(row["kind"]) for row in rows})
+    split_by_kind = len(kinds) > 1
+    plotted = False
 
-    plot.ax.set_title(title)
-    plot.ax.set_xlabel("Target Load")
-    plot.ax.set_ylabel(ylabel)
-    plot.ax.legend(loc="best")
-    plot.savefig(output_png)
-
-
-def write_usage_csv(
-    kind: str,
-    load_label: str,
-    usage_key: str,
-    usage_by_bm: dict[str, list[tuple[float, int]]],
-    output_csv: Path,
-) -> None:
-    output_csv.parent.mkdir(parents=True, exist_ok=True)
-    LOGGER.info(
-        "Writing scenario usage CSV for %s kind=%s load=%s to %s",
-        usage_key,
-        kind,
-        load_label,
-        output_csv,
-    )
-    with output_csv.open("w", newline="", encoding="ascii") as handle:
-        writer = csv.DictWriter(handle, fieldnames=["kind", "load", "bm", "time", "value"])
-        writer.writeheader()
+    for kind in (kinds if split_by_kind else [None]):
         for bm in BMS:
-            for time_value, value in usage_by_bm.get(bm, []):
-                writer.writerow(
-                    {
-                        "kind": kind,
-                        "load": load_label,
-                        "bm": bm,
-                        "time": time_value,
-                        "value": value,
-                    }
-                )
+            bm_rows = [
+                row
+                for row in rows
+                if row["bm"] == bm and (kind is None or str(row["kind"]) == kind)
+            ]
+            if not bm_rows:
+                continue
+            bm_rows.sort(key=lambda row: float(row["load"]))
+            x = [float(row["load"]) for row in bm_rows]
+            y = [float(row[metric]) * scale for row in bm_rows]
+            label = bm if kind is None else f"{kind}/{bm}"
+            plot.plot(
+                x,
+                y,
+                label=label,
+                **get_bm_plot_args(bm),
+            )
+            plotted = True
 
-
-def plot_usage_by_scenario(
-    kind: str,
-    load_label: str,
-    usage_key: str,
-    usage_by_bm: dict[str, list[tuple[float, int]]],
-    output_png: Path,
-) -> None:
-    spec = USAGE_SPECS[usage_key]
-    LOGGER.info(
-        "Plotting scenario usage for %s kind=%s load=%s to %s",
-        usage_key,
-        kind,
-        load_label,
-        output_png,
-    )
-    plot = LinePointPlot()
-    for bm in BMS:
-        series = usage_by_bm.get(bm)
-        if not series:
-            continue
-        x = [time_value for time_value, _ in series]
-        y = [value for _, value in series]
-        plot.plot(
-            x,
-            y,
-            label=bm,
-            linewidth=1.5,
-            **get_bm_plot_args(bm, markevery=max(1, len(x) // 20)),
-        )
-
-    plot.ax.set_title(f"Random OnOff {spec['label']} vs Time ({kind}, load={load_label})")
-    plot.ax.set_xlabel("Time (s)")
-    plot.ax.set_ylabel(spec["ylabel"])
-    plot.ax.legend(loc="best")
+    plot.ax.set_title(f"Traffic Matrix ({scenario}) {title}")
+    plot.ax.set_xlabel(r"Target Load (\%)")
+    plot.ax.set_ylabel(ylabel.replace("%", r"\%"))
+    add_compact_legend(plot.fig, plot.ax)
     plot.savefig(output_png)
 
-
-def write_scenario_usage_outputs(
-    kind: str,
-    scenario_usage: dict[str, dict[str, dict[str, list[tuple[float, int]]]]],
-    output_dir: Path,
-) -> None:
-    scenario_dir = output_dir / "scenario-usage"
-    LOGGER.info("Writing per-scenario usage outputs under %s", scenario_dir)
-    for load_label, usage_map in sorted(scenario_usage.items(), key=lambda item: float(item[0])):
-        for usage_key, usage_by_bm in usage_map.items():
-            if not usage_by_bm:
-                LOGGER.info("Skipping %s for %s load=%s: no data", usage_key, kind, load_label)
-                continue
-            write_usage_csv(
-                kind,
-                load_label,
-                usage_key,
-                usage_by_bm,
-                scenario_dir / f"load-{load_label}-{USAGE_SPECS[usage_key]['output_stem']}-by-bm.csv",
-            )
-            plot_usage_by_scenario(
-                kind,
-                load_label,
-                usage_key,
-                usage_by_bm,
-                scenario_dir / f"load-{load_label}-{USAGE_SPECS[usage_key]['output_stem']}-by-bm.png",
-            )
-
-
-def write_kind_outputs(
-    kind: str,
-    rows: list[dict[str, object]],
-    epoch_rows: list[dict[str, object]],
-    scenario_usage: dict[str, dict[str, dict[str, list[tuple[float, int]]]]],
-    kind_output_dir: Path,
-) -> None:
-    kind_output_dir.mkdir(parents=True, exist_ok=True)
-    output_csv = kind_output_dir / "random-onoff-summary.csv"
-    epoch_output_csv = kind_output_dir / "random-onoff-epoch-summary.csv"
-    write_summary_csv(rows, output_csv, include_kind=False)
-    write_summary_csv(epoch_rows, epoch_output_csv, include_kind=False)
-    LOGGER.info(
-        "Skipping per-load scenario usage plots for %s; keeping only summary outputs",
-        kind,
-    )
-
-    for spec in SUMMARY_PLOTS:
-        plot_metric(
-            rows,
-            spec["metric"],
-            kind_output_dir / spec["output_png"],
-            f"{spec['title']} ({kind})",
-            spec["ylabel"],
-        )
 
 
 def main() -> int:
     args = parse_args()
     configure_logging(getattr(args, "log_level", "INFO"))
     LOGGER.info(
-        "Starting random-onoff summary: results_root=%s output_dir=%s test_name=%s",
+        "Starting traffic-matrix summary: results_root=%s output_dir=%s test_name=%s",
         args.results_root,
         args.output_dir,
         args.test_name,
     )
-    rows, epoch_rows, scenario_usage = collect_rows(args.results_root, args.test_name)
+    rows, _, _ = collect_rows(args.results_root, args.test_name, args.bm)
     if not rows:
-        raise ValueError(f"no matching random-onoff run directories found under {args.results_root}")
+        raise ValueError(f"no matching traffic-matrix run directories found under {args.results_root}")
 
-    output_csv = args.output_dir / "random-onoff-summary.csv"
-    epoch_output_csv = args.output_dir / "random-onoff-epoch-summary.csv"
+    output_csv = args.output_dir / "traffic-matrix-summary.csv"
     write_summary_csv(rows, output_csv, include_kind=True)
-    write_summary_csv(epoch_rows, epoch_output_csv, include_kind=True)
 
-    for kind in TOPOLOGY_KINDS:
-        kind_rows = [row for row in rows if row["kind"] == kind]
-        kind_epoch_rows = [row for row in epoch_rows if row["kind"] == kind]
-        if not kind_rows:
-            continue
-        write_kind_outputs(
-            kind,
-            kind_rows,
-            kind_epoch_rows,
-            scenario_usage.get(kind, {}),
-            args.output_dir / kind,
+    for spec in SUMMARY_PLOTS:
+        plot_metric(
+            rows,
+            spec["metric"],
+            args.output_dir / spec["output_png"],
+            spec["title"],
+            spec["ylabel"],
+            scenario_label(rows),
+            float(spec.get("scale", 1.0)),
         )
 
-    LOGGER.info("Finished random-onoff summary for %s", args.results_root)
+    LOGGER.info("Finished traffic-matrix summary for %s", args.results_root)
     print(f"Wrote summary CSV to {output_csv}")
     print(f"Wrote plots to {args.output_dir}")
     return 0

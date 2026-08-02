@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Batch entrypoint for relative-UDP single-switch buffer/VOQ plots."""
+"""Batch entrypoint for pcap-trace single-switch buffer/VOQ plots."""
 
 from __future__ import annotations
 
@@ -17,7 +17,7 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 DEFAULT_RUNS_ROOT = (
-    REPO_ROOT / "results" / "star-sim-backbone-tests" / "relative-udp-variants" / "runs"
+    REPO_ROOT / "results" / "star-sim-backbone" / "pcap-trace"
 )
 DEFAULT_TRACE_ROOT = REPO_ROOT / "examples" / "hybrid-buffer" / "star-sim-backbone-tests" / "traces"
 DEFAULT_TEST_NAME = "star-sim-backbone-trace"
@@ -41,7 +41,7 @@ class RunTarget:
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description="Generate per-run single-switch buffer/VOQ plots for relative UDP result trees."
+        description="Generate per-run single-switch buffer/VOQ plots for pcap-trace result trees."
     )
     parser.add_argument("--runs-root", type=Path, default=DEFAULT_RUNS_ROOT, help=f"Default: {DEFAULT_RUNS_ROOT}")
     parser.add_argument(
@@ -57,7 +57,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--bin-us", type=int, default=10, help="VOQ bandwidth bin in microseconds")
     parser.add_argument("--port-count", type=int, default=32, help="Port count for relative trace reconstruction")
     parser.add_argument("--default-traffic-class", type=int, default=7, help="Default traffic class")
-    parser.add_argument("--enable-8qos", action="store_true", help="Map relative UDP flows to TC=dport%%8")
+    parser.add_argument("--enable-8qos", action="store_true", help="Map pcap-trace flows to TC=dport % 8")
     parser.add_argument("--top-voq", type=int, default=0, help="Plot top N VOQs by peak total bytes; 0 plots all")
     parser.add_argument("--summary-only", action="store_true", help="Write CSVs but skip PNG/PDF plots")
     parser.add_argument("--jobs", type=int, default=32, help="Number of parallel plotting workers. Default: 1")
@@ -272,7 +272,7 @@ def main() -> int:
     for warning in warnings:
         warn(warning)
     if not targets:
-        print("ERROR: no matching relative UDP runs found", file=sys.stderr)
+        print("ERROR: no matching pcap-trace runs found", file=sys.stderr)
         return 2
 
     jobs = max(1, args.jobs)

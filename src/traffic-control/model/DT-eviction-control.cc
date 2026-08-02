@@ -1,4 +1,5 @@
 #include "DT-eviction-control.h"
+
 #include "eviction-control.h"
 #include "off-chip-buffer.h"
 #include "on-chip-buffer.h"
@@ -19,11 +20,10 @@ NS_OBJECT_ENSURE_REGISTERED(DTEvictionControl);
 TypeId
 DTEvictionControl::GetTypeId()
 {
-    static TypeId tid = 
-        TypeId("ns3::DTEvictionControl")
-            .SetParent<EvictionControl>()
-            .SetGroupName("TrafficControl")
-            .AddConstructor<DTEvictionControl>();
+    static TypeId tid = TypeId("ns3::DTEvictionControl")
+                            .SetParent<EvictionControl>()
+                            .SetGroupName("TrafficControl")
+                            .AddConstructor<DTEvictionControl>();
     ;
     return tid;
 }
@@ -62,49 +62,56 @@ DTEvictionControl::DoCheckEviction()
 
     uint32_t minDramChunckNum = dramBufferSize / dramChunckSize;
 
-    for (uint32_t id = 0; id < voqManager->GetNVOQ(); id++) {
+    for (uint32_t id = 0; id < voqManager->GetNVOQ(); id++)
+    {
         VirtualOutputQueue::State state = voqManager->GetState(id);
         uint64_t sramBufferOccupy = voqManager->GetNSramBufferOccupy(id);
         uint64_t totalByte = voqManager->GetNTotalBytes(id);
         uint32_t tc = tm->MapVOQTC(id);
         double congestionAlpha = tm->GetPriorityDTEvictAlpha(tc);
-        
+
         bool sramOnly = voqManager->GetSramOnlyFlag(id);
         uint32_t evictLowTh = voqManager->GetEvictLowTh(id);
-        
-        if (tm->GetConfig().bufferModel == TrafficManagerConfig::BufferModel::DRAM_DIRECT) {
-            congestionAlpha = tm->GetPriorityDTDropAlpha(tc);
-        
-            if (!sramOnly) {
-                if (sramBufferOccupy > congestionAlpha * sramBufferRemain) {
-                    // evict this voq
+
+        if (!sramOnly)
+        {
+            if (state == VirtualOutputQueue::State::STABLE)
+            {
+                bool congested = false;
+                if (tm->GetConfig().dramTriggerMode ==
+                    TrafficManagerConfig::DramTriggerMode::PROACTIVE)
+                {
+                    congested = totalByte >= (1 << 20);
+                }
+                else
+                {
+                    congested = (sramBufferOccupy > congestionAlpha * sramBufferRemain) &&
+                                (totalByte > evictLowTh);
+                }
+                if (congested)
+                {
                     voqManager->SetState(id, VirtualOutputQueue::State::CONGEST);
-                } else {
-                    voqManager->SetState(id, VirtualOutputQueue::State::STABLE);
                 }
             }
-        } else {
-            congestionAlpha = tm->GetPriorityDTEvictAlpha(tc);
-
-            if (!sramOnly) {
-                if (state == VirtualOutputQueue::State::STABLE) {
-                    if ((sramBufferOccupy > congestionAlpha * sramBufferRemain) 
-                        && (totalByte > evictLowTh)) {
-                        // evict this voq
-                        voqManager->SetState(id, VirtualOutputQueue::State::CONGEST);
-                    }
-                } else if (state == VirtualOutputQueue::State::CONGEST) {
-                    if (totalByte <= evictLowTh) {
-                        voqManager->SetState(id, VirtualOutputQueue::State::STABLE);
-                    }
+            else if (state == VirtualOutputQueue::State::CONGEST)
+            {
+                if (totalByte <= evictLowTh)
+                {
+                    voqManager->SetState(id, VirtualOutputQueue::State::STABLE);
                 }
             }
         }
     }
 
+    // DRAM_DIRECT only redirects new arrivals; it must not push SRAM packets out.
+    if (tm->GetConfig().bufferModel != TrafficManagerConfig::BufferModel::SRAM_EVICT_DRAM)
+    {
+        return false;
+    }
+
     // do evict
-    if (dramBufferRemain >= 1 
-        && wcacheChunckRemain >= minDramChunckNum) {
+    if (dramBufferRemain >= 1 && wcacheChunckRemain >= minDramChunckNum)
+    {
         // std::cout << "need evict" << std::endl;
         return true;
     }

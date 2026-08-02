@@ -74,7 +74,8 @@ BuildAllToAllMatrices(const std::vector<std::vector<uint32_t>>& groups,
             const uint32_t groupSize = group.size();
             NS_ABORT_MSG_IF(groupSize < 2, "AllToAll requires group size >= 2");
 
-            std::vector<std::vector<uint64_t>> matrix(groupSize, std::vector<uint64_t>(groupSize, 0));
+            std::vector<std::vector<uint64_t>> matrix(groupSize,
+                                                      std::vector<uint64_t>(groupSize, 0));
             const uint64_t perSender = maxNodeRxBytes / (groupSize - 1);
             const uint64_t remainder = maxNodeRxBytes % (groupSize - 1);
 
@@ -120,21 +121,15 @@ ConfigureBufferManagement(AiWorkloadStarSimHelper& simHelper,
                           const std::string& bm,
                           bool keepFixedConfig = false)
 {
-    if (strcasecmp(bm.c_str(), "dt-evict") == 0)
+    if (simHelper.ConfigureDtVariant(bm))
     {
-        simHelper.SetBufferModel(TrafficManagerConfig::BufferModel::SRAM_EVICT_DRAM);
-        simHelper.SetBMPolicy(TrafficManagerConfig::BufferManagerPolicy::DT);
-        simHelper.SetAdminPolicy(TrafficManagerConfig::AdmissionPolicy::SRAM_ONLY);
         if (!keepFixedConfig)
         {
             simHelper.SetSramBufferNum(64 << 10);
         }
     }
-    else if (strcasecmp(bm.c_str(), "bbm") == 0)
+    else if (simHelper.ConfigureBbmVariant(bm))
     {
-        simHelper.SetBufferModel(TrafficManagerConfig::BufferModel::DRAM_DIRECT);
-        simHelper.SetBMPolicy(TrafficManagerConfig::BufferManagerPolicy::BANDWIDTH_AWARE);
-        simHelper.SetAdminPolicy(TrafficManagerConfig::AdmissionPolicy::HYBRID);
         if (!keepFixedConfig)
         {
             simHelper.SetSramBufferNum(64 << 10);
@@ -155,16 +150,6 @@ ConfigureBufferManagement(AiWorkloadStarSimHelper& simHelper,
         simHelper.SetBufferModel(TrafficManagerConfig::BufferModel::SRAM_EVICT_DRAM);
         simHelper.SetBMPolicy(TrafficManagerConfig::BufferManagerPolicy::PUSHOUT);
         simHelper.SetAdminPolicy(TrafficManagerConfig::AdmissionPolicy::SRAM_ONLY);
-        if (!keepFixedConfig)
-        {
-            simHelper.SetSramBufferNum(64 << 10);
-        }
-    }
-    else if (strcasecmp(bm.c_str(), "dt-spill") == 0)
-    {
-        simHelper.SetBufferModel(TrafficManagerConfig::BufferModel::DRAM_DIRECT);
-        simHelper.SetBMPolicy(TrafficManagerConfig::BufferManagerPolicy::DT);
-        simHelper.SetAdminPolicy(TrafficManagerConfig::AdmissionPolicy::HYBRID);
         if (!keepFixedConfig)
         {
             simHelper.SetSramBufferNum(64 << 10);
@@ -199,7 +184,8 @@ RunScenarioValidationSelfTest()
 
     const AiWorkloadScenario generated = GenerateAiWorkloadScenario(cfg);
     NS_ABORT_MSG_IF(generated.rounds.size() != 2, "Expected two generated rounds");
-    NS_ABORT_MSG_IF(generated.rounds[0].groupMatrices.size() != 1, "Expected one generated group matrix");
+    NS_ABORT_MSG_IF(generated.rounds[0].groupMatrices.size() != 1,
+                    "Expected one generated group matrix");
     NS_ABORT_MSG_IF(generated.rounds[0].groupMatrices[0][0][0] != 0, "Expected zero diagonal");
 
     uint64_t hottestReceiverTotal = 0;
@@ -213,7 +199,8 @@ RunScenarioValidationSelfTest()
     AiWorkloadHelper helper;
     helper.SetConfig(cfg);
     const AiWorkloadScenario normalized = helper.ResolveScenario();
-    NS_ABORT_MSG_IF(normalized.rounds.empty(), "Expected helper to normalize config into a scenario");
+    NS_ABORT_MSG_IF(normalized.rounds.empty(),
+                    "Expected helper to normalize config into a scenario");
 
     AiWorkloadScenario treeScenario;
     treeScenario.workloadType = AiWorkloadType::TreeAllReduce;
@@ -249,7 +236,8 @@ RunSelfTest()
     NS_ABORT_MSG_IF(windowHelper.GetResolvedRdmaWindowForTest(4096) != 4096,
                     "Expected explicit RDMA window override to be preserved");
 
-    const auto allToAllMatrices = BuildAllToAllMatrices(BuildSingleGroup(4), 1, kDefaultMaxNodeRxBytes);
+    const auto allToAllMatrices =
+        BuildAllToAllMatrices(BuildSingleGroup(4), 1, kDefaultMaxNodeRxBytes);
     uint64_t rxTotal = 0;
     for (uint32_t src = 0; src < allToAllMatrices[0][0].size(); ++src)
     {
@@ -316,7 +304,9 @@ main(int argc, char* argv[])
     cmd.AddValue("TopologyYaml", "Topology/links/TrafficManager YAML file.", topologyYaml);
     cmd.AddValue("NumRounds", "Number of AI workload rounds to run.", numRounds);
     cmd.AddValue("NumHosts", "Number of hosts attached to the single switch.", numHosts);
-    cmd.AddValue("MessageSizeBytes", "Message size in bytes for the selected workload.", messageSizeBytes);
+    cmd.AddValue("MessageSizeBytes",
+                 "Message size in bytes for the selected workload.",
+                 messageSizeBytes);
     cmd.AddValue("MaxNodeRxBytes", "Target receive volume per node per round.", maxNodeRxBytes);
     cmd.AddValue("StopTimeMs", "Simulation stop time in milliseconds.", stopTimeMs);
     cmd.AddValue("RdmaWindowBytes",
@@ -412,12 +402,11 @@ main(int argc, char* argv[])
 
     simHelper.Run();
 
-    const std::string fctFile =
-        outputDir.empty() ? ("rdma-fct-" + simName + ".csv")
-                          : (outputDir + "/rdma/rdma-fct-" + simName + ".csv");
-    const std::string jctFile =
-        outputDir.empty() ? ("ai-jct-" + simName + ".csv")
-                          : (outputDir + "/ai-jct-" + simName + ".csv");
+    const std::string fctFile = outputDir.empty()
+                                    ? ("rdma-fct-" + simName + ".csv")
+                                    : (outputDir + "/rdma/rdma-fct-" + simName + ".csv");
+    const std::string jctFile = outputDir.empty() ? ("ai-jct-" + simName + ".csv")
+                                                  : (outputDir + "/ai-jct-" + simName + ".csv");
 
     std::ifstream fctInput(fctFile);
     NS_ABORT_MSG_IF(!fctInput.is_open(), "Expected FCT trace file " << fctFile << " to exist");

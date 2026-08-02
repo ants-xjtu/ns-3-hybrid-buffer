@@ -14,6 +14,7 @@
 #include "ns3/traffic-control-module.h"
 
 #include <cmath>
+#include <numeric>
 #include <string>
 
 using namespace ns3;
@@ -37,6 +38,25 @@ RunMatrixParserSelfTest(const std::string& validFile,
                     "expected epoch0[0][1] to equal 10");
     NS_ABORT_MSG_IF(std::abs(scenario.epochs[1].rateGbps[3][0] - 15.0) > 1e-9,
                     "expected epoch1[3][0] to equal 15");
+
+    ns3::hb::TrafficMatrixScenario balancedScenario{};
+    balancedScenario.numPorts = 3;
+    balancedScenario.portRateGbps = 100.0;
+    balancedScenario.numEpochs = 1;
+    balancedScenario.epochDuration = MicroSeconds(100);
+    balancedScenario.mode = "balanced_incast";
+
+    ns3::hb::TrafficMatrixEpoch balancedEpoch{};
+    balancedEpoch.epochIndex = 0;
+    balancedEpoch.startTime = MicroSeconds(0);
+    balancedEpoch.stopTime = MicroSeconds(100);
+    balancedEpoch.rateGbps = {{0.0, 80.0, 0.0},
+                              {0.0, 0.0, 80.0},
+                              {0.0, 80.0, 0.0}};
+    balancedScenario.epochs.push_back(balancedEpoch);
+    ns3::hb::ValidateTrafficMatrixScenario(balancedScenario, "balanced_incast_self_test");
+    balancedScenario.mode = "zipf_incast";
+    ns3::hb::ValidateTrafficMatrixScenario(balancedScenario, "zipf_incast_self_test");
 }
 
 static void
@@ -85,10 +105,92 @@ RunMatrixPlannerSelfTest()
 }
 
 static void
-RunMatrixRandomizedOnOffSelfTest()
+RunTrafficMatrixPortReductionSelfTest()
 {
     ns3::hb::TrafficMatrixScenario scenario{};
-    scenario.numPorts = 2;
+    scenario.numPorts = 4;
+    scenario.portRateGbps = 200.0;
+    scenario.numEpochs = 1;
+    scenario.epochDuration = MicroSeconds(100);
+    scenario.mode = "oversubscribed_dst";
+
+    ns3::hb::TrafficMatrixEpoch epoch{};
+    epoch.epochIndex = 0;
+    epoch.startTime = Seconds(0);
+    epoch.stopTime = MicroSeconds(100);
+    epoch.rateGbps = std::vector<std::vector<double>>(4, std::vector<double>(4, 0.0));
+    epoch.rateGbps[0][1] = 80.0;
+    epoch.rateGbps[0][2] = 1.0;
+    epoch.rateGbps[0][3] = 5.0;
+    epoch.rateGbps[1][3] = 1.0;
+    epoch.rateGbps[2][3] = 20.0;
+    scenario.epochs.push_back(epoch);
+
+    const auto selection = ns3::hb::ReduceTrafficMatrixPorts(scenario, 2);
+    NS_ABORT_MSG_IF(selection.originalPortToReducedPort.size() != 4,
+                    "expected every original port to have a reduced-port mapping");
+    NS_ABORT_MSG_IF(selection.scenario.numPorts != 2,
+                    "expected reduced scenario to have two ports");
+    std::vector<uint32_t> mappedPortCounts(2, 0);
+    for (uint32_t reducedPort : selection.originalPortToReducedPort)
+    {
+        NS_ABORT_MSG_IF(reducedPort >= 2, "reduced port index is out of range");
+        ++mappedPortCounts[reducedPort];
+    }
+    NS_ABORT_MSG_IF(mappedPortCounts[0] == 0 || mappedPortCounts[1] == 0,
+                    "communication-aware mapping must use every reduced port");
+    const std::vector<uint32_t> expectedMapping{0, 1, 0, 1};
+    NS_ABORT_MSG_IF(selection.originalPortToReducedPort != expectedMapping,
+                    "unexpected communication-aware reduced-port mapping");
+    const auto& reducedRates = selection.scenario.epochs[0].rateGbps;
+    const double externalTotal =
+        std::accumulate(reducedRates[0].begin(), reducedRates[0].end(), 0.0) +
+        std::accumulate(reducedRates[1].begin(), reducedRates[1].end(), 0.0);
+    NS_ABORT_MSG_IF(std::abs(externalTotal - 105.0) > 1e-9,
+                    "group-internal traffic must be removed from the reduced matrix");
+    for (uint32_t row = 0; row < 2; ++row)
+    {
+        const auto& rates = selection.scenario.epochs[0].rateGbps[row];
+        NS_ABORT_MSG_IF(rates[row] != 0.0, "reduced matrix must retain a zero diagonal");
+        NS_ABORT_MSG_IF(std::accumulate(rates.begin(), rates.end(), 0.0) > 200.0 + 1e-9,
+                        "reduced matrix row exceeds port capacity");
+    }
+    const auto expandedSelection = ns3::hb::ReduceTrafficMatrixPorts(scenario, 6);
+    NS_ABORT_MSG_IF(expandedSelection.scenario.numPorts != 6,
+                    "expanded scenario must have six logical ports");
+    for (uint32_t port = 0; port < scenario.numPorts; ++port)
+    {
+        NS_ABORT_MSG_IF(expandedSelection.originalPortToReducedPort[port] != port,
+                        "original ports must map one-to-one when logical ports are expanded");
+        for (uint32_t dst = 0; dst < scenario.numPorts; ++dst)
+        {
+            NS_ABORT_MSG_IF(expandedSelection.scenario.epochs[0].rateGbps[port][dst] !=
+                                scenario.epochs[0].rateGbps[port][dst],
+                            "expanded matrix must preserve original host traffic");
+        }
+    }
+    for (uint32_t port = scenario.numPorts; port < expandedSelection.scenario.numPorts; ++port)
+    {
+        for (double rate : expandedSelection.scenario.epochs[0].rateGbps[port])
+        {
+            NS_ABORT_MSG_IF(rate != 0.0, "extra logical ports must remain idle");
+        }
+    }
+    for (uint32_t src = 0; src < expandedSelection.scenario.numPorts; ++src)
+    {
+        for (uint32_t dst = scenario.numPorts; dst < expandedSelection.scenario.numPorts; ++dst)
+        {
+            NS_ABORT_MSG_IF(expandedSelection.scenario.epochs[0].rateGbps[src][dst] != 0.0,
+                            "extra logical ports must not receive traffic");
+        }
+    }
+}
+
+static void
+RunMatrixDestinationStartSelfTest()
+{
+    ns3::hb::TrafficMatrixScenario scenario{};
+    scenario.numPorts = 3;
     scenario.portRateGbps = 100.0;
     scenario.numEpochs = 1;
     scenario.epochDuration = MicroSeconds(100);
@@ -98,27 +200,37 @@ RunMatrixRandomizedOnOffSelfTest()
     epoch.epochIndex = 0;
     epoch.startTime = MicroSeconds(0);
     epoch.stopTime = MicroSeconds(100);
-    epoch.rateGbps = std::vector<std::vector<double>>(2, std::vector<double>(2, 0.0));
-    epoch.rateGbps[0][1] = 10.0;
+    epoch.rateGbps = std::vector<std::vector<double>>(3, std::vector<double>(3, 0.0));
+    epoch.rateGbps[0][2] = 10.0;
+    epoch.rateGbps[1][2] = 20.0;
     scenario.epochs.push_back(epoch);
 
-    const auto randomizedPlans =
-        ns3::hb::BuildRandomizedUdpMatrixFlowPlans(scenario, 1000, 2.0, 100.0, MicroSeconds(50), 0.8);
+    const auto randomizedPlans = ns3::hb::BuildRandomizedUdpMatrixFlowPlans(scenario,
+                                                                                  1000,
+                                                                                  2.0,
+                                                                                  100.0,
+                                                                                  Seconds(0),
+                                                                                  MicroSeconds(200));
 
-    NS_ABORT_MSG_IF(randomizedPlans.size() != 1, "expected a single randomized plan");
-    const auto& plan = randomizedPlans[0];
-    NS_ABORT_MSG_IF(plan.srcId != 0 || plan.dstId != 1, "expected randomized plan 0->1");
-    NS_ABORT_MSG_IF(plan.intervals.size() != 1, "expected a single randomized interval");
-
-    const auto& interval = plan.intervals[0];
-    NS_ABORT_MSG_IF(interval.onRate.GetBitRate() != 100000000000ULL,
+    NS_ABORT_MSG_IF(randomizedPlans.size() != 2, "expected two destination-synchronized plans");
+    const auto& firstPlan = randomizedPlans[0];
+    const auto& secondPlan = randomizedPlans[1];
+    NS_ABORT_MSG_IF(firstPlan.srcId != 0 || firstPlan.dstId != 2 || secondPlan.srcId != 1 ||
+                        secondPlan.dstId != 2,
+                    "expected plans 0->2 and 1->2");
+    NS_ABORT_MSG_IF(firstPlan.startTime != secondPlan.startTime,
+                    "expected all flows for one destination to share a start time");
+    NS_ABORT_MSG_IF(firstPlan.startTime < Seconds(0) || firstPlan.startTime > MicroSeconds(60),
+                    "expected destination start time to leave room for the longest flow");
+    NS_ABORT_MSG_IF(firstPlan.stopTime != MicroSeconds(200),
+                    "expected each flow to stop at the global simulation stop time");
+    NS_ABORT_MSG_IF(firstPlan.onRate.GetBitRate() != 100000000000ULL,
                     "expected on-rate to use the sender line-rate before app-rate conversion");
-    NS_ABORT_MSG_IF(std::abs(interval.meanOffTimeSeconds - 0.0002) > 1e-12,
-                    "expected off-time mean to preserve 20Gbps average over 100Gbps link");
-    NS_ABORT_MSG_IF(std::abs(interval.paretoShape - 1.4) > 1e-12,
-                    "expected hurst=0.8 to map to pareto shape 1.4");
-    NS_ABORT_MSG_IF(std::abs(interval.paretoScaleSeconds - (50e-6 * (0.4 / 1.4))) > 1e-12,
-                    "expected pareto scale to match configured mean on-time");
+    NS_ABORT_MSG_IF(std::abs(firstPlan.targetMeanRateGbps - 20.0) > 1e-12 ||
+                        std::abs(secondPlan.targetMeanRateGbps - 40.0) > 1e-12,
+                    "expected the scaled matrix rate to determine each flow byte budget");
+    NS_ABORT_MSG_IF(firstPlan.targetWireBytes != 250000 || secondPlan.targetWireBytes != 500000,
+                    "expected MaxBytes budgets to preserve the matrix epoch byte volumes");
 }
 
 } // namespace
@@ -150,7 +262,7 @@ main(int argc, char* argv[])
     bool enableTracing = false;
     bool selfTest = false;
     bool plannerSelfTest = false;
-    bool randomizedOnOffSelfTest = false;
+    bool destinationStartSelfTest = false;
     bool smokeRun = false;
 
     CommandLine cmd(__FILE__);
@@ -163,9 +275,9 @@ main(int argc, char* argv[])
                  invalidFeasibleFile);
     cmd.AddValue("SelfTest", "Run parser self-test mode.", selfTest);
     cmd.AddValue("PlannerSelfTest", "Run matrix flow planner self-test mode.", plannerSelfTest);
-    cmd.AddValue("RandomizedOnOffSelfTest",
+    cmd.AddValue("DestinationStartSelfTest",
                  "Run randomized OnOff matrix planner self-test mode.",
-                 randomizedOnOffSelfTest);
+                 destinationStartSelfTest);
     cmd.AddValue("ExpectFailureFile",
                  "Path to a matrix file that must fail parser validation.",
                  expectFailureFile);
@@ -188,12 +300,13 @@ main(int argc, char* argv[])
     if (plannerSelfTest)
     {
         RunMatrixPlannerSelfTest();
+        RunTrafficMatrixPortReductionSelfTest();
         return 0;
     }
 
-    if (randomizedOnOffSelfTest)
+    if (destinationStartSelfTest)
     {
-        RunMatrixRandomizedOnOffSelfTest();
+        RunMatrixDestinationStartSelfTest();
         return 0;
     }
 

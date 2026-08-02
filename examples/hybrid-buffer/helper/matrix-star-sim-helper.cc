@@ -2,6 +2,8 @@
 
 #include "../applications/traffic-matrix-app-helper.h"
 
+#include <algorithm>
+#include <cmath>
 #include <vector>
 
 namespace ns3
@@ -14,9 +16,7 @@ MatrixStarSimHelper::MatrixStarSimHelper(std::string simName, Time start, Time s
     : StarSimHelper(simName, start, stop),
       m_hasScenario(false),
       m_pktSize(0),
-      m_matrixRateScale(1.0),
-      m_meanOnTime(MicroSeconds(50)),
-      m_paretoHurst(0.8)
+      m_matrixRateScale(1.0)
 {
 }
 
@@ -49,18 +49,6 @@ MatrixStarSimHelper::SetMatrixRateScale(double scale)
 }
 
 void
-MatrixStarSimHelper::SetMeanOnTime(Time meanOnTime)
-{
-    m_meanOnTime = meanOnTime;
-}
-
-void
-MatrixStarSimHelper::SetParetoHurst(double hurst)
-{
-    m_paretoHurst = hurst;
-}
-
-void
 MatrixStarSimHelper::CreateTraffic()
 {
     NS_ABORT_MSG_IF(!m_hasScenario, "Traffic matrix scenario must be loaded before CreateTraffic");
@@ -70,31 +58,27 @@ MatrixStarSimHelper::CreateTraffic()
                                                          m_pktSize,
                                                          m_matrixRateScale,
                                                          m_routerRecvLinkCapacity.GetBitRate() / 1e9,
-                                                         m_meanOnTime,
-                                                         m_paretoHurst);
+                                                         m_startTime,
+                                                         m_stopTime);
     for (const auto& plan : plans)
     {
-        for (const auto& interval : plan.intervals)
-        {
-            const std::string onTime =
-                "ns3::ParetoRandomVariable[Scale=" +
-                std::to_string(interval.paretoScaleSeconds) + "|Shape=" +
-                std::to_string(interval.paretoShape) + "]";
-            const std::string offTime =
-                interval.meanOffTimeSeconds <= 0.0
-                    ? "ns3::ConstantRandomVariable[Constant=0]"
-                    : "ns3::ExponentialRandomVariable[Mean=" +
-                          std::to_string(interval.meanOffTimeSeconds) + "]";
-            AddFlow(plan.srcId,
-                    plan.dstId,
-                    interval.startTime,
-                    interval.stopTime,
-                    interval.onRate,
-                    0,
-                    onTime,
-                    offTime,
-                    plan.pktSize);
-        }
+        const std::string onTime =
+            "ns3::ConstantRandomVariable[Constant=" +
+            std::to_string((plan.stopTime - plan.startTime).GetSeconds()) + "]";
+        const std::string offTime = "ns3::ConstantRandomVariable[Constant=0]";
+        const long double payloadBudget = static_cast<long double>(plan.targetWireBytes) *
+                                          static_cast<long double>(plan.pktSize) /
+                                          static_cast<long double>(m_mtu_bytes);
+        const uint64_t maxBytes = std::max<uint64_t>(1, static_cast<uint64_t>(std::llround(payloadBudget)));
+        AddFlow(plan.srcId,
+                plan.dstId,
+                plan.startTime,
+                plan.stopTime,
+                plan.onRate,
+                maxBytes,
+                onTime,
+                offTime,
+                plan.pktSize);
     }
 
     StarSimHelper::CreateTraffic();

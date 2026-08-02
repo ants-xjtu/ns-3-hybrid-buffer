@@ -39,6 +39,7 @@
 
 #include <array>
 #include <cstdint>
+#include <optional>
 #include <set>
 #include <sys/stat.h>
 #include <unordered_map>
@@ -260,7 +261,8 @@ class TrafficManager : public Object
     void PacketDropped(Ptr<QueueDiscItem> item, AdmissionControl::DropClass dropClass);
     void PacketEnqueued(Ptr<QueueDiscItem> item);
     void PacketDequeued(std::vector<Ptr<QueueDiscItem>> &items);
-    void PacketEvicted(std::vector<Ptr<QueueDiscItem>> &items);
+    void PacketEvicted(std::vector<Ptr<QueueDiscItem>>& items,
+                       std::optional<uint64_t> bbmBundleRank = std::nullopt);
     
     void CreditReceived(uint32_t portId, uint32_t& credit);
     
@@ -268,6 +270,7 @@ class TrafficManager : public Object
     
     void CheckEviction();
     void DoEvict();
+    bool DoBbmPushout();
     void StartThemisSwapOut();
     void StartThemisSwapIn();
     ThemisOverflowSelection SelectThemisOverflowVictims(

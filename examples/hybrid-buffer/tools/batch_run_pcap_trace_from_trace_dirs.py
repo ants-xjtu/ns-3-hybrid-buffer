@@ -9,7 +9,7 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 DEFAULT_TRACE_ROOT = REPO_ROOT / "results"
-DEFAULT_OUTPUT_ROOT = REPO_ROOT / "results" / "star-sim-backbone-trace"
+DEFAULT_OUTPUT_ROOT = REPO_ROOT / "results" / "star-sim-backbone" / "pcap-trace" / "star-sim-backbone-trace"
 DEFAULT_BINARY = REPO_ROOT / "build" / "examples" / "hybrid-buffer" / "ns3.37-star-sim-backbone-trace-optimized"
 
 

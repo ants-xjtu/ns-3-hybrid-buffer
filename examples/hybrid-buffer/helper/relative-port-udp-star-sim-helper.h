@@ -20,6 +20,7 @@ class RelativePortUdpStarSimHelper : public StarSimHelper
 
     void SetScenario(const RelativePortTrafficScenario& scenario);
     void SetPktSize(uint32_t size);
+    void SetAggregateFlows(bool aggregate);
     void CreateTraffic() override;
 
     void SetupRouterPacketFilter() override;
@@ -27,6 +28,7 @@ class RelativePortUdpStarSimHelper : public StarSimHelper
   private:
     RelativePortTrafficScenario m_scenario;
     bool m_hasScenario;
+    bool m_aggregateFlows;
     uint32_t m_pktSize;
 };
 

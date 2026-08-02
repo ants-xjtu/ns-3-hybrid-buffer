@@ -38,6 +38,7 @@ ApplyStarTopologyConfig(StarSimBase& helper, const TopologyYamlConfig& config)
     routerConfig.egressBufferSize = tm.egressBufferSize;
     routerConfig.dramConfigPath = tm.dramConfigPath;
     helper.SetRouterConfig(routerConfig);
+    helper.SetRouterVoqMaxQueueSize(tm.maxVOQSize);
 }
 
 } // namespace hb

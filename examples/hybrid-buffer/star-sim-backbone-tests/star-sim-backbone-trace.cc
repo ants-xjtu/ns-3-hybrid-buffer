@@ -2,7 +2,6 @@
  * Copyright (c) 2026
  */
 
-#include "../applications/incremental-udp-application.h"
 #include "../applications/relative-port-traffic-loader.h"
 #include "../helper/relative-port-udp-star-sim-helper.h"
 #include "../helper/topology-config.h"
@@ -183,17 +182,11 @@ ConfigBufferManagement(ns3::hb::RelativePortUdpStarSimHelper& simHelper,
         simHelper.SetBMPolicy(TrafficManagerConfig::BufferManagerPolicy::DT);
         simHelper.SetAdminPolicy(TrafficManagerConfig::AdmissionPolicy::SRAM_ONLY);
     }
-    else if (strcasecmp(bm.c_str(), "dt-evict") == 0)
+    else if (simHelper.ConfigureDtVariant(bm))
     {
-        simHelper.SetBufferModel(TrafficManagerConfig::BufferModel::SRAM_EVICT_DRAM);
-        simHelper.SetBMPolicy(TrafficManagerConfig::BufferManagerPolicy::DT);
-        simHelper.SetAdminPolicy(TrafficManagerConfig::AdmissionPolicy::SRAM_ONLY);
     }
-    else if (strcasecmp(bm.c_str(), "bbm") == 0)
+    else if (simHelper.ConfigureBbmVariant(bm))
     {
-        simHelper.SetBufferModel(TrafficManagerConfig::BufferModel::DRAM_DIRECT);
-        simHelper.SetBMPolicy(TrafficManagerConfig::BufferManagerPolicy::BANDWIDTH_AWARE);
-        simHelper.SetAdminPolicy(TrafficManagerConfig::AdmissionPolicy::HYBRID);
     }
     else if (strcasecmp(bm.c_str(), "occamy") == 0)
     {
@@ -206,12 +199,6 @@ ConfigBufferManagement(ns3::hb::RelativePortUdpStarSimHelper& simHelper,
         simHelper.SetBufferModel(TrafficManagerConfig::BufferModel::SRAM_EVICT_DRAM);
         simHelper.SetBMPolicy(TrafficManagerConfig::BufferManagerPolicy::PUSHOUT);
         simHelper.SetAdminPolicy(TrafficManagerConfig::AdmissionPolicy::SRAM_ONLY);
-    }
-    else if (strcasecmp(bm.c_str(), "dt-spill") == 0)
-    {
-        simHelper.SetBufferModel(TrafficManagerConfig::BufferModel::DRAM_DIRECT);
-        simHelper.SetBMPolicy(TrafficManagerConfig::BufferManagerPolicy::DT);
-        simHelper.SetAdminPolicy(TrafficManagerConfig::AdmissionPolicy::HYBRID);
     }
     else if (strcasecmp(bm.c_str(), "themis") == 0)
     {
@@ -268,12 +255,10 @@ RunSelfTest()
     NS_ABORT_MSG_IF(scenario.flows[31][0].events[0].time != MicroSeconds(20),
                     "expected wrap-around time at 20us");
 
-    Ptr<ns3::hb::IncrementalUdpApplication> app =
-        CreateObject<ns3::hb::IncrementalUdpApplication>();
-    app->AddBytes(4096);
-    NS_ABORT_MSG_IF(app->GetPendingBytes() != 4096, "expected pending bytes to increase");
-    app->AddBytes(512);
-    NS_ABORT_MSG_IF(app->GetPendingBytes() != 4608, "expected pending bytes to accumulate");
+    NS_ABORT_MSG_IF(scenario.flows[0][1].totalBytes != 1500,
+                    "expected 0->1 flow size to equal the CSV byte count");
+    NS_ABORT_MSG_IF(scenario.flows[31][0].totalBytes != 2000,
+                    "expected 31->0 flow size to equal the CSV byte count");
 }
 
 } // namespace
@@ -308,6 +293,7 @@ main(int argc, char* argv[])
     uint32_t defaultTrafficClass = 7;
     bool enable8Qos = false;
     bool enableTracing = true;
+    bool aggregate = false;
     bool selfTest = false;
 
     const bool overridePortRate = HasCommandLineValue(argc, argv, "PortRateGbps");
@@ -332,7 +318,7 @@ main(int argc, char* argv[])
                  "One-way link delay in microseconds when TopologyYaml is empty.",
                  linkDelayUs);
     cmd.AddValue("Mtu", "Link MTU in bytes when TopologyYaml is empty.", mtu);
-    cmd.AddValue("PktSize", "UDP payload size in bytes used by the incremental sender.", pktSize);
+    cmd.AddValue("PktSize", "UDP payload size in bytes used by OnOffApplication.", pktSize);
     cmd.AddValue("MeasureWindowUs", "Tracing measure window in microseconds.", measureWindowUs);
     cmd.AddValue("TracePortCount", "Number of initial switch ports to trace.", tracePortCount);
     cmd.AddValue("HostQueueMb",
@@ -346,6 +332,9 @@ main(int argc, char* argv[])
                  "Traffic class used when Enable8Qos is false.",
                  defaultTrafficClass);
     cmd.AddValue("EnableTracing", "Enable the normal star-sim tracing path.", enableTracing);
+    cmd.AddValue("Aggregate",
+                 "Aggregate all trace bins into one finite flow per source/destination.",
+                 aggregate);
     cmd.AddValue("SelfTest", "Run the trace scenario self-test.", selfTest);
     cmd.Parse(argc, argv);
 
@@ -406,6 +395,7 @@ main(int argc, char* argv[])
         simHelper.SetHostQueueDiscBytes(static_cast<uint64_t>(hostQueueMb) << 20);
     }
     simHelper.SetPktSize(pktSize);
+    simHelper.SetAggregateFlows(aggregate);
     simHelper.SetTrafficClassPolicy(enable8Qos, defaultTrafficClass);
     if (!outputDir.empty())
     {

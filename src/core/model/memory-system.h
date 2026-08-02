@@ -50,6 +50,9 @@ class DramRequest : public SimpleRefCount<DramRequest>
     void SetRank(uint64_t rank);
     uint64_t GetRank() const;
 
+    void SetEnqueueSequence(uint64_t sequence);
+    uint64_t GetEnqueueSequence() const;
+
     void MarkLastChunck();
     bool IsLastChucnk() const;
   private:
@@ -61,14 +64,20 @@ class DramRequest : public SimpleRefCount<DramRequest>
     uint64_t m_baseAddr;
 
     uint64_t m_rank;
+    uint64_t m_enqueueSequence;
 
     bool m_lastChunck;
 };
 
 struct DramRequestComparator
 {
-    bool operator()(Ptr<DramRequest> a, Ptr<DramRequest> b) {
-        return a->GetRank() >= b->GetRank();
+    bool operator()(Ptr<DramRequest> a, Ptr<DramRequest> b) const
+    {
+        if (a->GetRank() != b->GetRank())
+        {
+            return a->GetRank() > b->GetRank();
+        }
+        return a->GetEnqueueSequence() > b->GetEnqueueSequence();
     }
 };
 

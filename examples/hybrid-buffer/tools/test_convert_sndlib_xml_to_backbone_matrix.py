@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 
 import subprocess
+import importlib.util
+import re
 import tempfile
 import textwrap
 import unittest
@@ -9,7 +11,25 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 SCRIPT = REPO_ROOT / "examples/hybrid-buffer/tools/convert-sndlib-xml-to-backbone-matrix.py"
+HEATMAP_SCRIPT = REPO_ROOT / "examples/hybrid-buffer/tools/plot_traffic_matrix_heatmaps.py"
 NS = "http://sndlib.zib.de/network"
+
+
+def read_first_epoch_matrix(path: Path) -> list[list[float]]:
+    lines = [line.strip() for line in path.read_text(encoding="ascii").splitlines() if line.strip()]
+    epoch_index = lines.index("epoch 0")
+    num_ports = int(next(line.split()[1] for line in lines if line.startswith("num_ports ")))
+    return [
+        [float(value) for value in lines[epoch_index + 1 + row].split()]
+        for row in range(num_ports)
+    ]
+
+
+def only_output_matrix(output_dir: Path) -> Path:
+    paths = sorted(output_dir.glob("epoch-*.txt"))
+    if len(paths) != 1:
+        raise AssertionError(f"expected one converted matrix in {output_dir}, found {paths}")
+    return paths[0]
 
 
 def build_xml(node_ids: list[str], matrix: list[list[float]]) -> str:
@@ -57,6 +77,224 @@ def build_xml(node_ids: list[str], matrix: list[list[float]]) -> str:
 
 
 class ConvertSndlibXmlToBackboneMatrixTest(unittest.TestCase):
+    def test_parses_hour_granularity(self):
+        spec = importlib.util.spec_from_file_location("convert_sndlib_xml_to_backbone_matrix", SCRIPT)
+        module = importlib.util.module_from_spec(spec)
+        assert spec.loader is not None
+        spec.loader.exec_module(module)
+
+        self.assertEqual(module.parse_granularity_us("1h"), 3_600_000_000)
+        self.assertEqual(module.parse_granularity_us("2 hours"), 7_200_000_000)
+
+    def test_filters_hosts_by_node_id_regex(self):
+        spec = importlib.util.spec_from_file_location("convert_sndlib_xml_to_backbone_matrix", SCRIPT)
+        module = importlib.util.module_from_spec(spec)
+        assert spec.loader is not None
+        spec.loader.exec_module(module)
+        node_ids = ["router", "host1", "host2"]
+        matrix = [
+            [0.0, 3.0, 4.0],
+            [5.0, 0.0, 6.0],
+            [7.0, 8.0, 0.0],
+        ]
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            xml_path = Path(tmpdir) / "epoch.xml"
+            xml_path.write_text(build_xml(node_ids, matrix), encoding="utf-8")
+            filtered_ids, _, filtered_matrix = module.load_xml_matrix(
+                xml_path, re.compile(r".*[0-9]+")
+            )
+
+        self.assertEqual(filtered_ids, ["host1", "host2"])
+        self.assertEqual(filtered_matrix, [[0.0, 6.0], [8.0, 0.0]])
+
+    def test_accepts_epochs_with_different_node_declaration_orders(self):
+        first_ids = ["host1", "host2", "host3"]
+        first_matrix = [[0.0, 1.0, 2.0], [3.0, 0.0, 4.0], [5.0, 6.0, 0.0]]
+        second_ids = ["host3", "host1", "host2"]
+        second_matrix = [[0.0, 5.0, 6.0], [2.0, 0.0, 1.0], [4.0, 3.0, 0.0]]
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            input_dir = root / "input"
+            output_dir = root / "output"
+            input_dir.mkdir()
+            (input_dir / "epoch-000.xml").write_text(
+                build_xml(first_ids, first_matrix), encoding="utf-8"
+            )
+            (input_dir / "epoch-001.xml").write_text(
+                build_xml(second_ids, second_matrix), encoding="utf-8"
+            )
+
+            subprocess.run(
+                [
+                    "python3",
+                    str(SCRIPT),
+                    "--input-dir",
+                    str(input_dir),
+                    "--output-dir",
+                    str(output_dir),
+                    "--epochs-per-output",
+                    "2",
+                    "--mode",
+                    "feasible",
+                    "--port-rate-gbps",
+                    "100",
+                ],
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+
+            output_text = (only_output_matrix(output_dir)).read_text(encoding="ascii")
+
+        self.assertIn("num_epochs 2", output_text)
+        self.assertIn("epoch 1\n0 1 2\n3 0 4\n5 6 0", output_text)
+
+
+    def test_sums_consecutive_epochs_without_extending_duration(self):
+        node_ids = ["n0", "n1"]
+        matrices = [
+            [[0.0, 2.0], [4.0, 0.0]],
+            [[0.0, 6.0], [8.0, 0.0]],
+            [[0.0, 10.0], [12.0, 0.0]],
+        ]
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            input_dir = root / "input"
+            output_dir = root / "output"
+            input_dir.mkdir()
+            for index, matrix in enumerate(matrices):
+                (input_dir / f"epoch-{index:03d}.xml").write_text(
+                    build_xml(node_ids, matrix), encoding="utf-8"
+                )
+
+            subprocess.run(
+                [
+                    "python3",
+                    str(SCRIPT),
+                    "--input-dir",
+                    str(input_dir),
+                    "--output-dir",
+                    str(output_dir),
+                    "--epochs-per-output",
+                    "1",
+                    "--aggregate-epochs",
+                    "--aggregate-epoch-count",
+                    "2",
+                    "--epoch-duration-us",
+                    "10",
+                    "--mode",
+                    "feasible",
+                    "--port-rate-gbps",
+                    "100",
+                ],
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+
+            outputs = sorted(output_dir.glob("epoch-*.txt"))
+            self.assertEqual(len(outputs), 2)
+            first = outputs[0].read_text(encoding="ascii")
+            second = outputs[1].read_text(encoding="ascii")
+
+        self.assertIn("num_epochs 1", first)
+        self.assertIn("epoch_duration_us 10", first)
+        self.assertIn("epoch 0\n0 8\n12 0", first)
+        self.assertIn("epoch_duration_us 10", second)
+        self.assertIn("epoch 0\n0 10\n12 0", second)
+
+    def test_uses_only_preselected_xml_files_in_manifest_order(self):
+        node_ids = ["n0", "n1"]
+        first_matrix = [[0.0, 1.0], [2.0, 0.0]]
+        second_matrix = [[0.0, 3.0], [4.0, 0.0]]
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            input_dir = root / "input"
+            output_dir = root / "output"
+            manifest = root / "selected-xml.txt"
+            input_dir.mkdir()
+            (input_dir / "epoch-000.xml").write_text(build_xml(node_ids, first_matrix), encoding="utf-8")
+            (input_dir / "epoch-001.xml").write_text(build_xml(node_ids, second_matrix), encoding="utf-8")
+            (input_dir / "epoch-002.xml").write_text(build_xml(node_ids, first_matrix), encoding="utf-8")
+            manifest.write_text(
+                f"{(input_dir / 'epoch-001.xml').resolve()}\n"
+                f"{(input_dir / 'epoch-000.xml').resolve()}\n",
+                encoding="utf-8",
+            )
+
+            result = subprocess.run(
+                [
+                    "python3",
+                    str(SCRIPT),
+                    "--input-dir",
+                    str(input_dir),
+                    "--input-file-list",
+                    str(manifest),
+                    "--output-dir",
+                    str(output_dir),
+                    "--epochs-per-output",
+                    "2",
+                    "--mode",
+                    "feasible",
+                    "--port-rate-gbps",
+                    "100",
+                ],
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+
+            output_text = (only_output_matrix(output_dir)).read_text(encoding="ascii")
+
+        self.assertIn("num_xml_epochs=2", result.stdout)
+        self.assertIn("epoch 0\n0 3\n4 0", output_text)
+        self.assertIn("epoch 1\n0 1\n2 0", output_text)
+
+    def test_input_file_list_resolves_relative_xml_path_from_current_working_directory(self):
+        node_ids = ["n0", "n1"]
+        matrix = [[0.0, 1.0], [2.0, 0.0]]
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            input_dir = root / "input"
+            output_dir = root / "output"
+            manifest = root / "selected-xml.txt"
+            input_dir.mkdir()
+            (input_dir / "epoch-000.xml").write_text(
+                build_xml(node_ids, matrix), encoding="utf-8"
+            )
+            manifest.write_text("epoch-000.xml\n", encoding="utf-8")
+
+            result = subprocess.run(
+                [
+                    "python3",
+                    str(SCRIPT),
+                    "--input-dir",
+                    str(input_dir),
+                    "--input-file-list",
+                    str(manifest),
+                    "--output-dir",
+                    str(output_dir),
+                    "--mode",
+                    "feasible",
+                    "--port-rate-gbps",
+                    "100",
+                ],
+                cwd=input_dir,
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+
+            output_text = only_output_matrix(output_dir).read_text(encoding="ascii")
+
+        self.assertIn("num_xml_epochs=1", result.stdout)
+        self.assertIn("epoch 0\n0 1\n2 0", output_text)
+
     def test_filters_epochs_by_oversubscribed_receiver_count_and_topk(self):
         node_ids = [f"n{i}" for i in range(11)]
 
@@ -107,7 +345,7 @@ class ConvertSndlibXmlToBackboneMatrixTest(unittest.TestCase):
                 check=True,
             )
 
-            output_text = (output_dir / "part-000.txt").read_text(encoding="ascii")
+            output_text = (only_output_matrix(output_dir)).read_text(encoding="ascii")
             self.assertIn("num_epochs 10", output_text)
             self.assertIn("kept_epochs=1/2", result.stdout)
             self.assertIn("filtered_epochs=1", result.stdout)
@@ -115,6 +353,513 @@ class ConvertSndlibXmlToBackboneMatrixTest(unittest.TestCase):
             self.assertEqual(output_text.count("20 20 20 20 20"), 5)
             self.assertEqual(output_text.count("10 10 10 10 10"), 1)
             self.assertNotIn("10 10 10 10 0", output_text)
+
+    def test_balanced_incast_uses_destination_weights_with_uniform_source_load(self):
+        node_ids = ["n0", "n1", "n2", "n3"]
+        matrix = [
+            [0.0, 10.0, 10.0, 20.0],
+            [0.0, 0.0, 10.0, 0.0],
+            [0.0, 20.0, 0.0, 0.0],
+            [0.0, 30.0, 0.0, 0.0],
+        ]
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp_path = Path(tmpdir)
+            input_dir = tmp_path / "input"
+            output_dir = tmp_path / "output"
+            input_dir.mkdir()
+            (input_dir / "epoch-000.xml").write_text(
+                build_xml(node_ids, matrix),
+                encoding="utf-8",
+            )
+
+            subprocess.run(
+                [
+                    "python3",
+                    str(SCRIPT),
+                    "--input-dir",
+                    str(input_dir),
+                    "--output-dir",
+                    str(output_dir),
+                    "--epochs-per-output",
+                    "1",
+                    "--mode",
+                    "balanced_incast",
+                    "--port-rate-gbps",
+                    "100",
+                    "--target-switch-load",
+                    "0.5",
+                ],
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+
+            output_text = (only_output_matrix(output_dir)).read_text(encoding="ascii")
+            self.assertIn("mode balanced_incast", output_text)
+            balanced = read_first_epoch_matrix(only_output_matrix(output_dir))
+
+            for row_index, row in enumerate(balanced):
+                self.assertAlmostEqual(row[row_index], 0.0)
+                self.assertAlmostEqual(sum(row), 50.0)
+
+            column_sums = [sum(row[col] for row in balanced) for col in range(4)]
+            self.assertAlmostEqual(column_sums[0], 0.0)
+            self.assertAlmostEqual(column_sums[1], 105.0)
+            self.assertAlmostEqual(column_sums[2], 47.5)
+            self.assertAlmostEqual(column_sums[3], 47.5)
+
+    def test_balanced_incast_falls_back_when_only_self_destination_has_weight(self):
+        node_ids = ["n0", "n1", "n2"]
+        matrix = [[0.0, 0.0, 0.0], [20.0, 0.0, 0.0], [0.0, 0.0, 0.0]]
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp_path = Path(tmpdir)
+            input_dir = tmp_path / "input"
+            output_dir = tmp_path / "output"
+            input_dir.mkdir()
+            (input_dir / "epoch-000.xml").write_text(
+                build_xml(node_ids, matrix),
+                encoding="utf-8",
+            )
+
+            subprocess.run(
+                [
+                    "python3",
+                    str(SCRIPT),
+                    "--input-dir",
+                    str(input_dir),
+                    "--output-dir",
+                    str(output_dir),
+                    "--epochs-per-output",
+                    "1",
+                    "--mode",
+                    "balanced_incast",
+                    "--port-rate-gbps",
+                    "100",
+                    "--target-switch-load",
+                    "0.5",
+                ],
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+
+            balanced = read_first_epoch_matrix(only_output_matrix(output_dir))
+            for row_index, row in enumerate(balanced):
+                self.assertAlmostEqual(row[row_index], 0.0)
+                self.assertAlmostEqual(sum(row), 50.0)
+            self.assertAlmostEqual(balanced[0][1], 25.0)
+            self.assertAlmostEqual(balanced[0][2], 25.0)
+
+    def test_zipf_incast_ranks_each_source_demands_and_preserves_source_load(self):
+        node_ids = ["n0", "n1", "n2", "n3"]
+        matrix = [
+            [0.0, 1.0, 5.0, 20.0],
+            [20.0, 0.0, 5.0, 1.0],
+            [2.0, 0.0, 0.0, 20.0],
+            [1.0, 20.0, 5.0, 0.0],
+        ]
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp_path = Path(tmpdir)
+            input_dir = tmp_path / "input"
+            output_dir = tmp_path / "output"
+            input_dir.mkdir()
+            (input_dir / "epoch-000.xml").write_text(
+                build_xml(node_ids, matrix),
+                encoding="utf-8",
+            )
+
+            result = subprocess.run(
+                [
+                    "python3",
+                    str(SCRIPT),
+                    "--input-dir",
+                    str(input_dir),
+                    "--output-dir",
+                    str(output_dir),
+                    "--epochs-per-output",
+                    "1",
+                    "--mode",
+                    "zipf_incast",
+                    "--port-rate-gbps",
+                    "100",
+                    "--target-switch-load",
+                    "0.5",
+                ],
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+
+            output_text = (only_output_matrix(output_dir)).read_text(encoding="ascii")
+            self.assertIn("mode zipf_incast", output_text)
+            self.assertIn("zipf_alpha=0.8", result.stdout)
+            balanced = read_first_epoch_matrix(only_output_matrix(output_dir))
+
+            for row_index, row in enumerate(balanced):
+                self.assertAlmostEqual(row[row_index], 0.0)
+                self.assertAlmostEqual(sum(row), 50.0, places=6)
+
+            weights = [1.0 / (rank**0.8) for rank in range(1, 4)]
+            expected = [50.0 * weight / sum(weights) for weight in weights]
+
+            # Each source uses its own SNDlib-demand rank. For example, n1's
+            # hottest destination is n0 while n0's hottest is n3.
+            self.assertAlmostEqual(balanced[0][3], expected[0], places=6)
+            self.assertAlmostEqual(balanced[0][2], expected[1], places=6)
+            self.assertAlmostEqual(balanced[0][1], expected[2], places=6)
+            self.assertAlmostEqual(balanced[1][0], expected[0], places=6)
+            self.assertAlmostEqual(balanced[1][2], expected[1], places=6)
+            self.assertAlmostEqual(balanced[1][3], expected[2], places=6)
+
+            # n2's zero-demand destination follows its two explicit demands, but
+            # still receives the coldest Zipf share so n2 reaches the target load.
+            self.assertAlmostEqual(balanced[2][3], expected[0], places=6)
+            self.assertAlmostEqual(balanced[2][0], expected[1], places=6)
+            self.assertAlmostEqual(balanced[2][1], expected[2], places=6)
+
+    def test_demand_weighted_preserves_each_source_demand_proportions_and_load(self):
+        node_ids = ["n0", "n1", "n2", "n3"]
+        matrix = [
+            [0.0, 1.0, 5.0, 20.0],
+            [20.0, 0.0, 5.0, 1.0],
+            [0.0, 0.0, 0.0, 0.0],
+            [1.0, 20.0, 5.0, 0.0],
+        ]
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp_path = Path(tmpdir)
+            input_dir = tmp_path / "input"
+            output_dir = tmp_path / "output"
+            input_dir.mkdir()
+            (input_dir / "epoch-000.xml").write_text(build_xml(node_ids, matrix), encoding="utf-8")
+            subprocess.run(
+                ["python3", str(SCRIPT), "--input-dir", str(input_dir), "--output-dir", str(output_dir),
+                 "--epochs-per-output", "1", "--mode", "demand_weighted", "--port-rate-gbps", "100",
+                 "--target-switch-load", "0.5"],
+                capture_output=True, text=True, check=True,
+            )
+            balanced = read_first_epoch_matrix(only_output_matrix(output_dir))
+            for row_index, row in enumerate(balanced):
+                self.assertAlmostEqual(row[row_index], 0.0)
+                self.assertAlmostEqual(sum(row), 50.0, places=6)
+            self.assertAlmostEqual(balanced[0][1], 50.0 / 26.0, places=6)
+            self.assertAlmostEqual(balanced[0][2], 250.0 / 26.0, places=6)
+            self.assertAlmostEqual(balanced[0][3], 1000.0 / 26.0, places=6)
+            self.assertAlmostEqual(balanced[2][0], 50.0 / 3.0, places=6)
+            self.assertAlmostEqual(balanced[2][1], 50.0 / 3.0, places=6)
+            self.assertAlmostEqual(balanced[2][3], 50.0 / 3.0, places=6)
+
+    def test_demand_weighted_blends_raw_and_uniform_weights(self):
+        node_ids = ["n0", "n1", "n2", "n3"]
+        matrix = [[0.0, 1.0, 5.0, 20.0], [20.0, 0.0, 5.0, 1.0], [0.0, 0.0, 0.0, 0.0], [1.0, 20.0, 5.0, 0.0]]
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir); input_dir = root / "input"; output_dir = root / "output"; input_dir.mkdir()
+            (input_dir / "epoch-000.xml").write_text(build_xml(node_ids, matrix), encoding="utf-8")
+            subprocess.run(["python3", str(SCRIPT), "--input-dir", str(input_dir), "--output-dir", str(output_dir), "--epochs-per-output", "1", "--mode", "demand_weighted", "--port-rate-gbps", "100", "--target-switch-load", "0.5", "--uniform-mix", "0.5"], capture_output=True, text=True, check=True)
+            balanced = read_first_epoch_matrix(only_output_matrix(output_dir))
+            self.assertAlmostEqual(sum(balanced[0]), 50.0, places=6)
+            self.assertAlmostEqual(balanced[0][1], 50.0 * (0.5 / 26.0 + 1.0 / 6.0), places=6)
+            self.assertAlmostEqual(balanced[0][2], 50.0 * (2.5 / 26.0 + 1.0 / 6.0), places=6)
+            self.assertAlmostEqual(balanced[0][3], 50.0 * (10.0 / 26.0 + 1.0 / 6.0), places=6)
+
+    def test_demand_fitted_matches_source_budgets_and_destination_demand_shares(self):
+        node_ids = ["n0", "n1", "n2", "n3"]
+        matrix = [
+            [0.0, 1.0, 5.0, 20.0],
+            [20.0, 0.0, 5.0, 1.0],
+            [0.0, 0.0, 0.0, 0.0],
+            [1.0, 20.0, 5.0, 0.0],
+        ]
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            input_dir = root / "input"
+            output_dir = root / "output"
+            input_dir.mkdir()
+            (input_dir / "epoch-000.xml").write_text(build_xml(node_ids, matrix), encoding="utf-8")
+            subprocess.run(
+                [
+                    "python3",
+                    str(SCRIPT),
+                    "--input-dir",
+                    str(input_dir),
+                    "--output-dir",
+                    str(output_dir),
+                    "--epochs-per-output",
+                    "1",
+                    "--mode",
+                    "demand_fitted",
+                    "--port-rate-gbps",
+                    "100",
+                    "--target-switch-load",
+                    "0.5",
+                ],
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+            fitted = read_first_epoch_matrix(only_output_matrix(output_dir))
+            for index, row in enumerate(fitted):
+                self.assertAlmostEqual(row[index], 0.0)
+                self.assertAlmostEqual(sum(row), 50.0, places=6)
+
+            raw_column_totals = [21.0, 21.0, 15.0, 21.0]
+            for dst, raw_total in enumerate(raw_column_totals):
+                self.assertAlmostEqual(
+                    sum(fitted[src][dst] for src in range(4)),
+                    200.0 * raw_total / 78.0,
+                    places=6,
+                )
+
+    def test_demand_fitted_destination_uniform_mix_smooths_destination_targets(self):
+        node_ids = ["n0", "n1", "n2", "n3"]
+        matrix = [
+            [0.0, 1.0, 5.0, 20.0],
+            [20.0, 0.0, 5.0, 1.0],
+            [0.0, 0.0, 0.0, 0.0],
+            [1.0, 20.0, 5.0, 0.0],
+        ]
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            input_dir = root / "input"
+            output_dir = root / "output"
+            input_dir.mkdir()
+            (input_dir / "epoch-000.xml").write_text(build_xml(node_ids, matrix), encoding="utf-8")
+            subprocess.run(
+                [
+                    "python3",
+                    str(SCRIPT),
+                    "--input-dir",
+                    str(input_dir),
+                    "--output-dir",
+                    str(output_dir),
+                    "--epochs-per-output",
+                    "1",
+                    "--mode",
+                    "demand_fitted",
+                    "--port-rate-gbps",
+                    "100",
+                    "--target-switch-load",
+                    "0.5",
+                    "--destination-uniform-mix",
+                    "0.5",
+                ],
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+            fitted = read_first_epoch_matrix(only_output_matrix(output_dir))
+            raw_column_totals = [21.0, 21.0, 15.0, 21.0]
+            for dst, raw_total in enumerate(raw_column_totals):
+                raw_target = 200.0 * raw_total / 78.0
+                self.assertAlmostEqual(
+                    sum(fitted[src][dst] for src in range(4)),
+                    0.5 * raw_target + 0.5 * 50.0,
+                    places=6,
+                )
+
+    def test_balanced_incast_requires_target_switch_load(self):
+        node_ids = ["n0", "n1"]
+        matrix = [[0.0, 10.0], [5.0, 0.0]]
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp_path = Path(tmpdir)
+            input_dir = tmp_path / "input"
+            output_dir = tmp_path / "output"
+            input_dir.mkdir()
+            (input_dir / "epoch-000.xml").write_text(
+                build_xml(node_ids, matrix),
+                encoding="utf-8",
+            )
+
+            result = subprocess.run(
+                [
+                    "python3",
+                    str(SCRIPT),
+                    "--input-dir",
+                    str(input_dir),
+                    "--output-dir",
+                    str(output_dir),
+                    "--mode",
+                    "balanced_incast",
+                ],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("requires --target-switch-load", result.stderr)
+
+
+    def test_expands_hottest_node_and_preserves_od_total(self):
+        spec = importlib.util.spec_from_file_location("convert_sndlib_xml_to_backbone_matrix", SCRIPT)
+        module = importlib.util.module_from_spec(spec)
+        assert spec.loader is not None
+        spec.loader.exec_module(module)
+
+        node_ids = ["a", "b", "c"]
+        matrix = [
+            [0.0, 100.0, 100.0],
+            [10.0, 0.0, 0.0],
+            [10.0, 0.0, 0.0],
+        ]
+        port_map, expanded_matrices = module.expand_hot_nodes(node_ids, [matrix], 4)
+        expanded = expanded_matrices[0]
+
+        self.assertEqual([entry["host_id"] for entry in port_map], ["a", "a", "b", "c"])
+        self.assertEqual([entry["replica_count"] for entry in port_map], [2, 2, 1, 1])
+        self.assertAlmostEqual(sum(sum(row) for row in expanded), 220.0)
+        self.assertTrue(all(expanded[index][index] == 0.0 for index in range(4)))
+        self.assertAlmostEqual(expanded[0][2], 50.0)
+        self.assertAlmostEqual(expanded[1][2], 50.0)
+        self.assertAlmostEqual(expanded[2][0], 5.0)
+        self.assertAlmostEqual(expanded[2][1], 5.0)
+
+
+    def test_target_port_count_writes_expanded_port_map(self):
+        node_ids = ["a", "b", "c"]
+        matrix = [
+            [0.0, 100.0, 100.0],
+            [10.0, 0.0, 0.0],
+            [10.0, 0.0, 0.0],
+        ]
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            input_dir = root / "input"
+            output_dir = root / "output"
+            input_dir.mkdir()
+            (input_dir / "epoch-000.xml").write_text(
+                build_xml(node_ids, matrix), encoding="utf-8"
+            )
+            subprocess.run(
+                [
+                    "python3", str(SCRIPT), "--input-dir", str(input_dir),
+                    "--output-dir", str(output_dir), "--epochs-per-output", "1",
+                    "--mode", "feasible", "--port-rate-gbps", "100",
+                    "--target-port-count", "4",
+                ],
+                capture_output=True, text=True, check=True,
+            )
+            expanded = read_first_epoch_matrix(only_output_matrix(output_dir))
+            map_lines = (output_dir / "expanded-port-map.csv").read_text(encoding="ascii").splitlines()
+
+        self.assertEqual(len(expanded), 4)
+        self.assertEqual(len(map_lines), 5)
+        self.assertEqual([line.split(",")[2] for line in map_lines[1:]], ["a", "a", "b", "c"])
+        self.assertAlmostEqual(sum(sum(row) for row in expanded), 220.0)
+
+
+    def test_heatmap_expands_raw_matrix_to_target_port_count(self):
+        spec = importlib.util.spec_from_file_location("plot_traffic_matrix_heatmaps", HEATMAP_SCRIPT)
+        module = importlib.util.module_from_spec(spec)
+        assert spec.loader is not None
+        spec.loader.exec_module(module)
+
+        raw = module.np.array(
+            [[0.0, 100.0, 100.0], [10.0, 0.0, 0.0], [10.0, 0.0, 0.0]]
+        )
+        port_map = {
+            "a": [(0, 0.5), (1, 0.5)],
+            "b": [(2, 1.0)],
+            "c": [(3, 1.0)],
+        }
+        expanded = module.expand_raw_matrix(["a", "b", "c"], raw, port_map)
+
+        self.assertEqual(expanded.shape, (4, 4))
+        self.assertAlmostEqual(float(expanded.sum()), 220.0)
+        self.assertTrue(all(expanded[index, index] == 0.0 for index in range(4)))
+        self.assertAlmostEqual(expanded[0, 2], 50.0)
+        self.assertAlmostEqual(expanded[1, 2], 50.0)
+
+
+    def test_aggregates_nodes_with_balanced_communication_aware_mapping(self):
+        spec = importlib.util.spec_from_file_location("convert_sndlib_xml_to_backbone_matrix", SCRIPT)
+        module = importlib.util.module_from_spec(spec)
+        assert spec.loader is not None
+        spec.loader.exec_module(module)
+
+        node_ids = ["a", "b", "c", "d"]
+        matrix = [
+            [0.0, 80.0, 1.0, 5.0],
+            [0.0, 0.0, 0.0, 1.0],
+            [0.0, 0.0, 0.0, 20.0],
+            [0.0, 0.0, 0.0, 0.0],
+        ]
+        mapping, aggregated_matrices, internal_by_epoch, _ = (
+            module.aggregate_traffic_nodes(node_ids, [matrix], 2)
+        )
+        aggregated = aggregated_matrices[0]
+
+        self.assertEqual(mapping, [0, 1, 0, 1])
+        self.assertAlmostEqual(sum(sum(row) for row in aggregated), 105.0)
+        self.assertAlmostEqual(sum(internal_by_epoch[0]), 2.0)
+        self.assertEqual(aggregated[0][0], 0.0)
+        self.assertEqual(aggregated[1][1], 0.0)
+        self.assertNotEqual(mapping[0], mapping[1])
+        self.assertNotEqual(mapping[2], mapping[3])
+
+
+    def test_target_port_count_writes_aggregation_outputs(self):
+        node_ids = ["a", "b", "c", "d"]
+        matrix = [
+            [0.0, 80.0, 1.0, 5.0],
+            [0.0, 0.0, 0.0, 1.0],
+            [0.0, 0.0, 0.0, 20.0],
+            [0.0, 0.0, 0.0, 0.0],
+        ]
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            input_dir = root / "input"
+            output_dir = root / "output"
+            input_dir.mkdir()
+            (input_dir / "epoch-000.xml").write_text(
+                build_xml(node_ids, matrix), encoding="utf-8"
+            )
+            subprocess.run(
+                [
+                    "python3", str(SCRIPT), "--input-dir", str(input_dir),
+                    "--output-dir", str(output_dir), "--epochs-per-output", "1",
+                    "--mode", "oversubscribed_dst", "--port-rate-gbps", "200",
+                    "--target-port-count", "2",
+                ],
+                capture_output=True, text=True, check=True,
+            )
+            aggregated = read_first_epoch_matrix(only_output_matrix(output_dir))
+            port_map = (output_dir / "aggregated-port-map.csv").read_text(encoding="ascii")
+            summary = (output_dir / "aggregation-summary.csv").read_text(encoding="ascii")
+            internal = (output_dir / "aggregation-internal-traffic.csv").read_text(encoding="ascii")
+
+        self.assertEqual(len(aggregated), 2)
+        self.assertAlmostEqual(sum(sum(row) for row in aggregated), 105.0)
+        self.assertIn("0,0,a", port_map)
+        self.assertIn("1,1,b", port_map)
+        self.assertIn("0,107,105,2", summary)
+        self.assertIn("internal_traffic_gbps", internal)
+
+
+    def test_heatmap_aggregates_raw_matrix_to_target_port_count(self):
+        spec = importlib.util.spec_from_file_location("plot_traffic_matrix_heatmaps", HEATMAP_SCRIPT)
+        module = importlib.util.module_from_spec(spec)
+        assert spec.loader is not None
+        spec.loader.exec_module(module)
+
+        raw = module.np.array(
+            [
+                [0.0, 80.0, 1.0, 5.0],
+                [0.0, 0.0, 0.0, 1.0],
+                [0.0, 0.0, 0.0, 20.0],
+                [0.0, 0.0, 0.0, 0.0],
+            ]
+        )
+        mapping = {"a": 0, "b": 1, "c": 0, "d": 1}
+        aggregated = module.aggregate_raw_matrix(["a", "b", "c", "d"], raw, mapping)
+
+        self.assertEqual(aggregated.shape, (2, 2))
+        self.assertAlmostEqual(float(aggregated.sum()), 105.0)
+        self.assertEqual(aggregated[0, 0], 0.0)
+        self.assertEqual(aggregated[1, 1], 0.0)
 
 
 if __name__ == "__main__":

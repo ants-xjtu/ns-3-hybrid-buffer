@@ -2,9 +2,11 @@
 
 #include "ns3/core-module.h"
 
+#include <algorithm>
 #include <cmath>
 #include <fstream>
 #include <limits>
+#include <numeric>
 #include <sstream>
 #include <stdexcept>
 
@@ -188,7 +190,9 @@ ValidateMatrixEpoch(const TrafficMatrixScenario& scenario,
             }
         }
     }
-    else if (scenario.mode != "oversubscribed_dst")
+    else if (scenario.mode != "oversubscribed_dst" && scenario.mode != "balanced_incast" &&
+             scenario.mode != "demand_weighted" && scenario.mode != "demand_fitted" &&
+             scenario.mode != "zipf_incast")
     {
         NS_FATAL_ERROR(filePath << ": unsupported mode '" << scenario.mode << "'");
     }
@@ -365,6 +369,178 @@ ValidateTrafficMatrixScenario(const TrafficMatrixScenario& scenario, const std::
     }
 }
 
+TrafficMatrixPortSelection
+ReduceTrafficMatrixPorts(const TrafficMatrixScenario& scenario, uint32_t portCount)
+{
+    NS_ABORT_MSG_IF(portCount < 2, "PortCount must be at least 2");
+
+    TrafficMatrixPortSelection selection{};
+    selection.scenario = scenario;
+    selection.originalPortToReducedPort.resize(scenario.numPorts);
+    if (portCount >= scenario.numPorts)
+    {
+        std::iota(selection.originalPortToReducedPort.begin(),
+                  selection.originalPortToReducedPort.end(),
+                  0);
+        if (portCount == scenario.numPorts)
+        {
+            return selection;
+        }
+
+        selection.scenario.numPorts = portCount;
+        for (auto& epoch : selection.scenario.epochs)
+        {
+            std::vector<std::vector<double>> expandedRates(portCount,
+                                                           std::vector<double>(portCount, 0.0));
+            for (uint32_t src = 0; src < scenario.numPorts; ++src)
+            {
+                for (uint32_t dst = 0; dst < scenario.numPorts; ++dst)
+                {
+                    expandedRates[src][dst] = epoch.rateGbps[src][dst];
+                }
+            }
+            epoch.rateGbps = std::move(expandedRates);
+        }
+        ValidateTrafficMatrixScenario(selection.scenario, "expanded logical-port matrix");
+        return selection;
+    }
+
+    std::vector<long double> portDemand(scenario.numPorts, 0.0L);
+    std::vector<std::vector<long double>> pairDemand(
+        scenario.numPorts,
+        std::vector<long double>(scenario.numPorts, 0.0L));
+    for (const auto& epoch : scenario.epochs)
+    {
+        for (uint32_t src = 0; src < scenario.numPorts; ++src)
+        {
+            for (uint32_t dst = 0; dst < scenario.numPorts; ++dst)
+            {
+                const long double demand = epoch.rateGbps[src][dst];
+                if (src == dst || demand == 0.0L)
+                {
+                    continue;
+                }
+                portDemand[src] += demand;
+                portDemand[dst] += demand;
+                pairDemand[src][dst] += demand;
+                pairDemand[dst][src] += demand;
+            }
+        }
+    }
+
+    std::vector<uint32_t> ports(scenario.numPorts);
+    std::iota(ports.begin(), ports.end(), 0);
+    std::sort(ports.begin(), ports.end(), [&portDemand](uint32_t left, uint32_t right) {
+        if (portDemand[left] != portDemand[right])
+        {
+            return portDemand[left] > portDemand[right];
+        }
+        return left < right;
+    });
+
+    std::vector<long double> bucketDemand(portCount, 0.0L);
+    std::vector<std::vector<uint32_t>> bucketMembers(portCount);
+    for (uint32_t bucket = 0; bucket < portCount; ++bucket)
+    {
+        const uint32_t port = ports[bucket];
+        selection.originalPortToReducedPort[port] = bucket;
+        bucketMembers[bucket].push_back(port);
+        bucketDemand[bucket] = portDemand[port];
+    }
+
+    const long double totalDemand = std::accumulate(portDemand.begin(), portDemand.end(), 0.0L);
+    const long double targetBucketDemand = totalDemand / portCount;
+    const long double balanceLimit =
+        std::max(*std::max_element(portDemand.begin(), portDemand.end()),
+                 1.25L * targetBucketDemand);
+
+    for (uint32_t portIndex = portCount; portIndex < ports.size(); ++portIndex)
+    {
+        const uint32_t port = ports[portIndex];
+        std::vector<uint32_t> candidates;
+        for (uint32_t bucket = 0; bucket < portCount; ++bucket)
+        {
+            if (bucketDemand[bucket] + portDemand[port] <= balanceLimit + 1e-12L)
+            {
+                candidates.push_back(bucket);
+            }
+        }
+        if (candidates.empty())
+        {
+            candidates.resize(portCount);
+            std::iota(candidates.begin(), candidates.end(), 0);
+        }
+
+        uint32_t selectedBucket = candidates.front();
+        long double selectedInternalDemand = std::numeric_limits<long double>::max();
+        long double selectedProjectedDemand = std::numeric_limits<long double>::max();
+        for (uint32_t bucket : candidates)
+        {
+            long double internalDemand = 0.0L;
+            for (uint32_t member : bucketMembers[bucket])
+            {
+                internalDemand += pairDemand[port][member];
+            }
+            const long double projectedDemand = bucketDemand[bucket] + portDemand[port];
+            if (internalDemand < selectedInternalDemand ||
+                (internalDemand == selectedInternalDemand &&
+                 (projectedDemand < selectedProjectedDemand ||
+                  (projectedDemand == selectedProjectedDemand && bucket < selectedBucket))))
+            {
+                selectedBucket = bucket;
+                selectedInternalDemand = internalDemand;
+                selectedProjectedDemand = projectedDemand;
+            }
+        }
+        selection.originalPortToReducedPort[port] = selectedBucket;
+        bucketMembers[selectedBucket].push_back(port);
+        bucketDemand[selectedBucket] += portDemand[port];
+    }
+
+    selection.scenario.numPorts = portCount;
+    for (auto& epoch : selection.scenario.epochs)
+    {
+        std::vector<std::vector<double>> reducedRates(portCount,
+                                                      std::vector<double>(portCount, 0.0));
+        for (uint32_t src = 0; src < scenario.numPorts; ++src)
+        {
+            for (uint32_t dst = 0; dst < scenario.numPorts; ++dst)
+            {
+                const double demand = epoch.rateGbps[src][dst];
+                if (demand == 0.0)
+                {
+                    continue;
+                }
+                const uint32_t reducedSrc = selection.originalPortToReducedPort[src];
+                const uint32_t reducedDst = selection.originalPortToReducedPort[dst];
+                if (reducedSrc == reducedDst)
+                {
+                    // Both original endpoints now belong to the same logical host. This demand
+                    // is internal to that host and must not be rerouted onto another network port.
+                    continue;
+                }
+                reducedRates[reducedSrc][reducedDst] += demand;
+            }
+        }
+
+        for (auto& row : reducedRates)
+        {
+            const double rowSum = std::accumulate(row.begin(), row.end(), 0.0);
+            if (rowSum > selection.scenario.portRateGbps)
+            {
+                const double factor = selection.scenario.portRateGbps / rowSum;
+                for (double& value : row)
+                {
+                    value *= factor;
+                }
+            }
+        }
+        epoch.rateGbps = std::move(reducedRates);
+    }
+
+    ValidateTrafficMatrixScenario(selection.scenario, "communication-aware reduced matrix");
+    return selection;
+}
 } // namespace hb
 
 } // namespace ns3

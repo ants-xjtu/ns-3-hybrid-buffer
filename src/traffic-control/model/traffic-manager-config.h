@@ -1,23 +1,26 @@
 #ifndef TRAFFIC_MANAGER_CONFIG_H
 #define TRAFFIC_MANAGER_CONFIG_H
 
+#include "ns3/memory-system.h"
 #include "ns3/net-device.h"
-#include "ns3/nstime.h"
 #include "ns3/node.h"
+#include "ns3/nstime.h"
 #include "ns3/ptr.h"
+#include "ns3/queue-size.h"
 #include "ns3/traced-callback.h"
 #include "ns3/traced-value.h"
-#include "ns3/memory-system.h"
-#include "ns3/queue-size.h"
+
 #include <cstdint>
 
-namespace ns3 {
+namespace ns3
+{
 
 struct TrafficManagerConfig
 {
     enum class BufferManagerPolicy
     {
         DT,
+        DT_BANDWIDTH_AWARE,
         BANDWIDTH_AWARE,
         OCCAMY,
         PUSHOUT,
@@ -25,20 +28,35 @@ struct TrafficManagerConfig
         NONE
     };
 
-    enum class BufferModel {
-        SRAM_ONLY, // only OCB architecture
+    enum class BufferModel
+    {
+        SRAM_ONLY,       // only OCB architecture
         SRAM_EVICT_DRAM, // sram-2-dram-evict architecture
-        DRAM_DIRECT // dram-spillover-directly architecture 
+        DRAM_DIRECT      // dram-spillover-directly architecture
     };
 
-    enum class ScheduleHierarchy {
+    enum class ScheduleHierarchy
+    {
         DEFAULT,
         TC8,
     };
 
-    enum class AdmissionPolicy {
+    enum class AdmissionPolicy
+    {
         SRAM_ONLY,
         HYBRID
+    };
+
+    enum class DramTriggerMode
+    {
+        PROACTIVE,
+        REACTIVE,
+    };
+
+    enum class BbmWcachePolicy
+    {
+        BANDWIDTH_AWARE,
+        FIFO,
     };
 
     static std::string ToString(TrafficManagerConfig::BufferManagerPolicy policy);
@@ -70,6 +88,8 @@ struct TrafficManagerConfig
     // bm
     BufferManagerPolicy bmPolicy;
     AdmissionPolicy admissionPolicy;
+    DramTriggerMode dramTriggerMode;
+    BbmWcachePolicy bbmWcachePolicy;
     // qos
     ScheduleHierarchy schedulerHierarchy;
 
@@ -82,9 +102,13 @@ struct TrafficManagerConfig
 
     void CheckValid();
 
+    bool ConfigureDtVariant(const std::string& name);
+
+    bool ConfigureBbmVariant(const std::string& name);
+
     bool UsesOffChipBuffer() const;
 };
 
-}
+} // namespace ns3
 
 #endif

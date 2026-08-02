@@ -17,17 +17,6 @@ struct MatrixUdpRateInterval
     DataRate rate;
 };
 
-struct MatrixRandomizedUdpRateInterval
-{
-    Time startTime;
-    Time stopTime;
-    DataRate onRate;
-    double meanOnTimeSeconds;
-    double meanOffTimeSeconds;
-    double paretoScaleSeconds;
-    double paretoShape;
-};
-
 struct MatrixUdpFlowPlan
 {
     uint32_t srcId;
@@ -41,7 +30,11 @@ struct MatrixRandomizedUdpFlowPlan
     uint32_t srcId;
     uint32_t dstId;
     uint32_t pktSize;
-    std::vector<MatrixRandomizedUdpRateInterval> intervals;
+    Time startTime;
+    Time stopTime;
+    DataRate onRate;
+    double targetMeanRateGbps;
+    uint64_t targetWireBytes;
 };
 
 std::vector<MatrixUdpFlowPlan> BuildUdpMatrixFlowPlans(const TrafficMatrixScenario& scenario,
@@ -52,8 +45,8 @@ BuildRandomizedUdpMatrixFlowPlans(const TrafficMatrixScenario& scenario,
                                   uint32_t pktSize,
                                   double matrixRateScale,
                                   double senderLinkRateGbps,
-                                  Time meanOnTime,
-                                  double paretoHurst);
+                                  Time flowStartTime,
+                                  Time flowStopTime);
 
 void InstallUdpMatrixTraffic(StarSimHelper& sim,
                              const TrafficMatrixScenario& scenario,

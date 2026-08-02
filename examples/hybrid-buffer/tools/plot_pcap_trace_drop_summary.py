@@ -6,7 +6,6 @@ import csv
 import logging
 import os
 import re
-import shutil
 import xml.etree.ElementTree as ET
 from collections import defaultdict
 from pathlib import Path
@@ -21,11 +20,14 @@ from matplotlib.markers import JoinStyle
 from matplotlib.markers import MarkerStyle
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
-DEFAULT_RESULTS_ROOT = REPO_ROOT / "results" / "star-sim-backbone-tests" / "relative-udp-variants" / "runs" / "star-sim-backbone-trace-sram32MB-dram8GB-default"
+DEFAULT_RESULTS_ROOT = REPO_ROOT / "results" / "star-sim-backbone" / "pcap-trace" / "star-sim-backbone-trace-sram32MB-dram8GB-default"
 DEFAULT_OUTPUT_DIR = DEFAULT_RESULTS_ROOT / "summary"
 TEST_NAME = "star-sim-backbone-trace"
-BMS = ["dt-evict", "bbm", "occamy", "pushout", "themis", "dt-sram"]
-markers = ("o", "x", ">", "+", "*", "s")
+BMS = ["dt-evict", "bbm", "occamy", "pushout", "themis", "dt-sram", "dt-spill", "dt-bandwidth-aware", "dt-proactive", "bbm-reactive", "bbm-pushout", "bbm-bandwidth-agnostic"]
+DT_VARIANT_BMS = ("dt-spill", "dt-bandwidth-aware", "dt-proactive")
+BBM_VARIANT_BMS = ("bbm-reactive", "bbm-pushout", "bbm-bandwidth-agnostic")
+SUMMARY_BMS = [bm for bm in BMS if bm not in DT_VARIANT_BMS + BBM_VARIANT_BMS]
+markers = ("o", "x", ">", "+", "*", "s", "v", "h", "<", "^", "D", "P")
 mstyles = []
 for marker in markers:
     mstyle = MarkerStyle(
@@ -42,46 +44,24 @@ colors = (
     "#f25900",
     "#500050",
     "#ffb700",
-    "#000000",
-    "#808080",
+    "#0072b2",
+    "#d55e00",
+    "#009e73",
+    "#00bfc4",
+    "#cc79a7",
+    "#4d4d4d",
 )
-markerstyles = (
+markerstyles = tuple(
     {
-        "marker": mstyles[0],
+        "marker": mstyles[index],
         "markevery": 1,
         "markersize": 15,
         "markerfacecolor": "None",
-    },
-    {
-        "marker": mstyles[1],
-        "markevery": 1,
-        "markerfacecolor": "None",
-    },
-    {
-        "marker": mstyles[2],
-        "markersize": 15,
-        "markevery": 1,
-    },
-    {
-        "marker": mstyles[3],
-        "markevery": 1,
-        "markersize": 20,
-        "markerfacecolor": "None",
-    },
-    {
-        "marker": mstyles[4],
-        "markevery": 1,
-        "markersize": 20,
-    },
-    {
-        "marker": mstyles[5],
-        "markevery": 1,
-        "markersize": 14,
-        "markerfacecolor": "None",
-    },
+    }
+    for index in range(len(BMS))
 )
 style_fname = "paper.mplstyle"
-LOGGER = logging.getLogger("relative_udp_summary")
+LOGGER = logging.getLogger("pcap_trace_summary")
 BM_STYLES = {
     bm: {
         "color": colors[index],
@@ -89,6 +69,25 @@ BM_STYLES = {
     }
     for index, bm in enumerate(BMS)
 }
+
+
+def add_compact_legend(fig, ax) -> None:
+    handles, labels = ax.get_legend_handles_labels()
+    if handles:
+        fig.legend(
+            handles,
+            labels,
+            loc="lower center",
+            bbox_to_anchor=(0.5, 0.01),
+            ncol=min(3, len(handles)),
+            frameon=True,
+            fontsize="small",
+        )
+        fig.tight_layout(rect=(0, 0.17, 1, 1), pad=1.4)
+    else:
+        fig.tight_layout(pad=1.4)
+
+
 USAGE_SPECS = {
     "sram": {
         "source": "tm-stats",
@@ -96,7 +95,7 @@ USAGE_SPECS = {
         "peak_field": "peak_sram_buffered_bytes",
         "avg_field": "avg_sram_buffered_bytes",
         "label": "SRAM Buffered Bytes",
-        "ylabel": "Buffered Bytes in SRAM",
+        "ylabel": "Buffered bytes in SRAM (B)",
         "output_stem": "sram-buffered-bytes",
     },
     "dram": {
@@ -105,7 +104,7 @@ USAGE_SPECS = {
         "peak_field": "peak_dram_buffered_bytes",
         "avg_field": "avg_dram_buffered_bytes",
         "label": "DRAM Buffered Bytes",
-        "ylabel": "Buffered Bytes in DRAM",
+        "ylabel": "Buffered bytes in DRAM (B)",
         "output_stem": "dram-buffered-bytes",
     },
     "wcache": {
@@ -114,7 +113,7 @@ USAGE_SPECS = {
         "prefix": "wcache-usage",
         "column": "allocated_wbuffer_bytes",
         "label": "WCACHE",
-        "ylabel": "Allocated WCACHE Bytes",
+        "ylabel": "Allocated WCACHE bytes (B)",
         "avg_field": "avg_wcache_usage_bytes",
         "peak_field": "peak_wcache_bytes",
         "output_stem": "wcache-usage",
@@ -125,55 +124,79 @@ SUMMARY_PLOTS = (
         "metric": "total_dropped_pkts",
         "output_png": "drop-pkts-vs-load.png",
         "title": "Dropped packets",
-        "ylabel": "Total Dropped Packets",
+        "ylabel": "Total dropped packets (packets)",
     },
     {
         "metric": "total_dropped_bytes",
         "output_png": "drop-bytes-vs-load.png",
         "title": "Dropped bytes",
-        "ylabel": "Total Dropped Bytes",
+        "ylabel": "Total dropped bytes (B)",
     },
     {
         "metric": "drop_rate",
         "output_png": "drop-rate-vs-load.png",
         "title": "Drop rate",
-        "ylabel": "Drop Rate",
+        "ylabel": "Drop rate (%)",
     },
     {
         "metric": "sram_dropped_pkts",
         "output_png": "sram-dropped-pkts-vs-load.png",
         "title": "SRAM dropped packets",
-        "ylabel": "SRAM Dropped Packets",
+        "ylabel": "SRAM dropped packets (packets)",
     },
     {
         "metric": "dram_dropped_pkts",
         "output_png": "dram-dropped-pkts-vs-load.png",
         "title": "DRAM dropped packets",
-        "ylabel": "DRAM Dropped Packets",
+        "ylabel": "DRAM dropped packets (packets)",
     },
     {
         "metric": "avg_sram_buffered_bytes",
         "output_png": "avg-sram-buffered-bytes-vs-load.png",
         "title": "Average SRAM buffered bytes",
-        "ylabel": "Average SRAM Buffered Bytes",
+        "ylabel": "Average SRAM buffered bytes (B)",
     },
     {
         "metric": "avg_dram_buffered_bytes",
         "output_png": "avg-dram-buffered-bytes-vs-load.png",
         "title": "Average DRAM buffered bytes",
-        "ylabel": "Average DRAM Buffered Bytes",
+        "ylabel": "Average DRAM buffered bytes (B)",
     },
     {
         "metric": "avg_total_buffered_bytes",
         "output_png": "avg-total-buffered-bytes-vs-load.png",
         "title": "Average total buffered bytes",
-        "ylabel": "Average Total Buffered Bytes",
+        "ylabel": "Average total buffered bytes (B)",
     },
     {
         "metric": "avg_wcache_usage_bytes",
         "output_png": "avg-wcache-usage-bytes-vs-load.png",
         "title": "Average WCACHE usage",
-        "ylabel": "Average WCACHE Usage Bytes",
+        "ylabel": "Average WCACHE usage (B)",
+    },
+    {
+        "metric": "peak_sram_buffered_bytes",
+        "output_png": "peak-sram-buffered-bytes-vs-load.png",
+        "title": "Peak SRAM buffered bytes",
+        "ylabel": "Peak SRAM buffered bytes (B)",
+    },
+    {
+        "metric": "peak_dram_buffered_bytes",
+        "output_png": "peak-dram-buffered-bytes-vs-load.png",
+        "title": "Peak DRAM buffered bytes",
+        "ylabel": "Peak DRAM buffered bytes (B)",
+    },
+    {
+        "metric": "peak_total_buffered_bytes",
+        "output_png": "peak-total-buffered-bytes-vs-load.png",
+        "title": "Peak total buffered bytes",
+        "ylabel": "Peak total buffered bytes (B)",
+    },
+    {
+        "metric": "peak_wcache_bytes",
+        "output_png": "peak-wcache-usage-bytes-vs-load.png",
+        "title": "Peak WCACHE usage",
+        "ylabel": "Peak WCACHE usage (B)",
     },
 )
 
@@ -184,8 +207,9 @@ class Plot(object):
     def __init__(self, nplots: int = 1) -> None:
         cur_dir = os.path.dirname(os.path.realpath(__file__))
         plt.style.use(os.path.join(cur_dir, style_fname))
-        if shutil.which("latex") is None:
-            matplotlib.rcParams["text.usetex"] = False
+        # Keep titles and labels literal: `%`, underscores, and line breaks
+        # must render identically whether or not a LaTeX installation exists.
+        matplotlib.rcParams["text.usetex"] = False
         self.fig, axes = plt.subplots(nrows=nplots, ncols=1, sharex=True)
         if nplots == 1:
             self.axes = (axes,)
@@ -244,8 +268,6 @@ class LinePlot(Plot):
         plot_args.update(kwargs)
         lines = self.axes[axid].plot(x, y, **plot_args)
         self.n_lines[axid] += 1
-        if "label" in plot_args:
-            self.axes[axid].legend(loc="best")
         return lines
 
 
@@ -271,7 +293,7 @@ class RunScenario(NamedTuple):
     run_dir: Path
     run_name: str
     gbps: float
-    segment_ms: int
+    segment_ms: float
     link_gbps: float | None = None
     load_percent: float | None = None
     bin_us: int | None = None
@@ -279,6 +301,9 @@ class RunScenario(NamedTuple):
 
 
 DURATION_RE = r"([0-9]+(?:\.[0-9]+)?)(us|ms)"
+SCENARIO_DIR_RE = re.compile(
+    rf"^[0-9]+(?:\.[0-9]+)?G-{DURATION_RE}-{DURATION_RE}(?:-aggregate)?(?:-ablation)?$", re.IGNORECASE
+)
 
 
 def parse_duration_us(value: str, unit: str) -> int:
@@ -286,7 +311,12 @@ def parse_duration_us(value: str, unit: str) -> int:
     return int(round(float(value) * multiplier))
 
 
-def parse_run_scenario(run_dir: Path, expected_segment_ms: int) -> RunScenario | None:
+def parse_run_scenario(
+    run_dir: Path,
+    expected_total_us: int,
+    link_gbps: float | None = None,
+    input_bin_us: int | None = None,
+) -> RunScenario | None:
     detailed_match = re.match(
         rf"^([0-9]+(?:\.[0-9]+)?)G-([0-9]+(?:\.[0-9]+)?)%-{DURATION_RE}-{DURATION_RE}$",
         run_dir.name,
@@ -297,18 +327,31 @@ def parse_run_scenario(run_dir: Path, expected_segment_ms: int) -> RunScenario |
         load_percent = float(detailed_match.group(2))
         bin_us = parse_duration_us(detailed_match.group(3), detailed_match.group(4))
         total_us = parse_duration_us(detailed_match.group(5), detailed_match.group(6))
-        expected_total_us = expected_segment_ms * 1000
         if total_us != expected_total_us:
             return None
         return RunScenario(
             run_dir=run_dir,
             run_name=run_dir.name,
             gbps=link_gbps * load_percent / 100.0,
-            segment_ms=expected_segment_ms,
+            segment_ms=total_us / 1000.0,
             link_gbps=link_gbps,
             load_percent=load_percent,
             bin_us=bin_us,
             total_us=total_us,
+        )
+
+    load_only_match = re.match(r"^([0-9]+(?:\.[0-9]+)?)%$", run_dir.name)
+    if load_only_match and link_gbps is not None and input_bin_us is not None:
+        load_percent = float(load_only_match.group(1))
+        return RunScenario(
+            run_dir=run_dir,
+            run_name=run_dir.name,
+            gbps=link_gbps * load_percent / 100.0,
+            segment_ms=expected_total_us / 1000.0,
+            link_gbps=link_gbps,
+            load_percent=load_percent,
+            bin_us=input_bin_us,
+            total_us=expected_total_us,
         )
 
     new_match = re.match(
@@ -320,7 +363,8 @@ def parse_run_scenario(run_dir: Path, expected_segment_ms: int) -> RunScenario |
         link_gbps = float(new_match.group(1))
         load_percent = float(new_match.group(2))
         segment_ms = int(new_match.group(3))
-        if segment_ms != expected_segment_ms:
+        total_us = segment_ms * 1000
+        if total_us != expected_total_us:
             return None
         return RunScenario(
             run_dir=run_dir,
@@ -339,7 +383,7 @@ def parse_run_scenario(run_dir: Path, expected_segment_ms: int) -> RunScenario |
     )
     if old_match:
         segment_ms = int(old_match.group(2))
-        if segment_ms != expected_segment_ms:
+        if segment_ms * 1000 != expected_total_us:
             return None
         return RunScenario(
             run_dir=run_dir,
@@ -352,10 +396,15 @@ def parse_run_scenario(run_dir: Path, expected_segment_ms: int) -> RunScenario |
     return None
 
 
-def iter_run_scenarios(bm_dir: Path, segment_ms: int) -> list[RunScenario]:
+def iter_run_scenarios(
+    bm_dir: Path,
+    expected_total_us: int,
+    link_gbps: float | None = None,
+    input_bin_us: int | None = None,
+) -> list[RunScenario]:
     scenarios = []
     for run_dir in sorted(path for path in bm_dir.iterdir() if path.is_dir()):
-        scenario = parse_run_scenario(run_dir, segment_ms)
+        scenario = parse_run_scenario(run_dir, expected_total_us, link_gbps, input_bin_us)
         if scenario is not None:
             scenarios.append(scenario)
     return sorted(scenarios, key=lambda scenario: (scenario.gbps, scenario.run_name))
@@ -380,28 +429,28 @@ def format_input_bin_us(input_bin_us: int) -> str:
 def summary_dir_name(
     link_gbps: float,
     input_bin_us: int | None = None,
-    segment_ms: int | None = None,
+    total_us: int | None = None,
 ) -> str:
     name = f"summary-{format_number(link_gbps)}G"
-    if input_bin_us is None or segment_ms is None:
+    if input_bin_us is None or total_us is None:
         return name
-    return f"{name}-{format_input_bin_us(input_bin_us)}-{format_duration_us(segment_ms * 1000)}"
+    return f"{name}-{format_input_bin_us(input_bin_us)}-{format_duration_us(total_us)}"
 
 
 def resolve_output_dir(
     output_dir: Path,
     link_gbps: float | None,
     input_bin_us: int | None = None,
-    segment_ms: int | None = None,
+    total_us: int | None = None,
 ) -> Path:
-    if link_gbps is None or output_dir.name != "summary":
+    if link_gbps is None or output_dir.name != "summary" or SCENARIO_DIR_RE.fullmatch(output_dir.parent.name):
         return output_dir
-    return output_dir.parent / summary_dir_name(link_gbps, input_bin_us, segment_ms)
+    return output_dir.parent / summary_dir_name(link_gbps, input_bin_us, total_us)
 
 
 def parse_bm_filter(value: str | None) -> list[str]:
     if value is None:
-        return list(BMS)
+        return list(SUMMARY_BMS)
     requested = [part.strip() for raw in value.split(",") for part in raw.split() if part.strip()]
     if not requested:
         raise argparse.ArgumentTypeError("--bm must list at least one BM")
@@ -421,7 +470,7 @@ def parse_bm_filter(value: str | None) -> list[str]:
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description=(
-            "Summarize relative-UDP drop totals and aggregate buffer statistics across "
+            "Summarize pcap-trace drop totals and aggregate buffer statistics across "
             "bandwidth scenarios."
         )
     )
@@ -444,6 +493,12 @@ def parse_args() -> argparse.Namespace:
         help="Total trace length encoded in result directory names, e.g. 1 for <link>G-<load>%-10us-1ms",
     )
     parser.add_argument(
+        "--segment-us",
+        type=int,
+        default=None,
+        help="Total trace length in microseconds. Overrides --segment-ms and supports sub-millisecond traces.",
+    )
+    parser.add_argument(
         "--input-bin-us",
         type=int,
         default=10,
@@ -458,8 +513,8 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--bm",
         type=parse_bm_filter,
-        default=list(BMS),
-        help="BM list to include, comma- or space-separated. Default: all known BMs",
+        default=list(SUMMARY_BMS),
+        help="BM list to include, comma- or space-separated. Default: non-BBM-ablation modes",
     )
     parser.add_argument(
         "--test-name",
@@ -513,11 +568,18 @@ def summarize_flow_monitor(xml_path: Path) -> dict[str, int]:
         "xml_lost_packets": 0,
     }
     for flow in flow_stats:
+        lost_packets = int(flow.attrib.get("lostPackets", 0))
+        if lost_packets != 0:
+            flow_id = flow.attrib.get("flowId", "unknown")
+            raise ValueError(
+                f"FlowMonitor lostPackets must be zero: {xml_path} "
+                f"(flowId={flow_id}, lostPackets={lost_packets})"
+            )
         totals["tx_packets"] += int(flow.attrib.get("txPackets", 0))
         totals["rx_packets"] += int(flow.attrib.get("rxPackets", 0))
         totals["tx_bytes"] += int(flow.attrib.get("txBytes", 0))
         totals["rx_bytes"] += int(flow.attrib.get("rxBytes", 0))
-        totals["xml_lost_packets"] += int(flow.attrib.get("lostPackets", 0))
+        totals["xml_lost_packets"] += lost_packets
 
     totals["total_dropped_pkts"] = totals["tx_packets"] - totals["rx_packets"]
     totals["total_dropped_bytes"] = totals["tx_bytes"] - totals["rx_bytes"]
@@ -583,7 +645,7 @@ def build_flow_monitor_path(run_dir: Path, test_name: str) -> Path:
 
 def collect_rows(
     results_root: Path,
-    segment_ms: int,
+    expected_total_us: int,
     test_name: str | None,
     link_gbps: float | None = None,
     bms: list[str] | None = None,
@@ -602,7 +664,7 @@ def collect_rows(
             LOGGER.info("Skipping BM %s: directory not found at %s", bm, bm_dir)
             continue
 
-        scenarios = iter_run_scenarios(bm_dir, segment_ms)
+        scenarios = iter_run_scenarios(bm_dir, expected_total_us, link_gbps, input_bin_us)
         if link_gbps is not None:
             scenarios = [
                 scenario
@@ -671,6 +733,7 @@ def collect_rows(
                 "peak_wcache_bytes": 0,
                 "peak_sram_buffered_bytes": 0,
                 "peak_dram_buffered_bytes": 0,
+                "peak_total_buffered_bytes": 0,
                 "avg_sram_buffered_bytes": 0.0,
                 "avg_dram_buffered_bytes": 0.0,
                 "avg_total_buffered_bytes": 0.0,
@@ -682,6 +745,10 @@ def collect_rows(
                 row["avg_total_buffered_bytes"] = compute_average_from_rows(
                     tm_stats_rows,
                     "total_buffered_bytes",
+                )
+                row["peak_total_buffered_bytes"] = max(
+                    (value for _, value in read_time_series_from_rows(tm_stats_rows, "total_buffered_bytes")),
+                    default=0,
                 )
 
             for usage_key, spec in USAGE_SPECS.items():
@@ -746,6 +813,7 @@ def write_summary_csv(rows: list[dict[str, object]], output_csv: Path) -> None:
                 "avg_wcache_usage_bytes",
                 "peak_sram_buffered_bytes",
                 "peak_dram_buffered_bytes",
+                "peak_total_buffered_bytes",
                 "peak_wcache_bytes",
             ],
             extrasaction="ignore",
@@ -771,6 +839,12 @@ def title_link_context(rows: list[dict[str, object]]) -> str:
     return "by load"
 
 
+def metric_display_value(metric: str, value: float) -> float:
+    if metric == "drop_rate":
+        return value * 100.0
+    return value
+
+
 def plot_metric(rows: list[dict[str, object]], metric: str, output_png: Path, title: str, ylabel: str) -> None:
     LOGGER.info("Plotting summary metric %s to %s", metric, output_png)
     plot = LinePointPlot()
@@ -788,7 +862,7 @@ def plot_metric(rows: list[dict[str, object]], metric: str, output_png: Path, ti
             continue
         bm_rows.sort(key=lambda item: item[0])
         x = [item[0] for item in bm_rows]
-        y = [item[1] for item in bm_rows]
+        y = [metric_display_value(metric, item[1]) for item in bm_rows]
         plot.plot(
             x,
             y,
@@ -797,14 +871,12 @@ def plot_metric(rows: list[dict[str, object]], metric: str, output_png: Path, ti
         )
         plotted = True
 
-    plot.ax.set_title(f"{title} {title_link_context(rows)}")
+    plot.ax.set_title(f"PCAP Trace - {title} {title_link_context(rows)}")
     plot.ax.set_xlabel("Load (%)")
     plot.ax.set_ylabel(ylabel)
     plot.ax.set_xlim(18, 92)
     plot.ax.set_xticks(list(range(20, 91, 10)))
-    if plotted:
-        plot.ax.legend(loc="best")
-    plot.fig.tight_layout(pad=1.4)
+    add_compact_legend(plot.fig, plot.ax)
     plot.savefig(output_png)
 
 
@@ -864,10 +936,10 @@ def plot_usage_by_scenario(
             **get_bm_plot_args(bm, markevery=max(1, len(x) // 20)),
         )
 
-    plot.ax.set_title(f"Relative UDP {spec['label']} vs Time ({format_number(gbps)} Gbps)")
+    plot.ax.set_title(f"PCAP Trace - {spec['label']} vs Time ({format_number(gbps)} Gbps)")
     plot.ax.set_xlabel("Time (s)")
     plot.ax.set_ylabel(spec["ylabel"])
-    plot.ax.legend(loc="best")
+    add_compact_legend(plot.fig, plot.ax)
     plot.savefig(output_png)
 
 
@@ -899,17 +971,18 @@ def write_scenario_usage_outputs(
 def main() -> int:
     args = parse_args()
     configure_logging(getattr(args, "log_level", "INFO"))
+    total_us = args.segment_us if args.segment_us is not None else args.segment_ms * 1000
     args.output_dir = resolve_output_dir(
         args.output_dir,
         args.link_gbps,
         getattr(args, "input_bin_us", 10),
-        args.segment_ms,
+        total_us,
     )
     LOGGER.info(
-        "Starting relative UDP summary: results_root=%s output_dir=%s segment_ms=%d input_bin_us=%s link_gbps=%s bm=%s test_name=%s",
+        "Starting pcap-trace summary: results_root=%s output_dir=%s total_us=%d input_bin_us=%s link_gbps=%s bm=%s test_name=%s",
         args.results_root,
         args.output_dir,
-        args.segment_ms,
+        total_us,
         args.input_bin_us,
         args.link_gbps,
         args.bm,
@@ -917,16 +990,16 @@ def main() -> int:
     )
     rows, _ = collect_rows(
         args.results_root,
-        args.segment_ms,
+        total_us,
         args.test_name,
         args.link_gbps,
         args.bm,
         args.input_bin_us,
     )
     if not rows:
-        raise ValueError(f"no matching relative-UDP run directories found under {args.results_root}")
+        raise ValueError(f"no matching pcap-trace run directories found under {args.results_root}")
 
-    output_csv = args.output_dir / "relative-udp-drop-summary.csv"
+    output_csv = args.output_dir / "pcap-trace-drop-summary.csv"
     write_summary_csv(rows, output_csv)
 
     for spec in SUMMARY_PLOTS:
@@ -938,7 +1011,7 @@ def main() -> int:
             spec["ylabel"],
         )
 
-    LOGGER.info("Finished relative UDP summary for %s", args.results_root)
+    LOGGER.info("Finished pcap-trace summary for %s", args.results_root)
     print(f"Wrote summary CSV to {output_csv}")
     print(f"Wrote plots to {args.output_dir}")
     return 0

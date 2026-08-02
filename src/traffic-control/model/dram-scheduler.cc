@@ -151,7 +151,8 @@ DramRequestScheduler::GetNTotalForwardReadPackets() const
 
 DramRequestScheduler::DramRequestScheduler()
     : m_needWake(false),
-    m_virtualTime(0)
+    m_virtualTime(0),
+    m_nextEnqueueSequence(0)
 {
     NS_LOG_FUNCTION(this);
 }
@@ -205,6 +206,8 @@ void
 DramRequestScheduler::EnqueueReq(Ptr<DramRequest> req)
 {
     NS_LOG_FUNCTION(this);
+
+    req->SetEnqueueSequence(m_nextEnqueueSequence++);
 
     if (req->GetType() == DramRequest::READ) {
         // check map first

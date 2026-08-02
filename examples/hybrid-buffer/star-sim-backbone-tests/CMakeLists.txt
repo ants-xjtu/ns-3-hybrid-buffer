@@ -1,7 +1,6 @@
 set(backbone_common_sources
   ../applications/traffic-matrix-app-helper.cc
   ../applications/matrix-udp-application.cc
-  ../applications/incremental-udp-application.cc
   ../applications/relative-port-traffic-loader.cc
   ../applications/traffic-matrix-scenario.cc
   ../helper/matrix-star-sim-helper.cc
@@ -16,7 +15,6 @@ set(backbone_common_sources
 set(backbone_common_headers
   ../applications/traffic-matrix-app-helper.h
   ../applications/matrix-udp-application.h
-  ../applications/incremental-udp-application.h
   ../applications/relative-port-traffic-loader.h
   ../applications/traffic-matrix-scenario.h
   ../helper/matrix-star-sim-helper.h

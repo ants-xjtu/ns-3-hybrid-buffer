@@ -8,15 +8,26 @@ from pathlib import Path
 
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
-DEFAULT_RESULTS_ROOT = REPO_ROOT / "results" / "star-sim-backbone-trace"
-DEFAULT_OUTPUT_CSV = DEFAULT_RESULTS_ROOT / "summary" / "relative-udp-flow-monitor-summary.csv"
+DEFAULT_RESULTS_ROOT = REPO_ROOT / "results" / "star-sim-backbone" / "pcap-trace" / "star-sim-backbone-trace"
+DEFAULT_OUTPUT_CSV = DEFAULT_RESULTS_ROOT / "summary" / "pcap-trace-flow-monitor-summary.csv"
 TEST_NAME = "star-sim-backbone-trace"
-BMS = ["dt-evict", "bbm", "occamy", "pushout", "dt-spill"]
+BMS = ["dt-sram", "dt-evict", "bbm", "occamy", "pushout", "themis", "dt-spill", "dt-bandwidth-aware", "dt-proactive", "bbm-reactive", "bbm-pushout", "bbm-bandwidth-agnostic"]
+DT_VARIANT_BMS = ("dt-spill", "dt-bandwidth-aware", "dt-proactive")
+BBM_VARIANT_BMS = ("bbm-reactive", "bbm-pushout", "bbm-bandwidth-agnostic")
+SUMMARY_BMS = [bm for bm in BMS if bm not in DT_VARIANT_BMS + BBM_VARIANT_BMS]
+
+
+def parse_bm_filter(value: str) -> list[str]:
+    requested = [item.strip().lower() for item in value.replace(",", " ").split() if item.strip()]
+    invalid = [bm for bm in requested if bm not in BMS]
+    if invalid:
+        raise argparse.ArgumentTypeError(f"invalid BM(s): {invalid}; valid options: {BMS}")
+    return list(dict.fromkeys(requested))
 
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description="Summarize per-run flow-monitor XML totals for relative UDP star-sim results."
+        description="Summarize per-run flow-monitor XML totals for pcap-trace star-sim results."
     )
     parser.add_argument(
         "--results-root",
@@ -29,6 +40,12 @@ def parse_args() -> argparse.Namespace:
         type=Path,
         default=DEFAULT_OUTPUT_CSV,
         help="Output summary CSV path",
+    )
+    parser.add_argument(
+        "--bm",
+        type=parse_bm_filter,
+        default=list(SUMMARY_BMS),
+        help="BM list to include, comma- or space-separated. Default: non-BBM-ablation modes.",
     )
     parser.add_argument(
         "--segment-ms",
@@ -53,9 +70,16 @@ def summarize_flow_monitor(xml_path: Path) -> dict[str, int]:
         "rx_bytes": 0,
     }
     for flow in flow_stats:
+        lost_packets = int(flow.attrib.get("lostPackets", 0))
+        if lost_packets != 0:
+            flow_id = flow.attrib.get("flowId", "unknown")
+            raise ValueError(
+                f"FlowMonitor lostPackets must be zero: {xml_path} "
+                f"(flowId={flow_id}, lostPackets={lost_packets})"
+            )
         totals["tx_packets"] += int(flow.attrib.get("txPackets", 0))
         totals["rx_packets"] += int(flow.attrib.get("rxPackets", 0))
-        totals["lost_packets"] += int(flow.attrib.get("lostPackets", 0))
+        totals["lost_packets"] += lost_packets
         totals["tx_bytes"] += int(flow.attrib.get("txBytes", 0))
         totals["rx_bytes"] += int(flow.attrib.get("rxBytes", 0))
     return totals
@@ -108,9 +132,13 @@ def parse_run_gbps(run_dir: Path, segment_ms: int) -> float | None:
     return None
 
 
-def collect_rows(results_root: Path, segment_ms: int) -> list[dict[str, object]]:
+def collect_rows(
+    results_root: Path,
+    segment_ms: int,
+    bms: list[str] | None = None,
+) -> list[dict[str, object]]:
     rows: list[dict[str, object]] = []
-    for bm in BMS:
+    for bm in BMS if bms is None else bms:
         bm_dir = results_root / bm
         if not bm_dir.is_dir():
             continue
@@ -168,7 +196,7 @@ def write_rows(rows: list[dict[str, object]], output_csv: Path) -> None:
 
 def main() -> int:
     args = parse_args()
-    rows = collect_rows(args.results_root, args.segment_ms)
+    rows = collect_rows(args.results_root, args.segment_ms, args.bm)
     if not rows:
         raise ValueError(f"no matching flow-monitor XML files found under {args.results_root}")
     write_rows(rows, args.output)

@@ -9,12 +9,12 @@ from pathlib import Path
 
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
-SCRIPT = REPO_ROOT / "examples/hybrid-buffer/tools/plot_relative_udp_drop_summary.py"
-SCENARIO_SCRIPT = REPO_ROOT / "examples/hybrid-buffer/tools/plot_relative_udp_scenario_summary.py"
+SCRIPT = REPO_ROOT / "examples/hybrid-buffer/tools/plot_pcap_trace_drop_summary.py"
+SCENARIO_SCRIPT = REPO_ROOT / "examples/hybrid-buffer/tools/plot_pcap_trace_scenario_summary.py"
 
 
 def load_script_module():
-    spec = importlib.util.spec_from_file_location("plot_relative_udp_drop_summary", SCRIPT)
+    spec = importlib.util.spec_from_file_location("plot_pcap_trace_drop_summary", SCRIPT)
     module = importlib.util.module_from_spec(spec)
     assert spec.loader is not None
     spec.loader.exec_module(module)
@@ -22,7 +22,7 @@ def load_script_module():
 
 
 def load_scenario_script_module():
-    spec = importlib.util.spec_from_file_location("plot_relative_udp_scenario_summary", SCENARIO_SCRIPT)
+    spec = importlib.util.spec_from_file_location("plot_pcap_trace_scenario_summary", SCENARIO_SCRIPT)
     module = importlib.util.module_from_spec(spec)
     assert spec.loader is not None
     spec.loader.exec_module(module)
@@ -32,7 +32,7 @@ def load_scenario_script_module():
 class PlotRelativeUdpDropSummaryTest(unittest.TestCase):
     def test_bm_styles_are_registered(self):
         module = load_script_module()
-        for bm in ("pushout", "dt-sram"):
+        for bm in ("bbm-reactive", "bbm-pushout", "bbm-bandwidth-agnostic", "pushout", "dt-sram"):
             self.assertIn(bm, module.BMS)
             plot_args = module.get_bm_plot_args(bm)
             self.assertIn("color", plot_args)
@@ -40,7 +40,7 @@ class PlotRelativeUdpDropSummaryTest(unittest.TestCase):
 
     def test_parse_run_scenario_supports_new_and_legacy_names(self):
         module = load_script_module()
-        detailed = module.parse_run_scenario(Path("/tmp/400G-20%-100us-10ms"), 10)
+        detailed = module.parse_run_scenario(Path("/tmp/400G-20%-100us-10ms"), 10000)
         self.assertIsNotNone(detailed)
         self.assertEqual(detailed.run_name, "400G-20%-100us-10ms")
         self.assertEqual(detailed.gbps, 80.0)
@@ -49,19 +49,35 @@ class PlotRelativeUdpDropSummaryTest(unittest.TestCase):
         self.assertEqual(detailed.bin_us, 100)
         self.assertEqual(detailed.total_us, 10000)
 
-        new = module.parse_run_scenario(Path("/tmp/400G-20%-10ms"), 10)
+        new = module.parse_run_scenario(Path("/tmp/400G-20%-10ms"), 10000)
         self.assertIsNotNone(new)
         self.assertEqual(new.gbps, 80.0)
         self.assertEqual(new.link_gbps, 400.0)
         self.assertEqual(new.load_percent, 20.0)
 
-        legacy = module.parse_run_scenario(Path("/tmp/80g-10ms"), 10)
+        legacy = module.parse_run_scenario(Path("/tmp/80g-10ms"), 10000)
         self.assertIsNotNone(legacy)
         self.assertEqual(legacy.gbps, 80.0)
         self.assertIsNone(legacy.link_gbps)
         self.assertIsNone(legacy.load_percent)
 
-        self.assertIsNone(module.parse_run_scenario(Path("/tmp/400G-20%-10us-1ms"), 10))
+        self.assertIsNone(module.parse_run_scenario(Path("/tmp/400G-20%-10us-1ms"), 10000))
+
+        sub_ms = module.parse_run_scenario(Path("/tmp/100G-20%-100us-100us"), 100)
+        self.assertIsNotNone(sub_ms)
+        self.assertEqual(sub_ms.total_us, 100)
+        self.assertEqual(sub_ms.segment_ms, 0.1)
+
+        compact = module.parse_run_scenario(Path("/tmp/20%"), 100, 100, 100)
+        self.assertIsNotNone(compact)
+        self.assertEqual(compact.gbps, 20.0)
+        self.assertEqual(compact.link_gbps, 100.0)
+        self.assertEqual(compact.bin_us, 100)
+
+    def test_drop_rate_display_value_is_percent(self):
+        module = load_script_module()
+        self.assertEqual(module.metric_display_value("drop_rate", 0.0125), 1.25)
+        self.assertEqual(module.metric_display_value("total_dropped_pkts", 3), 3)
 
     def test_title_link_context_reports_link_rate(self):
         module = load_script_module()
@@ -198,7 +214,7 @@ class PlotRelativeUdpDropSummaryTest(unittest.TestCase):
                 [(0.1, 64), (0.2, 256)],
             )
 
-            rows, scenario_usage = module.collect_rows(root, 1, module.TEST_NAME)
+            rows, scenario_usage = module.collect_rows(root, 1000, module.TEST_NAME)
             self.assertEqual(
                 rows,
                 [
@@ -226,6 +242,7 @@ class PlotRelativeUdpDropSummaryTest(unittest.TestCase):
                         "avg_wcache_usage_bytes": 160.0,
                         "peak_sram_buffered_bytes": 512,
                         "peak_dram_buffered_bytes": 4096,
+                        "peak_total_buffered_bytes": 4224,
                         "peak_wcache_bytes": 256,
                     }
                 ],
@@ -244,11 +261,11 @@ class PlotRelativeUdpDropSummaryTest(unittest.TestCase):
     def test_resolve_output_dir_appends_link_rate_for_default_summary_dir(self):
         module = load_script_module()
         self.assertEqual(
-            module.resolve_output_dir(Path("/tmp/results/summary"), 100.0, 10, 1),
+            module.resolve_output_dir(Path("/tmp/results/summary"), 100.0, 10, 1000),
             Path("/tmp/results/summary-100G-10us-1ms"),
         )
         self.assertEqual(
-            module.resolve_output_dir(Path("/tmp/results/summary"), 100.0, 1000, 1),
+            module.resolve_output_dir(Path("/tmp/results/summary"), 100.0, 1000, 1000),
             Path("/tmp/results/summary-100G-1000us-1ms"),
         )
         self.assertEqual(
@@ -262,6 +279,21 @@ class PlotRelativeUdpDropSummaryTest(unittest.TestCase):
         self.assertEqual(
             module.resolve_output_dir(Path("/tmp/results/summary"), None),
             Path("/tmp/results/summary"),
+        )
+        self.assertEqual(
+            module.resolve_output_dir(
+                Path("/tmp/results/100G-100us-100us-aggregate/summary"), 100.0, 100, 100
+            ),
+            Path("/tmp/results/100G-100us-100us-aggregate/summary"),
+        )
+        self.assertEqual(
+            module.resolve_output_dir(
+                Path("/tmp/results/100G-100us-100us-aggregate-ablation/summary"),
+                100.0,
+                100,
+                100,
+            ),
+            Path("/tmp/results/100G-100us-100us-aggregate-ablation/summary"),
         )
 
     def test_parse_bm_filter_accepts_commas_spaces_and_dedupes(self):
@@ -283,10 +315,36 @@ class PlotRelativeUdpDropSummaryTest(unittest.TestCase):
                     [(0.1, 200)],
                 )
 
-            rows, _ = module.collect_rows(root, 10, module.TEST_NAME, bms=["bbm"])
+            rows, _ = module.collect_rows(root, 10000, module.TEST_NAME, bms=["bbm"])
 
             self.assertEqual(len(rows), 1)
             self.assertEqual(rows[0]["bm"], "bbm")
+
+    def test_collect_rows_supports_load_only_run_dirs(self):
+        module = load_script_module()
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            run_dir = root / "bbm" / "40%"
+            run_dir.mkdir(parents=True)
+            self.write_tm_stats_csv(
+                run_dir / f"tm-stats-{module.TEST_NAME}.csv",
+                [(0.1, 100)],
+                [(0.1, 200)],
+            )
+
+            rows, scenario_usage = module.collect_rows(
+                root,
+                100,
+                module.TEST_NAME,
+                link_gbps=100.0,
+                bms=["bbm"],
+                input_bin_us=100,
+            )
+
+            self.assertEqual(len(rows), 1)
+            self.assertEqual(rows[0]["run_name"], "40%")
+            self.assertEqual(rows[0]["gbps"], 40.0)
+            self.assertEqual(set(scenario_usage), {40.0})
 
     def test_collect_rows_can_filter_new_format_runs_by_link_gbps(self):
         module = load_script_module()
@@ -301,7 +359,7 @@ class PlotRelativeUdpDropSummaryTest(unittest.TestCase):
                     [(0.1, 200)],
                 )
 
-            rows, scenario_usage = module.collect_rows(root, 10, module.TEST_NAME, link_gbps=100.0)
+            rows, scenario_usage = module.collect_rows(root, 10000, module.TEST_NAME, link_gbps=100.0)
 
             self.assertEqual(len(rows), 1)
             self.assertEqual(rows[0]["run_name"], "100G-80%-10ms")
@@ -330,7 +388,7 @@ class PlotRelativeUdpDropSummaryTest(unittest.TestCase):
 
             rows, scenario_usage = module.collect_rows(
                 root,
-                1,
+                1000,
                 module.TEST_NAME,
                 link_gbps=100.0,
                 input_bin_us=10,
@@ -401,6 +459,7 @@ class PlotRelativeUdpDropSummaryTest(unittest.TestCase):
                 results_root=root,
                 output_dir=output_dir,
                 segment_ms=1,
+                segment_us=None,
                 input_bin_us=None,
                 link_gbps=None,
                 bm=list(module.BMS),
@@ -452,6 +511,7 @@ class PlotRelativeUdpDropSummaryTest(unittest.TestCase):
                 results_root=root,
                 output_dir=output_dir,
                 segment_ms=1,
+                segment_us=None,
                 input_bin_us=None,
                 link_gbps=None,
                 bm=list(common.BMS),
@@ -470,7 +530,7 @@ class PlotRelativeUdpDropSummaryTest(unittest.TestCase):
             self.assertTrue(
                 (output_dir / "scenario-usage" / "30g-wcache-usage-by-bm.pdf").is_file()
             )
-            self.assertFalse((output_dir / "relative-udp-drop-summary.csv").exists())
+            self.assertFalse((output_dir / "pcap-trace-drop-summary.csv").exists())
 
     def test_collect_rows_without_flow_monitor_falls_back_to_tm_stats(self):
         module = load_script_module()
@@ -486,13 +546,14 @@ class PlotRelativeUdpDropSummaryTest(unittest.TestCase):
                 dram_dropped_pkts=[2, 7],
             )
 
-            rows, scenario_usage = module.collect_rows(root, 1, module.TEST_NAME)
+            rows, scenario_usage = module.collect_rows(root, 1000, module.TEST_NAME)
             self.assertEqual(rows[0]["tx_packets"], 0)
             self.assertEqual(rows[0]["total_dropped_pkts"], 1)
             self.assertEqual(rows[0]["total_dropped_bytes"], 1)
             self.assertEqual(rows[0]["sram_dropped_pkts"], 6)
             self.assertEqual(rows[0]["dram_dropped_pkts"], 7)
             self.assertEqual(rows[0]["avg_total_buffered_bytes"], 550.0)
+            self.assertEqual(rows[0]["peak_total_buffered_bytes"], 700)
             self.assertEqual(
                 scenario_usage,
                 {30: {"sram": {"bbm": [(0.1, 100), (0.2, 200)]}, "dram": {"bbm": [(0.1, 300), (0.2, 500)]}, "wcache": {}}},
@@ -536,7 +597,7 @@ class PlotRelativeUdpDropSummaryTest(unittest.TestCase):
                 encoding="ascii",
             )
 
-            rows, scenario_usage = module.collect_rows(root, 1, module.TEST_NAME)
+            rows, scenario_usage = module.collect_rows(root, 1000, module.TEST_NAME)
             self.assertEqual(rows[0]["avg_dram_buffered_bytes"], 0.0)
             self.assertEqual(rows[0]["avg_sram_buffered_bytes"], 0.0)
             self.assertEqual(rows[0]["avg_total_buffered_bytes"], 0.0)
@@ -550,6 +611,23 @@ class PlotRelativeUdpDropSummaryTest(unittest.TestCase):
                 scenario_usage,
                 {30: {"sram": {"bbm": [(0.1, 0)]}, "dram": {"bbm": [(0.1, 0)]}, "wcache": {}}},
             )
+
+    def test_summarize_flow_monitor_rejects_nonzero_lost_packets(self):
+        module = load_script_module()
+        with tempfile.TemporaryDirectory() as tmpdir:
+            xml_path = Path(tmpdir) / "flow-monitor.xml"
+            xml_path.write_text(
+                """<FlowMonitor>
+<FlowStats>
+  <Flow flowId="7" txBytes="100" rxBytes="90" txPackets="10" rxPackets="9" lostPackets="1"/>
+</FlowStats>
+</FlowMonitor>
+""",
+                encoding="ascii",
+            )
+
+            with self.assertRaisesRegex(ValueError, r"lostPackets must be zero.*flowId=7"):
+                module.summarize_flow_monitor(xml_path)
 
 
 if __name__ == "__main__":
