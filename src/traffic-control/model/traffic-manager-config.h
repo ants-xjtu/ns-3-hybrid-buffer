@@ -20,7 +20,6 @@ struct TrafficManagerConfig
     enum class BufferManagerPolicy
     {
         DT,
-        DT_BANDWIDTH_AWARE,
         BANDWIDTH_AWARE,
         OCCAMY,
         PUSHOUT,
@@ -53,7 +52,7 @@ struct TrafficManagerConfig
         REACTIVE,
     };
 
-    enum class BbmWcachePolicy
+    enum class WcachePolicy
     {
         BANDWIDTH_AWARE,
         FIFO,
@@ -89,7 +88,7 @@ struct TrafficManagerConfig
     BufferManagerPolicy bmPolicy;
     AdmissionPolicy admissionPolicy;
     DramTriggerMode dramTriggerMode;
-    BbmWcachePolicy bbmWcachePolicy;
+    WcachePolicy wcachePolicy;
     // qos
     ScheduleHierarchy schedulerHierarchy;
 

@@ -17,6 +17,7 @@
 
 #include "ns3/DT-admission-control.h"
 #include "ns3/DT-eviction-control.h"
+#include "ns3/dram-bundle.h"
 #include "ns3/hybrid-virtual-output-queue.h"
 #include "ns3/mac48-address.h"
 #include "ns3/off-chip-buffer.h"
@@ -158,6 +159,11 @@ class DtControlFixture
         return m_voqManager->GetState(m_tm->MapVOQId(port, tc));
     }
 
+    void SetEvictHighTh(uint64_t highTh, uint32_t port = 0, uint32_t tc = 0)
+    {
+        m_voqManager->SetEvictHighTh(m_tm->MapVOQId(port, tc), highTh);
+    }
+
     void SetEvictLowTh(uint64_t lowTh, uint32_t port = 0, uint32_t tc = 0)
     {
         m_voqManager->SetEvictLowTh(m_tm->MapVOQId(port, tc), lowTh);
@@ -166,6 +172,30 @@ class DtControlFixture
     void SetSramOnly(bool flag, uint32_t port = 0, uint32_t tc = 0)
     {
         m_voqManager->SetSramOnlyFlag(m_tm->MapVOQId(port, tc), flag);
+    }
+
+    void SetWcacheChunckNum(uint32_t num)
+    {
+        m_offChipBuffer->SetNTotalWcacheChunck(num);
+    }
+
+    void SetOpenDramBundle(uint32_t wcacheChunckOccupy,
+                           uint64_t rank = 0,
+                           uint32_t port = 0,
+                           uint32_t tc = 0)
+    {
+        Ptr<DramBundle> bundle = m_offChipBuffer->AllocDramBundle();
+        bundle->SetWcacheChunckOccupy(wcacheChunckOccupy);
+        bundle->SetRank(rank);
+        m_voqManager->SetDramBundle(m_tm->MapVOQId(port, tc), bundle);
+    }
+
+    void ExhaustFreeDramBundles()
+    {
+        while (m_offChipBuffer->GetNFreeOffChipBuffer() > 0)
+        {
+            m_offChipBuffer->AllocDramBundle();
+        }
     }
 
     Ptr<DTAdmissionControl> GetAdmission() const
@@ -250,6 +280,39 @@ class DtReactiveTriggerUsesEvictAlphaForDramDirectTestCase : public TestCase
     }
 };
 
+class DtReactiveTriggerRequiresQueueAboveLowThresholdTestCase : public TestCase
+{
+  public:
+    DtReactiveTriggerRequiresQueueAboveLowThresholdTestCase()
+        : TestCase("DT reactive trigger requires queue bytes above the low threshold")
+    {
+    }
+
+  private:
+    void DoRun() override
+    {
+        DtControlFixture fixture(TrafficManagerConfig::BufferModel::DRAM_DIRECT,
+                                 TrafficManagerConfig::AdmissionPolicy::HYBRID);
+        constexpr uint32_t lowThreshold = 14 * 256;
+        fixture.SetEvictLowTh(lowThreshold);
+        fixture.PreloadSram(lowThreshold, 14);
+
+        fixture.GetEviction()->CheckEviction();
+        NS_TEST_ASSERT_MSG_EQ(
+            ToInt(fixture.GetState()),
+            ToInt(VirtualOutputQueue::State::STABLE),
+            "Reactive mode must remain stable when queue bytes equal the low threshold");
+
+        fixture.PreloadSram(1, 1);
+        fixture.GetEviction()->CheckEviction();
+        NS_TEST_ASSERT_MSG_EQ(
+            ToInt(fixture.GetState()),
+            ToInt(VirtualOutputQueue::State::CONGEST),
+            "Reactive mode should enter congestion only after queue bytes exceed the low "
+            "threshold");
+    }
+};
+
 class DtProactiveTriggerUsesQueueThresholdTestCase : public TestCase
 {
   public:
@@ -264,6 +327,8 @@ class DtProactiveTriggerUsesQueueThresholdTestCase : public TestCase
         DtControlFixture fixture(TrafficManagerConfig::BufferModel::SRAM_EVICT_DRAM,
                                  TrafficManagerConfig::AdmissionPolicy::SRAM_ONLY,
                                  TrafficManagerConfig::DramTriggerMode::PROACTIVE);
+        constexpr uint32_t highThreshold = 512 << 10;
+        fixture.SetEvictHighTh(highThreshold);
         fixture.SetEvictLowTh(1);
         fixture.PreloadSram(14 * 256, 14);
 
@@ -272,11 +337,46 @@ class DtProactiveTriggerUsesQueueThresholdTestCase : public TestCase
                               ToInt(VirtualOutputQueue::State::STABLE),
                               "Proactive mode must ignore the reactive occupancy threshold");
 
-        fixture.PreloadSram((1 << 20) - (14 * 256), 1);
+        fixture.PreloadSram(highThreshold - (14 * 256), 1);
         fixture.GetEviction()->CheckEviction();
-        NS_TEST_ASSERT_MSG_EQ(ToInt(fixture.GetState()),
-                              ToInt(VirtualOutputQueue::State::CONGEST),
-                              "Proactive mode should enter congestion at 1 MiB");
+        NS_TEST_ASSERT_MSG_EQ(
+            ToInt(fixture.GetState()),
+            ToInt(VirtualOutputQueue::State::CONGEST),
+            "Proactive mode should enter congestion at the configured high threshold");
+    }
+};
+
+class DtProactiveTriggerRequiresQueueAboveLowThresholdTestCase : public TestCase
+{
+  public:
+    DtProactiveTriggerRequiresQueueAboveLowThresholdTestCase()
+        : TestCase("DT proactive trigger requires queue bytes above the low threshold")
+    {
+    }
+
+  private:
+    void DoRun() override
+    {
+        DtControlFixture fixture(TrafficManagerConfig::BufferModel::DRAM_DIRECT,
+                                 TrafficManagerConfig::AdmissionPolicy::HYBRID,
+                                 TrafficManagerConfig::DramTriggerMode::PROACTIVE);
+        constexpr uint32_t lowThreshold = 1 << 20;
+        fixture.SetEvictLowTh(lowThreshold);
+        fixture.PreloadSram(lowThreshold, 1);
+
+        fixture.GetEviction()->CheckEviction();
+        NS_TEST_ASSERT_MSG_EQ(
+            ToInt(fixture.GetState()),
+            ToInt(VirtualOutputQueue::State::STABLE),
+            "Proactive mode must remain stable when queue bytes equal the low threshold");
+
+        fixture.PreloadSram(1, 1);
+        fixture.GetEviction()->CheckEviction();
+        NS_TEST_ASSERT_MSG_EQ(
+            ToInt(fixture.GetState()),
+            ToInt(VirtualOutputQueue::State::CONGEST),
+            "Proactive mode should enter congestion only after queue bytes exceed the low "
+            "threshold");
     }
 };
 
@@ -366,6 +466,40 @@ class DtAdmissionHybridStableUsesSramTestCase : public TestCase
     }
 };
 
+class DtAdmissionHybridStableUsesDtDropThresholdTestCase : public TestCase
+{
+  public:
+    DtAdmissionHybridStableUsesDtDropThresholdTestCase()
+        : TestCase("DT HYBRID stable admission applies the SRAM DT drop threshold")
+    {
+    }
+
+  private:
+    void DoRun() override
+    {
+        DtControlFixture fixture(TrafficManagerConfig::BufferModel::DRAM_DIRECT,
+                                 TrafficManagerConfig::AdmissionPolicy::HYBRID);
+        fixture.PreloadSram(18 * 256, 18);
+
+        Ptr<QueueDiscItem> item = fixture.CreateItem(256);
+        auto result = fixture.GetAdmission()->CheckAdmission(item);
+
+        NS_TEST_ASSERT_MSG_EQ(
+            result.result,
+            AdmissionControl::AdmissionCheckResult::DROP,
+            "Stable DT admission should reject SRAM enqueue when its DT drop threshold fails");
+        NS_TEST_ASSERT_MSG_EQ(static_cast<int>(result.dropClass),
+                              static_cast<int>(AdmissionControl::DropClass::SRAM),
+                              "Stable DT threshold failures should count as SRAM drops");
+        NS_TEST_ASSERT_MSG_EQ(item->GetPacket()->GetSramBufferOccupy(),
+                              0u,
+                              "Failed stable DT admission should not reserve SRAM slots");
+        NS_TEST_ASSERT_MSG_EQ(item->GetPacket()->GetWcacheChunckOccupy(),
+                              0u,
+                              "Failed stable DT admission should not spill to DRAM");
+    }
+};
+
 class DtAdmissionHybridCongestUsesDramTestCase : public TestCase
 {
   public:
@@ -425,6 +559,143 @@ class DtAdmissionHybridStableDoesNotSpillTestCase : public TestCase
     }
 };
 
+class DtAdmissionHybridWcacheFailureFallsBackToSramTestCase : public TestCase
+{
+  public:
+    DtAdmissionHybridWcacheFailureFallsBackToSramTestCase()
+        : TestCase("DT HYBRID admission falls back to SRAM when WCache admission fails")
+    {
+    }
+
+  private:
+    void DoRun() override
+    {
+        DtControlFixture fixture(TrafficManagerConfig::BufferModel::DRAM_DIRECT,
+                                 TrafficManagerConfig::AdmissionPolicy::HYBRID);
+        fixture.SetState(VirtualOutputQueue::State::CONGEST);
+        fixture.SetWcacheChunckNum(0);
+
+        Ptr<QueueDiscItem> item = fixture.CreateItem(256);
+        auto result = fixture.GetAdmission()->CheckAdmission(item);
+
+        NS_TEST_ASSERT_MSG_EQ(
+            result.result,
+            AdmissionControl::AdmissionCheckResult::ENQUEUE_SRAM,
+            "Congested DT admission should fall back to SRAM when WCache is unavailable");
+        NS_TEST_ASSERT_MSG_EQ(static_cast<int>(result.dropClass),
+                              static_cast<int>(AdmissionControl::DropClass::NONE),
+                              "Successful DT SRAM fallback should not set a drop class");
+        NS_TEST_ASSERT_MSG_EQ(item->GetPacket()->GetSramBufferOccupy(),
+                              1u,
+                              "DT SRAM fallback should reserve the required SRAM slot");
+        NS_TEST_ASSERT_MSG_EQ(item->GetPacket()->GetWcacheChunckOccupy(),
+                              0u,
+                              "DT SRAM fallback should not reserve WCache chunks");
+    }
+};
+
+class DtAdmissionHybridWcacheAndDtThresholdFailureDropsTestCase : public TestCase
+{
+  public:
+    DtAdmissionHybridWcacheAndDtThresholdFailureDropsTestCase()
+        : TestCase("DT HYBRID admission drops when WCache and SRAM DT admission fail")
+    {
+    }
+
+  private:
+    void DoRun() override
+    {
+        DtControlFixture fixture(TrafficManagerConfig::BufferModel::DRAM_DIRECT,
+                                 TrafficManagerConfig::AdmissionPolicy::HYBRID);
+        fixture.PreloadSram(16 * 256, 16);
+        fixture.SetState(VirtualOutputQueue::State::CONGEST);
+        fixture.SetWcacheChunckNum(0);
+
+        Ptr<QueueDiscItem> item = fixture.CreateItem(256);
+        auto result = fixture.GetAdmission()->CheckAdmission(item);
+
+        NS_TEST_ASSERT_MSG_EQ(
+            result.result,
+            AdmissionControl::AdmissionCheckResult::DROP,
+            "Congested DT admission should drop when WCache and the SRAM DT threshold fail");
+        NS_TEST_ASSERT_MSG_EQ(static_cast<int>(result.dropClass),
+                              static_cast<int>(AdmissionControl::DropClass::SRAM),
+                              "Failed DT SRAM fallback should count as an SRAM drop");
+        NS_TEST_ASSERT_MSG_EQ(item->GetPacket()->GetSramBufferOccupy(),
+                              0u,
+                              "Failed DT SRAM fallback should not reserve SRAM slots");
+        NS_TEST_ASSERT_MSG_EQ(item->GetPacket()->GetWcacheChunckOccupy(),
+                              0u,
+                              "Failed DT SRAM fallback should not reserve WCache chunks");
+    }
+};
+
+class DtAdmissionHybridReusesOpenBundleWithoutFreeBundleTestCase : public TestCase
+{
+  public:
+    DtAdmissionHybridReusesOpenBundleWithoutFreeBundleTestCase()
+        : TestCase("DT HYBRID admission reuses an open bundle when no free bundle remains")
+    {
+    }
+
+  private:
+    void DoRun() override
+    {
+        DtControlFixture fixture(TrafficManagerConfig::BufferModel::DRAM_DIRECT,
+                                 TrafficManagerConfig::AdmissionPolicy::HYBRID);
+        fixture.SetState(VirtualOutputQueue::State::CONGEST);
+        fixture.SetOpenDramBundle(1);
+        fixture.ExhaustFreeDramBundles();
+
+        Ptr<QueueDiscItem> item = fixture.CreateItem(1024);
+        auto result = fixture.GetAdmission()->CheckAdmission(item);
+
+        NS_TEST_ASSERT_MSG_EQ(
+            result.result,
+            AdmissionControl::AdmissionCheckResult::ENQUEUE_DRAM,
+            "DT admission should reuse a fitting open bundle without requiring a free bundle");
+        NS_TEST_ASSERT_MSG_EQ(static_cast<int>(result.dropClass),
+                              static_cast<int>(AdmissionControl::DropClass::NONE),
+                              "Successful open-bundle reuse should not set a drop class");
+        NS_TEST_ASSERT_MSG_EQ(item->GetPacket()->GetWcacheChunckOccupy(),
+                              1u,
+                              "Open-bundle reuse should reserve the required WCache chunk");
+    }
+};
+
+class DtAdmissionHybridNeedsFreeBundleForNewBundleTestCase : public TestCase
+{
+  public:
+    DtAdmissionHybridNeedsFreeBundleForNewBundleTestCase()
+        : TestCase("DT HYBRID admission rejects a new bundle when no free bundle remains")
+    {
+    }
+
+  private:
+    void DoRun() override
+    {
+        DtControlFixture fixture(TrafficManagerConfig::BufferModel::DRAM_DIRECT,
+                                 TrafficManagerConfig::AdmissionPolicy::HYBRID);
+        fixture.SetState(VirtualOutputQueue::State::CONGEST);
+        fixture.SetOpenDramBundle(8);
+        fixture.ExhaustFreeDramBundles();
+
+        Ptr<QueueDiscItem> item = fixture.CreateItem(1024);
+        auto result = fixture.GetAdmission()->CheckAdmission(item);
+
+        NS_TEST_ASSERT_MSG_EQ(
+            result.result,
+            AdmissionControl::AdmissionCheckResult::DROP,
+            "DT admission should reject a packet that needs a new bundle when none is free");
+        NS_TEST_ASSERT_MSG_EQ(static_cast<int>(result.dropClass),
+                              static_cast<int>(AdmissionControl::DropClass::DRAM),
+                              "New-bundle exhaustion should count as a DRAM drop");
+        NS_TEST_ASSERT_MSG_EQ(item->GetPacket()->GetWcacheChunckOccupy(),
+                              0u,
+                              "Rejected new-bundle admission should not reserve WCache chunks");
+    }
+};
+
 class DtAdmissionProtectedQueueStaysInSramTestCase : public TestCase
 {
   public:
@@ -468,16 +739,19 @@ class DtVariantConfigurationTestCase : public TestCase
     {
         TrafficManagerConfig config;
 
-        NS_TEST_ASSERT_MSG_EQ(config.ConfigureDtVariant("dt-evict"), true, "dt-evict missing");
+        NS_TEST_ASSERT_MSG_EQ(config.ConfigureDtVariant("dt"), true, "dt missing");
         NS_TEST_ASSERT_MSG_EQ(static_cast<int>(config.bmPolicy),
                               static_cast<int>(TrafficManagerConfig::BufferManagerPolicy::DT),
-                              "dt-evict must use DT control");
+                              "dt must use DT control");
         NS_TEST_ASSERT_MSG_EQ(static_cast<int>(config.bufferModel),
                               static_cast<int>(TrafficManagerConfig::BufferModel::SRAM_EVICT_DRAM),
-                              "dt-evict must push SRAM packets to DRAM");
+                              "dt must push SRAM packets to DRAM");
         NS_TEST_ASSERT_MSG_EQ(static_cast<int>(config.dramTriggerMode),
                               static_cast<int>(TrafficManagerConfig::DramTriggerMode::REACTIVE),
-                              "dt-evict must use reactive congestion detection");
+                              "dt must use reactive congestion detection");
+        NS_TEST_ASSERT_MSG_EQ(config.ConfigureDtVariant("dt-evict"),
+                              true,
+                              "legacy dt-evict alias missing");
 
         NS_TEST_ASSERT_MSG_EQ(config.ConfigureDtVariant("dt-spill"), true, "dt-spill missing");
         NS_TEST_ASSERT_MSG_EQ(static_cast<int>(config.bufferModel),
@@ -492,8 +766,12 @@ class DtVariantConfigurationTestCase : public TestCase
                               "dt-bandwidth-aware missing");
         NS_TEST_ASSERT_MSG_EQ(
             static_cast<int>(config.bmPolicy),
-            static_cast<int>(TrafficManagerConfig::BufferManagerPolicy::DT_BANDWIDTH_AWARE),
-            "dt-bandwidth-aware must use the isolated DT bandwidth-aware controller");
+            static_cast<int>(TrafficManagerConfig::BufferManagerPolicy::DT),
+            "dt-bandwidth-aware must use the DT eviction controller");
+        NS_TEST_ASSERT_MSG_EQ(
+            static_cast<int>(config.wcachePolicy),
+            static_cast<int>(TrafficManagerConfig::WcachePolicy::BANDWIDTH_AWARE),
+            "dt-bandwidth-aware must enable bandwidth-aware WCache scheduling");
         NS_TEST_ASSERT_MSG_EQ(static_cast<int>(config.dramTriggerMode),
                               static_cast<int>(TrafficManagerConfig::DramTriggerMode::REACTIVE),
                               "dt-bandwidth-aware must retain reactive DT congestion detection");
@@ -506,7 +784,7 @@ class DtVariantConfigurationTestCase : public TestCase
                               "dt-proactive must retain ordinary DT scheduling");
         NS_TEST_ASSERT_MSG_EQ(static_cast<int>(config.dramTriggerMode),
                               static_cast<int>(TrafficManagerConfig::DramTriggerMode::PROACTIVE),
-                              "dt-proactive must use the 1 MiB proactive trigger");
+                              "dt-proactive must use the configured VOQ high threshold");
     }
 };
 
@@ -527,12 +805,23 @@ static class DtControlTestSuite : public TestSuite
         AddTestCase(new DtVariantConfigurationTestCase(), TestCase::QUICK);
         AddTestCase(new DtReactiveTriggerUsesEvictAlphaForSramEvictDramTestCase(), TestCase::QUICK);
         AddTestCase(new DtReactiveTriggerUsesEvictAlphaForDramDirectTestCase(), TestCase::QUICK);
+        AddTestCase(new DtReactiveTriggerRequiresQueueAboveLowThresholdTestCase(), TestCase::QUICK);
         AddTestCase(new DtProactiveTriggerUsesQueueThresholdTestCase(), TestCase::QUICK);
+        AddTestCase(new DtProactiveTriggerRequiresQueueAboveLowThresholdTestCase(),
+                    TestCase::QUICK);
         AddTestCase(new DtEvictionClearsCongestionAtLowThresholdTestCase(), TestCase::QUICK);
         AddTestCase(new DtAdmissionSramOnlyUsesDropThresholdTestCase(), TestCase::QUICK);
         AddTestCase(new DtAdmissionHybridStableUsesSramTestCase(), TestCase::QUICK);
+        AddTestCase(new DtAdmissionHybridStableUsesDtDropThresholdTestCase(), TestCase::QUICK);
         AddTestCase(new DtAdmissionHybridCongestUsesDramTestCase(), TestCase::QUICK);
         AddTestCase(new DtAdmissionHybridStableDoesNotSpillTestCase(), TestCase::QUICK);
+        AddTestCase(new DtAdmissionHybridWcacheFailureFallsBackToSramTestCase(), TestCase::QUICK);
+        AddTestCase(new DtAdmissionHybridWcacheAndDtThresholdFailureDropsTestCase(),
+                    TestCase::QUICK);
+        AddTestCase(new DtAdmissionHybridReusesOpenBundleWithoutFreeBundleTestCase(),
+                    TestCase::QUICK);
+        AddTestCase(new DtAdmissionHybridNeedsFreeBundleForNewBundleTestCase(),
+                    TestCase::QUICK);
         AddTestCase(new DtAdmissionProtectedQueueStaysInSramTestCase(), TestCase::QUICK);
     }
 } g_dtControlTestSuite; ///< the test suite

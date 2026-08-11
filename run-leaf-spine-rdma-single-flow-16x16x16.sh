@@ -6,7 +6,7 @@ ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROGRAM="hybrid-buffer-test-leaf-spine-rdma-single-flow-16x16x16"
 RESULTS_ROOT="${ROOT_DIR}/results/leaf-spine-rdma-single-flow-16x16x16"
 
-BM="${BM:-dt-evict}"
+BM="${BM:-dt}"
 SIM_NAME="${SIM_NAME:-leaf-spine-rdma-single-flow-16x16x16-${BM}}"
 SRC_HOST="${SRC_HOST:-0}"
 DST_HOST="${DST_HOST:-255}"

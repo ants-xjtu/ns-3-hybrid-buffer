@@ -150,7 +150,7 @@ main(int argc, char* argv[])
 
     bool selfTest = true;
     std::string simName = "leaf-spine-rdma-single-flow-16x16x16";
-    std::string bm = "dt-evict";
+    std::string bm = "dt";
     std::string outputDir = "";
     std::string rdmaInitialRate = "";
     uint32_t srcHost = 0;
@@ -165,7 +165,7 @@ main(int argc, char* argv[])
     CommandLine cmd(__FILE__);
     cmd.AddValue("SelfTest", "Run local script self-tests only.", selfTest);
     cmd.AddValue("SimName", "Simulation name used for the trace files.", simName);
-    cmd.AddValue("bm", "Buffer model: dt-evict, bbm, occamy, dt-spill.", bm);
+    cmd.AddValue("bm", "Buffer model: dt, bbm, occamy, dt-spill.", bm);
     cmd.AddValue("OutputDir", "Directory for generated trace outputs.", outputDir);
     cmd.AddValue("SrcHost", "Source host id in [0,255].", srcHost);
     cmd.AddValue("DstHost", "Destination host id in [0,255].", dstHost);

@@ -89,7 +89,7 @@ ConfigureBufferModel(ns3::hb::LeafSpineSimHelper& simHelper, const std::string& 
     else
     {
         NS_FATAL_ERROR("Unsupported bm '" << bm
-                                          << "'. Use dt-evict, bbm, occamy, pushout, or dt-spill.");
+                                          << "'. Use dt, bbm, occamy, pushout, or dt-spill.");
     }
 
     leafConfig.sramBufferNum = 64 << 10;
@@ -204,7 +204,7 @@ main(int argc, char* argv[])
     std::string rdmaFlowFile = "examples/hybrid-buffer/leaf-spine-basic-tests/"
                                "hybrid-buffer-test-leaf-spine-tc1-01-rdma.csv";
     std::string simName = "test-tc1-01";
-    std::string bm = "dt-evict";
+    std::string bm = "dt";
     std::string outputDir;
     double load = 0.9;
     uint64_t trafficDuration = 50;
@@ -216,7 +216,7 @@ main(int argc, char* argv[])
     cmd.AddValue("SimName", "Simulation name used for trace and flow-monitor files.", simName);
     cmd.AddValue("CDFFilePath", "CDFFilePath.", csvFile);
     cmd.AddValue("RdmaFlowFile", "Path to RDMA flow CSV.", rdmaFlowFile);
-    cmd.AddValue("bm", "Buffer model: dt-evict, bbm, occamy, pushout, dt-spill.", bm);
+    cmd.AddValue("bm", "Buffer model: dt, bbm, occamy, pushout, dt-spill.", bm);
     cmd.AddValue("OutputDir", "Directory for generated trace outputs.", outputDir);
     cmd.AddValue("CDFload", "CDFload.", load);
     cmd.AddValue("TrafficDuration", "trafficDuration.", trafficDuration);

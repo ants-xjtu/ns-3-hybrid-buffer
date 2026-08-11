@@ -17,6 +17,7 @@
 
 #include "ns3/bandwidth-aware-admission-control.h"
 #include "ns3/bandwidth-aware-eviction-control.h"
+#include "ns3/dram-bundle.h"
 #include "ns3/dram-scheduler.h"
 #include "ns3/mac48-address.h"
 #include "ns3/off-chip-buffer.h"
@@ -61,8 +62,11 @@ class BandwidthAwareControlTestItem : public QueueDiscItem
 class BandwidthAwareControlFixture
 {
   public:
-    explicit BandwidthAwareControlFixture(TrafficManagerConfig::DramTriggerMode trigger =
-                                              TrafficManagerConfig::DramTriggerMode::PROACTIVE)
+    explicit BandwidthAwareControlFixture(
+        TrafficManagerConfig::DramTriggerMode trigger =
+            TrafficManagerConfig::DramTriggerMode::PROACTIVE,
+        TrafficManagerConfig::WcachePolicy wcachePolicy =
+            TrafficManagerConfig::WcachePolicy::FIFO)
     {
         TrafficManagerConfig config;
         config.nPort = 2;
@@ -77,6 +81,7 @@ class BandwidthAwareControlFixture
         config.dramBufferSize = 8192;
         config.dramBufferNum = 8;
         config.dramTriggerMode = trigger;
+        config.wcachePolicy = wcachePolicy;
 
         m_tm = CreateObject<TrafficManager>();
         m_tm->SetConfig(config);
@@ -149,6 +154,11 @@ class BandwidthAwareControlFixture
         return m_voqManager->GetState(m_tm->MapVOQId(port, tc));
     }
 
+    void SetEvictHighTh(uint64_t highTh, uint32_t port = 0, uint32_t tc = 0)
+    {
+        m_voqManager->SetEvictHighTh(m_tm->MapVOQId(port, tc), highTh);
+    }
+
     void SetEvictLowTh(uint64_t lowTh, uint32_t port = 0, uint32_t tc = 0)
     {
         m_voqManager->SetEvictLowTh(m_tm->MapVOQId(port, tc), lowTh);
@@ -162,6 +172,25 @@ class BandwidthAwareControlFixture
     void SetPriorityDTEvictAlpha(double alpha, uint32_t tc = 0)
     {
         m_tm->SetPriorityDTEvictAlpha(tc, alpha);
+    }
+
+    void SetOpenDramBundle(uint32_t wcacheChunckOccupy,
+                           uint64_t rank = 0,
+                           uint32_t port = 0,
+                           uint32_t tc = 0)
+    {
+        Ptr<DramBundle> bundle = m_offChipBuffer->AllocDramBundle();
+        bundle->SetWcacheChunckOccupy(wcacheChunckOccupy);
+        bundle->SetRank(rank);
+        m_voqManager->SetDramBundle(m_tm->MapVOQId(port, tc), bundle);
+    }
+
+    void ExhaustFreeDramBundles()
+    {
+        while (m_offChipBuffer->GetNFreeOffChipBuffer() > 0)
+        {
+            m_offChipBuffer->AllocDramBundle();
+        }
     }
 
     Ptr<BandwidthAwareAdmissionControl> GetAdmission() const
@@ -198,6 +227,7 @@ class BandwidthAwareEvictionUsesDtEvictThresholdTestCase : public TestCase
     {
         BandwidthAwareControlFixture fixture(TrafficManagerConfig::DramTriggerMode::REACTIVE);
         fixture.SetPriorityDTEvictAlpha(1.0);
+        fixture.SetEvictLowTh(1);
         fixture.PreloadSram(11 * 256, 11);
 
         fixture.GetEviction()->CheckEviction();
@@ -206,6 +236,40 @@ class BandwidthAwareEvictionUsesDtEvictThresholdTestCase : public TestCase
             ToInt(fixture.GetState()),
             ToInt(VirtualOutputQueue::State::CONGEST),
             "Bandwidth-aware eviction should use DT evict alpha to enter congestion");
+    }
+};
+
+class BandwidthAwareReactiveTriggerRequiresQueueAboveLowThresholdTestCase : public TestCase
+{
+  public:
+    BandwidthAwareReactiveTriggerRequiresQueueAboveLowThresholdTestCase()
+        : TestCase("Bandwidth-aware reactive trigger requires queue bytes above the low "
+                   "threshold")
+    {
+    }
+
+  private:
+    void DoRun() override
+    {
+        BandwidthAwareControlFixture fixture(TrafficManagerConfig::DramTriggerMode::REACTIVE);
+        fixture.SetPriorityDTEvictAlpha(1.0);
+        constexpr uint32_t lowThreshold = 11 * 256;
+        fixture.SetEvictLowTh(lowThreshold);
+        fixture.PreloadSram(lowThreshold, 11);
+
+        fixture.GetEviction()->CheckEviction();
+        NS_TEST_ASSERT_MSG_EQ(
+            ToInt(fixture.GetState()),
+            ToInt(VirtualOutputQueue::State::STABLE),
+            "Reactive mode must remain stable when queue bytes equal the low threshold");
+
+        fixture.PreloadSram(1, 1);
+        fixture.GetEviction()->CheckEviction();
+        NS_TEST_ASSERT_MSG_EQ(
+            ToInt(fixture.GetState()),
+            ToInt(VirtualOutputQueue::State::CONGEST),
+            "Reactive mode should enter congestion only after queue bytes exceed the low "
+            "threshold");
     }
 };
 
@@ -223,6 +287,7 @@ class BandwidthAwareEvictionKeepsStableAtEqualThresholdTestCase : public TestCas
     {
         BandwidthAwareControlFixture fixture(TrafficManagerConfig::DramTriggerMode::REACTIVE);
         fixture.SetPriorityDTEvictAlpha(1.0);
+        fixture.SetEvictLowTh(1);
         fixture.PreloadSram(10 * 256, 10);
 
         fixture.GetEviction()->CheckEviction();
@@ -231,6 +296,71 @@ class BandwidthAwareEvictionKeepsStableAtEqualThresholdTestCase : public TestCas
                               ToInt(VirtualOutputQueue::State::STABLE),
                               "Bandwidth-aware eviction should require SRAM occupancy to be "
                               "strictly greater than the DT evict threshold");
+    }
+};
+
+class BandwidthAwareProactiveTriggerUsesConfiguredHighThresholdTestCase : public TestCase
+{
+  public:
+    BandwidthAwareProactiveTriggerUsesConfiguredHighThresholdTestCase()
+        : TestCase("Bandwidth-aware proactive trigger uses the configured VOQ high threshold")
+    {
+    }
+
+  private:
+    void DoRun() override
+    {
+        BandwidthAwareControlFixture fixture(TrafficManagerConfig::DramTriggerMode::PROACTIVE);
+        constexpr uint32_t highThreshold = 512 << 10;
+        fixture.SetEvictHighTh(highThreshold);
+        fixture.SetEvictLowTh(1);
+        fixture.PreloadSram(highThreshold - 1, 1);
+
+        fixture.GetEviction()->CheckEviction();
+        NS_TEST_ASSERT_MSG_EQ(
+            ToInt(fixture.GetState()),
+            ToInt(VirtualOutputQueue::State::STABLE),
+            "Proactive mode must remain stable below the configured VOQ high threshold");
+
+        fixture.PreloadSram(1, 1);
+        fixture.GetEviction()->CheckEviction();
+        NS_TEST_ASSERT_MSG_EQ(
+            ToInt(fixture.GetState()),
+            ToInt(VirtualOutputQueue::State::CONGEST),
+            "Proactive mode should enter congestion at the configured VOQ high threshold");
+    }
+};
+
+class BandwidthAwareProactiveTriggerRequiresQueueAboveLowThresholdTestCase : public TestCase
+{
+  public:
+    BandwidthAwareProactiveTriggerRequiresQueueAboveLowThresholdTestCase()
+        : TestCase("Bandwidth-aware proactive trigger requires queue bytes above the low "
+                   "threshold")
+    {
+    }
+
+  private:
+    void DoRun() override
+    {
+        BandwidthAwareControlFixture fixture(TrafficManagerConfig::DramTriggerMode::PROACTIVE);
+        constexpr uint32_t lowThreshold = 1 << 20;
+        fixture.SetEvictLowTh(lowThreshold);
+        fixture.PreloadSram(lowThreshold, 1);
+
+        fixture.GetEviction()->CheckEviction();
+        NS_TEST_ASSERT_MSG_EQ(
+            ToInt(fixture.GetState()),
+            ToInt(VirtualOutputQueue::State::STABLE),
+            "Proactive mode must remain stable when queue bytes equal the low threshold");
+
+        fixture.PreloadSram(1, 1);
+        fixture.GetEviction()->CheckEviction();
+        NS_TEST_ASSERT_MSG_EQ(
+            ToInt(fixture.GetState()),
+            ToInt(VirtualOutputQueue::State::CONGEST),
+            "Proactive mode should enter congestion only after queue bytes exceed the low "
+            "threshold");
     }
 };
 
@@ -259,11 +389,11 @@ class BandwidthAwareEvictionClearsCongestionBelowLowThresholdTestCase : public T
     }
 };
 
-class BandwidthAwareEvictionKeepsCongestionAtEqualLowThresholdTestCase : public TestCase
+class BandwidthAwareEvictionClearsCongestionAtEqualLowThresholdTestCase : public TestCase
 {
   public:
-    BandwidthAwareEvictionKeepsCongestionAtEqualLowThresholdTestCase()
-        : TestCase("Bandwidth-aware eviction keeps congestion when total bytes equal evict low "
+    BandwidthAwareEvictionClearsCongestionAtEqualLowThresholdTestCase()
+        : TestCase("Bandwidth-aware eviction clears congestion when total bytes equal evict low "
                    "threshold")
     {
     }
@@ -279,9 +409,9 @@ class BandwidthAwareEvictionKeepsCongestionAtEqualLowThresholdTestCase : public 
         fixture.GetEviction()->CheckEviction();
 
         NS_TEST_ASSERT_MSG_EQ(ToInt(fixture.GetState()),
-                              ToInt(VirtualOutputQueue::State::CONGEST),
-                              "Bandwidth-aware eviction should require total bytes to be strictly "
-                              "below evict low threshold before leaving congestion");
+                              ToInt(VirtualOutputQueue::State::STABLE),
+                              "Bandwidth-aware eviction should clear congestion when total bytes "
+                              "equal the evict low threshold");
     }
 };
 
@@ -318,6 +448,39 @@ class BandwidthAwareAdmissionStableUsesSramAboveLowThresholdTestCase : public Te
         NS_TEST_ASSERT_MSG_EQ(item->GetPacket()->GetWcacheChunckOccupy(),
                               0u,
                               "Stable queues should not allocate write-cache chunks");
+    }
+};
+
+class BandwidthAwareAdmissionStableUsesDtDropThresholdTestCase : public TestCase
+{
+  public:
+    BandwidthAwareAdmissionStableUsesDtDropThresholdTestCase()
+        : TestCase("Bandwidth-aware stable admission applies the SRAM DT drop threshold")
+    {
+    }
+
+  private:
+    void DoRun() override
+    {
+        BandwidthAwareControlFixture fixture;
+        fixture.PreloadSram(18 * 256, 18);
+
+        Ptr<QueueDiscItem> item = fixture.CreateItem(256);
+        auto result = fixture.GetAdmission()->CheckAdmission(item);
+
+        NS_TEST_ASSERT_MSG_EQ(
+            result.result,
+            AdmissionControl::AdmissionCheckResult::DROP,
+            "Stable BBM admission should reject SRAM enqueue when its DT drop threshold fails");
+        NS_TEST_ASSERT_MSG_EQ(static_cast<int>(result.dropClass),
+                              static_cast<int>(AdmissionControl::DropClass::SRAM),
+                              "Stable BBM threshold failures should count as SRAM drops");
+        NS_TEST_ASSERT_MSG_EQ(item->GetPacket()->GetSramBufferOccupy(),
+                              0u,
+                              "Failed stable BBM admission should not reserve SRAM slots");
+        NS_TEST_ASSERT_MSG_EQ(item->GetPacket()->GetWcacheChunckOccupy(),
+                              0u,
+                              "Failed stable BBM admission should not spill to DRAM");
     }
 };
 
@@ -386,6 +549,77 @@ class BandwidthAwareAdmissionStableDropsWhenSramIsFullTestCase : public TestCase
     }
 };
 
+class BandwidthAwareAdmissionReusesOpenBundleWithoutFreeBundleTestCase : public TestCase
+{
+  public:
+    BandwidthAwareAdmissionReusesOpenBundleWithoutFreeBundleTestCase()
+        : TestCase("Bandwidth-aware admission reuses an open bundle and preserves its rank when no "
+                   "free bundle remains")
+    {
+    }
+
+  private:
+    void DoRun() override
+    {
+        BandwidthAwareControlFixture fixture(
+            TrafficManagerConfig::DramTriggerMode::PROACTIVE,
+            TrafficManagerConfig::WcachePolicy::BANDWIDTH_AWARE);
+        fixture.SetState(VirtualOutputQueue::State::CONGEST);
+        fixture.SetOpenDramBundle(1, 37);
+        fixture.ExhaustFreeDramBundles();
+
+        Ptr<QueueDiscItem> item = fixture.CreateItem(1024);
+        auto result = fixture.GetAdmission()->CheckAdmission(item);
+
+        NS_TEST_ASSERT_MSG_EQ(
+            result.result,
+            AdmissionControl::AdmissionCheckResult::ENQUEUE_DRAM,
+            "BBM admission should reuse a fitting open bundle without requiring a free bundle");
+        NS_TEST_ASSERT_MSG_EQ(
+            static_cast<int>(result.dropClass),
+            static_cast<int>(AdmissionControl::DropClass::NONE),
+            "Successful BBM open-bundle reuse should not set a drop class");
+        NS_TEST_ASSERT_MSG_EQ(item->GetPacket()->GetWcacheChunckOccupy(),
+                              1u,
+                              "BBM open-bundle reuse should reserve the required WCache chunk");
+        NS_TEST_ASSERT_MSG_EQ(item->GetPacket()->GetRank(),
+                              37u,
+                              "BBM open-bundle reuse should preserve the bundle rank");
+    }
+};
+
+class BandwidthAwareAdmissionNeedsFreeBundleForNewBundleTestCase : public TestCase
+{
+  public:
+    BandwidthAwareAdmissionNeedsFreeBundleForNewBundleTestCase()
+        : TestCase("Bandwidth-aware admission rejects a new bundle when no free bundle remains")
+    {
+    }
+
+  private:
+    void DoRun() override
+    {
+        BandwidthAwareControlFixture fixture;
+        fixture.SetState(VirtualOutputQueue::State::CONGEST);
+        fixture.SetOpenDramBundle(8);
+        fixture.ExhaustFreeDramBundles();
+
+        Ptr<QueueDiscItem> item = fixture.CreateItem(1024);
+        auto result = fixture.GetAdmission()->CheckAdmission(item);
+
+        NS_TEST_ASSERT_MSG_EQ(
+            result.result,
+            AdmissionControl::AdmissionCheckResult::DROP,
+            "BBM admission should reject a packet that needs a new bundle when none is free");
+        NS_TEST_ASSERT_MSG_EQ(static_cast<int>(result.dropClass),
+                              static_cast<int>(AdmissionControl::DropClass::DRAM),
+                              "BBM new-bundle exhaustion should count as a DRAM drop");
+        NS_TEST_ASSERT_MSG_EQ(item->GetPacket()->GetWcacheChunckOccupy(),
+                              0u,
+                              "Rejected BBM new-bundle admission should not reserve WCache chunks");
+    }
+};
+
 class BandwidthAwareAdmissionProtectedQueueStaysInSramTestCase : public TestCase
 {
   public:
@@ -433,16 +667,28 @@ static class BandwidthAwareControlTestSuite : public TestSuite
         : TestSuite("bandwidth-aware-control", UNIT)
     {
         AddTestCase(new BandwidthAwareEvictionUsesDtEvictThresholdTestCase(), TestCase::QUICK);
+        AddTestCase(new BandwidthAwareReactiveTriggerRequiresQueueAboveLowThresholdTestCase(),
+                    TestCase::QUICK);
         AddTestCase(new BandwidthAwareEvictionKeepsStableAtEqualThresholdTestCase(),
+                    TestCase::QUICK);
+        AddTestCase(new BandwidthAwareProactiveTriggerUsesConfiguredHighThresholdTestCase(),
+                    TestCase::QUICK);
+        AddTestCase(new BandwidthAwareProactiveTriggerRequiresQueueAboveLowThresholdTestCase(),
                     TestCase::QUICK);
         AddTestCase(new BandwidthAwareEvictionClearsCongestionBelowLowThresholdTestCase(),
                     TestCase::QUICK);
-        AddTestCase(new BandwidthAwareEvictionKeepsCongestionAtEqualLowThresholdTestCase(),
+        AddTestCase(new BandwidthAwareEvictionClearsCongestionAtEqualLowThresholdTestCase(),
                     TestCase::QUICK);
         AddTestCase(new BandwidthAwareAdmissionStableUsesSramAboveLowThresholdTestCase(),
                     TestCase::QUICK);
+        AddTestCase(new BandwidthAwareAdmissionStableUsesDtDropThresholdTestCase(),
+                    TestCase::QUICK);
         AddTestCase(new BandwidthAwareAdmissionCongestedUsesDramTestCase(), TestCase::QUICK);
         AddTestCase(new BandwidthAwareAdmissionStableDropsWhenSramIsFullTestCase(),
+                    TestCase::QUICK);
+        AddTestCase(new BandwidthAwareAdmissionReusesOpenBundleWithoutFreeBundleTestCase(),
+                    TestCase::QUICK);
+        AddTestCase(new BandwidthAwareAdmissionNeedsFreeBundleForNewBundleTestCase(),
                     TestCase::QUICK);
         AddTestCase(new BandwidthAwareAdmissionProtectedQueueStaysInSramTestCase(),
                     TestCase::QUICK);

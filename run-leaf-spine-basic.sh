@@ -5,8 +5,8 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 RESULTS_ROOT="${ROOT_DIR}/results/leaf-spine-basic"
 SCENARIOS_STR="${SCENARIOS:-tc1-01 rdma-single-flow}"
-TC1_BMS_STR="${TC1_BMS:-dt-evict bbm bbm-reactive bbm-pushout bbm-bandwidth-agnostic occamy pushout dt-spill dt-bandwidth-aware dt-proactive}"
-SINGLE_FLOW_BMS_STR="${SINGLE_FLOW_BMS:-dt-evict}"
+TC1_BMS_STR="${TC1_BMS:-dt bbm bbm-reactive bbm-pushout bbm-bandwidth-agnostic occamy pushout dt-spill dt-bandwidth-aware dt-proactive}"
+SINGLE_FLOW_BMS_STR="${SINGLE_FLOW_BMS:-dt}"
 MAX_PARALLEL="${MAX_PARALLEL:-1}"
 TC1_RDMA_FLOW_FILE="${TC1_RDMA_FLOW_FILE:-${ROOT_DIR}/examples/hybrid-buffer/leaf-spine-basic-tests/hybrid-buffer-test-leaf-spine-tc1-01-rdma.csv}"
 

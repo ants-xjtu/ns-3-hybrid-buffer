@@ -302,7 +302,7 @@ main(int argc, char* argv[])
     std::string matrixFile;
     std::string matrixKind = "auto";
     std::string simName = kSimName;
-    std::string bm = "dt-evict";
+    std::string bm = "dt";
     std::string outputDir;
     std::string topologyYaml;
     double portRateGbps = 100.0;

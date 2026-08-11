@@ -279,7 +279,7 @@ main(int argc, char* argv[])
     std::string csvDir;
     std::string simName = kSimName;
     std::string outputDir;
-    std::string bm = "dt-evict";
+    std::string bm = "dt";
     std::string topologyYaml;
     double portRateGbps = 30.0;
     uint32_t portCount = 0;

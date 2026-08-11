@@ -262,7 +262,7 @@ class TrafficManager : public Object
     void PacketEnqueued(Ptr<QueueDiscItem> item);
     void PacketDequeued(std::vector<Ptr<QueueDiscItem>> &items);
     void PacketEvicted(std::vector<Ptr<QueueDiscItem>>& items,
-                       std::optional<uint64_t> bbmBundleRank = std::nullopt);
+                       std::optional<uint64_t> bundleRank = std::nullopt);
     
     void CreditReceived(uint32_t portId, uint32_t& credit);
     
@@ -270,7 +270,7 @@ class TrafficManager : public Object
     
     void CheckEviction();
     void DoEvict();
-    bool DoBbmPushout();
+    bool DoRankBasedPushout();
     void StartThemisSwapOut();
     void StartThemisSwapIn();
     ThemisOverflowSelection SelectThemisOverflowVictims(

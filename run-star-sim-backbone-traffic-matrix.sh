@@ -15,12 +15,12 @@ RUN_ROOT="$RESULT_BASE"
 MATRIX_BASE="$REPO_ROOT/examples/hybrid-buffer/star-sim-backbone-tests/traffic-matrix"
 OUTPUT_DIR=""
 KIND="all"
-COMPARISON_BMS="dt-evict bbm occamy pushout themis"
-ABLATION_BMS="dt-evict dt-spill dt-bandwidth-aware dt-proactive bbm bbm-reactive bbm-pushout bbm-bandwidth-agnostic"
-TEST_BMS="$COMPARISON_BMS"
-RUN_ABLATION="0"
-BM_OVERRIDE="0"
-BM_PROFILES="dt-sram=dt-2,dt-evict=dt-2,bbm=dt-2,bbm-reactive=dt-2,bbm-pushout=dt-2,bbm-bandwidth-agnostic=dt-2,bbm-no-bandwidth=dt-2,occamy=dt-8,pushout=dt-2,dt-spill=dt-2,dt-bandwidth-aware=dt-2,dt-proactive=dt-2,themis=dt-2"
+COMPARISON_BMS="dt bbm occamy pushout themis"
+ABLATION_BMS="dt dt-spill dt-bandwidth-aware dt-proactive bbm bbm-reactive bbm-pushout bbm-bandwidth-agnostic"
+RUN_MODE="comparison"
+ACTIVE_RUN_GROUP=""
+TEST_BMS=""
+BM_PROFILES="dt-sram=dt-2,dt=dt-2,bbm=dt-2,bbm-reactive=dt-2,bbm-pushout=dt-2,bbm-bandwidth-agnostic=dt-2,bbm-no-bandwidth=dt-2,occamy=dt-8,pushout=dt-2,dt-spill=dt-2,dt-bandwidth-aware=dt-2,dt-proactive=dt-2,themis=dt-2"
 LOADS="30 40 50 60 70 80 90"
 PORT_RATE_GBPS="100"
 PORT_COUNT="0"
@@ -48,6 +48,7 @@ MEASURE_WINDOW_US="1"
 TRACE_PORT_COUNT="auto"
 ENABLE_TRACING="1"
 PREPARE_ONLY="0"
+MATRICES_PREBUILT="0"
 AUTO_SUMMARY="0"
 PARALLEL="2"
 HOST_QUEUE_MB="64"
@@ -65,8 +66,9 @@ usage: $0 [options]
 
 Options:
   --kind KIND               all, brain, geant22, germany17, or germany50. Default: $KIND
-  --bm "BM..."              Buffer managers passed to ns-3. Overrides the mode-specific default list.
-  --ablation               Run the BBM ablation BM list and write scenario directories with a -ablation suffix.
+  --run-mode MODE           comparison, ablation, or all. Default: $RUN_MODE
+  --comparison-bm "BM..."    BMs for the normal comparison run. Default: "$COMPARISON_BMS"
+  --ablation-bm "BM..."      BMs for the DT/BBM ablation run. Default: "$ABLATION_BMS"
   --bm-profiles "MAP"       Per-BM traffic class profile map: bm=dt-8|dt-4|dt-2.
                             Default: "$BM_PROFILES"
   --loads "PERCENT..."      Space-separated target load percentages. Actual per-port bandwidth is port-rate-gbps × load / 100. Default: "$LOADS"
@@ -111,7 +113,8 @@ Options:
   --enable-tracing 0|1      Enable trace generation and plotting. Default: $ENABLE_TRACING
   --prepare-only 0|1        Generate missing matrix files without running ns-3. Default: $PREPARE_ONLY
   --auto-summary            Generate scenario traffic-matrix heatmaps and hotspot plots, plus overall summary plots after successful runs.
-  --parallel N              Number of scenario pipelines to run concurrently. Loads inside each scenario run in parallel; each epoch runs all BMs in parallel. Default: $PARALLEL
+  --parallel N              Concurrent scenario pipelines per run group. In all mode both groups
+                            use this limit concurrently. Default: $PARALLEL
   --host-queue-mb MB        Sender host queue size in MiB. Default: $HOST_QUEUE_MB
   --drain-guard-us US       Extra drain time after the last traffic epoch. Default: $DRAIN_GUARD_US
   -h, --help                Show this help.
@@ -124,14 +127,17 @@ while [[ $# -gt 0 ]]; do
       KIND="$2"
       shift 2
       ;;
-    --bm)
-      TEST_BMS="$2"
-      BM_OVERRIDE="1"
+    --run-mode)
+      RUN_MODE="$2"
       shift 2
       ;;
-    --ablation)
-      RUN_ABLATION="1"
-      shift
+    --comparison-bm)
+      COMPARISON_BMS="$2"
+      shift 2
+      ;;
+    --ablation-bm)
+      ABLATION_BMS="$2"
+      shift 2
       ;;
     --bm-profiles)
       BM_PROFILES="$2"
@@ -301,9 +307,21 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
-if [[ "$RUN_ABLATION" == "1" && "$BM_OVERRIDE" != "1" ]]; then
-  TEST_BMS="$ABLATION_BMS"
-fi
+case "$RUN_MODE" in
+  comparison)
+    run_groups=(comparison)
+    ;;
+  ablation)
+    run_groups=(ablation)
+    ;;
+  all)
+    run_groups=(comparison ablation)
+    ;;
+  *)
+    echo "--run-mode must be comparison, ablation, or all" >&2
+    exit 1
+    ;;
+esac
 
 case "$KIND" in
   all|brain|geant22|germany17|germany50) ;;
@@ -315,7 +333,7 @@ esac
 
 validate_bm() {
   case "$1" in
-    dt-sram|dt-evict|bbm|bbm-reactive|bbm-pushout|bbm-bandwidth-agnostic|bbm-no-bandwidth|occamy|pushout|dt-spill|dt-bandwidth-aware|dt-proactive|themis) ;;
+    dt-sram|dt|bbm|bbm-reactive|bbm-pushout|bbm-bandwidth-agnostic|bbm-no-bandwidth|occamy|pushout|dt-spill|dt-bandwidth-aware|dt-proactive|themis) ;;
     *)
       echo "unsupported buffer manager: $1" >&2
       exit 1
@@ -356,8 +374,24 @@ for entry in "${bm_profile_entries[@]}"; do
   BM_PROFILE["$bm_name"]="$bm_profile"
 done
 
-for bm in $TEST_BMS; do
+comparison_bms=()
+for bm in $COMPARISON_BMS; do
   validate_bm "$bm"
+  comparison_bms+=("$bm")
+done
+
+ablation_bms=()
+for bm in $ABLATION_BMS; do
+  validate_bm "$bm"
+  ablation_bms+=("$bm")
+done
+
+if [[ ${#comparison_bms[@]} -eq 0 || ${#ablation_bms[@]} -eq 0 ]]; then
+  echo "comparison and ablation BM lists must not be empty" >&2
+  exit 1
+fi
+
+for bm in "${comparison_bms[@]}" "${ablation_bms[@]}"; do
   if [[ -z "${BM_PROFILE[$bm]+x}" ]]; then
     echo "--bm-profiles missing profile for selected BM: $bm" >&2
     exit 1
@@ -929,10 +963,7 @@ strategy_results_root() {
   local scenario_name
 
   scenario_name="$(scenario_name_for_kind "$kind")"
-  if [[ "$RUN_ABLATION" == "1" ]]; then
-    scenario_name+="-ablation"
-  fi
-  echo "$RUN_ROOT/$scenario_name/$(feature_name_for_strategy "$selection_strategy")"
+  echo "$RUN_ROOT/$scenario_name/$(feature_name_for_strategy "$selection_strategy")/$ACTIVE_RUN_GROUP"
 }
 
 run_case() {
@@ -1638,6 +1669,67 @@ build_sampled_matrix() {
   SAMPLED_MATRIX_FILE="$output_file"
 }
 
+load_prebuilt_sampled_matrix() {
+  local matrix_dir="$1"
+  local selection_strategy="$2"
+  local selection_file="$matrix_dir/sampled-parts-${selection_strategy}.txt"
+  local part_name
+
+  if [[ ! -f "$selection_file" || ! -f "$matrix_dir/sampled-matrix.txt" ]]; then
+    echo "missing prebuilt sampled matrix files in $matrix_dir" >&2
+    exit 1
+  fi
+
+  SAMPLED_MATRIX_FILES=()
+  while IFS= read -r part_name; do
+    [[ -n "$part_name" ]] || continue
+    if [[ ! -f "$matrix_dir/$part_name" ]]; then
+      echo "prebuilt sampled epoch $part_name not found in $matrix_dir" >&2
+      exit 1
+    fi
+    SAMPLED_MATRIX_FILES+=("$matrix_dir/$part_name")
+  done < "$selection_file"
+
+  if [[ ${#SAMPLED_MATRIX_FILES[@]} -eq 0 ]]; then
+    echo "prebuilt sampled matrix selection is empty: $selection_file" >&2
+    exit 1
+  fi
+
+  SAMPLED_PARTS_FILE="$selection_file"
+  SAMPLED_MATRIX_FILE="$matrix_dir/sampled-matrix.txt"
+}
+
+prebuild_all_sampled_matrices() {
+  local selection_strategy
+  local kind
+  local input_dir
+  local load
+  local shared_selection_key
+  local shared_selection_file
+  local shared_xml_selection_file
+  local matrix_dir
+
+  for selection_strategy in $EPOCH_SELECTION_STRATEGIES; do
+    for kind in "${kinds_to_run[@]}"; do
+      input_dir=$(input_dir_for_kind "$kind")
+      shared_selection_key=$(shared_epoch_selection_key "$kind" "$selection_strategy")
+      shared_selection_file="${SHARED_EPOCH_SELECTION_FILES[$shared_selection_key]-}"
+      shared_xml_selection_file="${SHARED_XML_SELECTION_FILES[$shared_selection_key]-}"
+      if [[ -z "$shared_selection_file" || -z "$shared_xml_selection_file" ]]; then
+        echo "missing shared matrix selection for $kind $selection_strategy" >&2
+        exit 1
+      fi
+
+      for load in $LOADS; do
+        prepare_matrix_files "$kind" "$load" "$input_dir" "$shared_xml_selection_file"
+        matrix_dir="$PREPARED_MATRIX_DIR"
+        use_shared_epoch_selection "$matrix_dir" "$selection_strategy" "$shared_selection_file"
+        build_sampled_matrix "$matrix_dir"
+      done
+    done
+  done
+}
+
 target_root_dir() {
   local kind="$1"
   local bm="$2"
@@ -1744,14 +1836,19 @@ run_kind_load_group() {
     echo "missing prepared shared epoch selection for $kind $selection_strategy" >&2
     exit 1
   fi
-  use_shared_epoch_selection "$matrix_dir" "$selection_strategy" "$shared_selection_file"
-
   if [[ "$PREPARE_ONLY" == "1" ]]; then
+    use_shared_epoch_selection "$matrix_dir" "$selection_strategy" "$shared_selection_file"
     return 0
   fi
 
+  if [[ "$MATRICES_PREBUILT" == "1" ]]; then
+    load_prebuilt_sampled_matrix "$matrix_dir" "$selection_strategy"
+  else
+    use_shared_epoch_selection "$matrix_dir" "$selection_strategy" "$shared_selection_file"
+    build_sampled_matrix "$matrix_dir"
+  fi
+
   selection_file="$SAMPLED_PARTS_FILE"
-  build_sampled_matrix "$matrix_dir"
   matrix_file=$(cd "$(dirname "$SAMPLED_MATRIX_FILE")" && pwd)/$(basename "$SAMPLED_MATRIX_FILE")
   prepare_group_output_dirs "$kind" "$load" "$selection_file" "$selection_strategy"
 
@@ -2045,7 +2142,9 @@ echo "  geant22 topology: $GEANT22_TOPOLOGY_YAML"
 echo "  germany17 topology: $GERMANY17_TOPOLOGY_YAML"
 echo "  germany50 topology: $GERMANY50_TOPOLOGY_YAML"
 echo "  kind: $KIND"
-echo "  bm: $TEST_BMS"
+echo "  run mode: $RUN_MODE"
+echo "  comparison bm: $COMPARISON_BMS"
+echo "  ablation bm: $ABLATION_BMS"
 echo "  bm profiles: $BM_PROFILES"
 echo "  result base: $RESULT_BASE"
 echo "  run root: $RUN_ROOT"
@@ -2089,15 +2188,23 @@ if [[ "$PREPARE_ONLY" == "0" ]]; then
   BINARY_PATH="$(resolve_binary "$TEST_NAME")"
 fi
 
-failed=0
-scenario_count=0
-run_count=$(( ${#kinds_to_run[@]} * $(wc -w <<< "$EPOCH_SELECTION_STRATEGIES") ))
-run_count=$(( run_count * $(wc -w <<< "$LOADS") ))
-run_count=$(( run_count * $(wc -w <<< "$TEST_BMS") ))
-
 if [[ -n "$OUTPUT_DIR" ]]; then
-  if [[ "${#kinds_to_run[@]}" -ne 1 || "$(wc -w <<< "$TEST_BMS")" -ne 1 || "$(wc -w <<< "$LOADS")" -ne 1 || "$(wc -w <<< "$EPOCH_SELECTION_STRATEGIES")" -ne 1 ]]; then
-    echo "--output-dir can only be used with one --kind, one --bm, one --loads value, and one --epoch-selection-strategy" >&2
+  if [[ ${#run_groups[@]} -ne 1 ]]; then
+    echo "--output-dir cannot be used with --run-mode all" >&2
+    exit 1
+  fi
+  case "${run_groups[0]}" in
+    comparison)
+      output_bms="$COMPARISON_BMS"
+      ;;
+    ablation)
+      output_bms="$ABLATION_BMS"
+      ;;
+  esac
+  if [[ "${#kinds_to_run[@]}" -ne 1 || "$(wc -w <<< "$output_bms")" -ne 1 ||
+        "$(wc -w <<< "$LOADS")" -ne 1 ||
+        "$(wc -w <<< "$EPOCH_SELECTION_STRATEGIES")" -ne 1 ]]; then
+    echo "--output-dir requires one --kind, one mode-specific BM, one --loads value, and one --epoch-selection-strategy" >&2
     exit 1
   fi
 fi
@@ -2123,58 +2230,138 @@ for kind in "${kinds_to_run[@]}"; do
   prepare_shared_epoch_selection "$kind" "$input_dir" "$shared_epoch_selection_strategy"
 done
 
-for selection_strategy in $EPOCH_SELECTION_STRATEGIES; do
-  for kind in "${kinds_to_run[@]}"; do
-    input_dir=$(input_dir_for_kind "$kind")
-    test_name=$(test_name_for_kind "$kind")
-    matrix_kind=$(matrix_kind_arg_for_kind "$kind")
-    trace_port_count=$(trace_port_count_for_kind "$kind")
-    topology_yaml=$(topology_yaml_for_kind "$kind")
-    scenario=$(scenario_name_for_kind "$kind")
-    sim_output_root=$(strategy_results_root "$kind" "$selection_strategy")
-    log_file="$sim_output_root/pipeline.log"
+scenario_count_per_group=$(( ${#kinds_to_run[@]} * $(wc -w <<< "$EPOCH_SELECTION_STRATEGIES") ))
+case_count_per_bm=$(( scenario_count_per_group * $(wc -w <<< "$LOADS") ))
+total_scenario_count=$(( scenario_count_per_group * ${#run_groups[@]} ))
+total_run_count=0
+for selected_group in "${run_groups[@]}"; do
+  case "$selected_group" in
+    comparison)
+      selected_bm_count=${#comparison_bms[@]}
+      ;;
+    ablation)
+      selected_bm_count=${#ablation_bms[@]}
+      ;;
+  esac
+  total_run_count=$((total_run_count + case_count_per_bm * selected_bm_count))
+done
 
-    if [[ -z "$EPOCH_SELECTION_FILE" && ! -d "$input_dir" ]]; then
-      echo "missing SNDlib input dir for $kind: $input_dir" >&2
-      exit 1
-    fi
-    if [[ ! -f "$topology_yaml" ]]; then
-      echo "missing topology YAML for $kind: $topology_yaml" >&2
-      exit 1
-    fi
+run_mode_group() {
+  local run_group="$1"
+  local failed=0
+  local scenario_count=0
+  local run_count
 
-    run_pipeline "$scenario" "$kind" "$input_dir" "$test_name" "$matrix_kind" "$trace_port_count" "$selection_strategy" "$topology_yaml" "$log_file" "$sim_output_root"
-    scenario_count=$((scenario_count + 1))
+  ACTIVE_RUN_GROUP="$run_group"
+  case "$run_group" in
+    comparison)
+      TEST_BMS="${comparison_bms[*]}"
+      ;;
+    ablation)
+      TEST_BMS="${ablation_bms[*]}"
+      ;;
+  esac
 
-    while [[ ${#PID_TO_SCENARIO[@]} -ge $PARALLEL ]]; do
-      if ! wait_for_one; then
-        failed=1
-        break 2
+  run_count=$(( ${#kinds_to_run[@]} * $(wc -w <<< "$EPOCH_SELECTION_STRATEGIES") ))
+  run_count=$(( run_count * $(wc -w <<< "$LOADS") ))
+  run_count=$(( run_count * $(wc -w <<< "$TEST_BMS") ))
+
+  echo "------------------------------------------"
+  echo "run group: $ACTIVE_RUN_GROUP"
+  echo "bms: $TEST_BMS"
+  echo "result group: $ACTIVE_RUN_GROUP (under each scenario directory)"
+  echo "------------------------------------------"
+
+  for selection_strategy in $EPOCH_SELECTION_STRATEGIES; do
+    for kind in "${kinds_to_run[@]}"; do
+      input_dir=$(input_dir_for_kind "$kind")
+      test_name=$(test_name_for_kind "$kind")
+      matrix_kind=$(matrix_kind_arg_for_kind "$kind")
+      trace_port_count=$(trace_port_count_for_kind "$kind")
+      topology_yaml=$(topology_yaml_for_kind "$kind")
+      scenario=$(scenario_name_for_kind "$kind")
+      sim_output_root=$(strategy_results_root "$kind" "$selection_strategy")
+      log_file="$sim_output_root/pipeline.log"
+
+      if [[ -z "$EPOCH_SELECTION_FILE" && ! -d "$input_dir" ]]; then
+        echo "missing SNDlib input dir for $kind: $input_dir" >&2
+        return 1
       fi
+      if [[ ! -f "$topology_yaml" ]]; then
+        echo "missing topology YAML for $kind: $topology_yaml" >&2
+        return 1
+      fi
+
+      run_pipeline "$ACTIVE_RUN_GROUP/$scenario" "$kind" "$input_dir" "$test_name" "$matrix_kind" "$trace_port_count" "$selection_strategy" "$topology_yaml" "$log_file" "$sim_output_root"
+      scenario_count=$((scenario_count + 1))
+
+      while [[ ${#PID_TO_SCENARIO[@]} -ge $PARALLEL ]]; do
+        if ! wait_for_one; then
+          failed=1
+          break 2
+        fi
+      done
     done
   done
-done
 
-while [[ ${#PID_TO_SCENARIO[@]} -gt 0 ]]; do
-  if ! wait_for_one; then
-    failed=1
+  while [[ ${#PID_TO_SCENARIO[@]} -gt 0 ]]; do
+    if ! wait_for_one; then
+      failed=1
+    fi
+  done
+
+  if [[ "$failed" -ne 0 ]]; then
+    echo "one or more $ACTIVE_RUN_GROUP background runs failed" >&2
+    return 1
   fi
-done
 
-if [[ "$failed" -ne 0 ]]; then
-  echo "one or more background runs failed" >&2
-  exit 1
+  if [[ "$PREPARE_ONLY" == "1" ]]; then
+    printf '[summary:%s] prepared %d scenario pipeline(s), %d requested matrix-backed case(s)\n' "$ACTIVE_RUN_GROUP" "$scenario_count" "$run_count"
+    return 0
+  fi
+
+  printf '[summary:%s] launched %d scenario pipeline(s), %d requested ns-3 run(s)\n' "$ACTIVE_RUN_GROUP" "$scenario_count" "$run_count"
+  if [[ "$AUTO_SUMMARY" == "1" ]]; then
+    run_summary
+  else
+    echo "automatic $ACTIVE_RUN_GROUP summary generation is disabled"
+  fi
+}
+
+if [[ "$RUN_MODE" == "all" && "$PREPARE_ONLY" == "0" ]]; then
+  echo "prebuilding sampled matrices before concurrent comparison/ablation execution"
+  prebuild_all_sampled_matrices
+  MATRICES_PREBUILT="1"
+
+  group_pids=()
+  group_names=()
+  for run_group in "${run_groups[@]}"; do
+    (
+      run_mode_group "$run_group"
+    ) &
+    group_pids+=("$!")
+    group_names+=("$run_group")
+  done
+
+  group_failed=0
+  for index in "${!group_pids[@]}"; do
+    if ! wait "${group_pids[$index]}"; then
+      echo "${group_names[$index]} run group failed" >&2
+      group_failed=1
+    fi
+  done
+  if [[ "$group_failed" -ne 0 ]]; then
+    exit 1
+  fi
+else
+  for run_group in "${run_groups[@]}"; do
+    run_mode_group "$run_group"
+  done
 fi
 
 if [[ "$PREPARE_ONLY" == "1" ]]; then
-  printf '[summary] prepared %d scenario pipeline(s), %d requested matrix-backed case(s)\n' "$scenario_count" "$run_count"
+  printf '[summary] prepared %d grouped scenario pipeline(s), %d requested matrix-backed case(s)\n' "$total_scenario_count" "$total_run_count"
   echo "prepare-only requested; no simulations launched"
-  exit 0
-fi
-
-printf '[summary] launched %d scenario pipeline(s), %d requested ns-3 run(s)\n' "$scenario_count" "$run_count"
-if [[ "$AUTO_SUMMARY" == "1" ]]; then
-  run_summary
 else
-  echo "automatic summary generation is disabled; run plot_traffic_matrix_summary.py explicitly if needed"
+  printf '[summary] completed %d grouped scenario pipeline(s), %d requested ns-3 run(s)\n' "$total_scenario_count" "$total_run_count"
 fi

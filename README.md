@@ -101,7 +101,7 @@ Useful options:
 - `--TopologyYaml=<path>` defaults to `examples/hybrid-buffer/leaf-spine-ai-workload/scenarios/topology100GLeafSpine16x16x16.yaml`
 - `--Workload=alltoall|alltoallv|ring`
 - `--GroupMode=stride|stride16|contiguous<N>|leaf-balanced<N>` where `leaf-balanced<N>` creates groups of size `N` with the same number of servers from every leaf
-- `--bm=dt-sram|dt-evict|bbm|occamy|pushout|dt-spill|themis` sets the default scheme for both leaf and spine
+- `--bm=dt-sram|dt|bbm|occamy|pushout|dt-spill|themis` sets the default scheme for both leaf and spine
 - `--LeafBm=<bm>` and `--SpineBm=<bm>` optionally override the leaf or spine scheme independently
 - `--NumRounds=<round count>`
 - `--MessageSizeBytes=<bytes>`

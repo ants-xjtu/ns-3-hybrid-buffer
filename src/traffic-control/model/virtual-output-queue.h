@@ -48,7 +48,7 @@ class VirtualOutputQueue : public Object
         uint64_t nTotalArrivalBytes;
         uint64_t nTotalArrivalPackets;
 
-        // used in BBM
+        // used by bandwidth-aware scheduling
         uint64_t nPeriodDequeuedBytes; // dequeued bytes in one period
         uint64_t nPeriodArrivalBytes; // arrival bytes in one period
         
@@ -145,8 +145,8 @@ class VirtualOutputQueue : public Object
 
     static inline const State DEFAULT_STATE = State::STABLE;
     static inline const uint64_t DEFAULT_MAX_QUEUE_SIZE = 75 << 20; // 75MB
-    static inline const uint64_t DEFAULT_EVICT_HIGH_TH = 256 << 10; // 256KB
-    static inline const uint64_t DEFAULT_EVICT_LOW_TH = 64 << 10; // 64KB
+    static inline const uint64_t DEFAULT_EVICT_HIGH_TH = 1 << 20;   // 1 MiB
+    static inline const uint64_t DEFAULT_EVICT_LOW_TH = 128 << 10;  // 128 KiB
     static inline const double DEFAULT_AVERAGE_FACTOR = 1 >> 4; // 1 / 16
   protected:
     void DoInitialize() override;

@@ -18,7 +18,7 @@ Usage: $(basename "$0") [options]
 Options:
   --workloads VALUE             Workloads to run, e.g. "alltoall alltoallv"
   --message-size-mb VALUE                 Message sizes in MB, e.g. "32 64 128 256"
-  --bms VALUE                   Shared leaf/spine buffer managers, e.g. "dt-sram dt-evict"
+  --bms VALUE                   Shared leaf/spine buffer managers, e.g. "dt-sram dt"
   --leaf-bms VALUE              Leaf buffer managers for layered BM runs
   --spine-bms VALUE             Spine buffer managers for layered BM runs
   --group-mode VALUE            One group mode, e.g. leaf-balanced24

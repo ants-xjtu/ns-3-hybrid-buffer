@@ -2,7 +2,7 @@
 
 TEST_NAME="star-sim-test-01"
 TEST_BASE="star-sim-test"
-TEST_BM="DT-EVICT"
+TEST_BM="DT"
 TOPOLOGY_YAML=""
 
 while [[ $# -gt 0 ]]; do

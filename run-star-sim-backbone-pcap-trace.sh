@@ -17,12 +17,10 @@ TOPOLOGY_SRAM32MB_DRAM8GB="$REPO_ROOT/examples/hybrid-buffer/star-sim-backbone-t
 INPUT="$DEFAULT_INPUT"
 CAPACITIES="sram32MB-dram8GB"
 PROFILES="default"
-COMPARISON_BMS="dt-evict bbm occamy pushout themis"
-ABLATION_BMS="dt-evict dt-spill dt-bandwidth-aware dt-proactive bbm bbm-reactive bbm-pushout bbm-bandwidth-agnostic"
-BMS="$COMPARISON_BMS"
-RUN_ABLATION="0"
-BM_OVERRIDE="0"
-BM_PROFILES="dt-sram=dt-2,dt-evict=dt-2,bbm=dt-2,bbm-reactive=dt-2,bbm-pushout=dt-2,bbm-bandwidth-agnostic=dt-2,bbm-no-bandwidth=dt-2,occamy=dt-8,pushout=dt-2,dt-spill=dt-2,dt-bandwidth-aware=dt-2,dt-proactive=dt-2,themis=dt-2"
+COMPARISON_BMS="dt bbm occamy pushout themis"
+ABLATION_BMS="dt dt-spill dt-bandwidth-aware dt-proactive bbm bbm-reactive bbm-pushout bbm-bandwidth-agnostic"
+RUN_MODE="comparison"
+BM_PROFILES="dt-sram=dt-2,dt=dt-2,bbm=dt-2,bbm-reactive=dt-2,bbm-pushout=dt-2,bbm-bandwidth-agnostic=dt-2,bbm-no-bandwidth=dt-2,occamy=dt-8,pushout=dt-2,dt-spill=dt-2,dt-bandwidth-aware=dt-2,dt-proactive=dt-2,themis=dt-2"
 LINK_GBPS="100"
 START_LOAD_PERCENT="20"
 END_LOAD_PERCENT="90"
@@ -64,8 +62,9 @@ Options:
   --binary-dir DIR          Directory containing built scenario binaries. Default: $BINARY_DIR
   --capacities "LIST"       Space-separated scenarios: sram256MB sram32MB-dram8GB. Default: "$CAPACITIES"
   --profiles "LIST"         Space-separated profiles: default 8qos dt-8 dt-4 dt-2. Default: "$PROFILES"
-  --bm "LIST"               Space-separated buffer managers. Overrides the mode-specific default list.
-  --ablation                Run the BBM ablation BM list and add -ablation to each scenario directory.
+  --run-mode MODE           comparison, ablation, or all. Default: $RUN_MODE
+  --comparison-bm "LIST"    BMs for the normal comparison run. Default: "$COMPARISON_BMS"
+  --ablation-bm "LIST"      BMs for the DT/BBM ablation run. Default: "$ABLATION_BMS"
   --bm-profiles "MAP"       Per-BM default profile map used by --profiles default.
                             Default: "$BM_PROFILES"
   --link-gbps N             Fixed link rate in Gbps. Default: $LINK_GBPS
@@ -79,7 +78,8 @@ Options:
   --scale-window-us N       Scaling window in microseconds. Default: $SCALE_WINDOW_US
   --min-total-bytes N       Minimum bytes per sampled segment. Default: $MIN_TOTAL_BYTES
   --seed N                  Sampling seed. Default: $SEED
-  --parallel N              Maximum concurrent ns-3 runs across selected BMs and loads. Default: $PARALLEL
+  --parallel N              Maximum concurrent runs in comparison/ablation mode. In all mode,
+                            every BM x load task is started concurrently. Default: $PARALLEL
   --port-count N            Number of star ports / hosts. Default: $PORT_COUNT
   --link-delay-us N         One-way link delay. Default: $LINK_DELAY_US
   --mtu BYTES               Link MTU. Default: $MTU
@@ -100,7 +100,8 @@ Options:
 Examples:
   $0 --trace-root /path/to/generated-traces
   $0 --trace-root /path/to/generated-traces --parallel 3
-  $0 --trace-root /path/to/generated-traces --capacities "sram256MB sram32MB-dram8GB" --profiles "default 8qos" --bm "dt-sram dt-evict occamy themis"
+  $0 --trace-root /path/to/generated-traces --run-mode all
+  $0 --trace-root /path/to/generated-traces --run-mode comparison --comparison-bm "dt bbm occamy"
 EOF
 }
 
@@ -126,7 +127,7 @@ validate_profile() {
 
 validate_bm() {
   case "$1" in
-    dt-sram|dt-evict|bbm|bbm-reactive|bbm-pushout|bbm-bandwidth-agnostic|bbm-no-bandwidth|occamy|pushout|dt-spill|dt-bandwidth-aware|dt-proactive|themis) ;;
+    dt-sram|dt|bbm|bbm-reactive|bbm-pushout|bbm-bandwidth-agnostic|bbm-no-bandwidth|occamy|pushout|dt-spill|dt-bandwidth-aware|dt-proactive|themis) ;;
     *)
       echo "unsupported bm: $1" >&2
       exit 1
@@ -165,14 +166,17 @@ while [[ $# -gt 0 ]]; do
       PROFILES="$2"
       shift 2
       ;;
-    --bm)
-      BMS="$2"
-      BM_OVERRIDE="1"
+    --run-mode)
+      RUN_MODE="$2"
       shift 2
       ;;
-    --ablation)
-      RUN_ABLATION="1"
-      shift
+    --comparison-bm)
+      COMPARISON_BMS="$2"
+      shift 2
+      ;;
+    --ablation-bm)
+      ABLATION_BMS="$2"
+      shift 2
       ;;
     --bm-profiles)
       BM_PROFILES="$2"
@@ -310,9 +314,21 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
-if [[ "$RUN_ABLATION" == "1" && "$BM_OVERRIDE" != "1" ]]; then
-  BMS="$ABLATION_BMS"
-fi
+case "$RUN_MODE" in
+  comparison)
+    run_groups=(comparison)
+    ;;
+  ablation)
+    run_groups=(ablation)
+    ;;
+  all)
+    run_groups=(comparison ablation)
+    ;;
+  *)
+    echo "--run-mode must be comparison, ablation, or all" >&2
+    exit 1
+    ;;
+esac
 
 for required in "$PIPELINE_SCRIPT" "$TRACE_SCRIPT"; do
   if [[ ! -f "$required" ]]; then
@@ -408,10 +424,16 @@ for profile in $PROFILES; do
   profiles+=("$profile")
 done
 
-bms=()
-for bm in $BMS; do
+comparison_bms=()
+for bm in $COMPARISON_BMS; do
   validate_bm "$bm"
-  bms+=("$bm")
+  comparison_bms+=("$bm")
+done
+
+ablation_bms=()
+for bm in $ABLATION_BMS; do
+  validate_bm "$bm"
+  ablation_bms+=("$bm")
 done
 
 declare -A BM_PROFILE=()
@@ -435,17 +457,20 @@ if [[ -n "$BM_PROFILES" ]]; then
   done
 fi
 
-for bm in "${bms[@]}"; do
+for bm in "${comparison_bms[@]}" "${ablation_bms[@]}"; do
   if [[ -z "${BM_PROFILE[$bm]+x}" ]]; then
     echo "--bm-profiles missing profile for selected BM: $bm" >&2
     exit 1
   fi
 done
 
-if [[ ${#capacities[@]} -eq 0 || ${#profiles[@]} -eq 0 || ${#bms[@]} -eq 0 ]]; then
+if [[ ${#capacities[@]} -eq 0 || ${#profiles[@]} -eq 0 ||
+      ${#comparison_bms[@]} -eq 0 || ${#ablation_bms[@]} -eq 0 ]]; then
   echo "scenario or algorithm selection is empty" >&2
   exit 1
 fi
+
+bms=()
 
 resolve_binary() {
   local scenario="$1"
@@ -589,6 +614,8 @@ run_pipeline() {
   local topology_yaml="$6"
   local enable_8qos="$7"
   local bm_default_profile_map="$8"
+  local run_group="$9"
+  local pipeline_parallel="${10}"
 
   local bm_csv
   bm_csv=$(join_csv "${bms[@]}")
@@ -599,6 +626,7 @@ run_pipeline() {
     "$PIPELINE_SCRIPT"
     "--results-root" "$trace_root"
     "--sim-output-root" "$sim_output_root"
+    "--run-group" "$run_group"
     "--binary" "$binary"
     "--topology-yaml" "$topology_yaml"
     "--link-gbps" "$LINK_GBPS"
@@ -612,7 +640,7 @@ run_pipeline() {
     "--scale-window-us" "$SCALE_WINDOW_US"
     "--min-total-bytes" "$MIN_TOTAL_BYTES"
     "--seed" "$SEED"
-    "--parallel" "$PARALLEL"
+    "--parallel" "$pipeline_parallel"
     "--port-count" "$PORT_COUNT"
     "--link-delay-us" "$LINK_DELAY_US"
     "--mtu" "$MTU"
@@ -634,9 +662,6 @@ run_pipeline() {
   fi
   if [[ "$ENABLE_TRACING" == "1" ]]; then
     cmd+=("--enable-tracing")
-  fi
-  if [[ "$RUN_ABLATION" == "1" ]]; then
-    cmd+=("--ablation")
   fi
   if [[ "$AUTO_SUMMARY" == "1" ]]; then
     cmd+=("--auto-summary")
@@ -720,7 +745,7 @@ generate_traces() {
 
 scenario_count=0
 bandwidth_count=$(( (END_LOAD_PERCENT - START_LOAD_PERCENT) / STEP_LOAD_PERCENT + 1 ))
-run_count=$(( ${#capacities[@]} * ${#profiles[@]} * ${#bms[@]} * bandwidth_count ))
+run_count=0
 
 if [[ "$DRY_RUN" != "1" ]]; then
   (cd "$REPO_ROOT" && ./ns3 build "$PROGRAM")
@@ -738,12 +763,51 @@ for capacity in "${capacities[@]}"; do
     scenario="star-sim-backbone-trace-${capacity}-${profile}"
     topology_yaml=$(topology_yaml_for_capacity "$capacity")
     enable_8qos=$(enable_8qos_for_profile "$profile")
-    bm_default_profile_map=$(bm_default_traffic_class_map_for_profile "$profile")
     sim_output_root="$RUN_ROOT/$scenario"
-    log_file="$sim_output_root/$(scenario_config_dir_name)/pipeline.log"
-    run_pipeline "$scenario" "$binary" "$log_file" "$sim_output_root" "$TRACE_ROOT" "$topology_yaml" "$enable_8qos" "$bm_default_profile_map"
-    scenario_count=$((scenario_count + 1))
+    pipeline_pids=()
+    pipeline_groups=()
+    pipeline_logs=()
 
+    for run_group in "${run_groups[@]}"; do
+      case "$run_group" in
+        comparison)
+          bms=("${comparison_bms[@]}")
+          ;;
+        ablation)
+          bms=("${ablation_bms[@]}")
+          ;;
+      esac
+
+      group_task_count=$(( ${#bms[@]} * bandwidth_count ))
+      pipeline_parallel="$PARALLEL"
+      if [[ "$RUN_MODE" == "all" ]]; then
+        pipeline_parallel="$group_task_count"
+      fi
+      bm_default_profile_map=$(bm_default_traffic_class_map_for_profile "$profile")
+      log_file="$sim_output_root/$(scenario_config_dir_name)/$run_group/pipeline.log"
+
+      printf '[mode] %s (bm: %s, parallel: %s)\n' "$run_group" "${bms[*]}" "$pipeline_parallel"
+      (
+        run_pipeline "$run_group/$scenario" "$binary" "$log_file" "$sim_output_root" "$TRACE_ROOT" "$topology_yaml" "$enable_8qos" "$bm_default_profile_map" "$run_group" "$pipeline_parallel"
+      ) &
+      pipeline_pids+=("$!")
+      pipeline_groups+=("$run_group")
+      pipeline_logs+=("$log_file")
+      scenario_count=$((scenario_count + 1))
+      run_count=$((run_count + group_task_count))
+    done
+
+    pipeline_failed=0
+    for index in "${!pipeline_pids[@]}"; do
+      if ! wait "${pipeline_pids[$index]}"; then
+        printf '[fail] %s/%s\n' "${pipeline_groups[$index]}" "$scenario" >&2
+        printf '  log: %s\n' "${pipeline_logs[$index]}" >&2
+        pipeline_failed=1
+      fi
+    done
+    if [[ "$pipeline_failed" -ne 0 ]]; then
+      exit 1
+    fi
   done
 done
 

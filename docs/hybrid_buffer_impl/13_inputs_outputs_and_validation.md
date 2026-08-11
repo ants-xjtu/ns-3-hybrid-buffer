@@ -120,7 +120,7 @@ README 中已经说明，AI workload 路径会额外生成：
 
 ```bash
 ./ns3 run hybrid-buffer-example
-./ns3 run "star-sim-basic-01 --bm=dt-evict"
+./ns3 run "star-sim-basic-01 --bm=dt"
 ./ns3 run "hybrid-buffer-test-leaf-spine-ai-workload --SelfTest=0 --Workload=alltoallv --bm=dt-sram --NumRounds=1 --StopTimeMs=1000"
 ```
 

@@ -79,7 +79,10 @@ DTAdmissionControl::DoCheckAdmission(Ptr<QueueDiscItem> item)
     }
 
     auto tryEnqueueSram = [&]() -> bool {
-        if (sramBufferRemain < sramBufferRequired) {
+        if ((sramBufferRemain < sramBufferRequired) ||
+            (voqManager->GetNSramBufferOccupy(voqId) + sramBufferRequired >=
+             dtDropAlpha * sramBufferRemain))
+        {
             return false;
         }
 
@@ -87,11 +90,10 @@ DTAdmissionControl::DoCheckAdmission(Ptr<QueueDiscItem> item)
         return true;
     };
 
-    if (adminPolicy == TrafficManagerConfig::AdmissionPolicy::SRAM_ONLY || sramOnly) {
-        if ((sramBufferRemain >= sramBufferRequired) &&
-            (voqManager->GetNSramBufferOccupy(voqId) + sramBufferRequired <
-             dtDropAlpha * sramBufferRemain)) {
-            item->GetPacket()->SetSramBufferOccupy(sramBufferRequired);
+    if (adminPolicy == TrafficManagerConfig::AdmissionPolicy::SRAM_ONLY || sramOnly)
+    {
+        if (tryEnqueueSram())
+        {
             return {AdmissionCheckResult::ENQUEUE_SRAM, DropClass::NONE};
         }
 
@@ -101,12 +103,18 @@ DTAdmissionControl::DoCheckAdmission(Ptr<QueueDiscItem> item)
     NS_ASSERT_MSG(offChipBuffer, "DTAdmissionControl::DoCheckAdmission: off-chip buffer not set");
 
     uint32_t dramChunckSize = tm->GetWcacheChunckSize();
+    uint32_t dramBufferSize = tm->GetOffChipBufferSize();
+    uint32_t maxDramChunckNum = dramBufferSize / dramChunckSize;
     uint32_t wcacheChunckRequired = (size + dramChunckSize - 1) / dramChunckSize;
     uint32_t wcacheChunckRemain = offChipBuffer->GetNFreeWcacheCunck();
     uint32_t dramBufferRemain = offChipBuffer->GetNFreeOffChipBuffer();
+    Ptr<DramBundle> bundle = voqManager->GetDramBundle(voqId);
+    bool needsNewBundle =
+        bundle == nullptr ||
+        wcacheChunckRequired + bundle->GetWcacheChunckOccupy() > maxDramChunckNum;
 
     auto tryEnqueueDram = [&]() -> bool {
-        if ((wcacheChunckRemain < wcacheChunckRequired) || (dramBufferRemain < 1)) {
+        if (wcacheChunckRemain < wcacheChunckRequired) {
             return false;
         }
 
@@ -122,11 +130,22 @@ DTAdmissionControl::DoCheckAdmission(Ptr<QueueDiscItem> item)
         return {AdmissionCheckResult::ENQUEUE_SRAM, DropClass::NONE};
     }
 
-    if (!tryEnqueueDram()) {
+    if (needsNewBundle && dramBufferRemain < 1)
+    {
         return {AdmissionCheckResult::DROP, DropClass::DRAM};
     }
 
-    return {AdmissionCheckResult::ENQUEUE_DRAM, DropClass::NONE};
+    if (tryEnqueueDram())
+    {
+        return {AdmissionCheckResult::ENQUEUE_DRAM, DropClass::NONE};
+    }
+
+    if (tryEnqueueSram())
+    {
+        return {AdmissionCheckResult::ENQUEUE_SRAM, DropClass::NONE};
+    }
+
+    return {AdmissionCheckResult::DROP, DropClass::SRAM};
 }
 
 } // namespace ns3

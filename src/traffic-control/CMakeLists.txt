@@ -41,7 +41,6 @@ build_lib(
     ### eviction control
     model/eviction-control.cc
     model/bandwidth-aware-eviction-control.cc
-    model/dt-bandwidth-aware-eviction-control.cc
     model/DT-eviction-control.cc
     model/occamy-eviction-control.cc
     model/pushout-eviction-control.cc
@@ -101,7 +100,6 @@ build_lib(
     ### eviction control
     model/eviction-control.h
     model/bandwidth-aware-eviction-control.h
-    model/dt-bandwidth-aware-eviction-control.h
     model/DT-eviction-control.h
     model/occamy-eviction-control.h
     model/pushout-eviction-control.h

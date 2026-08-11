@@ -253,7 +253,7 @@ RunSelfTest()
     AiWorkloadStarSimHelper simHelper(simName, MilliSeconds(0), MilliSeconds(5));
     simHelper.ConfigTopology(4, DataRate("100Gbps"), DataRate("100Gbps"), MicroSeconds(1));
     simHelper.SetEnableFlowMonitor(false);
-    ConfigureBufferManagement(simHelper, "dt-evict");
+    ConfigureBufferManagement(simHelper, "dt");
 
     AiWorkloadScenario scenario;
     scenario.workloadType = AiWorkloadType::AllToAll;
@@ -285,7 +285,7 @@ main(int argc, char* argv[])
     bool selfTest = true;
     std::string simName = "single-switch-ai-workload-256";
     std::string workload = "alltoallv";
-    std::string bm = "dt-evict";
+    std::string bm = "dt";
     std::string outputDir = "";
     std::string topologyYaml = "";
     uint32_t numRounds = 1;
@@ -299,7 +299,7 @@ main(int argc, char* argv[])
     cmd.AddValue("SelfTest", "Run AI workload helper self-tests only.", selfTest);
     cmd.AddValue("SimName", "Simulation name used for the trace files.", simName);
     cmd.AddValue("Workload", "AI workload type: alltoall, alltoallv, ring, or tree.", workload);
-    cmd.AddValue("bm", "Buffer model: dt-evict, bbm, occamy, dt-spill.", bm);
+    cmd.AddValue("bm", "Buffer model: dt, bbm, occamy, dt-spill.", bm);
     cmd.AddValue("OutputDir", "Directory for generated trace outputs.", outputDir);
     cmd.AddValue("TopologyYaml", "Topology/links/TrafficManager YAML file.", topologyYaml);
     cmd.AddValue("NumRounds", "Number of AI workload rounds to run.", numRounds);

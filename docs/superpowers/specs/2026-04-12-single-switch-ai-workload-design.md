@@ -173,7 +173,7 @@ This matches the intended “single switch, 256 ports” experiment rather than 
 
 The experiment should preserve the existing buffer-model choices already used in the RDMA and AI workload tests:
 
-- `dt-evict`
+- `dt`
 - `bbm`
 - `occamy`
 - `dt-spill`

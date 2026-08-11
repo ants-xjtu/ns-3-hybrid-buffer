@@ -31,7 +31,7 @@ TrafficManagerConfig::TrafficManagerConfig()
       bmPolicy(TrafficManager::DEFAULT_BM_POLICY),
       admissionPolicy(AdmissionPolicy::SRAM_ONLY),
       dramTriggerMode(DramTriggerMode::REACTIVE),
-      bbmWcachePolicy(BbmWcachePolicy::BANDWIDTH_AWARE),
+      wcachePolicy(WcachePolicy::FIFO),
       schedulerHierarchy(ScheduleHierarchy::DEFAULT)
 {
     NS_LOG_FUNCTION(this);
@@ -62,10 +62,10 @@ TrafficManagerConfig::Print(std::ostream& os) const
        << "BM Policy: " << ToString(bmPolicy) << std::endl
        << "Admission Policy: " << ToString(admissionPolicy) << std::endl
        << "DRAM Trigger: "
-       << (dramTriggerMode == DramTriggerMode::PROACTIVE ? "Proactive-1MiB" : "Reactive-DT")
+       << (dramTriggerMode == DramTriggerMode::PROACTIVE ? "Proactive-VOQ-HighTh" : "Reactive-DT")
        << std::endl
-       << "BBM WCache Policy: "
-       << (bbmWcachePolicy == BbmWcachePolicy::BANDWIDTH_AWARE ? "Bandwidth-Aware" : "FIFO")
+       << "WCache Policy: "
+       << (wcachePolicy == WcachePolicy::BANDWIDTH_AWARE ? "Bandwidth-Aware" : "FIFO")
        << std::endl
        << "Scheduler Hierarchy: " << ToString(schedulerHierarchy) << std::endl;
 
@@ -102,7 +102,12 @@ TrafficManagerConfig::ConfigureDtVariant(const std::string& name)
         return std::tolower(c);
     });
 
-    if (variant != "dt-evict" && variant != "dt-spill" && variant != "dt-bandwidth-aware" &&
+    if (variant == "dt-evict")
+    {
+        variant = "dt";
+    }
+
+    if (variant != "dt" && variant != "dt-spill" && variant != "dt-bandwidth-aware" &&
         variant != "dt-proactive")
     {
         return false;
@@ -112,7 +117,7 @@ TrafficManagerConfig::ConfigureDtVariant(const std::string& name)
     bufferModel = BufferModel::SRAM_EVICT_DRAM;
     admissionPolicy = AdmissionPolicy::SRAM_ONLY;
     dramTriggerMode = DramTriggerMode::REACTIVE;
-    bbmWcachePolicy = BbmWcachePolicy::FIFO;
+    wcachePolicy = WcachePolicy::FIFO;
 
     if (variant == "dt-spill")
     {
@@ -121,8 +126,7 @@ TrafficManagerConfig::ConfigureDtVariant(const std::string& name)
     }
     else if (variant == "dt-bandwidth-aware")
     {
-        bmPolicy = BufferManagerPolicy::DT_BANDWIDTH_AWARE;
-        bbmWcachePolicy = BbmWcachePolicy::BANDWIDTH_AWARE;
+        wcachePolicy = WcachePolicy::BANDWIDTH_AWARE;
     }
     else if (variant == "dt-proactive")
     {
@@ -152,7 +156,7 @@ TrafficManagerConfig::ConfigureBbmVariant(const std::string& name)
     bufferModel = BufferModel::DRAM_DIRECT;
     admissionPolicy = AdmissionPolicy::HYBRID;
     dramTriggerMode = DramTriggerMode::PROACTIVE;
-    bbmWcachePolicy = BbmWcachePolicy::BANDWIDTH_AWARE;
+    wcachePolicy = WcachePolicy::BANDWIDTH_AWARE;
 
     if (variant == "bbm-reactive")
     {
@@ -165,7 +169,7 @@ TrafficManagerConfig::ConfigureBbmVariant(const std::string& name)
     }
     else if (isBandwidthAgnostic)
     {
-        bbmWcachePolicy = BbmWcachePolicy::FIFO;
+        wcachePolicy = WcachePolicy::FIFO;
     }
 
     return true;
@@ -184,8 +188,6 @@ TrafficManagerConfig::ToString(TrafficManagerConfig::BufferManagerPolicy policy)
     {
     case (TrafficManagerConfig::BufferManagerPolicy::DT):
         return "DT";
-    case (TrafficManagerConfig::BufferManagerPolicy::DT_BANDWIDTH_AWARE):
-        return "DT-Bandwidth-Aware";
     case (TrafficManagerConfig::BufferManagerPolicy::BANDWIDTH_AWARE):
         return "BBM";
     case (TrafficManagerConfig::BufferManagerPolicy::OCCAMY):

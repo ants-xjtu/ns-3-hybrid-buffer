@@ -67,7 +67,7 @@ main(int argc, char* argv[])
     // config router
     uint32_t nHost = 6;
     std::string simName = "star-sim-test-01";
-    std::string bm = "dt-evict";
+    std::string bm = "dt";
     std::string outputDir;
     std::string topologyYaml = "";
     bool selfTest = false;

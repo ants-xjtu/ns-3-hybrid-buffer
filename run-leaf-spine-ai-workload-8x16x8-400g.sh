@@ -18,8 +18,8 @@ Usage: $(basename "$0") [options]
 Options:
   --workloads VALUE             Workloads to run, e.g. "alltoall alltoallv"
   --message-size-mb VALUE                 Message sizes in MB, e.g. "32 64 128 256"
-  --bms VALUE                   Shared leaf/spine buffer managers, e.g. "dt-sram dt-evict"
-  --bm-profiles VALUE           Per-BM threshold profile map, e.g. "dt-evict=dt-2,occamy=dt-8"
+  --bms VALUE                   Shared leaf/spine buffer managers, e.g. "dt-sram dt"
+  --bm-profiles VALUE           Per-BM threshold profile map, e.g. "dt=dt-2,occamy=dt-8"
   --rdma-data-tc VALUE          Override RDMA data traffic class for all BMs, e.g. 7
   --leaf-bms VALUE              Leaf buffer managers for layered BM runs
   --spine-bms VALUE             Spine buffer managers for layered BM runs
@@ -270,7 +270,7 @@ MEASURE_WINDOW_US="${MEASURE_WINDOW_US:-1}"
 PROGRESS_INTERVAL_US="${PROGRESS_INTERVAL_US:-0}"
 RDMA_WINDOW_BDPS="${RDMA_WINDOW_BDPS:-2}"
 ALLTOALLV_SKEW="${ALLTOALLV_SKEW:-0.8}"
-BM_PROFILES_STR="${BM_PROFILES:-dt-sram=dt-2,dt-evict=dt-2,bbm=dt-2,bbm-reactive=dt-2,bbm-pushout=dt-2,bbm-bandwidth-agnostic=dt-2,bbm-no-bandwidth=dt-2,occamy=dt-8,pushout=dt-2,dt-spill=dt-2,dt-bandwidth-aware=dt-2,dt-proactive=dt-2,themis=dt-2}"
+BM_PROFILES_STR="${BM_PROFILES:-dt-sram=dt-2,dt=dt-2,bbm=dt-2,bbm-reactive=dt-2,bbm-pushout=dt-2,bbm-bandwidth-agnostic=dt-2,bbm-no-bandwidth=dt-2,occamy=dt-8,pushout=dt-2,dt-spill=dt-2,dt-bandwidth-aware=dt-2,dt-proactive=dt-2,themis=dt-2}"
 RDMA_DATA_TC_STR="${RDMA_DATA_TC:-}"
 BM_PROFILE_LABELS="${BM_PROFILE_LABELS:-1}"
 RDMA_INITIAL_RATE="${RDMA_INITIAL_RATE:-}"

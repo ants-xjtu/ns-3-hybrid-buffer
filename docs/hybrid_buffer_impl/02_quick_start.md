@@ -32,7 +32,7 @@
 一个更接近真实实验的入口是 `examples/hybrid-buffer/star-sim-basic-tests/star-sim-basic-01.cc`：
 
 ```bash
-./ns3 run "star-sim-basic-01 --bm=dt-evict"
+./ns3 run "star-sim-basic-01 --bm=dt"
 ```
 
 这类程序一般会：
@@ -47,7 +47,7 @@
 ```bash
 ./run-basic.sh
 ./run-motivation.sh
-./run-and-plot.sh -t star-sim-test-01 -b star-sim-test --bm DT-EVICT
+./run-and-plot.sh -t star-sim-test-01 -b star-sim-test --bm DT
 ```
 
 ## 4. leaf-spine AI workload

@@ -22,7 +22,6 @@
 #include "ns3/DT-admission-control.h"
 #include "ns3/DT-eviction-control.h"
 #include "ns3/bandwidth-aware-eviction-control.h"
-#include "ns3/dt-bandwidth-aware-eviction-control.h"
 #include "ns3/hybrid-virtual-output-queue.h"
 #include "ns3/log.h"
 #include "ns3/string.h"
@@ -87,11 +86,6 @@ TrafficManagerHelper::Setup()
     case (TrafficManagerConfig::BufferManagerPolicy::DT): {
         m_admissionControlFactory.SetTypeId("ns3::DTAdmissionControl");
         m_evictionControlFactory.SetTypeId("ns3::DTEvictionControl");
-        break;
-    }
-    case (TrafficManagerConfig::BufferManagerPolicy::DT_BANDWIDTH_AWARE): {
-        m_admissionControlFactory.SetTypeId("ns3::DTAdmissionControl");
-        m_evictionControlFactory.SetTypeId("ns3::DtBandwidthAwareEvictionControl");
         break;
     }
     case (TrafficManagerConfig::BufferManagerPolicy::BANDWIDTH_AWARE): {
@@ -226,21 +220,8 @@ TrafficManagerHelper::Install(Ptr<Node> node)
         queue->SetId(i);
         voqManager->AddInternalQueue(queue);
 
-        if (tm->MapVOQTC(i) < 2)
-        {
-            queue->SetEvictHighTh(256 << 10); // 256KB
-            queue->SetEvictLowTh(192 << 10);  // 192KB
-        }
-        else if (tm->MapVOQTC(i) < 5)
-        {
-            queue->SetEvictHighTh(228 << 10); // 256KB
-            queue->SetEvictLowTh(164 << 10);  // 192KB
-        }
-        else
-        {
-            queue->SetEvictHighTh(192 << 10); // 256KB
-            queue->SetEvictLowTh(128 << 10);  // 192KB
-        }
+        queue->SetEvictHighTh(VirtualOutputQueue::DEFAULT_EVICT_HIGH_TH);
+        queue->SetEvictLowTh(VirtualOutputQueue::DEFAULT_EVICT_LOW_TH);
     }
 
     std::cout << "config sram only queue" << std::endl;

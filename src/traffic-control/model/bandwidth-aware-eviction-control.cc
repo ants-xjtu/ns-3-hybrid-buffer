@@ -94,7 +94,7 @@ BandwidthAwareEvictionControl::DoCheckEviction()
 
         uint64_t arrivalBytes = voqManager->GetNPeriodArrivalBytes(id);
         uint64_t dequeueBytes = voqManager->GetNPeriodDequeudBytes(id);
-        if (config.bbmWcachePolicy == TrafficManagerConfig::BbmWcachePolicy::BANDWIDTH_AWARE &&
+        if (config.wcachePolicy == TrafficManagerConfig::WcachePolicy::BANDWIDTH_AWARE &&
             arrivalBytes + dequeueBytes >= m_weightUpdateThreshold)
         {
             // update weight
@@ -110,11 +110,12 @@ BandwidthAwareEvictionControl::DoCheckEviction()
             continue;
         }
 
-        // uint32_t tc = tm->MapVOQTC(id);
-        // double congestionAlpha = tm->GetPriorityDTEvictAlpha(tc);
-        double congestionAlpha = 1.0 / 8;
+        uint32_t tc = tm->MapVOQTC(id);
+        double congestionAlpha = tm->GetPriorityDTEvictAlpha(tc);
+        // double congestionAlpha = 1.0;
 
         uint64_t sramBufferOccupy = voqManager->GetNSramBufferOccupy(id);
+        uint64_t evictHighTh = voqManager->GetEvictHighTh(id);
         uint64_t evictLowTh = voqManager->GetEvictLowTh(id);
 
         VirtualOutputQueue::State state = voqManager->GetState(id);
@@ -122,13 +123,15 @@ BandwidthAwareEvictionControl::DoCheckEviction()
         if (state == VirtualOutputQueue::State::STABLE)
         {
             bool congested = false;
+            bool aboveLowThreshold = totalBytes > evictLowTh;
             if (config.dramTriggerMode == TrafficManagerConfig::DramTriggerMode::REACTIVE)
             {
-                congested = sramBufferOccupy > congestionAlpha * sramBufferRemain;
+                congested =
+                    sramBufferOccupy > congestionAlpha * sramBufferRemain && aboveLowThreshold;
             }
             else
             {
-                congested = totalBytes >= (1 << 20);
+                congested = totalBytes >= evictHighTh && aboveLowThreshold;
             }
             if (congested)
             {
@@ -137,7 +140,7 @@ BandwidthAwareEvictionControl::DoCheckEviction()
         }
         else if (state == VirtualOutputQueue::State::CONGEST)
         {
-            if (totalBytes < evictLowTh)
+            if (totalBytes <= evictLowTh)
             {
                 voqManager->SetState(id, VirtualOutputQueue::State::STABLE);
             }

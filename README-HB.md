@@ -307,7 +307,7 @@ VOQ -> OutputQueueManager -> PrioQueueDisc/OutputQueueDisc -> NetDevice -> 链�
 
 从实验命名上看，仓库常用的几种组合包括：
 
-- `DT-EVICT`
+- `DT`
 - `DT-SPILL`
 - `OCCAMY`
 - `BBM`
@@ -391,14 +391,14 @@ simHelper.Run();
 ## 8.3 跑一个更接近论文/实验脚本的用例
 
 ```bash
-./ns3 run "star-sim-test-01 --bm=DT-EVICT"
+./ns3 run "star-sim-test-01 --bm=DT"
 ```
 
 这个用例会：
 
 - 建一个 6 端口星型拓扑
 - 配 100Gbps 链路
-- 选择 `DT-EVICT` 这组 buffer management 组合
+- 选择 `DT` 这组 buffer management 组合
 - 产生多条流并打开 tracing
 
 你也可以切换为：
@@ -412,7 +412,7 @@ simHelper.Run();
 ## 8.4 一键运行并画图
 
 ```bash
-./run-and-plot.sh -t star-sim-test-01 -b star-sim-test --bm DT-EVICT
+./run-and-plot.sh -t star-sim-test-01 -b star-sim-test --bm DT
 ```
 
 这个脚本会：
@@ -451,7 +451,7 @@ simHelper.Run();
 
 并遍历：
 
-- `DT-EVICT`
+- `DT`
 - `DT-SPILL`
 - `OCCAMY`
 - `BBM`

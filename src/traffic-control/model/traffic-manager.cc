@@ -1226,7 +1226,7 @@ TrafficManager::PacketDequeued(std::vector<Ptr<QueueDiscItem>>& items)
 
 void
 TrafficManager::PacketEvicted(std::vector<Ptr<QueueDiscItem>>& items,
-                              std::optional<uint64_t> bbmBundleRank)
+                              std::optional<uint64_t> bundleRank)
 {
     NS_LOG_FUNCTION(this);
 
@@ -1239,30 +1239,30 @@ TrafficManager::PacketEvicted(std::vector<Ptr<QueueDiscItem>>& items,
     // std::cout << "alloc bundle: " << dramBundleId << std::endl;
     uint32_t wcacheChunckSize = m_offChipBuffer->GetWcacheChunckSize();
     std::set<uint32_t> touchedPorts;
-    std::optional<uint32_t> bbmBundleVoqId;
+    std::optional<uint32_t> bundleVoqId;
 
     for (auto& item : items)
     {
         uint32_t offset = bundle->GetNextOffset();
         uint32_t occupy = item->GetPacket()->GetWcacheChunckOccupy();
         if (m_config.bmPolicy == TrafficManagerConfig::BufferManagerPolicy::BANDWIDTH_AWARE ||
-            m_config.bmPolicy == TrafficManagerConfig::BufferManagerPolicy::DT_BANDWIDTH_AWARE)
+            (m_config.bmPolicy == TrafficManagerConfig::BufferManagerPolicy::DT &&
+             m_config.wcachePolicy == TrafficManagerConfig::WcachePolicy::BANDWIDTH_AWARE))
         {
             uint32_t voqId =
                 MapVOQId(item->GetPacket()->GetTmDstPort(), item->GetPacket()->GetTmTrafficClass());
-            if (bbmBundleRank.has_value())
+            if (bundleRank.has_value())
             {
-                NS_ASSERT_MSG(!bbmBundleVoqId.has_value() || *bbmBundleVoqId == voqId,
-                              "TrafficManager::PacketEvicted: BBM pushout bundle spans VOQs");
-                bbmBundleVoqId = voqId;
-                item->GetPacket()->SetRank(*bbmBundleRank);
+                NS_ASSERT_MSG(!bundleVoqId.has_value() || *bundleVoqId == voqId,
+                              "TrafficManager::PacketEvicted: Ranked pushout bundle spans VOQs");
+                bundleVoqId = voqId;
+                item->GetPacket()->SetRank(*bundleRank);
                 if (bundle->GetCurrentSize() == 0)
                 {
-                    bundle->SetRank(*bbmBundleRank);
+                    bundle->SetRank(*bundleRank);
                 }
             }
-            else if (m_config.bbmWcachePolicy ==
-                     TrafficManagerConfig::BbmWcachePolicy::BANDWIDTH_AWARE)
+            else if (m_config.wcachePolicy == TrafficManagerConfig::WcachePolicy::BANDWIDTH_AWARE)
             {
                 uint64_t rank =
                     std::max(m_voqManager->GetLastRank(voqId), m_offChipBuffer->GetVirtualTime());
@@ -1411,10 +1411,11 @@ TrafficManager::DoEvict()
     }
 
     if ((m_config.bmPolicy == TrafficManagerConfig::BufferManagerPolicy::BANDWIDTH_AWARE ||
-         m_config.bmPolicy == TrafficManagerConfig::BufferManagerPolicy::DT_BANDWIDTH_AWARE) &&
+         (m_config.bmPolicy == TrafficManagerConfig::BufferManagerPolicy::DT &&
+          m_config.wcachePolicy == TrafficManagerConfig::WcachePolicy::BANDWIDTH_AWARE)) &&
         m_config.bufferModel == TrafficManagerConfig::BufferModel::SRAM_EVICT_DRAM)
     {
-        DoBbmPushout();
+        DoRankBasedPushout();
         return;
     }
 
@@ -1438,7 +1439,7 @@ TrafficManager::DoEvict()
 }
 
 bool
-TrafficManager::DoBbmPushout()
+TrafficManager::DoRankBasedPushout()
 {
     NS_LOG_FUNCTION(this);
 

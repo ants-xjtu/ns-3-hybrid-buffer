@@ -13,10 +13,10 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 
 
-BM_ORDER = ["dt-sram", "dt-evict", "bbm", "occamy", "pushout", "themis", "dt-spill", "dt-bandwidth-aware", "dt-proactive", "bbm-reactive", "bbm-pushout", "bbm-bandwidth-agnostic"]
+BM_ORDER = ["dt-sram", "dt", "bbm", "occamy", "pushout", "themis", "dt-spill", "dt-bandwidth-aware", "dt-proactive", "bbm-reactive", "bbm-pushout", "bbm-bandwidth-agnostic"]
 BM_LABELS = {
     "dt-sram": "DT-SRAM",
-    "dt-evict": "DT-EVICT",
+    "dt": "DT",
     "dt-spill": "DT-SPILL",
     "dt-bandwidth-aware": "DT-Bandwidth-Aware",
     "dt-proactive": "DT-Proactive",
@@ -30,7 +30,7 @@ BM_LABELS = {
 }
 BM_STYLES = {
     "dt-sram": {"color": "#404040", "marker": "s"},
-    "dt-evict": {"color": "#a00000", "marker": "o"},
+    "dt": {"color": "#a00000", "marker": "o"},
     "dt-spill": {"color": "#0072b2", "marker": "v"},
     "dt-bandwidth-aware": {"color": "#d55e00", "marker": "h"},
     "dt-proactive": {"color": "#009e73", "marker": "<"},
@@ -139,7 +139,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         default=[],
         help=(
             "Only summarize matching BM base names. May be repeated or comma-separated, "
-            "for example --bm dt-evict --bm bbm or --bm bbm,occamy."
+            "for example --bm dt --bm bbm or --bm bbm,occamy."
         ),
     )
     parser.add_argument(
@@ -186,7 +186,7 @@ def natural_sort_key(value: str) -> list[int | str]:
 
 
 def bm_base_name(bm: str) -> str | None:
-    for base in BM_ORDER:
+    for base in sorted(BM_ORDER, key=len, reverse=True):
         if bm == base or bm.startswith(f"{base}-"):
             return base
     return None

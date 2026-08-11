@@ -28,10 +28,12 @@ SPLIT_SCRIPT = REPO_ROOT / "scripts" / "split-stats.py"
 
 # Must stay in sync with ConfigBufferManagement() in
 # examples/hybrid-buffer/star-sim-backbone-tests/star-sim-backbone-trace.cc
-VALID_BMS = ("dt-sram", "dt-evict", "bbm", "occamy", "pushout", "themis", "dt-spill", "dt-bandwidth-aware", "dt-proactive", "bbm-reactive", "bbm-pushout", "bbm-bandwidth-agnostic")
-LEGACY_BM_ALIASES = {"bbm-no-bandwidth": "bbm-bandwidth-agnostic"}
-COMPARISON_BMS = ("dt-sram", "dt-evict", "bbm", "occamy", "pushout", "themis")
-ABLATION_BMS = ("dt-evict", "dt-spill", "dt-bandwidth-aware", "dt-proactive", "bbm", "bbm-reactive", "bbm-pushout", "bbm-bandwidth-agnostic")
+VALID_BMS = ("dt-sram", "dt", "bbm", "occamy", "pushout", "themis", "dt-spill", "dt-bandwidth-aware", "dt-proactive", "bbm-reactive", "bbm-pushout", "bbm-bandwidth-agnostic")
+LEGACY_BM_ALIASES = {
+    "bbm-no-bandwidth": "bbm-bandwidth-agnostic",
+    "dt-evict": "dt",
+}
+COMPARISON_BMS = ("dt", "bbm", "occamy", "pushout", "themis")
 
 
 class LoadTarget(NamedTuple):
@@ -85,13 +87,14 @@ def scenario_dir_name(args: argparse.Namespace) -> str:
     )
     if args.aggregate:
         name += "-aggregate"
-    if getattr(args, "ablation", False):
-        name += "-ablation"
     return name
 
 
 def build_scenario_output_dir(args: argparse.Namespace) -> Path:
-    return args.sim_output_root / scenario_dir_name(args)
+    output_dir = args.sim_output_root / scenario_dir_name(args)
+    if args.run_group is not None:
+        output_dir /= args.run_group
+    return output_dir
 
 
 def summary_dir_name(args: argparse.Namespace) -> str:
@@ -157,7 +160,7 @@ def parse_bm_default_traffic_class(value: str) -> dict[str, int]:
                 "--bm-default-traffic-class entries must use bm=class"
             )
         bm, traffic_class = item.split("=", 1)
-        bm = bm.strip().lower()
+        bm = LEGACY_BM_ALIASES.get(bm.strip().lower(), bm.strip().lower())
         if bm not in VALID_BMS:
             raise argparse.ArgumentTypeError(
                 f"invalid BM in --bm-default-traffic-class: {bm}"
@@ -190,6 +193,12 @@ def parse_args() -> argparse.Namespace:
         type=Path,
         default=DEFAULT_SIM_OUTPUT_ROOT,
         help="Root for per-run simulation outputs",
+    )
+    parser.add_argument(
+        "--run-group",
+        choices=("comparison", "ablation"),
+        default=None,
+        help=argparse.SUPPRESS,
     )
     parser.add_argument("--binary", type=Path, default=DEFAULT_BINARY, help="Path to the built star-sim binary")
     parser.add_argument("--topology-yaml", type=Path, default=None, help="Topology YAML passed to the trace scenario")
@@ -230,7 +239,7 @@ def parse_args() -> argparse.Namespace:
         "--bm-default-traffic-class",
         type=parse_bm_default_traffic_class,
         default={},
-        help="Comma-separated per-BM override list, for example dt-evict=7,bbm=3",
+        help="Comma-separated per-BM override list, for example dt=7,bbm=3",
     )
     parser.add_argument(
         "--bm",
@@ -240,11 +249,6 @@ def parse_args() -> argparse.Namespace:
             "Comma-separated list of buffer management modes. Overrides the mode-specific "
             "default list."
         ),
-    )
-    parser.add_argument(
-        "--ablation",
-        action="store_true",
-        help="Run the BBM ablation BM list and write to a scenario directory suffixed with -ablation",
     )
     parser.add_argument("--enable-tracing", action="store_true", help="Enable star-sim tracing")
     parser.add_argument(
@@ -262,7 +266,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--progress", action="store_true", help="Pass progress through to trace generation")
     args = parser.parse_args()
     if args.bm is None:
-        args.bm = list(ABLATION_BMS if args.ablation else COMPARISON_BMS)
+        args.bm = list(COMPARISON_BMS)
     return args
 
 

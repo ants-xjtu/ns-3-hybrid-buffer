@@ -8,7 +8,7 @@ RESULTS_ROOT="${ROOT_DIR}/results/single-switch-ai-workload-256"
 
 SIM_NAME="${SIM_NAME:-single-switch-ai-workload-256}"
 WORKLOAD="${WORKLOAD:-alltoallv}"
-BM="${BM:-dt-evict}"
+BM="${BM:-dt}"
 NUM_HOSTS="${NUM_HOSTS:-256}"
 NUM_ROUNDS="${NUM_ROUNDS:-1}"
 MESSAGE_SIZE_BYTES="${MESSAGE_SIZE_BYTES:-1024}"

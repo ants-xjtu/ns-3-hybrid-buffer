@@ -30,12 +30,12 @@ DEFAULT_RESULTS_ROOT = (
 DEFAULT_OUTPUT_DIR = DEFAULT_RESULTS_ROOT / "summary"
 TEST_NAME = "star-sim-backbone-matrix"
 TOPOLOGY_KINDS = ("brain", "geant22", "germany17", "germany50")
-BMS = ["dt-evict", "bbm", "occamy", "pushout", "themis", "dt-spill", "dt-bandwidth-aware", "dt-proactive", "bbm-reactive", "bbm-pushout", "bbm-bandwidth-agnostic"]
+BMS = ["dt", "bbm", "occamy", "pushout", "themis", "dt-spill", "dt-bandwidth-aware", "dt-proactive", "bbm-reactive", "bbm-pushout", "bbm-bandwidth-agnostic"]
 DT_VARIANT_BMS = ("dt-spill", "dt-bandwidth-aware", "dt-proactive")
 BBM_VARIANT_BMS = ("bbm-reactive", "bbm-pushout", "bbm-bandwidth-agnostic")
 SUMMARY_BMS = [bm for bm in BMS if bm not in DT_VARIANT_BMS + BBM_VARIANT_BMS]
 BM_DIR_NAMES = {
-    "dt-evict": "DT-EVICT",
+    "dt": "DT",
     "dt-spill": "DT-SPILL",
     "dt-bandwidth-aware": "DT-BANDWIDTH-AWARE",
     "dt-proactive": "DT-PROACTIVE",

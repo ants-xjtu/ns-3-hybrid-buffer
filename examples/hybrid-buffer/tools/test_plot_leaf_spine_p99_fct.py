@@ -138,18 +138,19 @@ class PlotLeafSpineP99FctTest(unittest.TestCase):
         args = module.parse_args([
             "results-dir",
             "--bm",
-            "dt-evict,bbm",
+            "dt,bbm",
             "--bm",
             "OCCAMY",
         ])
 
-        self.assertEqual(args.bm, ["dt-evict", "bbm", "occamy"])
+        self.assertEqual(args.bm, ["dt", "bbm", "occamy"])
 
     def test_bm_label_omits_directory_suffix(self):
         module = load_script_module()
 
         self.assertEqual(module.bm_label("bbm-dt-2"), "bbm")
-        self.assertEqual(module.bm_label("dt-evict-dt-2"), "dt-evict")
+        self.assertEqual(module.bm_label("dt-dt-2"), "dt")
+        self.assertEqual(module.bm_label("dt-spill-dt-2"), "dt-spill")
 
     def test_summarize_sweep_traces_computes_all_metrics(self):
         module = load_script_module()

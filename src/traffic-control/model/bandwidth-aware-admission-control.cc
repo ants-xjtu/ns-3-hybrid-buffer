@@ -77,8 +77,8 @@ BandwidthAwareAdmissionControl::DoCheckAdmission(Ptr<QueueDiscItem> item)
     uint64_t virtualTime = offChipBuffer->GetVirtualTime();
 
     uint64_t maxQueueSize = voqManager->GetMaxQueueSize(voqId);
-    bool bandwidthAware = tm->GetConfig().bbmWcachePolicy ==
-                          TrafficManagerConfig::BbmWcachePolicy::BANDWIDTH_AWARE;
+    bool bandwidthAware = tm->GetConfig().wcachePolicy ==
+                          TrafficManagerConfig::WcachePolicy::BANDWIDTH_AWARE;
 
     if (voqManager->GetNTotalBytes(voqId) + item->GetSize() > maxQueueSize) {
         // AQM drop
@@ -86,7 +86,10 @@ BandwidthAwareAdmissionControl::DoCheckAdmission(Ptr<QueueDiscItem> item)
     }
 
     auto tryEnqueueSram = [&]() -> bool {
-        if (sramBufferRemain < sramBufferRequired) {
+        if ((sramBufferRemain < sramBufferRequired) ||
+            (voqManager->GetNSramBufferOccupy(voqId) + sramBufferRequired >=
+             dtDropAlpha * sramBufferRemain))
+        {
             return false;
         }
 
@@ -95,10 +98,7 @@ BandwidthAwareAdmissionControl::DoCheckAdmission(Ptr<QueueDiscItem> item)
     };
 
     if (adminPolicy == TrafficManagerConfig::AdmissionPolicy::SRAM_ONLY || sramOnly) {
-        if ((sramBufferRemain >= sramBufferRequired) &&
-            (voqManager->GetNSramBufferOccupy(voqId) + sramBufferRequired <
-             dtDropAlpha * sramBufferRemain)) {
-            item->GetPacket()->SetSramBufferOccupy(sramBufferRequired);
+        if (tryEnqueueSram()) {
             return {AdmissionCheckResult::ENQUEUE_SRAM, DropClass::NONE};
         }
 
@@ -115,12 +115,14 @@ BandwidthAwareAdmissionControl::DoCheckAdmission(Ptr<QueueDiscItem> item)
     
     // try spills over into dram
     DropClass dropClass = DropClass::DRAM;
-    if (adminPolicy == TrafficManagerConfig::AdmissionPolicy::HYBRID && dramBufferRemain >= 1) {
+    if (adminPolicy == TrafficManagerConfig::AdmissionPolicy::HYBRID) {
         // enqueue dram
+        bool needsNewBundle =
+            (bundle == nullptr) ||
+            (wcacheChunckRequired + bundle->GetWcacheChunckOccupy() > maxDramChunckNum);
         uint32_t newRank;
 
-        if ((bundle == nullptr) 
-            || (wcacheChunckRequired + bundle->GetWcacheChunckOccupy() > maxDramChunckNum)) {
+        if (needsNewBundle && dramBufferRemain >= 1) {
             // alloc new bundle
             newRank = std::max(lastRank, virtualTime);
             // std::cout << "step: " << step << std::endl;
@@ -154,15 +156,12 @@ BandwidthAwareAdmissionControl::DoCheckAdmission(Ptr<QueueDiscItem> item)
 
             // if possible, move back to sram
             dropClass = DropClass::SRAM;
-            if ((onChipBuffer->GetNFreeOnChipBuffer() >= sramBufferRequired) 
-                && (voqManager->GetNSramBufferOccupy(voqId) + sramBufferRequired 
-                < dtDropAlpha * sramBufferRemain)) {
+            if (tryEnqueueSram()) {
                 // enqueue sram
                 // std::cout << "move back to sram when alloc new bundle" << std::endl;
-                item->GetPacket()->SetSramBufferOccupy(sramBufferRequired);
                 return {AdmissionCheckResult::ENQUEUE_SRAM, DropClass::NONE};
             } 
-        } else {
+        } else if (!needsNewBundle) {
             newRank = bundle->GetRank();
 
             if (wcacheChunckRemain >= wcacheChunckRequired) {
@@ -176,12 +175,9 @@ BandwidthAwareAdmissionControl::DoCheckAdmission(Ptr<QueueDiscItem> item)
             } else {
                 // if possible, move back to sram
                 dropClass = DropClass::SRAM;
-                if ((onChipBuffer->GetNFreeOnChipBuffer() >= sramBufferRequired) 
-                    && (voqManager->GetNSramBufferOccupy(voqId) + sramBufferRequired 
-                    < dtDropAlpha * sramBufferRemain)) {
+                if (tryEnqueueSram()) {
                     // enqueue sram
                     // std::cout << "move back to sram when reuse current bundle" << std::endl;
-                    item->GetPacket()->SetSramBufferOccupy(sramBufferRequired);
                     return {AdmissionCheckResult::ENQUEUE_SRAM, DropClass::NONE};
                 } 
             }

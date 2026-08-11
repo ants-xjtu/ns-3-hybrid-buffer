@@ -27,6 +27,7 @@ def make_args(module, tmp: Path, **overrides):
         "input": tmp / "input.csv",
         "results_root": tmp / "results",
         "sim_output_root": tmp / "sim-results",
+        "run_group": None,
         "binary": tmp / "binary",
         "topology_yaml": None,
         "link_gbps": 100.0,
@@ -53,8 +54,7 @@ def make_args(module, tmp: Path, **overrides):
         "enable_8qos": False,
         "default_traffic_class": 7,
         "bm_default_traffic_class": {},
-        "bm": ["dt-evict"],
-        "ablation": False,
+        "bm": ["dt"],
         "enable_tracing": False,
         "aggregate": False,
         "auto_summary": False,
@@ -114,6 +114,8 @@ class RunPcapTracePipelineTest(unittest.TestCase):
         )
         self.assertEqual(args.results_root, expected_trace_root)
         self.assertEqual(args.sim_output_root, expected_output_root)
+        self.assertEqual(args.bm, list(module.COMPARISON_BMS))
+        self.assertFalse(hasattr(args, "ablation"))
 
     def test_build_sim_command_uses_topology_and_bm_default_class(self):
         module = load_script_module()
@@ -144,7 +146,7 @@ class RunPcapTracePipelineTest(unittest.TestCase):
                 Path(tmpdir) / "sim-results" / "100G-100us-100us-aggregate",
             )
             cmd = module.build_sim_command(
-                args, module.LoadTarget(load_percent=20.0, target_gbps=20.0), "dt-evict"
+                args, module.LoadTarget(load_percent=20.0, target_gbps=20.0), "dt"
             )
             self.assertIn("--Aggregate=1", cmd)
 
@@ -178,18 +180,18 @@ class RunPcapTracePipelineTest(unittest.TestCase):
             self.assertIn("100", cmd)
             self.assertIn("--bm", cmd)
             self.assertIn("bbm,occamy", cmd)
-            ablation_args = make_args(
+            grouped_args = make_args(
                 module,
                 tmp,
+                run_group="ablation",
                 bm=["bbm", "bbm-reactive"],
-                ablation=True,
             )
-            ablation_cmd = module.build_summary_command(ablation_args, "star-sim-backbone-trace")
+            grouped_cmd = module.build_summary_command(grouped_args, "star-sim-backbone-trace")
             self.assertIn(
-                str(tmp / "sim-results" / "100G-10us-1ms-ablation" / "summary"),
-                ablation_cmd,
+                str(tmp / "sim-results" / "100G-10us-1ms" / "ablation" / "summary"),
+                grouped_cmd,
             )
-            self.assertIn("bbm,bbm-reactive", ablation_cmd)
+            self.assertIn("bbm,bbm-reactive", grouped_cmd)
 
     def test_build_scenario_summary_command_targets_summary_dir_under_sim_output_root(self):
         module = load_script_module()
@@ -247,19 +249,17 @@ class RunPcapTracePipelineTest(unittest.TestCase):
 
     def test_parse_bm_list_validates_and_dedupes(self):
         module = load_script_module()
-        self.assertEqual(module.parse_bm_list("dt-sram,dt-evict,bbm"), ["dt-sram", "dt-evict", "bbm"])
+        self.assertEqual(module.parse_bm_list("dt-sram,dt,bbm"), ["dt-sram", "dt", "bbm"])
         self.assertEqual(
             module.parse_bm_list("bbm-no-bandwidth"),
             ["bbm-bandwidth-agnostic"],
         )
-        self.assertEqual(module.COMPARISON_BMS, ("dt-sram", "dt-evict", "bbm", "occamy", "pushout", "themis"))
-        self.assertEqual(
-            module.ABLATION_BMS,
-            ("dt-evict", "dt-spill", "dt-bandwidth-aware", "dt-proactive", "bbm", "bbm-reactive", "bbm-pushout", "bbm-bandwidth-agnostic"),
-        )
+        self.assertEqual(module.parse_bm_list("dt-evict"), ["dt"])
+        self.assertEqual(module.parse_bm_default_traffic_class("dt-evict=7"), {"dt": 7})
+        self.assertEqual(module.COMPARISON_BMS, ("dt", "bbm", "occamy", "pushout", "themis"))
         self.assertEqual(module.parse_bm_list("BBM, bbm , Occamy, PUSHOUT"), ["bbm", "occamy", "pushout"])
         with self.assertRaises(module.argparse.ArgumentTypeError):
-            module.parse_bm_list("dt-evict,bogus")
+            module.parse_bm_list("dt,bogus")
         with self.assertRaises(module.argparse.ArgumentTypeError):
             module.parse_bm_list("")
 
