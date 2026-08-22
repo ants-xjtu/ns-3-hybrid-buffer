@@ -93,7 +93,7 @@ def read_expanded_port_map(path: Path) -> dict[str, list[tuple[int, float]]]:
             host_id = row["host_id"]
             logical_port = int(row["logical_port"])
             weight = float(row["weight"])
-            if logical_port < 0 or weight <= 0.0:
+            if logical_port < 0 or weight < 0.0:
                 raise ValueError(f"invalid expanded port map entry in {path}")
             mapping.setdefault(host_id, []).append((logical_port, weight))
     if not mapping:

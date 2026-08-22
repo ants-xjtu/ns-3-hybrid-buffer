@@ -2,10 +2,13 @@
 
 import csv
 import importlib.util
+import sys
 import tempfile
+import types
 import unittest
 import xml.etree.ElementTree as ET
 from pathlib import Path
+from unittest import mock
 
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
@@ -106,6 +109,78 @@ class PlotTrafficMatrixSummaryTest(unittest.TestCase):
         module = load_script_module()
         self.assertEqual(module.parse_load_dir_name("100G-90%"), ("90", 90.0))
         self.assertEqual(module.parse_load_dir_name("100.5G-37.5%"), ("37.5", 37.5))
+        self.assertIn("themis-portwise", module.BMS)
+        self.assertEqual(module.BM_DIR_NAMES["themis-portwise"], "THEMIS-Portwise")
+        self.assertEqual(module.parse_bm_filter("themis-portwise"), ["themis-portwise"])
+        self.assertNotEqual(
+            module.get_bm_plot_args("themis")["marker"],
+            module.get_bm_plot_args("themis-portwise")["marker"],
+        )
+
+    def test_parse_args_ablation_groups_is_explicit_boolean(self):
+        module = load_script_module()
+        with mock.patch.object(sys, "argv", [str(SCRIPT)]):
+            self.assertFalse(module.parse_args().ablation_groups)
+        with mock.patch.object(sys, "argv", [str(SCRIPT), "--ablation-groups"]):
+            self.assertTrue(module.parse_args().ablation_groups)
+
+    def test_main_reuses_collected_rows_for_ablation_groups(self):
+        module = load_script_module()
+        rows = [{"kind": "brain", "bm": "dt", "load": 0.3}]
+        captured: dict[str, object] = {}
+
+        def fake_write_groups(group_rows, output_dir, **kwargs):
+            captured["rows"] = group_rows
+            captured["output_dir"] = output_dir
+            captured["kwargs"] = kwargs
+
+        helper = types.ModuleType("ablation_plot_groups")
+        helper.write_ablation_group_plots = fake_write_groups
+        with tempfile.TemporaryDirectory() as tmpdir:
+            output_dir = Path(tmpdir) / "summary"
+            args = types.SimpleNamespace(
+                results_root=Path(tmpdir) / "results",
+                output_dir=output_dir,
+                test_name="test",
+                bm=["dt"],
+                log_level="ERROR",
+                ablation_groups=True,
+            )
+            with (
+                mock.patch.object(module, "parse_args", return_value=args),
+                mock.patch.object(module, "collect_rows", return_value=(rows, [], {})) as collect_rows,
+                mock.patch.object(module, "plot_metric") as plot_metric,
+                mock.patch.dict(sys.modules, {"ablation_plot_groups": helper}),
+            ):
+                self.assertEqual(module.main(), 0)
+
+            collect_rows.assert_called_once_with(args.results_root, args.test_name, args.bm)
+            self.assertIs(captured["rows"], rows)
+            self.assertEqual(captured["output_dir"], output_dir)
+            self.assertIs(captured["kwargs"]["plot_specs"], module.SUMMARY_PLOTS)
+            self.assertTrue(callable(captured["kwargs"]["plot_metric"]))
+            self.assertEqual(plot_metric.call_count, len(module.SUMMARY_PLOTS))
+            with mock.patch.object(module, "plot_metric") as group_plot_metric:
+                captured["kwargs"]["plot_metric"](
+                    rows,
+                    "drop_rate",
+                    output_dir.parent
+                    / "ablation-groups"
+                    / "spill"
+                    / "dt-vs-dt-spill"
+                    / "drop-rate-vs-load.png",
+                    "Drop Rate vs. Load",
+                    "Drop Rate (%)",
+                )
+            group_call = group_plot_metric.call_args
+            self.assertEqual(group_call.args[1], "drop_rate")
+            self.assertIn("spill", group_call.args[3])
+            self.assertIn("dt vs dt-spill", group_call.args[3])
+            self.assertEqual(group_call.args[-1], 100.0)
+            self.assertTrue((output_dir / "traffic-matrix-summary.csv").is_file())
+            self.assertFalse(
+                (output_dir.parent / "ablation-groups" / "traffic-matrix-summary.csv").exists()
+            )
 
     def test_collect_rows_reads_kind_load_and_epoch_manifest(self):
         module = load_script_module()

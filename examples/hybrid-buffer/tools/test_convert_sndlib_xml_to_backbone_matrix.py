@@ -692,9 +692,34 @@ class ConvertSndlibXmlToBackboneMatrixTest(unittest.TestCase):
             self.assertNotEqual(result.returncode, 0)
             self.assertIn("requires --target-switch-load", result.stderr)
 
+    def test_rejects_invalid_split_alpha(self):
+        for value in ("0", "0.49", "1.01", "-0.1", "nan", "inf"):
+            with self.subTest(value=value):
+                result = subprocess.run(
+                    [
+                        "python3",
+                        str(SCRIPT),
+                        "--input-dir",
+                        str(REPO_ROOT),
+                        "--epochs-per-output",
+                        "1",
+                        "--split-alpha",
+                        value,
+                    ],
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(
+                    "--split-alpha must be a finite value in [0.5, 1]",
+                    result.stderr,
+                )
 
-    def test_expands_hottest_node_and_preserves_od_total(self):
-        spec = importlib.util.spec_from_file_location("convert_sndlib_xml_to_backbone_matrix", SCRIPT)
+    def test_splits_hottest_node_row_and_column(self):
+        spec = importlib.util.spec_from_file_location(
+            "convert_sndlib_xml_to_backbone_matrix", SCRIPT
+        )
         module = importlib.util.module_from_spec(spec)
         assert spec.loader is not None
         spec.loader.exec_module(module)
@@ -705,20 +730,241 @@ class ConvertSndlibXmlToBackboneMatrixTest(unittest.TestCase):
             [10.0, 0.0, 0.0],
             [10.0, 0.0, 0.0],
         ]
-        port_map, expanded_matrices = module.expand_hot_nodes(node_ids, [matrix], 4)
+        port_map, expanded_matrices = module.expand_nodes_by_recursive_splitting(node_ids, [matrix], 4)
         expanded = expanded_matrices[0]
 
-        self.assertEqual([entry["host_id"] for entry in port_map], ["a", "a", "b", "c"])
-        self.assertEqual([entry["replica_count"] for entry in port_map], [2, 2, 1, 1])
+        self.assertEqual([entry["host_id"] for entry in port_map], ["a", "b", "c", "a"])
+        self.assertEqual(
+            [entry["parent_logical_port"] for entry in port_map], [-1, -1, -1, 0]
+        )
+        self.assertEqual([entry["split_step"] for entry in port_map], [-1, -1, -1, 0])
+        self.assertEqual([entry["split_depth"] for entry in port_map], [1, 0, 0, 1])
+        for actual, expected in zip(
+            [entry["weight"] for entry in port_map], [0.8, 1.0, 1.0, 0.2]
+        ):
+            self.assertAlmostEqual(actual, expected)
         self.assertAlmostEqual(sum(sum(row) for row in expanded), 220.0)
         self.assertTrue(all(expanded[index][index] == 0.0 for index in range(4)))
-        self.assertAlmostEqual(expanded[0][2], 50.0)
-        self.assertAlmostEqual(expanded[1][2], 50.0)
-        self.assertAlmostEqual(expanded[2][0], 5.0)
-        self.assertAlmostEqual(expanded[2][1], 5.0)
+        self.assertAlmostEqual(expanded[0][1], 80.0)
+        self.assertAlmostEqual(expanded[3][1], 20.0)
+        self.assertAlmostEqual(expanded[1][0], 8.0)
+        self.assertAlmostEqual(expanded[1][3], 2.0)
 
+    def test_finishes_shallowest_split_level_before_splitting_child(self):
+        spec = importlib.util.spec_from_file_location(
+            "convert_sndlib_xml_to_backbone_matrix", SCRIPT
+        )
+        module = importlib.util.module_from_spec(spec)
+        assert spec.loader is not None
+        spec.loader.exec_module(module)
 
-    def test_target_port_count_writes_expanded_port_map(self):
+        node_ids = ["a", "b", "c"]
+        matrix = [
+            [0.0, 100.0, 100.0],
+            [10.0, 0.0, 0.0],
+            [10.0, 0.0, 0.0],
+        ]
+        port_map, expanded_matrices = module.expand_nodes_by_recursive_splitting(node_ids, [matrix], 5)
+        expanded = expanded_matrices[0]
+
+        self.assertEqual(
+            [entry["host_id"] for entry in port_map],
+            ["a", "b", "c", "a", "b"],
+        )
+        self.assertEqual(
+            [entry["parent_logical_port"] for entry in port_map],
+            [-1, -1, -1, 0, 1],
+        )
+        self.assertEqual(
+            [entry["split_depth"] for entry in port_map],
+            [1, 1, 0, 1, 1],
+        )
+        for actual, expected in zip(
+            [entry["weight"] for entry in port_map],
+            [0.8, 0.8, 1.0, 0.2, 0.2],
+        ):
+            self.assertAlmostEqual(actual, expected)
+
+        self.assertAlmostEqual(expanded[0][1], 64.0)
+        self.assertAlmostEqual(expanded[0][4], 16.0)
+        self.assertAlmostEqual(expanded[3][1], 16.0)
+        self.assertAlmostEqual(expanded[3][4], 4.0)
+        self.assertAlmostEqual(expanded[1][0], 6.4)
+        self.assertAlmostEqual(expanded[1][3], 1.6)
+        self.assertAlmostEqual(expanded[4][0], 1.6)
+        self.assertAlmostEqual(expanded[4][3], 0.4)
+        self.assertAlmostEqual(sum(sum(row) for row in expanded), 220.0)
+
+    def test_starts_next_recursive_level_after_all_roots_split(self):
+        spec = importlib.util.spec_from_file_location(
+            "convert_sndlib_xml_to_backbone_matrix", SCRIPT
+        )
+        module = importlib.util.module_from_spec(spec)
+        assert spec.loader is not None
+        spec.loader.exec_module(module)
+
+        node_ids = ["a", "b", "c"]
+        matrix = [
+            [0.0, 100.0, 100.0],
+            [10.0, 0.0, 0.0],
+            [10.0, 0.0, 0.0],
+        ]
+        port_map, expanded_matrices = module.expand_nodes_by_recursive_splitting(node_ids, [matrix], 7)
+
+        self.assertEqual(
+            [entry["host_id"] for entry in port_map],
+            ["a", "b", "c", "a", "b", "c", "a"],
+        )
+        self.assertEqual(
+            [entry["parent_logical_port"] for entry in port_map],
+            [-1, -1, -1, 0, 1, 2, 0],
+        )
+        self.assertEqual(
+            [entry["split_depth"] for entry in port_map],
+            [2, 1, 1, 1, 1, 1, 2],
+        )
+        for actual, expected in zip(
+            [entry["weight"] for entry in port_map],
+            [0.64, 0.8, 0.8, 0.2, 0.2, 0.2, 0.16],
+        ):
+            self.assertAlmostEqual(actual, expected)
+        self.assertAlmostEqual(
+            sum(sum(row) for row in expanded_matrices[0]),
+            sum(sum(row) for row in matrix),
+        )
+
+    def test_row_column_split_preserves_sparse_zeros_and_expands_self_demand(self):
+        spec = importlib.util.spec_from_file_location(
+            "convert_sndlib_xml_to_backbone_matrix", SCRIPT
+        )
+        module = importlib.util.module_from_spec(spec)
+        assert spec.loader is not None
+        spec.loader.exec_module(module)
+
+        node_ids = ["a", "b", "c"]
+        matrix = [
+            [10.0, 20.0, 0.0],
+            [4.0, 0.0, 0.0],
+            [0.0, 0.0, 0.0],
+        ]
+        _, expanded_matrices = module.expand_nodes_by_recursive_splitting(node_ids, [matrix], 4)
+        expanded = expanded_matrices[0]
+
+        self.assertAlmostEqual(expanded[0][0], 6.4)
+        self.assertAlmostEqual(expanded[0][3], 1.6)
+        self.assertAlmostEqual(expanded[3][0], 1.6)
+        self.assertAlmostEqual(expanded[3][3], 0.4)
+        self.assertAlmostEqual(expanded[0][1], 16.0)
+        self.assertAlmostEqual(expanded[3][1], 4.0)
+        self.assertAlmostEqual(expanded[1][0], 3.2)
+        self.assertAlmostEqual(expanded[1][3], 0.8)
+        self.assertEqual(expanded[0][2], 0.0)
+        self.assertEqual(expanded[3][2], 0.0)
+        self.assertEqual(expanded[2][0], 0.0)
+        self.assertEqual(expanded[2][3], 0.0)
+        self.assertAlmostEqual(sum(sum(row) for row in expanded), 34.0)
+
+    def test_split_alpha_one_creates_zero_load_bottom_node(self):
+        spec = importlib.util.spec_from_file_location(
+            "convert_sndlib_xml_to_backbone_matrix", SCRIPT
+        )
+        module = importlib.util.module_from_spec(spec)
+        assert spec.loader is not None
+        spec.loader.exec_module(module)
+
+        port_map, expanded_matrices = module.expand_nodes_by_recursive_splitting(
+            ["a", "b"],
+            [[[0.0, 10.0], [5.0, 0.0]]],
+            3,
+            split_alpha=1.0,
+        )
+
+        self.assertEqual([entry["weight"] for entry in port_map], [1.0, 1.0, 0.0])
+        self.assertEqual(expanded_matrices[0][2], [0.0, 0.0, 0.0])
+        self.assertTrue(all(row[2] == 0.0 for row in expanded_matrices[0]))
+        self.assertAlmostEqual(sum(sum(row) for row in expanded_matrices[0]), 15.0)
+
+    def test_combines_epoch_heat_when_selecting_split_node(self):
+        spec = importlib.util.spec_from_file_location(
+            "convert_sndlib_xml_to_backbone_matrix", SCRIPT
+        )
+        module = importlib.util.module_from_spec(spec)
+        assert spec.loader is not None
+        spec.loader.exec_module(module)
+
+        epoch_zero = [
+            [0.0, 100.0, 0.0],
+            [0.0, 0.0, 0.0],
+            [0.0, 0.0, 0.0],
+        ]
+        epoch_one = [
+            [0.0, 0.0, 0.0],
+            [0.0, 0.0, 0.0],
+            [0.0, 90.0, 0.0],
+        ]
+        port_map, expanded = module.expand_nodes_by_recursive_splitting(
+            ["a", "b", "c"],
+            [epoch_zero, epoch_one],
+            4,
+        )
+
+        self.assertEqual([entry["host_id"] for entry in port_map], ["a", "b", "c", "b"])
+        self.assertEqual(port_map[3]["parent_logical_port"], 1)
+        self.assertAlmostEqual(expanded[0][0][1], 80.0)
+        self.assertAlmostEqual(expanded[0][0][3], 20.0)
+        self.assertAlmostEqual(expanded[1][2][1], 72.0)
+        self.assertAlmostEqual(expanded[1][2][3], 18.0)
+        self.assertAlmostEqual(sum(sum(row) for row in expanded[0]), 100.0)
+        self.assertAlmostEqual(sum(sum(row) for row in expanded[1]), 90.0)
+
+    def test_expands_152_nodes_to_160_with_partial_recursive_level(self):
+        spec = importlib.util.spec_from_file_location(
+            "convert_sndlib_xml_to_backbone_matrix", SCRIPT
+        )
+        module = importlib.util.module_from_spec(spec)
+        assert spec.loader is not None
+        spec.loader.exec_module(module)
+
+        node_ids = [f"h{index}" for index in range(152)]
+        matrix = [[0.0 for _ in node_ids] for _ in node_ids]
+        for dst in range(1, 9):
+            matrix[0][dst] = float(dst)
+
+        port_map, expanded_matrices = module.expand_nodes_by_recursive_splitting(
+            node_ids,
+            [matrix],
+            160,
+        )
+        expanded = expanded_matrices[0]
+
+        self.assertEqual(len(port_map), 160)
+        self.assertEqual(len(expanded), 160)
+        self.assertTrue(all(len(row) == 160 for row in expanded))
+        self.assertEqual(
+            [entry["host_id"] for entry in port_map[152:]],
+            ["h0", "h8", "h7", "h6", "h5", "h4", "h3", "h2"],
+        )
+        self.assertEqual(
+            [entry["parent_logical_port"] for entry in port_map[152:]],
+            [0, 8, 7, 6, 5, 4, 3, 2],
+        )
+        self.assertEqual(
+            [entry["split_depth"] for entry in port_map[152:]],
+            [1] * 8,
+        )
+        for entry in port_map[152:]:
+            self.assertAlmostEqual(entry["weight"], 0.2)
+
+        self.assertAlmostEqual(sum(sum(row) for row in expanded), 36.0)
+        self.assertAlmostEqual(expanded[0][1], 0.8)
+        self.assertAlmostEqual(expanded[152][1], 0.2)
+        self.assertAlmostEqual(expanded[0][8], 5.12)
+        self.assertAlmostEqual(expanded[0][153], 1.28)
+        self.assertAlmostEqual(expanded[152][8], 1.28)
+        self.assertAlmostEqual(expanded[152][153], 0.32)
+        self.assertTrue(all(expanded[index][index] == 0.0 for index in range(160)))
+
+    def test_target_port_count_writes_recursive_split_map(self):
         node_ids = ["a", "b", "c"]
         matrix = [
             [0.0, 100.0, 100.0],
@@ -737,19 +983,34 @@ class ConvertSndlibXmlToBackboneMatrixTest(unittest.TestCase):
                 [
                     "python3", str(SCRIPT), "--input-dir", str(input_dir),
                     "--output-dir", str(output_dir), "--epochs-per-output", "1",
-                    "--mode", "feasible", "--port-rate-gbps", "100",
+                    "--mode", "feasible", "--port-rate-gbps", "1000",
                     "--target-port-count", "4",
                 ],
                 capture_output=True, text=True, check=True,
             )
             expanded = read_first_epoch_matrix(only_output_matrix(output_dir))
-            map_lines = (output_dir / "expanded-port-map.csv").read_text(encoding="ascii").splitlines()
+            map_lines = (output_dir / "expanded-port-map.csv").read_text(
+                encoding="ascii"
+            ).splitlines()
 
         self.assertEqual(len(expanded), 4)
-        self.assertEqual(len(map_lines), 5)
-        self.assertEqual([line.split(",")[2] for line in map_lines[1:]], ["a", "a", "b", "c"])
+        self.assertEqual(
+            map_lines[0],
+            "logical_port,host_index,host_id,parent_logical_port,split_step,split_depth,weight",
+        )
+        self.assertEqual([line.split(",")[2] for line in map_lines[1:]], ["a", "b", "c", "a"])
+        self.assertEqual(
+            [int(line.split(",")[3]) for line in map_lines[1:]], [-1, -1, -1, 0]
+        )
+        self.assertEqual(
+            [int(line.split(",")[5]) for line in map_lines[1:]],
+            [1, 0, 0, 1],
+        )
+        self.assertEqual(
+            [float(line.split(",")[6]) for line in map_lines[1:]],
+            [0.8, 1.0, 1.0, 0.2],
+        )
         self.assertAlmostEqual(sum(sum(row) for row in expanded), 220.0)
-
 
     def test_heatmap_expands_raw_matrix_to_target_port_count(self):
         spec = importlib.util.spec_from_file_location("plot_traffic_matrix_heatmaps", HEATMAP_SCRIPT)
@@ -761,17 +1022,47 @@ class ConvertSndlibXmlToBackboneMatrixTest(unittest.TestCase):
             [[0.0, 100.0, 100.0], [10.0, 0.0, 0.0], [10.0, 0.0, 0.0]]
         )
         port_map = {
-            "a": [(0, 0.5), (1, 0.5)],
-            "b": [(2, 1.0)],
-            "c": [(3, 1.0)],
+            "a": [(0, 0.8), (3, 0.2)],
+            "b": [(1, 1.0)],
+            "c": [(2, 1.0)],
         }
         expanded = module.expand_raw_matrix(["a", "b", "c"], raw, port_map)
 
         self.assertEqual(expanded.shape, (4, 4))
         self.assertAlmostEqual(float(expanded.sum()), 220.0)
         self.assertTrue(all(expanded[index, index] == 0.0 for index in range(4)))
-        self.assertAlmostEqual(expanded[0, 2], 50.0)
-        self.assertAlmostEqual(expanded[1, 2], 50.0)
+        self.assertAlmostEqual(expanded[0, 1], 80.0)
+        self.assertAlmostEqual(expanded[3, 1], 20.0)
+        self.assertAlmostEqual(expanded[1, 0], 8.0)
+        self.assertAlmostEqual(expanded[1, 3], 2.0)
+
+
+    def test_heatmap_accepts_zero_weight_recursive_child(self):
+        spec = importlib.util.spec_from_file_location(
+            "plot_traffic_matrix_heatmaps", HEATMAP_SCRIPT
+        )
+        module = importlib.util.module_from_spec(spec)
+        assert spec.loader is not None
+        spec.loader.exec_module(module)
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            map_path = Path(tmpdir) / "expanded-port-map.csv"
+            map_path.write_text(
+                "logical_port,host_id,weight\n"
+                "0,a,1\n"
+                "1,b,1\n"
+                "2,a,0\n",
+                encoding="ascii",
+            )
+            port_map = module.read_expanded_port_map(map_path)
+
+        raw = module.np.array([[0.0, 10.0], [5.0, 0.0]])
+        expanded = module.expand_raw_matrix(["a", "b"], raw, port_map)
+
+        self.assertEqual(port_map["a"], [(0, 1.0), (2, 0.0)])
+        self.assertAlmostEqual(float(expanded.sum()), 15.0)
+        self.assertTrue(all(expanded[2, column] == 0.0 for column in range(3)))
+        self.assertTrue(all(expanded[row, 2] == 0.0 for row in range(3)))
 
 
     def test_aggregates_nodes_with_balanced_communication_aware_mapping(self):

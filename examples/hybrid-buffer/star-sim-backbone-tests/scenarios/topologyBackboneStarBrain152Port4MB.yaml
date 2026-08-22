@@ -1,12 +1,12 @@
 Topology:
   type: star
-  numHosts: 152
+  numHosts: 160
 
 Links:
-  hostToSwitchRate: 100Gbps
-  switchToHostRate: 100Gbps
+  hostToSwitchRate: 40Gbps
+  switchToHostRate: 40Gbps
   delayUs: 1
-  mtu: 1000
+  mtu: 1024
 
 TrafficManager:
   nTrafficClass: 8

@@ -40,13 +40,15 @@ struct MatrixRandomizedUdpFlowPlan
 std::vector<MatrixUdpFlowPlan> BuildUdpMatrixFlowPlans(const TrafficMatrixScenario& scenario,
                                                        uint32_t pktSize);
 
-std::vector<MatrixRandomizedUdpFlowPlan>
-BuildRandomizedUdpMatrixFlowPlans(const TrafficMatrixScenario& scenario,
-                                  uint32_t pktSize,
-                                  double matrixRateScale,
-                                  double senderLinkRateGbps,
-                                  Time flowStartTime,
-                                  Time flowStopTime);
+std::vector<MatrixRandomizedUdpFlowPlan> BuildRandomizedUdpMatrixFlowPlans(
+    const TrafficMatrixScenario& scenario,
+    uint32_t pktSize,
+    double matrixRateScale,
+    double senderLinkRateGbps,
+    Time flowStartTime,
+    Time flowStopTime,
+    bool randomizeStartTimes,
+    Time flowStartMean);
 
 void InstallUdpMatrixTraffic(StarSimHelper& sim,
                              const TrafficMatrixScenario& scenario,

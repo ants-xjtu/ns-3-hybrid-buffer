@@ -195,6 +195,8 @@ PrintGeneratedTrafficPlans(const ns3::hb::TrafficMatrixScenario& scenario,
                            double senderLinkRateGbps,
                            Time flowStartTime,
                            Time flowStopTime,
+                           bool randomizeStartTimes,
+                           Time flowStartMean,
                            const std::string& outputDir)
 {
     const auto plans = ns3::hb::BuildRandomizedUdpMatrixFlowPlans(scenario,
@@ -202,7 +204,9 @@ PrintGeneratedTrafficPlans(const ns3::hb::TrafficMatrixScenario& scenario,
                                                                   matrixRateScale,
                                                                   senderLinkRateGbps,
                                                                   flowStartTime,
-                                                                  flowStopTime);
+                                                                  flowStopTime,
+                                                                  randomizeStartTimes,
+                                                                  flowStartMean);
 
     std::ofstream flowCsv;
     if (!outputDir.empty())
@@ -272,11 +276,10 @@ ConfigBufferManagement(ns3::hb::MatrixStarSimHelper& simHelper,
         simHelper.SetBMPolicy(TrafficManagerConfig::BufferManagerPolicy::PUSHOUT);
         simHelper.SetAdminPolicy(TrafficManagerConfig::AdmissionPolicy::SRAM_ONLY);
     }
-    else if (strcasecmp(bm.c_str(), "themis") == 0)
+    else if (TrafficManagerConfig routerConfig = simHelper.GetRouterConfig();
+             routerConfig.ConfigureThemisVariant(bm))
     {
-        simHelper.SetBufferModel(TrafficManagerConfig::BufferModel::DRAM_DIRECT);
-        simHelper.SetBMPolicy(TrafficManagerConfig::BufferManagerPolicy::THEMIS);
-        simHelper.SetAdminPolicy(TrafficManagerConfig::AdmissionPolicy::HYBRID);
+        simHelper.SetRouterConfig(routerConfig);
     }
     else
     {
@@ -315,6 +318,8 @@ main(int argc, char* argv[])
     uint32_t portCount = 0;
     uint32_t hostQueueMb = 64;
     uint32_t drainGuardUs = 10000;
+    std::string flowStartMode = "random";
+    double flowStartMeanUs = 0.0;
     bool enableTracing = true;
     bool selfTest = false;
     double matrixRateScale = 1.0;
@@ -359,6 +364,10 @@ main(int argc, char* argv[])
     cmd.AddValue("DrainGuardUs",
                  "Extra drain guard time after the last traffic epoch in microseconds.",
                  drainGuardUs);
+    cmd.AddValue("FlowStartMode", "Flow start mode: random or zero.", flowStartMode);
+    cmd.AddValue("FlowStartMeanUs",
+                 "Mean flow start offset in microseconds; 0 selects the automatic mean.",
+                 flowStartMeanUs);
     cmd.AddValue("EnableTracing", "Enable the normal star-sim tracing path.", enableTracing);
     cmd.Parse(argc, argv);
 
@@ -369,6 +378,12 @@ main(int argc, char* argv[])
 
     NS_ABORT_MSG_IF(matrixFile.empty(), "MatrixFile is required");
     NS_ABORT_MSG_IF(portRateGbps <= 0.0, "PortRateGbps must be positive");
+    NS_ABORT_MSG_IF(flowStartMode != "random" && flowStartMode != "zero",
+                    "FlowStartMode must be random or zero");
+    NS_ABORT_MSG_IF(!std::isfinite(flowStartMeanUs) || flowStartMeanUs < 0.0,
+                    "FlowStartMeanUs must be finite and non-negative");
+    const bool randomizeFlowStartTimes = flowStartMode == "random";
+    const Time flowStartMean = Seconds(flowStartMeanUs / 1e6);
 
     const auto originalScenario = ns3::hb::LoadTrafficMatrixScenario(matrixFile);
     const uint32_t expectedPorts = ExpectedPortsForMatrixKind(matrixKind);
@@ -423,6 +438,8 @@ main(int argc, char* argv[])
         simHelper.SetOutputDir(outputDir);
     }
     simHelper.SetMatrixRateScale(matrixRateScale);
+    simHelper.SetRandomizeFlowStartTimes(randomizeFlowStartTimes);
+    simHelper.SetFlowStartMean(flowStartMean);
     PrintGeneratedTrafficPlans(scenario,
                                pktSize,
                                effectiveMtu,
@@ -430,6 +447,8 @@ main(int argc, char* argv[])
                                effectivePortRateGbps,
                                simStart,
                                simStop,
+                               randomizeFlowStartTimes,
+                               flowStartMean,
                                outputDir);
     ConfigBufferManagement(simHelper, bm, !topologyYaml.empty());
     simHelper.SetTrafficMatrixScenario(scenario);

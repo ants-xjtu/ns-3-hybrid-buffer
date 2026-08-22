@@ -16,7 +16,9 @@ MatrixStarSimHelper::MatrixStarSimHelper(std::string simName, Time start, Time s
     : StarSimHelper(simName, start, stop),
       m_hasScenario(false),
       m_pktSize(0),
-      m_matrixRateScale(1.0)
+      m_matrixRateScale(1.0),
+      m_randomizeFlowStartTimes(true),
+      m_flowStartMean(TimeStep(0))
 {
 }
 
@@ -49,22 +51,38 @@ MatrixStarSimHelper::SetMatrixRateScale(double scale)
 }
 
 void
+MatrixStarSimHelper::SetRandomizeFlowStartTimes(bool enabled)
+{
+    m_randomizeFlowStartTimes = enabled;
+}
+
+void
+MatrixStarSimHelper::SetFlowStartMean(Time mean)
+{
+    m_flowStartMean = mean;
+}
+
+void
 MatrixStarSimHelper::CreateTraffic()
 {
     NS_ABORT_MSG_IF(!m_hasScenario, "Traffic matrix scenario must be loaded before CreateTraffic");
-    NS_ABORT_MSG_IF(m_socketType != "udp", "MatrixStarSimHelper currently supports UDP traffic only");
+    NS_ABORT_MSG_IF(m_socketType != "udp",
+                    "MatrixStarSimHelper currently supports UDP traffic only");
 
-    const auto plans = BuildRandomizedUdpMatrixFlowPlans(m_scenario,
-                                                         m_pktSize,
-                                                         m_matrixRateScale,
-                                                         m_routerRecvLinkCapacity.GetBitRate() / 1e9,
-                                                         m_startTime,
-                                                         m_stopTime);
+    const auto plans =
+        BuildRandomizedUdpMatrixFlowPlans(m_scenario,
+                                          m_pktSize,
+                                          m_matrixRateScale,
+                                          m_routerRecvLinkCapacity.GetBitRate() / 1e9,
+                                          m_startTime,
+                                          m_stopTime,
+                                          m_randomizeFlowStartTimes,
+                                          m_flowStartMean);
     for (const auto& plan : plans)
     {
-        const std::string onTime =
-            "ns3::ConstantRandomVariable[Constant=" +
-            std::to_string((plan.stopTime - plan.startTime).GetSeconds()) + "]";
+        const std::string onTime = "ns3::ConstantRandomVariable[Constant=" +
+                                   std::to_string((plan.stopTime - plan.startTime).GetSeconds()) +
+                                   "]";
         const std::string offTime = "ns3::ConstantRandomVariable[Constant=0]";
         const long double payloadBudget = static_cast<long double>(plan.targetWireBytes) *
                                           static_cast<long double>(plan.pktSize) /

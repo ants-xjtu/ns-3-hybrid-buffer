@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 
 import argparse
+import math
 import re
 import sys
 import xml.etree.ElementTree as ET
@@ -41,8 +42,19 @@ def parse_args() -> argparse.Namespace:
         default=0,
         help=(
             "Target logical-port count. Smaller values aggregate nodes with a "
-            "communication-aware balanced mapping; larger values split hot nodes. "
+            "communication-aware balanced mapping; larger values recursively split "
+            "matrix rows and columns. "
             "0 preserves the source-node count."
+        ),
+    )
+    parser.add_argument(
+        "--split-alpha",
+        type=float,
+        default=0.8,
+        help=(
+            "Fraction assigned to the top sub-row and sub-column after each recursive "
+            "split. The bottom pair receives the remainder. Must be in [0.5, 1]. "
+            "Default: 0.8"
         ),
     )
     parser.add_argument(
@@ -221,6 +233,10 @@ def validate_args(args: argparse.Namespace) -> None:
         )
     require(args.prefix_isolated_port_count >= 0, "--prefix-isolated-port-count must be non-negative")
     require(args.target_port_count >= 0, "--target-port-count must be non-negative")
+    require(
+        math.isfinite(args.split_alpha) and 0.5 <= args.split_alpha <= 1.0,
+        "--split-alpha must be a finite value in [0.5, 1]",
+    )
     require(args.port_rate_gbps > 0.0, "--port-rate-gbps must be positive")
     if args.epoch_duration_us is not None:
         require(args.epoch_duration_us > 0, "--epoch-duration-us must be positive")
@@ -892,84 +908,96 @@ def write_aggregation_summaries(
                 )
 
 
-def expand_hot_nodes(
-    node_ids: list[str], matrices: list[list[list[float]]], target_port_count: int
+def expand_nodes_by_recursive_splitting(
+    node_ids: list[str],
+    matrices: list[list[list[float]]],
+    target_port_count: int,
+    split_alpha: float = 0.8,
 ) -> tuple[list[dict[str, int | float | str]], list[list[list[float]]]]:
-    """Split the hottest source nodes into logical-port replicas.
-
-    Each original source has at least one replica. Extra ports are assigned greedily
-    to the largest current heat-per-replica value, using the host ID as a stable
-    tie-breaker. Every original OD demand is then distributed across non-self
-    replica pairs and renormalized, preserving its total demand.
-    """
+    """Expand a square TM using breadth-first recursive row and column splits."""
     source_count = len(node_ids)
+    require(
+        math.isfinite(split_alpha) and 0.5 <= split_alpha <= 1.0,
+        "split_alpha must be a finite value in [0.5, 1]",
+    )
     require(
         target_port_count > source_count,
         "--target-port-count must exceed the source-node count when expanding nodes",
     )
 
-    heat = [0.0 for _ in node_ids]
-    for matrix in matrices:
-        for src, row in enumerate(matrix):
-            for dst, demand in enumerate(row):
-                heat[src] += demand
-                heat[dst] += demand
+    port_map: list[dict[str, int | float | str]] = [
+        {
+            "logical_port": port,
+            "host_index": port,
+            "host_id": host_id,
+            "parent_logical_port": -1,
+            "split_step": -1,
+            "split_depth": 0,
+            "weight": 1.0,
+        }
+        for port, host_id in enumerate(node_ids)
+    ]
+    expanded_matrices = [[row[:] for row in matrix] for matrix in matrices]
 
-    replica_counts = [1 for _ in node_ids]
-    for _ in range(target_port_count - source_count):
+    for split_step in range(target_port_count - source_count):
+        current_port_count = len(port_map)
+        heat = [0.0 for _ in range(current_port_count)]
+        for matrix in expanded_matrices:
+            for src, row in enumerate(matrix):
+                for dst, demand in enumerate(row):
+                    if demand == 0.0:
+                        continue
+                    heat[src] += demand
+                    heat[dst] += demand
+
+        minimum_depth = min(int(entry["split_depth"]) for entry in port_map)
         hottest = min(
-            range(source_count),
-            key=lambda index: (
-                -heat[index] / replica_counts[index],
-                -heat[index],
-                node_ids[index],
+            (
+                port
+                for port in range(current_port_count)
+                if int(port_map[port]["split_depth"]) == minimum_depth
             ),
+            key=lambda port: (-heat[port], port),
         )
-        replica_counts[hottest] += 1
-
-    port_map: list[dict[str, int | float | str]] = []
-    replica_ports: list[list[tuple[int, float]]] = []
-    next_port = 0
-    for host_index, host_id in enumerate(node_ids):
-        count = replica_counts[host_index]
-        weight = 1.0 / count
-        ports: list[tuple[int, float]] = []
-        for replica_index in range(count):
-            ports.append((next_port, weight))
-            port_map.append(
-                {
-                    "logical_port": next_port,
-                    "host_index": host_index,
-                    "host_id": host_id,
-                    "replica_index": replica_index,
-                    "replica_count": count,
-                    "weight": weight,
-                }
-            )
-            next_port += 1
-        replica_ports.append(ports)
-
-    expanded_matrices: list[list[list[float]]] = []
-    for matrix in matrices:
-        expanded = [[0.0 for _ in range(target_port_count)] for _ in range(target_port_count)]
-        for src, row in enumerate(matrix):
-            for dst, demand in enumerate(row):
-                if demand == 0.0 or src == dst:
+        new_port = current_port_count
+        next_matrices: list[list[list[float]]] = []
+        for matrix in expanded_matrices:
+            expanded = [row[:] + [0.0] for row in matrix]
+            expanded.append([0.0 for _ in range(current_port_count + 1)])
+            self_demand = matrix[hottest][hottest]
+            bottom_share = 1.0 - split_alpha
+            for other in range(current_port_count):
+                if other == hottest:
                     continue
-                pairs = [
-                    (src_port, dst_port, src_weight * dst_weight)
-                    for src_port, src_weight in replica_ports[src]
-                    for dst_port, dst_weight in replica_ports[dst]
-                    if src_port != dst_port
-                ]
-                weight_total = sum(weight for _, _, weight in pairs)
-                require(
-                    weight_total > 0.0,
-                    f"cannot distribute demand from {node_ids[src]} to {node_ids[dst]}",
-                )
-                for src_port, dst_port, weight in pairs:
-                    expanded[src_port][dst_port] += demand * weight / weight_total
-        expanded_matrices.append(expanded)
+                outgoing = matrix[hottest][other]
+                incoming = matrix[other][hottest]
+                expanded[hottest][other] = split_alpha * outgoing
+                expanded[new_port][other] = bottom_share * outgoing
+                expanded[other][hottest] = split_alpha * incoming
+                expanded[other][new_port] = bottom_share * incoming
+            expanded[hottest][hottest] = split_alpha * split_alpha * self_demand
+            expanded[hottest][new_port] = split_alpha * bottom_share * self_demand
+            expanded[new_port][hottest] = bottom_share * split_alpha * self_demand
+            expanded[new_port][new_port] = bottom_share * bottom_share * self_demand
+            next_matrices.append(expanded)
+        expanded_matrices = next_matrices
+
+        parent = port_map[hottest]
+        parent_weight = float(parent["weight"])
+        child_depth = int(parent["split_depth"]) + 1
+        parent["weight"] = split_alpha * parent_weight
+        parent["split_depth"] = child_depth
+        port_map.append(
+            {
+                "logical_port": new_port,
+                "host_index": parent["host_index"],
+                "host_id": parent["host_id"],
+                "parent_logical_port": hottest,
+                "split_step": split_step,
+                "split_depth": child_depth,
+                "weight": (1.0 - split_alpha) * parent_weight,
+            }
+        )
 
     return port_map, expanded_matrices
 
@@ -978,11 +1006,14 @@ def write_expanded_port_map(
     output_path: Path, port_map: list[dict[str, int | float | str]]
 ) -> None:
     with output_path.open("w", encoding="ascii") as handle:
-        handle.write("logical_port,host_index,host_id,replica_index,replica_count,weight\n")
+        handle.write(
+            "logical_port,host_index,host_id,parent_logical_port,split_step,split_depth,weight\n"
+        )
         for entry in port_map:
             handle.write(
                 f"{entry['logical_port']},{entry['host_index']},{entry['host_id']},"
-                f"{entry['replica_index']},{entry['replica_count']},"
+                f"{entry['parent_logical_port']},{entry['split_step']},"
+                f"{entry['split_depth']},"
                 f"{format_float(float(entry['weight']))}\n"
             )
 
@@ -1091,8 +1122,8 @@ def main() -> int:
         )
         num_ports = args.prefix_isolated_port_count
     elif target_port_count > num_ports:
-        expanded_port_map, raw_matrices = expand_hot_nodes(
-            first_nodes, raw_matrices, target_port_count
+        expanded_port_map, raw_matrices = expand_nodes_by_recursive_splitting(
+            first_nodes, raw_matrices, target_port_count, args.split_alpha
         )
         num_ports = target_port_count
     elif target_port_count < num_ports:
@@ -1183,6 +1214,7 @@ def main() -> int:
         print(f"prefix_isolated_port_count={num_ports}")
     if expanded_port_map is not None:
         print(f"target_port_count={num_ports}")
+        print(f"split_alpha={format_float(args.split_alpha)}")
     if aggregated_port_mapping is not None:
         print(f"target_port_count={num_ports}")
         for epoch_index, internal in enumerate(aggregation_internal_by_epoch):

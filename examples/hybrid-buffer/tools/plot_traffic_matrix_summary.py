@@ -7,6 +7,7 @@ import logging
 import os
 import re
 import shutil
+import sys
 import xml.etree.ElementTree as ET
 from collections import defaultdict
 from pathlib import Path
@@ -21,6 +22,9 @@ from matplotlib.markers import MarkerStyle
 
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
+SCRIPT_DIR = Path(__file__).resolve().parent
+if str(SCRIPT_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPT_DIR))
 DEFAULT_RESULTS_ROOT = (
     REPO_ROOT
     / "results"
@@ -30,7 +34,7 @@ DEFAULT_RESULTS_ROOT = (
 DEFAULT_OUTPUT_DIR = DEFAULT_RESULTS_ROOT / "summary"
 TEST_NAME = "star-sim-backbone-matrix"
 TOPOLOGY_KINDS = ("brain", "geant22", "germany17", "germany50")
-BMS = ["dt", "bbm", "occamy", "pushout", "themis", "dt-spill", "dt-bandwidth-aware", "dt-proactive", "bbm-reactive", "bbm-pushout", "bbm-bandwidth-agnostic"]
+BMS = ["dt", "bbm", "occamy", "pushout", "themis", "themis-portwise", "dt-spill", "dt-bandwidth-aware", "dt-proactive", "bbm-reactive", "bbm-pushout", "bbm-bandwidth-agnostic"]
 DT_VARIANT_BMS = ("dt-spill", "dt-bandwidth-aware", "dt-proactive")
 BBM_VARIANT_BMS = ("bbm-reactive", "bbm-pushout", "bbm-bandwidth-agnostic")
 SUMMARY_BMS = [bm for bm in BMS if bm not in DT_VARIANT_BMS + BBM_VARIANT_BMS]
@@ -46,8 +50,9 @@ BM_DIR_NAMES = {
     "occamy": "OCCAMY",
     "pushout": "PUSHOUT",
     "themis": "THEMIS",
+    "themis-portwise": "THEMIS-Portwise",
 }
-markers = ("o", "x", ">", "+", "*", "v", "h", "<", "^", "D", "P")
+markers = ("o", "x", ">", "+", "*", "d", "v", "h", "<", "^", "D", "P")
 mstyles = []
 for marker in markers:
     mstyle = MarkerStyle(
@@ -63,6 +68,7 @@ colors = (
     "#5060d0",
     "#f25900",
     "#500050",
+    "#8c564b",
     "#0072b2",
     "#d55e00",
     "#009e73",
@@ -329,8 +335,8 @@ def parse_args() -> argparse.Namespace:
         default=DEFAULT_RESULTS_ROOT,
         help=(
             "Root directory containing traffic-matrix runs. Supports legacy <kind>/<BM>/load-*, "
-            "<scenario>/<bm>/<rate>G-<load>%, and "
-            "<scenario>/<feature>/<bm>/<rate>G-<load>% layouts"
+            "<scenario>/<bm>/<rate>G-<load>%%, and "
+            "<scenario>/<feature>/<bm>/<rate>G-<load>%% layouts"
         ),
     )
     parser.add_argument(
@@ -349,6 +355,11 @@ def parse_args() -> argparse.Namespace:
         type=parse_bm_filter,
         default=list(SUMMARY_BMS),
         help="BM list to include, comma- or space-separated. Default: non-BBM-ablation modes.",
+    )
+    parser.add_argument(
+        "--ablation-groups",
+        action="store_true",
+        help="Generate controlled ablation-group plots from the collected summary rows.",
     )
     parser.add_argument(
         "--log-level",
@@ -995,6 +1006,53 @@ def plot_metric(
     plot.savefig(output_png)
 
 
+def write_ablation_group_plots(
+    rows: list[dict[str, object]],
+    output_dir: Path,
+) -> None:
+    """Delegate ablation-group rendering without recollecting summary rows."""
+    try:
+        from ablation_plot_groups import write_ablation_group_plots as write_groups
+    except ModuleNotFoundError as exc:
+        if exc.name != "ablation_plot_groups":
+            raise
+        raise RuntimeError(
+            "--ablation-groups requires examples/hybrid-buffer/tools/"
+            "ablation_plot_groups.py with write_ablation_group_plots(rows, output_dir)"
+        ) from exc
+
+    scales = {
+        str(spec["metric"]): float(spec.get("scale", 1.0))
+        for spec in SUMMARY_PLOTS
+    }
+
+    def plot_group_metric(
+        group_rows: list[dict[str, object]],
+        metric: str,
+        output_png: Path,
+        title: str,
+        ylabel: str,
+    ) -> None:
+        bm_pair = output_png.parent.name.replace("-vs-", " vs ")
+        factor = output_png.parent.parent.name
+        plot_metric(
+            group_rows,
+            metric,
+            output_png,
+            f"{title} ({factor}, {bm_pair})",
+            ylabel,
+            scenario_label(group_rows),
+            scales.get(metric, 1.0),
+        )
+
+    write_groups(
+        rows,
+        output_dir,
+        plot_specs=SUMMARY_PLOTS,
+        plot_metric=plot_group_metric,
+    )
+
+
 
 def main() -> int:
     args = parse_args()
@@ -1022,6 +1080,9 @@ def main() -> int:
             scenario_label(rows),
             float(spec.get("scale", 1.0)),
         )
+
+    if args.ablation_groups:
+        write_ablation_group_plots(rows, args.output_dir)
 
     LOGGER.info("Finished traffic-matrix summary for %s", args.results_root)
     print(f"Wrote summary CSV to {output_csv}")

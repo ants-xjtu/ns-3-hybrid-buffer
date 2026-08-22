@@ -70,7 +70,9 @@ BuildRandomizedUdpMatrixFlowPlans(const TrafficMatrixScenario& scenario,
                                   double matrixRateScale,
                                   double senderLinkRateGbps,
                                   Time flowStartTime,
-                                  Time flowStopTime)
+                                  Time flowStopTime,
+                                  bool randomizeStartTimes,
+                                  Time flowStartMean)
 {
     NS_ABORT_MSG_IF(matrixRateScale <= 0.0, "matrixRateScale must be positive");
     NS_ABORT_MSG_IF(senderLinkRateGbps <= 0.0, "senderLinkRateGbps must be positive");
@@ -85,8 +87,6 @@ BuildRandomizedUdpMatrixFlowPlans(const TrafficMatrixScenario& scenario,
     const DataRate senderOnRate = ConvertGbpsToDataRate(senderLinkRateGbps);
 
     std::vector<MatrixRandomizedUdpFlowPlan> plans;
-    std::vector<uint64_t> longestWireBytesByDestination(scenario.numPorts, 0);
-    std::vector<long double> targetBitsByDestination(scenario.numPorts, 0.0L);
     plans.reserve(scenario.numPorts * scenario.numPorts);
 
     for (uint32_t src = 0; src < scenario.numPorts; ++src)
@@ -107,12 +107,13 @@ BuildRandomizedUdpMatrixFlowPlans(const TrafficMatrixScenario& scenario,
                     continue;
                 }
                 NS_ABORT_MSG_IF(scaledRateGbps > senderLinkRateGbps + 1e-9,
-                                "Scaled matrix entry " << scaledRateGbps
-                                                       << "Gbps exceeds sender link rate "
-                                                       << senderLinkRateGbps << "Gbps for flow "
-                                                       << src << "->" << dst);
-                targetBits += static_cast<long double>(scaledRateGbps) * 1e9L *
-                              static_cast<long double>((epoch.stopTime - epoch.startTime).GetSeconds());
+                                "Scaled matrix entry "
+                                    << scaledRateGbps << "Gbps exceeds sender link rate "
+                                    << senderLinkRateGbps << "Gbps for flow " << src << "->"
+                                    << dst);
+                targetBits +=
+                    static_cast<long double>(scaledRateGbps) * 1e9L *
+                    static_cast<long double>((epoch.stopTime - epoch.startTime).GetSeconds());
             }
 
             if (targetBits <= 0.0L)
@@ -122,8 +123,7 @@ BuildRandomizedUdpMatrixFlowPlans(const TrafficMatrixScenario& scenario,
 
             const double targetMeanRateGbps =
                 static_cast<double>(targetBits / matrixDuration.GetSeconds() / 1e9L);
-            const uint64_t targetWireBytes =
-                static_cast<uint64_t>(std::llround(targetBits / 8.0L));
+            const uint64_t targetWireBytes = static_cast<uint64_t>(std::llround(targetBits / 8.0L));
 
             plans.push_back({src,
                              dst,
@@ -133,72 +133,50 @@ BuildRandomizedUdpMatrixFlowPlans(const TrafficMatrixScenario& scenario,
                              senderOnRate,
                              targetMeanRateGbps,
                              targetWireBytes});
-            longestWireBytesByDestination[dst] =
-                std::max(longestWireBytesByDestination[dst], targetWireBytes);
-            targetBitsByDestination[dst] += targetBits;
         }
     }
 
-    const Time destinationStartWindowStart = std::max(flowStartTime, matrixStartTime);
-    const Time destinationStartWindowStop = std::min(flowStopTime, matrixStopTime);
-    NS_ABORT_MSG_IF(destinationStartWindowStop <= destinationStartWindowStart,
-                    "Traffic-matrix time window must overlap the simulation window");
-
-    long double totalDestinationBits = 0.0L;
-    uint32_t activeDestinationCount = 0;
-    for (long double targetBits : targetBitsByDestination)
-    {
-        if (targetBits > 0.0L)
-        {
-            totalDestinationBits += targetBits;
-            ++activeDestinationCount;
-        }
-    }
-    if (activeDestinationCount == 0)
+    if (!randomizeStartTimes)
     {
         return plans;
     }
 
-    // Match StarSimCDFSymmetricHelper: mean inter-arrival time is the average
-    // arrival size divided by the aggregate offered bit rate.
-    const long double averageDestinationBits = totalDestinationBits / activeDestinationCount;
-    const long double aggregateTargetBitRate =
-        totalDestinationBits / matrixDuration.GetSeconds();
-    const double destinationStartMeanSeconds =
-        static_cast<double>(averageDestinationBits / aggregateTargetBitRate);
+    const Time flowStartWindowStart = std::max(flowStartTime, matrixStartTime);
+    const Time flowStartWindowStop = std::min(flowStopTime, matrixStopTime);
+    NS_ABORT_MSG_IF(flowStartWindowStop <= flowStartWindowStart,
+                    "Traffic-matrix time window must overlap the simulation window");
 
-    for (uint32_t dst = 0; dst < scenario.numPorts; ++dst)
+    if (plans.empty())
     {
-        if (longestWireBytesByDestination[dst] == 0)
-        {
-            continue;
-        }
+        return plans;
+    }
 
-        const Time longestFlowDuration =
-            Seconds(static_cast<double>(longestWireBytesByDestination[dst] * 8) /
-                    static_cast<double>(senderOnRate.GetBitRate()));
-        NS_ABORT_MSG_IF(longestFlowDuration >
-                            destinationStartWindowStop - destinationStartWindowStart,
-                        "Traffic-matrix time window is too short for destination " << dst
-                                                                                     << "'s longest flow");
-        const Time latestStartTime = destinationStartWindowStop - longestFlowDuration;
-        const Time maximumStartOffset = latestStartTime - destinationStartWindowStart;
-        Time destinationStartTime = destinationStartWindowStart;
+    const double flowStartMeanSeconds =
+        flowStartMean > TimeStep(0)
+            ? flowStartMean.GetSeconds()
+            : matrixDuration.GetSeconds() / static_cast<double>(plans.size());
+    NS_ABORT_MSG_IF(flowStartMeanSeconds <= 0.0, "flow start mean must be positive");
+
+    for (auto& plan : plans)
+    {
+        const long double flowDurationSeconds = static_cast<long double>(plan.targetWireBytes) *
+                                                8.0L /
+                                                static_cast<long double>(senderOnRate.GetBitRate());
+        const Time flowDuration = Seconds(static_cast<double>(flowDurationSeconds));
+        NS_ABORT_MSG_IF(flowDuration > flowStartWindowStop - flowStartWindowStart,
+                        "Traffic-matrix time window is too short for flow " << plan.srcId << "->"
+                                                                            << plan.dstId);
+        const Time latestStartTime = flowStartWindowStop - flowDuration;
+        const Time maximumStartOffset = latestStartTime - flowStartWindowStart;
+        plan.startTime = flowStartWindowStart;
         if (maximumStartOffset > TimeStep(0))
         {
             Ptr<ExponentialRandomVariable> startTimeRv = CreateObject<ExponentialRandomVariable>();
-            startTimeRv->SetAttribute("Mean", DoubleValue(destinationStartMeanSeconds));
+            startTimeRv->SetAttribute("Mean", DoubleValue(flowStartMeanSeconds));
             startTimeRv->SetAttribute("Bound", DoubleValue(maximumStartOffset.GetSeconds()));
-            startTimeRv->SetStream(dst);
-            destinationStartTime += Seconds(startTimeRv->GetValue());
-        }
-
-        for (auto& plan : plans)
-        {
-            if (plan.dstId == dst)
-            {
-                plan.startTime = destinationStartTime;
-            }
+            startTimeRv->SetStream(static_cast<int64_t>(plan.srcId) * scenario.numPorts +
+                                   plan.dstId);
+            plan.startTime += Seconds(startTimeRv->GetValue());
         }
     }
 

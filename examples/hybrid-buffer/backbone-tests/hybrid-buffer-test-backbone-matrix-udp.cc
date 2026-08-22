@@ -206,22 +206,26 @@ RunMatrixDestinationStartSelfTest()
     scenario.epochs.push_back(epoch);
 
     const auto randomizedPlans = ns3::hb::BuildRandomizedUdpMatrixFlowPlans(scenario,
-                                                                                  1000,
-                                                                                  2.0,
-                                                                                  100.0,
-                                                                                  Seconds(0),
-                                                                                  MicroSeconds(200));
+                                                                            1000,
+                                                                            2.0,
+                                                                            100.0,
+                                                                            Seconds(0),
+                                                                            MicroSeconds(200),
+                                                                            true,
+                                                                            MicroSeconds(10));
 
-    NS_ABORT_MSG_IF(randomizedPlans.size() != 2, "expected two destination-synchronized plans");
+    NS_ABORT_MSG_IF(randomizedPlans.size() != 2, "expected two independently randomized plans");
     const auto& firstPlan = randomizedPlans[0];
     const auto& secondPlan = randomizedPlans[1];
     NS_ABORT_MSG_IF(firstPlan.srcId != 0 || firstPlan.dstId != 2 || secondPlan.srcId != 1 ||
                         secondPlan.dstId != 2,
                     "expected plans 0->2 and 1->2");
-    NS_ABORT_MSG_IF(firstPlan.startTime != secondPlan.startTime,
-                    "expected all flows for one destination to share a start time");
-    NS_ABORT_MSG_IF(firstPlan.startTime < Seconds(0) || firstPlan.startTime > MicroSeconds(60),
-                    "expected destination start time to leave room for the longest flow");
+    NS_ABORT_MSG_IF(firstPlan.startTime == secondPlan.startTime,
+                    "expected each flow to use an independent random start time");
+    NS_ABORT_MSG_IF(firstPlan.startTime < Seconds(0) || firstPlan.startTime > MicroSeconds(80),
+                    "expected first flow start time to leave room for its transmission");
+    NS_ABORT_MSG_IF(secondPlan.startTime < Seconds(0) || secondPlan.startTime > MicroSeconds(60),
+                    "expected second flow start time to leave room for its transmission");
     NS_ABORT_MSG_IF(firstPlan.stopTime != MicroSeconds(200),
                     "expected each flow to stop at the global simulation stop time");
     NS_ABORT_MSG_IF(firstPlan.onRate.GetBitRate() != 100000000000ULL,
@@ -231,6 +235,45 @@ RunMatrixDestinationStartSelfTest()
                     "expected the scaled matrix rate to determine each flow byte budget");
     NS_ABORT_MSG_IF(firstPlan.targetWireBytes != 250000 || secondPlan.targetWireBytes != 500000,
                     "expected MaxBytes budgets to preserve the matrix epoch byte volumes");
+
+    const auto autoMeanPlans = ns3::hb::BuildRandomizedUdpMatrixFlowPlans(scenario,
+                                                                          1000,
+                                                                          2.0,
+                                                                          100.0,
+                                                                          Seconds(0),
+                                                                          MicroSeconds(200),
+                                                                          true,
+                                                                          TimeStep(0));
+    const auto explicitAutoMeanPlans = ns3::hb::BuildRandomizedUdpMatrixFlowPlans(scenario,
+                                                                                  1000,
+                                                                                  2.0,
+                                                                                  100.0,
+                                                                                  Seconds(0),
+                                                                                  MicroSeconds(200),
+                                                                                  true,
+                                                                                  MicroSeconds(50));
+    NS_ABORT_MSG_IF(autoMeanPlans.size() != explicitAutoMeanPlans.size(),
+                    "expected auto and explicit auto-equivalent plans to have equal sizes");
+    for (std::size_t index = 0; index < autoMeanPlans.size(); ++index)
+    {
+        NS_ABORT_MSG_IF(autoMeanPlans[index].startTime != explicitAutoMeanPlans[index].startTime,
+                        "expected auto mean to equal matrix duration divided by active flows");
+    }
+
+    const auto zeroStartPlans = ns3::hb::BuildRandomizedUdpMatrixFlowPlans(scenario,
+                                                                           1000,
+                                                                           2.0,
+                                                                           100.0,
+                                                                           Seconds(0),
+                                                                           MicroSeconds(200),
+                                                                           false,
+                                                                           TimeStep(0));
+    NS_ABORT_MSG_IF(zeroStartPlans.size() != 2, "expected two zero-start plans");
+    for (const auto& plan : zeroStartPlans)
+    {
+        NS_ABORT_MSG_IF(plan.startTime != Seconds(0),
+                        "expected every flow to start at simulation time zero");
+    }
 }
 
 } // namespace

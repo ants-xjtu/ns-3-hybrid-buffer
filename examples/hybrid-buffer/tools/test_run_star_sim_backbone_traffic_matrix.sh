@@ -1,0 +1,313 @@
+#!/usr/bin/env bash
+
+set -euo pipefail
+
+SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+REPO_ROOT=$(cd "$SCRIPT_DIR/../../.." && pwd)
+RUNNER="$REPO_ROOT/run-star-sim-backbone-traffic-matrix.sh"
+TEST_ROOT=$(mktemp -d "${TMPDIR:-/tmp}/traffic-matrix-shell-test.XXXXXX")
+trap 'rm -rf "$TEST_ROOT"' EXIT
+
+bash -n "$RUNNER"
+
+XML_PATH=$(find "$REPO_ROOT/examples/hybrid-buffer/sndlib/directed-nobel-germany-DFN-aggregated-5min-over-1day" \
+  -maxdepth 1 -type f -name '*.xml' -print -quit)
+if [[ -z "$XML_PATH" ]]; then
+  echo "no germany17 XML fixture found" >&2
+  exit 1
+fi
+
+assert_compact_terminal_output() {
+  local output_log="$1"
+  local label="$2"
+
+  if awk '
+    !NF { next }
+    $1 == "[info]" {
+      if (NF < 2 || $2 != "experiment=traffic-matrix") exit 1
+      info_lines++
+      next
+    }
+    $1 == "[stage:build]" {
+      if (NF != 2 || $2 !~ /^status=[^[:space:]]+$/) exit 1
+      next
+    }
+    $1 ~ /^\[stage:/ {
+      if (NF != 3 || $2 !~ /^group=[^[:space:]]+$/ || $3 !~ /^status=[^[:space:]]+$/) exit 1
+      next
+    }
+    { exit 1 }
+    END { if (info_lines != 1) exit 1 }
+  ' "$output_log"; then
+    :
+  else
+    echo "traffic-matrix terminal output is not a compact info/stage line for $label" >&2
+    cat "$output_log" >&2
+    exit 1
+  fi
+
+  if grep -Eq '^\[stage:(scenario-pipeline|run-group)\]' "$output_log"; then
+    echo "pipeline stage leaked to the traffic-matrix terminal for $label" >&2
+    exit 1
+  fi
+  if grep -Eq '^\[stage:simulation-(load|run)\]' "$output_log"; then
+    echo "per-load or per-run simulation stage leaked to the terminal for $label" >&2
+    exit 1
+  fi
+  if grep -Eq '^\[stage:(matrix-prebuild|matrix-preparation-load)\]' "$output_log"; then
+    echo "per-load matrix preparation stage leaked to the terminal for $label" >&2
+    exit 1
+  fi
+  [[ "$(grep -Fxc '[stage:matrix-preparation] group=shared status=start' "$output_log")" -eq 1 ]]
+  [[ "$(grep -Fxc '[stage:matrix-preparation] group=shared status=done' "$output_log")" -eq 1 ]]
+
+}
+
+run_group_test() {
+  local group="$1"
+  local group_root="$TEST_ROOT/$group"
+  local stdout_log="$group_root/stdout.log"
+  local stderr_log="$group_root/stderr.log"
+  local pipeline_log
+  local preparation_log
+  local other_group
+  local heatmap_log
+  local plot_args=()
+  local split_args=()
+  local split_alpha="0.8"
+  local flow_start_args=()
+  local flow_start_mode="random"
+  local flow_start_mean_args=()
+  local flow_start_mean_us="auto"
+  local cache_config
+
+  local load
+  local load_log
+  local matrix_dir
+  if [[ "$group" == "comparison" ]]; then
+    other_group=ablation
+    plot_args=(--auto-summary --auto-flow-size-cdf --auto-heatmap)
+    split_args=(--split-alpha 0.6)
+    split_alpha="0.6"
+    flow_start_args=(--flow-start-mode zero)
+    flow_start_mode="zero"
+  else
+    other_group=comparison
+    flow_start_mean_args=(--flow-start-mean-us 50)
+    flow_start_mean_us="50"
+  fi
+
+  mkdir -p "$group_root"
+  bash "$RUNNER" \
+    --kind germany17 \
+    --run-mode "$group" \
+    --loads "30 40" \
+    --epoch-sample-count 1 \
+    --epoch-xml "$XML_PATH" \
+    --run-root "$group_root/results" \
+    --port-count 18 \
+    --matrix-base "$group_root/matrix" \
+    "${flow_start_mean_args[@]}" \
+    --prepare-only 1 \
+    --matrix-prepare-parallel 2 \
+    "${plot_args[@]}" \
+    "${split_args[@]}" \
+    "${flow_start_args[@]}" \
+    >"$stdout_log" \
+    2>"$stderr_log"
+
+  if [[ -s "$stderr_log" ]]; then
+    cat "$stderr_log" >&2
+    exit 1
+  fi
+  assert_compact_terminal_output "$stdout_log" "$group"
+  grep -Fq "split_alpha=$split_alpha" "$stdout_log"
+  grep -Fq "flow_start_mode=$flow_start_mode" "$stdout_log"
+  grep -Fq "flow_start_mean_us=$flow_start_mean_us" "$stdout_log"
+  grep -Fqx "[stage:all-pipelines] group=$group status=done" "$stdout_log"
+  if grep -q "group=$other_group" "$stdout_log"; then
+    echo "unexpected cross-group stage in $group output" >&2
+    exit 1
+  fi
+  grep -Fq "matrix_prepare_parallel=2" "$stdout_log"
+  grep -Eq '^\[info\].* kinds=germany17([[:space:]]|$)' "$stdout_log"
+
+  pipeline_log=$(find "$group_root/results" -type f -path "*/$group/pipeline.log" -print -quit)
+  if [[ -z "$pipeline_log" || ! -s "$pipeline_log" ]]; then
+    echo "missing pipeline log for $group" >&2
+    exit 1
+  fi
+  grep -Eq "^\[run\] group=$group scenario=germany17$" "$pipeline_log"
+  grep -Eq "^\[stage:simulation\] group=$group scenario=germany17 status=start " "$pipeline_log"
+  grep -Eq "^\[stage:simulation\] group=$group scenario=germany17 status=done " "$pipeline_log"
+  grep -Eq "^\[stage:simulation-load\] group=$group scenario=germany17 status=start " "$pipeline_log"
+  grep -Eq "^\[stage:simulation-load\] group=$group scenario=germany17 status=done " "$pipeline_log"
+
+  preparation_log=$(find "$group_root/results" -type f -name matrix-preparation.log -print -quit)
+  if [[ -z "$preparation_log" || ! -s "$preparation_log" ]]; then
+    echo "missing matrix preparation log for $group" >&2
+    exit 1
+  fi
+  grep -Fq "[configuration]" "$preparation_log"
+  grep -Fq "run_mode=$group" "$preparation_log"
+  grep -Fq "themis-portwise" "$preparation_log"
+  grep -Fq "split_alpha=$split_alpha" "$preparation_log"
+  grep -Fq "flow_start_mode=$flow_start_mode" "$preparation_log"
+  grep -Fq "flow_start_mean_us=$flow_start_mean_us" "$preparation_log"
+  cache_config=$(find "$group_root/matrix" -type f -name cache-config.txt -print -quit)
+  if [[ -z "$cache_config" ]]; then
+    echo "missing matrix cache config for $group" >&2
+    exit 1
+  fi
+  grep -Fq "matrix_prepare_parallel=2" "$preparation_log"
+  grep -Fq "split_alpha=$split_alpha" "$cache_config"
+  grep -Fq "split_method=recursive-row-column-v1" "$cache_config"
+  grep -Fq "split_method=recursive-row-column-v1" "$preparation_log"
+  recursive_map="$(dirname "$cache_config")/expanded-port-map.csv"
+  matrix_file="$(dirname "$cache_config")/matrix.txt"
+  grep -Fqx     "logical_port,host_index,host_id,parent_logical_port,split_step,split_depth,weight"     < <(head -1 "$recursive_map")
+  [[ "$(wc -l < "$recursive_map")" -eq 19 ]]
+  grep -Fqx "num_ports 18" "$matrix_file"
+  if [[ "$cache_config" != *"split-a$split_alpha"* ]]; then
+    echo "split alpha is missing from matrix cache path" >&2
+    exit 1
+  fi
+  grep -Fq "using 1 XML epoch path(s) supplied by --epoch-xml" "$preparation_log"
+  if find "$group_root/results" -type f -name matrix-prebuild.log -print -quit | grep -q .; then
+    echo "obsolete matrix-prebuild log exists for $group" >&2
+    exit 1
+  fi
+  for load in 30 40; do
+    matrix_dir=$(find "$group_root/matrix" -type d -name "100G-$load%" -print -quit)
+    if [[ -z "$matrix_dir" || ! -s "$matrix_dir/sampled-matrix.txt" ||
+          ! -s "$matrix_dir/sampled-parts-random.txt" ]]; then
+      echo "missing prepared sampled matrix for $group load=$load" >&2
+      exit 1
+    fi
+    load_log=$(find "$group_root/results" -type f \
+      -name "matrix-preparation-load-$load.log" -print -quit)
+    if [[ -z "$load_log" || ! -s "$load_log" ]]; then
+      echo "missing matrix preparation load log for $group load=$load" >&2
+      exit 1
+    fi
+    grep -Eq "^\[stage:matrix-preparation-load\] kind=germany17 load=$load% status=start$" \
+      "$load_log"
+    grep -Eq "^\[stage:matrix-preparation-load\] kind=germany17 load=$load% status=done " \
+      "$load_log"
+  done
+
+  grep -Fq "converting the shared XML selection for germany17" "$preparation_log"
+
+  if [[ "$group" == "comparison" ]]; then
+    grep -Fq "auto_summary=1" "$preparation_log"
+    grep -Fq "auto_flow_size_cdf=1" "$preparation_log"
+    grep -Fq "auto_heatmap=1" "$preparation_log"
+    heatmap_log=$(find "$group_root/results" -type f -name traffic-matrix-heat-map.log -print -quit)
+    if [[ -z "$heatmap_log" || ! -s "$heatmap_log" ]]; then
+      echo "missing traffic matrix heatmap log" >&2
+      exit 1
+    fi
+    grep -Eq "^\[stage:traffic-matrix-heat-map\] group=$group scenario=germany17 status=start " "$pipeline_log"
+    grep -Eq "^\[stage:traffic-matrix-heat-map\] group=$group scenario=germany17 status=done " "$pipeline_log"
+  else
+    grep -Fq "auto_summary=0" "$preparation_log"
+    grep -Fq "auto_flow_size_cdf=0" "$preparation_log"
+    grep -Fq "auto_heatmap=0" "$preparation_log"
+  fi
+}
+
+run_build_log_location_test() {
+  local test_dir="$TEST_ROOT/build-log-location"
+  local fake_repo="$test_dir/fake-repo"
+  local run_root="$test_dir/results"
+  local stdout_log="$test_dir/stdout.log"
+  local stderr_log="$test_dir/stderr.log"
+  local build_log
+
+  mkdir -p "$fake_repo"
+  cp "$RUNNER" "$fake_repo/run-star-sim-backbone-traffic-matrix.sh"
+  ln -s /bin/false "$fake_repo/ns3"
+
+  if bash "$fake_repo/run-star-sim-backbone-traffic-matrix.sh" \
+    --kind brain \
+    --run-mode comparison \
+    --loads 30 \
+    --epoch-sample-count 1 \
+    --epoch-xml "$XML_PATH" \
+    --run-root "$run_root" \
+    >"$stdout_log" \
+    2>"$stderr_log"; then
+    echo "expected the fake build to fail" >&2
+    exit 1
+  fi
+
+  if [[ -e "$run_root/build.log" || -e "$run_root/brain/build.log" ]]; then
+    echo "build.log was written above the concrete scenario directory" >&2
+    exit 1
+  fi
+
+  build_log=$(find "$run_root/brain" -mindepth 2 -maxdepth 2 -type f -name build.log -print -quit)
+  if [[ -z "$build_log" ]]; then
+    echo "missing build.log in the concrete scenario directory" >&2
+    exit 1
+  fi
+  if [[ "$(grep -v '^[[:space:]]*$' "$stderr_log" || true)" != "[stage:build] status=failed" ]]; then
+    echo "build failure stderr was not a compact build stage" >&2
+    cat "$stderr_log" >&2
+    exit 1
+  fi
+}
+
+run_invalid_split_alpha_test() {
+  local stdout_log="$TEST_ROOT/invalid-alpha.stdout.log"
+  local stderr_log="$TEST_ROOT/invalid-alpha.stderr.log"
+
+  if bash "$RUNNER" --split-alpha nan >"$stdout_log" 2>"$stderr_log"; then
+    echo "expected invalid split alpha to fail" >&2
+    exit 1
+  fi
+  grep -Fq -- "--split-alpha must be a numeric value in [0.5, 1]" "$stderr_log"
+}
+
+run_invalid_flow_start_mode_test() {
+  local stdout_log="$TEST_ROOT/invalid-flow-start.stdout.log"
+  local stderr_log="$TEST_ROOT/invalid-flow-start.stderr.log"
+
+  if bash "$RUNNER" --flow-start-mode delayed >"$stdout_log" 2>"$stderr_log"; then
+    echo "expected invalid flow start mode to fail" >&2
+    exit 1
+  fi
+  grep -Fq -- "--flow-start-mode must be random or zero" "$stderr_log"
+}
+
+run_invalid_flow_start_mean_test() {
+  local stdout_log="$TEST_ROOT/invalid-flow-start-mean.stdout.log"
+  local stderr_log="$TEST_ROOT/invalid-flow-start-mean.stderr.log"
+  local value
+
+  for value in 0 nan; do
+    if bash "$RUNNER" --flow-start-mean-us "$value" >"$stdout_log" 2>"$stderr_log"; then
+      echo "expected invalid flow start mean to fail: $value" >&2
+      exit 1
+    fi
+    grep -Fq -- "--flow-start-mean-us must be auto or a positive number" "$stderr_log"
+  done
+}
+
+help_output=$(bash "$RUNNER" --help)
+grep -Fq -- '--auto-summary' <<< "$help_output"
+grep -Fq -- '--ablation-groups' <<< "$help_output"
+grep -Fq -- '--auto-flow-size-cdf' <<< "$help_output"
+grep -Fq -- '--auto-heatmap' <<< "$help_output"
+grep -Fq -- '--split-alpha' <<< "$help_output"
+grep -Fq -- '--flow-start-mode' <<< "$help_output"
+grep -Fq -- '--flow-start-mean-us' <<< "$help_output"
+grep -Fq -- '--matrix-prepare-parallel' <<< "$help_output"
+
+run_invalid_split_alpha_test
+run_invalid_flow_start_mode_test
+run_invalid_flow_start_mean_test
+run_group_test comparison
+run_group_test ablation
+run_build_log_location_test
+printf 'traffic-matrix logging smoke test passed\n'
