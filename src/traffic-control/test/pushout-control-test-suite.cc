@@ -194,7 +194,9 @@ class PushoutControlFixture
                 ++total;
             }
         }
-        return total;
+        NS_ASSERT_MSG(total == m_voqManager->GetNCongestedVOQ(),
+                      "Incremental congested VOQ count should match the queue states");
+        return m_voqManager->GetNCongestedVOQ();
     }
 
     Ptr<PushoutAdmissionControl> GetAdmission() const

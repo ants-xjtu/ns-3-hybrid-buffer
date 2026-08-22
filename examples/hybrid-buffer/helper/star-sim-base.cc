@@ -30,6 +30,7 @@ StarSimBase::StarSimBase(std::string simName, Time start, Time stop)
     m_enableWCacheUsageTracing = false;
     m_enableDramBufferUsageTracing = false;
     m_enableTrafficManagerStatsTracing = false;
+    m_enableCongestedVoqTracing = false;
     m_enableVOQStatsTracing = false;
     m_enablePacketArrivalTracing = false;
     m_enablePacketReadLatencyTracing = false;
@@ -126,6 +127,13 @@ StarSimBase::EnableTrafficManagerStatsTracing()
 }
 
 void
+StarSimBase::EnableCongestedVoqTracing()
+{
+    NS_LOG_FUNCTION(this);
+    m_enableCongestedVoqTracing = true;
+}
+
+void
 StarSimBase::EnablePortThroughputTracing(Time measureWindow)
 {
     NS_LOG_FUNCTION(this);
@@ -181,6 +189,7 @@ StarSimBase::EnableAllTracing(Time measureWindow)
     EnableWCacheUsageTracing();
     EnableVOQStatsTracing();
     EnableTrafficManagerStatsTracing();
+    EnableCongestedVoqTracing();
     // EnablePortThroughputTracing(measureWindow);
     // EnablePacketReadLatencyTracing();
     EnablePacketArrivalTracing();
@@ -762,6 +771,20 @@ StarSimBase::TraceTrafficManager()
                                        MakeBoundCallback(&TraceTrafficManagerStats, stream));
         tm->TraceConnectWithoutContext("PacketEvict",
                                        MakeBoundCallback(&TraceTrafficManagerStats, stream));
+    }
+
+    if (m_enableCongestedVoqTracing)
+    {
+        AsciiTraceHelper ascii;
+        std::stringstream traceFname;
+        traceFname << "tm-congested-voq-" << m_simName << ".csv";
+        Ptr<OutputStreamWrapper> stream =
+            ascii.CreateFileStream(ResolveOutputPath(traceFname.str()));
+        *stream->GetStream() << "time,congested_voq_count" << std::endl;
+        TraceCongestedVoqCount(stream, voqManager->GetNCongestedVOQ(), m_router);
+
+        voqManager->TraceConnectWithoutContext("CongestedVoqCount",
+                                               MakeBoundCallback(&TraceCongestedVoqCount, stream));
     }
 
     if (m_enableVOQStatsTracing)

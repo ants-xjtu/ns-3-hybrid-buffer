@@ -20,11 +20,10 @@ NS_OBJECT_ENSURE_REGISTERED(ThemisAdmissionControl);
 TypeId
 ThemisAdmissionControl::GetTypeId()
 {
-    static TypeId tid =
-        TypeId("ns3::ThemisAdmissionControl")
-            .SetParent<AdmissionControl>()
-            .SetGroupName("TrafficControl")
-            .AddConstructor<ThemisAdmissionControl>();
+    static TypeId tid = TypeId("ns3::ThemisAdmissionControl")
+                            .SetParent<AdmissionControl>()
+                            .SetGroupName("TrafficControl")
+                            .AddConstructor<ThemisAdmissionControl>();
     return tid;
 }
 
@@ -49,7 +48,8 @@ ThemisAdmissionControl::DoCheckAdmission(Ptr<QueueDiscItem> item)
     Ptr<TrafficManager> tm = GetObject<TrafficManager>();
 
     NS_ASSERT_MSG(onChipBuffer, "ThemisAdmissionControl::DoCheckAdmission: on-chip buffer not set");
-    NS_ASSERT_MSG(offChipBuffer, "ThemisAdmissionControl::DoCheckAdmission: off-chip buffer not set");
+    NS_ASSERT_MSG(offChipBuffer,
+                  "ThemisAdmissionControl::DoCheckAdmission: off-chip buffer not set");
     NS_ASSERT_MSG(voqManager, "ThemisAdmissionControl::DoCheckAdmission: voq manager not set");
     NS_ASSERT_MSG(tm, "ThemisAdmissionControl::DoCheckAdmission: traffic manager not set");
 
@@ -69,18 +69,21 @@ ThemisAdmissionControl::DoCheckAdmission(Ptr<QueueDiscItem> item)
     uint32_t sramBufferRequired = (size + sramBufferSize - 1) / sramBufferSize;
     uint32_t wcacheChunkRequired = (size + wcacheChunkSize - 1) / wcacheChunkSize;
 
-    if (voqManager->GetNTotalBytes(voqId) + item->GetSize() > voqManager->GetMaxQueueSize(voqId)) {
+    if (voqManager->GetNTotalBytes(voqId) + item->GetSize() > voqManager->GetMaxQueueSize(voqId))
+    {
         return {AdmissionCheckResult::DROP, DropClass::AQM};
     }
 
     bool sramOnly = voqManager->GetSramOnlyFlag(voqId);
-    if (sramOnly) {
+    if (sramOnly)
+    {
         item->GetPacket()->SetSramBufferOccupy(sramBufferRequired);
         return {AdmissionCheckResult::ENQUEUE_SRAM, DropClass::NONE};
     }
 
-    uint64_t minRank = tm->GetThemisHbmMinRank();
-    if (rank < minRank) {
+    uint64_t minRank = tm->GetThemisHbmMinRank(port);
+    if (rank < minRank)
+    {
         item->GetPacket()->SetSramBufferOccupy(sramBufferRequired);
         return {AdmissionCheckResult::ENQUEUE_SRAM, DropClass::NONE};
     }
@@ -88,17 +91,18 @@ ThemisAdmissionControl::DoCheckAdmission(Ptr<QueueDiscItem> item)
     uint32_t freeWcache = offChipBuffer->GetNFreeWcacheCunck();
     uint32_t freeDramBundle = offChipBuffer->GetNFreeOffChipBuffer();
     uint32_t maxChunkNum = offChipBuffer->GetOffChipBufferSize() / wcacheChunkSize;
-    Ptr<DramBundle> openBundle = tm->GetThemisOpenDramBundle();
+    Ptr<DramBundle> openBundle = tm->GetThemisOpenDramBundle(port);
     // Keep admission aligned with PacketAdmissionChecked()'s Themis DRAM enqueue path.
-    bool needNewBundle =
-        (openBundle == nullptr) ||
-        (wcacheChunkRequired + openBundle->GetWcacheChunckOccupy() > maxChunkNum);
+    bool needNewBundle = (openBundle == nullptr) ||
+                         (wcacheChunkRequired + openBundle->GetWcacheChunckOccupy() > maxChunkNum);
 
-    if (freeWcache < wcacheChunkRequired) {
+    if (freeWcache < wcacheChunkRequired)
+    {
         return {AdmissionCheckResult::DROP, DropClass::DRAM};
     }
 
-    if (needNewBundle && freeDramBundle < 1) {
+    if (needNewBundle && freeDramBundle < 1)
+    {
         return {AdmissionCheckResult::DROP, DropClass::DRAM};
     }
 

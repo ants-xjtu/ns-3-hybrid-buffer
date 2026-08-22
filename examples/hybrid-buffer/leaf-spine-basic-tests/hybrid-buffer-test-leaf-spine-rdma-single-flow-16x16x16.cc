@@ -49,6 +49,12 @@ ConfigureBufferModel(LeafSpineSimHelper& simHelper, const std::string& bm)
         leafConfig.sramBufferNum = 64 << 10;
         spineConfig.sramBufferNum = 64 << 10;
     }
+    else if (leafConfig.ConfigureThemisVariant(bm))
+    {
+        spineConfig.ConfigureThemisVariant(bm);
+        leafConfig.sramBufferNum = 64 << 10;
+        spineConfig.sramBufferNum = 64 << 10;
+    }
     else if (strcasecmp(bm.c_str(), "occamy") == 0)
     {
         leafConfig.bufferModel = TrafficManagerConfig::BufferModel::SRAM_EVICT_DRAM;
@@ -165,7 +171,7 @@ main(int argc, char* argv[])
     CommandLine cmd(__FILE__);
     cmd.AddValue("SelfTest", "Run local script self-tests only.", selfTest);
     cmd.AddValue("SimName", "Simulation name used for the trace files.", simName);
-    cmd.AddValue("bm", "Buffer model: dt, bbm, occamy, dt-spill.", bm);
+    cmd.AddValue("bm", "Buffer model: dt, bbm, occamy, dt-spill, themis, themis-portwise.", bm);
     cmd.AddValue("OutputDir", "Directory for generated trace outputs.", outputDir);
     cmd.AddValue("SrcHost", "Source host id in [0,255].", srcHost);
     cmd.AddValue("DstHost", "Destination host id in [0,255].", dstHost);

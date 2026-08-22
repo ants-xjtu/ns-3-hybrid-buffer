@@ -30,6 +30,8 @@
 #include "ns3/unified-virtual-output-queue.h"
 #include "ns3/virtual-output-queue-manager.h"
 
+#include <vector>
+
 using namespace ns3;
 
 namespace
@@ -62,10 +64,13 @@ class DtControlTestItem : public QueueDiscItem
 class DtControlFixture
 {
   public:
-    DtControlFixture(TrafficManagerConfig::BufferModel bufferModel,
-                     TrafficManagerConfig::AdmissionPolicy admissionPolicy,
-                     TrafficManagerConfig::DramTriggerMode triggerMode =
-                         TrafficManagerConfig::DramTriggerMode::REACTIVE)
+    DtControlFixture(
+        TrafficManagerConfig::BufferModel bufferModel,
+        TrafficManagerConfig::AdmissionPolicy admissionPolicy,
+        TrafficManagerConfig::DramTriggerMode triggerMode =
+            TrafficManagerConfig::DramTriggerMode::REACTIVE,
+        TrafficManagerConfig::WcachePolicy wcachePolicy = TrafficManagerConfig::WcachePolicy::FIFO,
+        bool enablePerVoqBandwidthWeight = false)
     {
         TrafficManagerConfig config;
         config.nPort = 2;
@@ -74,6 +79,8 @@ class DtControlFixture
         config.bmPolicy = TrafficManagerConfig::BufferManagerPolicy::DT;
         config.admissionPolicy = admissionPolicy;
         config.dramTriggerMode = triggerMode;
+        config.wcachePolicy = wcachePolicy;
+        config.enablePerVoqBandwidthWeight = enablePerVoqBandwidthWeight;
         config.sramBufferSize = 256;
         config.sramBufferNum = 20;
         config.wcacheChunckSize = 1024;
@@ -149,6 +156,16 @@ class DtControlFixture
         m_voqManager->Enqueue(item, m_tm->MapVOQId(port, tc));
     }
 
+    void Dequeue(uint32_t credit, uint32_t port = 0, uint32_t tc = 0)
+    {
+        std::vector<Ptr<QueueDiscItem>> items;
+        uint32_t remainingCredit = credit;
+        const uint32_t id = m_tm->MapVOQId(port, tc);
+        bool success = m_voqManager->GetInternalQueue(id)->Dequeue(remainingCredit, items);
+        NS_ASSERT_MSG(success && !items.empty(),
+                      "DtControlFixture::Dequeue: expected a dequeued item");
+    }
+
     void SetState(VirtualOutputQueue::State state, uint32_t port = 0, uint32_t tc = 0)
     {
         m_voqManager->SetState(m_tm->MapVOQId(port, tc), state);
@@ -211,6 +228,16 @@ class DtControlFixture
     uint32_t GetEvictCount() const
     {
         return m_evictCount;
+    }
+
+    void SetStep(uint32_t step, uint32_t port = 0, uint32_t tc = 0)
+    {
+        m_voqManager->SetStep(m_tm->MapVOQId(port, tc), step);
+    }
+
+    uint64_t GetStep(uint32_t port = 0, uint32_t tc = 0) const
+    {
+        return m_voqManager->GetStep(m_tm->MapVOQId(port, tc));
     }
 
   private:
@@ -313,11 +340,11 @@ class DtReactiveTriggerRequiresQueueAboveLowThresholdTestCase : public TestCase
     }
 };
 
-class DtProactiveTriggerUsesQueueThresholdTestCase : public TestCase
+class DtProactiveUninitializedStepUsesDefaultDtThresholdTestCase : public TestCase
 {
   public:
-    DtProactiveTriggerUsesQueueThresholdTestCase()
-        : TestCase("DT proactive trigger uses the fixed per-queue byte threshold")
+    DtProactiveUninitializedStepUsesDefaultDtThresholdTestCase()
+        : TestCase("DT proactive uninitialized step uses the default DT threshold")
     {
     }
 
@@ -327,22 +354,20 @@ class DtProactiveTriggerUsesQueueThresholdTestCase : public TestCase
         DtControlFixture fixture(TrafficManagerConfig::BufferModel::SRAM_EVICT_DRAM,
                                  TrafficManagerConfig::AdmissionPolicy::SRAM_ONLY,
                                  TrafficManagerConfig::DramTriggerMode::PROACTIVE);
-        constexpr uint32_t highThreshold = 512 << 10;
-        fixture.SetEvictHighTh(highThreshold);
         fixture.SetEvictLowTh(1);
-        fixture.PreloadSram(14 * 256, 14);
+        fixture.PreloadSram(10 * 256, 10);
 
         fixture.GetEviction()->CheckEviction();
         NS_TEST_ASSERT_MSG_EQ(ToInt(fixture.GetState()),
                               ToInt(VirtualOutputQueue::State::STABLE),
-                              "Proactive mode must ignore the reactive occupancy threshold");
+                              "Uninitialized step must remain stable at the default DT threshold");
 
-        fixture.PreloadSram(highThreshold - (14 * 256), 1);
+        fixture.PreloadSram(1, 1);
         fixture.GetEviction()->CheckEviction();
         NS_TEST_ASSERT_MSG_EQ(
             ToInt(fixture.GetState()),
             ToInt(VirtualOutputQueue::State::CONGEST),
-            "Proactive mode should enter congestion at the configured high threshold");
+            "Uninitialized step must enter congestion above the default DT threshold");
     }
 };
 
@@ -362,7 +387,7 @@ class DtProactiveTriggerRequiresQueueAboveLowThresholdTestCase : public TestCase
                                  TrafficManagerConfig::DramTriggerMode::PROACTIVE);
         constexpr uint32_t lowThreshold = 1 << 20;
         fixture.SetEvictLowTh(lowThreshold);
-        fixture.PreloadSram(lowThreshold, 1);
+        fixture.PreloadSram(lowThreshold, 11);
 
         fixture.GetEviction()->CheckEviction();
         NS_TEST_ASSERT_MSG_EQ(
@@ -377,6 +402,60 @@ class DtProactiveTriggerRequiresQueueAboveLowThresholdTestCase : public TestCase
             ToInt(VirtualOutputQueue::State::CONGEST),
             "Proactive mode should enter congestion only after queue bytes exceed the low "
             "threshold");
+    }
+};
+
+class DtProactiveTriggerUsesEvictionClassesTestCase : public TestCase
+{
+  public:
+    DtProactiveTriggerUsesEvictionClassesTestCase()
+        : TestCase("DT proactive trigger uses step-based eviction classes")
+    {
+    }
+
+  private:
+    void DoRun() override
+    {
+        struct EvictionClass
+        {
+            uint32_t encodedWeight;
+            uint32_t stableOccupancy;
+        };
+
+        // With 20 SRAM units, these occupancies are the largest stable integer values for
+        // DT alphas 1/8, 1/4, 1/2, and 1. Adding one unit crosses each class threshold.
+        constexpr EvictionClass cases[] = {
+            {16, 2},
+            {31, 2},
+            {32, 4},
+            {63, 4},
+            {64, 6},
+            {127, 6},
+            {128, 10},
+            {255, 10},
+        };
+
+        for (const auto& test : cases)
+        {
+            DtControlFixture fixture(TrafficManagerConfig::BufferModel::DRAM_DIRECT,
+                                     TrafficManagerConfig::AdmissionPolicy::HYBRID,
+                                     TrafficManagerConfig::DramTriggerMode::PROACTIVE);
+            fixture.SetEvictLowTh(1);
+            fixture.SetStep(test.encodedWeight);
+
+            fixture.PreloadSram(1024, test.stableOccupancy);
+            fixture.GetEviction()->CheckEviction();
+            NS_TEST_ASSERT_MSG_EQ(ToInt(fixture.GetState()),
+                                  ToInt(VirtualOutputQueue::State::STABLE),
+                                  "DT proactive must remain stable at the class DT threshold");
+
+            fixture.PreloadSram(1, 1);
+            fixture.GetEviction()->CheckEviction();
+            NS_TEST_ASSERT_MSG_EQ(
+                ToInt(fixture.GetState()),
+                ToInt(VirtualOutputQueue::State::CONGEST),
+                "DT proactive must enter congestion above the class DT threshold");
+        }
     }
 };
 
@@ -749,6 +828,9 @@ class DtVariantConfigurationTestCase : public TestCase
         NS_TEST_ASSERT_MSG_EQ(static_cast<int>(config.dramTriggerMode),
                               static_cast<int>(TrafficManagerConfig::DramTriggerMode::REACTIVE),
                               "dt must use reactive congestion detection");
+        NS_TEST_ASSERT_MSG_EQ(config.enablePerVoqBandwidthWeight,
+                              false,
+                              "dt must disable per-VOQ bandwidth weights by default");
         NS_TEST_ASSERT_MSG_EQ(config.ConfigureDtVariant("dt-evict"),
                               true,
                               "legacy dt-evict alias missing");
@@ -760,6 +842,9 @@ class DtVariantConfigurationTestCase : public TestCase
         NS_TEST_ASSERT_MSG_EQ(static_cast<int>(config.admissionPolicy),
                               static_cast<int>(TrafficManagerConfig::AdmissionPolicy::HYBRID),
                               "dt-spill must allow direct DRAM admission");
+        NS_TEST_ASSERT_MSG_EQ(config.enablePerVoqBandwidthWeight,
+                              false,
+                              "dt-spill must disable per-VOQ bandwidth weights by default");
 
         NS_TEST_ASSERT_MSG_EQ(config.ConfigureDtVariant("dt-bandwidth-aware"),
                               true,
@@ -775,6 +860,9 @@ class DtVariantConfigurationTestCase : public TestCase
         NS_TEST_ASSERT_MSG_EQ(static_cast<int>(config.dramTriggerMode),
                               static_cast<int>(TrafficManagerConfig::DramTriggerMode::REACTIVE),
                               "dt-bandwidth-aware must retain reactive DT congestion detection");
+        NS_TEST_ASSERT_MSG_EQ(config.enablePerVoqBandwidthWeight,
+                              true,
+                              "dt-bandwidth-aware must enable per-VOQ bandwidth weights");
 
         NS_TEST_ASSERT_MSG_EQ(config.ConfigureDtVariant("dt-proactive"),
                               true,
@@ -784,7 +872,94 @@ class DtVariantConfigurationTestCase : public TestCase
                               "dt-proactive must retain ordinary DT scheduling");
         NS_TEST_ASSERT_MSG_EQ(static_cast<int>(config.dramTriggerMode),
                               static_cast<int>(TrafficManagerConfig::DramTriggerMode::PROACTIVE),
-                              "dt-proactive must use the configured VOQ high threshold");
+                              "dt-proactive must use step-based DT thresholds");
+        NS_TEST_ASSERT_MSG_EQ(config.enablePerVoqBandwidthWeight,
+                              true,
+                              "dt-proactive must enable per-VOQ bandwidth weights");
+    }
+};
+
+class DtDisabledPerVoqBandwidthWeightDoesNotUpdateWeightTestCase : public TestCase
+{
+  public:
+    DtDisabledPerVoqBandwidthWeightDoesNotUpdateWeightTestCase()
+        : TestCase("DT disabled per-VOQ bandwidth weight preserves the encoded weight")
+    {
+    }
+
+  private:
+    void DoRun() override
+    {
+        DtControlFixture fixture(TrafficManagerConfig::BufferModel::DRAM_DIRECT,
+                                 TrafficManagerConfig::AdmissionPolicy::HYBRID,
+                                 TrafficManagerConfig::DramTriggerMode::REACTIVE,
+                                 TrafficManagerConfig::WcachePolicy::BANDWIDTH_AWARE,
+                                 false);
+        constexpr uint32_t initialStep = 7;
+        fixture.SetStep(initialStep);
+        fixture.GetEviction()->SetUpdateThreshold(1);
+        fixture.PreloadSram(1, 1);
+
+        fixture.GetEviction()->CheckEviction();
+
+        NS_TEST_ASSERT_MSG_EQ(fixture.GetStep(),
+                              static_cast<uint64_t>(initialStep),
+                              "Disabled per-VOQ bandwidth weight must preserve the encoded weight");
+    }
+};
+
+class DtWeightCalculationRoundsDownTestCase : public TestCase
+{
+  public:
+    DtWeightCalculationRoundsDownTestCase()
+        : TestCase("DT weight calculation rounds the score down")
+    {
+    }
+
+  private:
+    void DoRun() override
+    {
+        DtControlFixture fixture(TrafficManagerConfig::BufferModel::DRAM_DIRECT,
+                                 TrafficManagerConfig::AdmissionPolicy::HYBRID,
+                                 TrafficManagerConfig::DramTriggerMode::PROACTIVE,
+                                 TrafficManagerConfig::WcachePolicy::FIFO,
+                                 true);
+        fixture.GetEviction()->SetUpdateThreshold(10);
+        fixture.PreloadSram(2, 1);
+        fixture.PreloadSram(6, 1);
+        fixture.Dequeue(2);
+
+        // score = (10 * 16) / (8 - 2) = 26.666..., so step must be 26, not 27.
+        fixture.GetEviction()->CheckEviction();
+
+        NS_TEST_ASSERT_MSG_EQ(fixture.GetStep(), 26u, "DT weight score must be rounded down");
+    }
+};
+
+class DtEnabledPerVoqBandwidthWeightUpdatesWeightWithFifoTestCase : public TestCase
+{
+  public:
+    DtEnabledPerVoqBandwidthWeightUpdatesWeightWithFifoTestCase()
+        : TestCase("DT enabled per-VOQ bandwidth weight updates with FIFO WCache")
+    {
+    }
+
+  private:
+    void DoRun() override
+    {
+        DtControlFixture fixture(TrafficManagerConfig::BufferModel::DRAM_DIRECT,
+                                 TrafficManagerConfig::AdmissionPolicy::HYBRID,
+                                 TrafficManagerConfig::DramTriggerMode::PROACTIVE,
+                                 TrafficManagerConfig::WcachePolicy::FIFO,
+                                 true);
+        fixture.GetEviction()->SetUpdateThreshold(1);
+        fixture.PreloadSram(1, 1);
+
+        fixture.GetEviction()->CheckEviction();
+
+        NS_TEST_ASSERT_MSG_EQ(fixture.GetStep(),
+                              16u,
+                              "Enabled per-VOQ bandwidth weight must update under FIFO WCache");
     }
 };
 
@@ -803,12 +978,19 @@ static class DtControlTestSuite : public TestSuite
         : TestSuite("dt-control", UNIT)
     {
         AddTestCase(new DtVariantConfigurationTestCase(), TestCase::QUICK);
+        AddTestCase(new DtDisabledPerVoqBandwidthWeightDoesNotUpdateWeightTestCase(),
+                    TestCase::QUICK);
+        AddTestCase(new DtWeightCalculationRoundsDownTestCase(), TestCase::QUICK);
+        AddTestCase(new DtEnabledPerVoqBandwidthWeightUpdatesWeightWithFifoTestCase(),
+                    TestCase::QUICK);
         AddTestCase(new DtReactiveTriggerUsesEvictAlphaForSramEvictDramTestCase(), TestCase::QUICK);
         AddTestCase(new DtReactiveTriggerUsesEvictAlphaForDramDirectTestCase(), TestCase::QUICK);
         AddTestCase(new DtReactiveTriggerRequiresQueueAboveLowThresholdTestCase(), TestCase::QUICK);
-        AddTestCase(new DtProactiveTriggerUsesQueueThresholdTestCase(), TestCase::QUICK);
+        AddTestCase(new DtProactiveUninitializedStepUsesDefaultDtThresholdTestCase(),
+                    TestCase::QUICK);
         AddTestCase(new DtProactiveTriggerRequiresQueueAboveLowThresholdTestCase(),
                     TestCase::QUICK);
+        AddTestCase(new DtProactiveTriggerUsesEvictionClassesTestCase(), TestCase::QUICK);
         AddTestCase(new DtEvictionClearsCongestionAtLowThresholdTestCase(), TestCase::QUICK);
         AddTestCase(new DtAdmissionSramOnlyUsesDropThresholdTestCase(), TestCase::QUICK);
         AddTestCase(new DtAdmissionHybridStableUsesSramTestCase(), TestCase::QUICK);

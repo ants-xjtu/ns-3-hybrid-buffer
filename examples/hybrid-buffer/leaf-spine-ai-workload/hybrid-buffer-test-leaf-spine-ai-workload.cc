@@ -276,11 +276,8 @@ ConfigureSingleBufferModel(TrafficManagerConfig config,
             config.sramBufferNum = 64 << 10;
         }
     }
-    else if (strcasecmp(bm.c_str(), "themis") == 0)
+    else if (config.ConfigureThemisVariant(bm))
     {
-        config.bufferModel = TrafficManagerConfig::BufferModel::DRAM_DIRECT;
-        config.bmPolicy = TrafficManagerConfig::BufferManagerPolicy::THEMIS;
-        config.admissionPolicy = TrafficManagerConfig::AdmissionPolicy::HYBRID;
         if (!keepFixedConfig)
         {
             config.sramBufferNum = 64 << 10;

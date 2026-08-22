@@ -3,11 +3,13 @@
 #include "eviction-control.h"
 #include "off-chip-buffer.h"
 #include "on-chip-buffer.h"
+#include "proactive-eviction-threshold.h"
 #include "traffic-manager.h"
 #include "virtual-output-queue-manager.h"
 
 #include "ns3/uinteger.h"
 
+#include <cmath>
 #include <cstdint>
 
 namespace ns3
@@ -94,7 +96,7 @@ BandwidthAwareEvictionControl::DoCheckEviction()
 
         uint64_t arrivalBytes = voqManager->GetNPeriodArrivalBytes(id);
         uint64_t dequeueBytes = voqManager->GetNPeriodDequeudBytes(id);
-        if (config.wcachePolicy == TrafficManagerConfig::WcachePolicy::BANDWIDTH_AWARE &&
+        if (config.enablePerVoqBandwidthWeight &&
             arrivalBytes + dequeueBytes >= m_weightUpdateThreshold)
         {
             // update weight
@@ -115,7 +117,6 @@ BandwidthAwareEvictionControl::DoCheckEviction()
         // double congestionAlpha = 1.0;
 
         uint64_t sramBufferOccupy = voqManager->GetNSramBufferOccupy(id);
-        uint64_t evictHighTh = voqManager->GetEvictHighTh(id);
         uint64_t evictLowTh = voqManager->GetEvictLowTh(id);
 
         VirtualOutputQueue::State state = voqManager->GetState(id);
@@ -131,7 +132,10 @@ BandwidthAwareEvictionControl::DoCheckEviction()
             }
             else
             {
-                congested = totalBytes >= evictHighTh && aboveLowThreshold;
+                uint32_t step = voqManager->GetStep(id);
+                double proactiveAlpha = CalculateProactiveDTEvictAlpha(step);
+                congested =
+                    sramBufferOccupy > proactiveAlpha * sramBufferRemain && aboveLowThreshold;
             }
             if (congested)
             {
@@ -190,12 +194,12 @@ BandwidthAwareEvictionControl::ComputeWeight(uint32_t id,
 
     // weight map
     uint32_t step = 0;
-    uint32_t maxStep = 256;
+    uint32_t maxStep = 255;
     uint32_t minStep = 1;
     uint32_t factor = 4; // scale to 16
 
     // std::cout << diff << ", " << th << std::endl;
-    step = std::round((double)(th << factor) / diff);
+    step = std::floor(static_cast<double>(th << factor) / diff);
     step = std::max(step, minStep);
     step = std::min(step, maxStep);
 

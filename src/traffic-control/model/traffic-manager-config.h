@@ -58,6 +58,12 @@ struct TrafficManagerConfig
         FIFO,
     };
 
+    enum class ThemisVariant
+    {
+        LEGACY,
+        PORTWISE,
+    };
+
     static std::string ToString(TrafficManagerConfig::BufferManagerPolicy policy);
     static std::string ToString(TrafficManagerConfig::AdmissionPolicy policy);
     static std::string ToString(TrafficManagerConfig::BufferModel model);
@@ -89,6 +95,11 @@ struct TrafficManagerConfig
     AdmissionPolicy admissionPolicy;
     DramTriggerMode dramTriggerMode;
     WcachePolicy wcachePolicy;
+    // Calculate a bandwidth-derived weight for each VOQ independently of WCache placement.
+    bool enablePerVoqBandwidthWeight;
+    ThemisVariant themisVariant;
+    double themisPortwiseSwapOutAlpha;
+    double themisPortwiseSwapInAlpha;
     // qos
     ScheduleHierarchy schedulerHierarchy;
 
@@ -104,6 +115,8 @@ struct TrafficManagerConfig
     bool ConfigureDtVariant(const std::string& name);
 
     bool ConfigureBbmVariant(const std::string& name);
+
+    bool ConfigureThemisVariant(const std::string& name);
 
     bool UsesOffChipBuffer() const;
 };

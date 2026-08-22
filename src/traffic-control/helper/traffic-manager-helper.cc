@@ -21,7 +21,9 @@
 
 #include "ns3/DT-admission-control.h"
 #include "ns3/DT-eviction-control.h"
+#include "ns3/abort.h"
 #include "ns3/bandwidth-aware-eviction-control.h"
+#include "ns3/data-rate.h"
 #include "ns3/hybrid-virtual-output-queue.h"
 #include "ns3/log.h"
 #include "ns3/string.h"
@@ -30,8 +32,35 @@
 #include "ns3/themis-virtual-output-queue.h"
 #include "ns3/unified-virtual-output-queue.h"
 
+#include <cstdint>
+#include <vector>
+
 namespace ns3
 {
+
+namespace
+{
+
+// Base eviction thresholds are the bytes transmitted by the egress link in these windows.
+constexpr uint64_t BASE_EVICT_LOW_WINDOW_NS = 10'000;  // 10 us
+constexpr uint64_t BASE_EVICT_HIGH_WINDOW_NS = 80'000; // 20 us
+constexpr uint64_t BITS_PER_BYTE = 8;
+constexpr uint64_t NANOSECONDS_PER_SECOND = 1'000'000'000;
+constexpr uint64_t BITS_PER_BYTE_SECOND = BITS_PER_BYTE * NANOSECONDS_PER_SECOND;
+
+uint64_t
+BytesTransmittedInWindow(const DataRate& rate, uint64_t windowNs)
+{
+    // Evaluate rate * window / 8 using integer arithmetic.  Splitting the rate avoids
+    // overflowing the intermediate product for large but valid uint64_t bit rates.
+    const uint64_t bitsPerSecond = rate.GetBitRate();
+    const uint64_t wholeBytesPerNanosecond = bitsPerSecond / BITS_PER_BYTE_SECOND;
+    const uint64_t remainingBitsPerSecond = bitsPerSecond % BITS_PER_BYTE_SECOND;
+    return wholeBytesPerNanosecond * windowNs +
+           (remainingBitsPerSecond * windowNs) / BITS_PER_BYTE_SECOND;
+}
+
+} // namespace
 
 NS_LOG_COMPONENT_DEFINE("TrafficManagerHelper");
 
@@ -194,6 +223,9 @@ TrafficManagerHelper::Install(Ptr<Node> node)
     NS_ASSERT_MSG(voqManager, "TrafficManagerHelper::Install: create voq manager failed");
 
     std::cout << "voqs: " << voqManager->GetNVOQ() << std::endl;
+    std::vector<bool> evictThresholdsChecked(tm->GetNPort(), false);
+    std::vector<uint64_t> evictLowThresholds(tm->GetNPort());
+    std::vector<uint64_t> evictHighThresholds(tm->GetNPort());
     for (uint32_t i = 0; i < voqManager->GetNVOQ(); i++)
     {
         // only support one queue per priority now
@@ -220,8 +252,42 @@ TrafficManagerHelper::Install(Ptr<Node> node)
         queue->SetId(i);
         voqManager->AddInternalQueue(queue);
 
-        queue->SetEvictHighTh(VirtualOutputQueue::DEFAULT_EVICT_HIGH_TH);
-        queue->SetEvictLowTh(VirtualOutputQueue::DEFAULT_EVICT_LOW_TH);
+        const uint32_t port = tm->MapVOQPort(i);
+        NS_ABORT_MSG_IF(port >= tm->GetNPort(),
+                        "TrafficManagerHelper::Install: VOQ maps to an invalid port " << port);
+        if (!evictThresholdsChecked[port])
+        {
+            evictThresholdsChecked[port] = true;
+            NS_ABORT_MSG_IF(port >= node->GetNDevices(),
+                            "TrafficManagerHelper::Install: VOQ port " << port
+                                                                       << " has no NetDevice");
+            Ptr<NetDevice> device = node->GetDevice(port);
+            NS_ABORT_MSG_IF(!device,
+                            "TrafficManagerHelper::Install: VOQ port " << port
+                                                                       << " has a null NetDevice");
+
+            DataRateValue rateValue;
+            NS_ABORT_MSG_UNLESS(device->GetAttributeFailSafe("DataRate", rateValue),
+                                "TrafficManagerHelper::Install: egress device for port "
+                                    << port << " has no DataRate attribute");
+            const DataRate egressRate = rateValue.Get();
+            NS_ABORT_MSG_IF(egressRate.GetBitRate() == 0,
+                            "TrafficManagerHelper::Install: egress DataRate for port "
+                                << port << " must be positive");
+
+            const uint64_t lowThreshold =
+                BytesTransmittedInWindow(egressRate, BASE_EVICT_LOW_WINDOW_NS);
+            const uint64_t highThreshold =
+                BytesTransmittedInWindow(egressRate, BASE_EVICT_HIGH_WINDOW_NS);
+            NS_ABORT_MSG_IF(lowThreshold == 0 || highThreshold <= lowThreshold,
+                            "TrafficManagerHelper::Install: invalid eviction thresholds for port "
+                                << port << ": low=" << lowThreshold << ", high=" << highThreshold);
+            evictLowThresholds[port] = lowThreshold;
+            evictHighThresholds[port] = highThreshold;
+        }
+
+        queue->SetEvictHighTh(evictHighThresholds[port]);
+        queue->SetEvictLowTh(evictLowThresholds[port]);
     }
 
     std::cout << "config sram only queue" << std::endl;

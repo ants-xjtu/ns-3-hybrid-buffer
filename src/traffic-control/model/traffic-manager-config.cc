@@ -32,6 +32,10 @@ TrafficManagerConfig::TrafficManagerConfig()
       admissionPolicy(AdmissionPolicy::SRAM_ONLY),
       dramTriggerMode(DramTriggerMode::REACTIVE),
       wcachePolicy(WcachePolicy::FIFO),
+      enablePerVoqBandwidthWeight(false),
+      themisVariant(ThemisVariant::LEGACY),
+      themisPortwiseSwapOutAlpha(4.0),
+      themisPortwiseSwapInAlpha(0.5),
       schedulerHierarchy(ScheduleHierarchy::DEFAULT)
 {
     NS_LOG_FUNCTION(this);
@@ -62,11 +66,16 @@ TrafficManagerConfig::Print(std::ostream& os) const
        << "BM Policy: " << ToString(bmPolicy) << std::endl
        << "Admission Policy: " << ToString(admissionPolicy) << std::endl
        << "DRAM Trigger: "
-       << (dramTriggerMode == DramTriggerMode::PROACTIVE ? "Proactive-VOQ-HighTh" : "Reactive-DT")
+       << (dramTriggerMode == DramTriggerMode::PROACTIVE ? "Proactive-Step-DT" : "Reactive-DT")
        << std::endl
        << "WCache Policy: "
-       << (wcachePolicy == WcachePolicy::BANDWIDTH_AWARE ? "Bandwidth-Aware" : "FIFO")
+       << (wcachePolicy == WcachePolicy::BANDWIDTH_AWARE ? "Bandwidth-Aware" : "FIFO") << std::endl
+       << "Per-VOQ Bandwidth Weight: " << (enablePerVoqBandwidthWeight ? "Enabled" : "Disabled")
        << std::endl
+       << "Themis Variant: " << (themisVariant == ThemisVariant::PORTWISE ? "Portwise" : "Legacy")
+       << std::endl
+       << "Themis Portwise Swap-Out Alpha: " << themisPortwiseSwapOutAlpha << std::endl
+       << "Themis Portwise Swap-In Alpha: " << themisPortwiseSwapInAlpha << std::endl
        << "Scheduler Hierarchy: " << ToString(schedulerHierarchy) << std::endl;
 
     os << std::endl;
@@ -75,6 +84,13 @@ TrafficManagerConfig::Print(std::ostream& os) const
 void
 TrafficManagerConfig::CheckValid()
 {
+    if (bmPolicy == BufferManagerPolicy::THEMIS && themisVariant == ThemisVariant::PORTWISE)
+    {
+        NS_ASSERT_MSG(
+            themisPortwiseSwapOutAlpha > themisPortwiseSwapInAlpha,
+            "TrafficManagerConfig::CheckValid: Themis swap-out alpha must exceed swap-in alpha");
+    }
+
     if (bmPolicy == BufferManagerPolicy::THEMIS)
     {
         NS_ASSERT_MSG(bufferModel == BufferModel::DRAM_DIRECT,
@@ -118,6 +134,7 @@ TrafficManagerConfig::ConfigureDtVariant(const std::string& name)
     admissionPolicy = AdmissionPolicy::SRAM_ONLY;
     dramTriggerMode = DramTriggerMode::REACTIVE;
     wcachePolicy = WcachePolicy::FIFO;
+    enablePerVoqBandwidthWeight = false;
 
     if (variant == "dt-spill")
     {
@@ -127,10 +144,12 @@ TrafficManagerConfig::ConfigureDtVariant(const std::string& name)
     else if (variant == "dt-bandwidth-aware")
     {
         wcachePolicy = WcachePolicy::BANDWIDTH_AWARE;
+        enablePerVoqBandwidthWeight = true;
     }
     else if (variant == "dt-proactive")
     {
         dramTriggerMode = DramTriggerMode::PROACTIVE;
+        enablePerVoqBandwidthWeight = true;
     }
 
     return true;
@@ -157,6 +176,7 @@ TrafficManagerConfig::ConfigureBbmVariant(const std::string& name)
     admissionPolicy = AdmissionPolicy::HYBRID;
     dramTriggerMode = DramTriggerMode::PROACTIVE;
     wcachePolicy = WcachePolicy::BANDWIDTH_AWARE;
+    enablePerVoqBandwidthWeight = true;
 
     if (variant == "bbm-reactive")
     {
@@ -171,6 +191,27 @@ TrafficManagerConfig::ConfigureBbmVariant(const std::string& name)
     {
         wcachePolicy = WcachePolicy::FIFO;
     }
+
+    return true;
+}
+
+bool
+TrafficManagerConfig::ConfigureThemisVariant(const std::string& name)
+{
+    std::string variant = name;
+    std::transform(variant.begin(), variant.end(), variant.begin(), [](unsigned char c) {
+        return std::tolower(c);
+    });
+
+    if (variant != "themis" && variant != "themis-portwise")
+    {
+        return false;
+    }
+
+    bmPolicy = BufferManagerPolicy::THEMIS;
+    bufferModel = BufferModel::DRAM_DIRECT;
+    admissionPolicy = AdmissionPolicy::HYBRID;
+    themisVariant = variant == "themis-portwise" ? ThemisVariant::PORTWISE : ThemisVariant::LEGACY;
 
     return true;
 }

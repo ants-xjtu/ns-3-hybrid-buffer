@@ -118,6 +118,11 @@ main(int argc, char* argv[])
     else if (simHelper.ConfigureBbmVariant(bm))
     {
     }
+    else if (TrafficManagerConfig routerConfig = simHelper.GetRouterConfig();
+             routerConfig.ConfigureThemisVariant(bm))
+    {
+        simHelper.SetRouterConfig(routerConfig);
+    }
     else if (strcasecmp(bm.c_str(), "occamy") == 0)
     {
         simHelper.SetBufferModel(TrafficManagerConfig::BufferModel::SRAM_EVICT_DRAM);

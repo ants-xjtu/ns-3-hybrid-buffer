@@ -3,6 +3,7 @@
 #include "eviction-control.h"
 #include "off-chip-buffer.h"
 #include "on-chip-buffer.h"
+#include "proactive-eviction-threshold.h"
 #include "traffic-manager.h"
 #include "virtual-output-queue-manager.h"
 #include "virtual-output-queue.h"
@@ -76,8 +77,9 @@ DTEvictionControl::DoCheckEviction()
     NS_ASSERT_MSG(voqManager, "DTEvictionControl::DoCheckEviction: voq manager not set");
     NS_ASSERT_MSG(tm, "DTEvictionControl::DoCheckEviction: traffic manager not set");
 
-    if (tm->GetConfig().bmPolicy == TrafficManagerConfig::BufferManagerPolicy::DT &&
-        tm->GetConfig().wcachePolicy == TrafficManagerConfig::WcachePolicy::BANDWIDTH_AWARE)
+    const TrafficManagerConfig& config = tm->GetConfig();
+    if (config.bmPolicy == TrafficManagerConfig::BufferManagerPolicy::DT &&
+        config.wcachePolicy == TrafficManagerConfig::WcachePolicy::BANDWIDTH_AWARE)
     {
         return DoCheckBandwidthAwareEviction();
     }
@@ -99,8 +101,24 @@ DTEvictionControl::DoCheckEviction()
         uint32_t tc = tm->MapVOQTC(id);
         double congestionAlpha = tm->GetPriorityDTEvictAlpha(tc);
 
+        if (config.enablePerVoqBandwidthWeight)
+        {
+            if (totalByte == 0)
+            {
+                voqManager->SetLastRank(id, 0);
+            }
+
+            uint64_t arrivalBytes = voqManager->GetNPeriodArrivalBytes(id);
+            uint64_t dequeueBytes = voqManager->GetNPeriodDequeudBytes(id);
+            if (arrivalBytes + dequeueBytes >= m_weightUpdateThreshold)
+            {
+                voqManager->SetStep(id, ComputeWeight(arrivalBytes, dequeueBytes));
+                voqManager->ClearNPeriodArrivalBytes(id);
+                voqManager->ClearNPeriodDequeuedBytes(id);
+            }
+        }
+
         bool sramOnly = voqManager->GetSramOnlyFlag(id);
-        uint64_t evictHighTh = voqManager->GetEvictHighTh(id);
         uint64_t evictLowTh = voqManager->GetEvictLowTh(id);
 
         if (!sramOnly)
@@ -109,10 +127,12 @@ DTEvictionControl::DoCheckEviction()
             {
                 bool congested = false;
                 bool aboveLowThreshold = totalByte > evictLowTh;
-                if (tm->GetConfig().dramTriggerMode ==
-                    TrafficManagerConfig::DramTriggerMode::PROACTIVE)
+                if (config.dramTriggerMode == TrafficManagerConfig::DramTriggerMode::PROACTIVE)
                 {
-                    congested = totalByte >= evictHighTh && aboveLowThreshold;
+                    uint32_t encodedWeight = voqManager->GetStep(id);
+                    double proactiveAlpha = CalculateProactiveDTEvictAlpha(encodedWeight);
+                    congested =
+                        (sramBufferOccupy > proactiveAlpha * sramBufferRemain) && aboveLowThreshold;
                 }
                 else
                 {
@@ -135,7 +155,7 @@ DTEvictionControl::DoCheckEviction()
     }
 
     // DRAM_DIRECT only redirects new arrivals; it must not push SRAM packets out.
-    if (tm->GetConfig().bufferModel != TrafficManagerConfig::BufferModel::SRAM_EVICT_DRAM)
+    if (config.bufferModel != TrafficManagerConfig::BufferModel::SRAM_EVICT_DRAM)
     {
         return false;
     }
@@ -180,7 +200,7 @@ DTEvictionControl::DoCheckBandwidthAwareEviction()
 
         uint64_t arrivalBytes = voqManager->GetNPeriodArrivalBytes(id);
         uint64_t dequeueBytes = voqManager->GetNPeriodDequeudBytes(id);
-        if (config.wcachePolicy == TrafficManagerConfig::WcachePolicy::BANDWIDTH_AWARE &&
+        if (config.enablePerVoqBandwidthWeight &&
             arrivalBytes + dequeueBytes >= m_weightUpdateThreshold)
         {
             uint32_t step = ComputeWeight(arrivalBytes, dequeueBytes);
@@ -197,7 +217,6 @@ DTEvictionControl::DoCheckBandwidthAwareEviction()
         uint32_t tc = tm->MapVOQTC(id);
         double congestionAlpha = tm->GetPriorityDTEvictAlpha(tc);
         uint64_t sramBufferOccupy = voqManager->GetNSramBufferOccupy(id);
-        uint64_t evictHighTh = voqManager->GetEvictHighTh(id);
         uint64_t evictLowTh = voqManager->GetEvictLowTh(id);
         VirtualOutputQueue::State state = voqManager->GetState(id);
 
@@ -212,7 +231,10 @@ DTEvictionControl::DoCheckBandwidthAwareEviction()
             }
             else
             {
-                congested = totalBytes >= evictHighTh && aboveLowThreshold;
+                uint32_t encodedWeight = voqManager->GetStep(id);
+                double proactiveAlpha = CalculateProactiveDTEvictAlpha(encodedWeight);
+                congested =
+                    (sramBufferOccupy > proactiveAlpha * sramBufferRemain) && aboveLowThreshold;
             }
             if (congested)
             {
@@ -265,10 +287,10 @@ DTEvictionControl::ComputeWeight(uint64_t arrivalBytes, uint64_t dequeueBytes)
                   "DTEvictionControl::ComputeWeight: diff error");
     diff = std::min(diff, th);
 
-    constexpr uint32_t maxStep = 256;
+    constexpr uint32_t maxStep = 255;
     constexpr uint32_t minStep = 1;
     constexpr uint32_t factor = 4;
-    uint32_t step = std::round(static_cast<double>(th << factor) / diff);
+    uint32_t step = std::floor(static_cast<double>(th << factor) / diff);
     step = std::max(step, minStep);
     step = std::min(step, maxStep);
 

@@ -14,11 +14,10 @@ NS_OBJECT_ENSURE_REGISTERED(ThemisEvictionControl);
 TypeId
 ThemisEvictionControl::GetTypeId()
 {
-    static TypeId tid =
-        TypeId("ns3::ThemisEvictionControl")
-            .SetParent<EvictionControl>()
-            .SetGroupName("TrafficControl")
-            .AddConstructor<ThemisEvictionControl>();
+    static TypeId tid = TypeId("ns3::ThemisEvictionControl")
+                            .SetParent<EvictionControl>()
+                            .SetGroupName("TrafficControl")
+                            .AddConstructor<ThemisEvictionControl>();
     return tid;
 }
 
@@ -40,7 +39,7 @@ ThemisEvictionControl::DoCheckEviction()
     Ptr<TrafficManager> tm = GetObject<TrafficManager>();
     NS_ASSERT_MSG(tm, "ThemisEvictionControl::DoCheckEviction: traffic manager not set");
 
-    return tm->ShouldStartThemisSwapOut() || tm->ShouldStartThemisSwapIn();
+    return tm->ShouldStartThemisMigration();
 }
 
 } // namespace ns3

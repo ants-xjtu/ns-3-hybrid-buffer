@@ -30,6 +30,8 @@
 #include "ns3/unified-virtual-output-queue.h"
 #include "ns3/virtual-output-queue-manager.h"
 
+#include <vector>
+
 using namespace ns3;
 
 namespace
@@ -65,8 +67,8 @@ class BandwidthAwareControlFixture
     explicit BandwidthAwareControlFixture(
         TrafficManagerConfig::DramTriggerMode trigger =
             TrafficManagerConfig::DramTriggerMode::PROACTIVE,
-        TrafficManagerConfig::WcachePolicy wcachePolicy =
-            TrafficManagerConfig::WcachePolicy::FIFO)
+        TrafficManagerConfig::WcachePolicy wcachePolicy = TrafficManagerConfig::WcachePolicy::FIFO,
+        bool enablePerVoqBandwidthWeight = false)
     {
         TrafficManagerConfig config;
         config.nPort = 2;
@@ -82,6 +84,7 @@ class BandwidthAwareControlFixture
         config.dramBufferNum = 8;
         config.dramTriggerMode = trigger;
         config.wcachePolicy = wcachePolicy;
+        config.enablePerVoqBandwidthWeight = enablePerVoqBandwidthWeight;
 
         m_tm = CreateObject<TrafficManager>();
         m_tm->SetConfig(config);
@@ -174,6 +177,41 @@ class BandwidthAwareControlFixture
         m_tm->SetPriorityDTEvictAlpha(tc, alpha);
     }
 
+    void SetStep(uint32_t step, uint32_t port = 0, uint32_t tc = 0)
+    {
+        m_voqManager->SetStep(m_tm->MapVOQId(port, tc), step);
+    }
+
+    uint32_t GetStep(uint32_t port = 0, uint32_t tc = 0) const
+    {
+        return m_voqManager->GetStep(m_tm->MapVOQId(port, tc));
+    }
+
+    void SetWeightUpdateTh(uint64_t threshold)
+    {
+        m_eviction->SetUpdateThreshold(threshold);
+    }
+
+    uint64_t GetPeriodArrivalBytes(uint32_t port = 0, uint32_t tc = 0) const
+    {
+        return m_voqManager->GetNPeriodArrivalBytes(m_tm->MapVOQId(port, tc));
+    }
+
+    uint64_t GetPeriodDequeuedBytes(uint32_t port = 0, uint32_t tc = 0) const
+    {
+        return m_voqManager->GetNPeriodDequeudBytes(m_tm->MapVOQId(port, tc));
+    }
+
+    void Dequeue(uint32_t credit, uint32_t port = 0, uint32_t tc = 0)
+    {
+        std::vector<Ptr<QueueDiscItem>> items;
+        uint32_t remainingCredit = credit;
+        const uint32_t id = m_tm->MapVOQId(port, tc);
+        bool success = m_voqManager->GetInternalQueue(id)->Dequeue(remainingCredit, items);
+        NS_ASSERT_MSG(success && !items.empty(),
+                      "BandwidthAwareControlFixture::Dequeue: expected a dequeued item");
+    }
+
     void SetOpenDramBundle(uint32_t wcacheChunckOccupy,
                            uint64_t rank = 0,
                            uint32_t port = 0,
@@ -226,7 +264,6 @@ class BandwidthAwareEvictionUsesDtEvictThresholdTestCase : public TestCase
     void DoRun() override
     {
         BandwidthAwareControlFixture fixture(TrafficManagerConfig::DramTriggerMode::REACTIVE);
-        fixture.SetPriorityDTEvictAlpha(1.0);
         fixture.SetEvictLowTh(1);
         fixture.PreloadSram(11 * 256, 11);
 
@@ -252,10 +289,9 @@ class BandwidthAwareReactiveTriggerRequiresQueueAboveLowThresholdTestCase : publ
     void DoRun() override
     {
         BandwidthAwareControlFixture fixture(TrafficManagerConfig::DramTriggerMode::REACTIVE);
-        fixture.SetPriorityDTEvictAlpha(1.0);
-        constexpr uint32_t lowThreshold = 11 * 256;
+        constexpr uint32_t lowThreshold = 10 * 256;
         fixture.SetEvictLowTh(lowThreshold);
-        fixture.PreloadSram(lowThreshold, 11);
+        fixture.PreloadSram(lowThreshold, 10);
 
         fixture.GetEviction()->CheckEviction();
         NS_TEST_ASSERT_MSG_EQ(
@@ -286,7 +322,6 @@ class BandwidthAwareEvictionKeepsStableAtEqualThresholdTestCase : public TestCas
     void DoRun() override
     {
         BandwidthAwareControlFixture fixture(TrafficManagerConfig::DramTriggerMode::REACTIVE);
-        fixture.SetPriorityDTEvictAlpha(1.0);
         fixture.SetEvictLowTh(1);
         fixture.PreloadSram(10 * 256, 10);
 
@@ -299,11 +334,11 @@ class BandwidthAwareEvictionKeepsStableAtEqualThresholdTestCase : public TestCas
     }
 };
 
-class BandwidthAwareProactiveTriggerUsesConfiguredHighThresholdTestCase : public TestCase
+class BandwidthAwareProactiveUninitializedStepUsesDefaultDtThresholdTestCase : public TestCase
 {
   public:
-    BandwidthAwareProactiveTriggerUsesConfiguredHighThresholdTestCase()
-        : TestCase("Bandwidth-aware proactive trigger uses the configured VOQ high threshold")
+    BandwidthAwareProactiveUninitializedStepUsesDefaultDtThresholdTestCase()
+        : TestCase("Bandwidth-aware proactive uninitialized step uses the default DT threshold")
     {
     }
 
@@ -311,23 +346,20 @@ class BandwidthAwareProactiveTriggerUsesConfiguredHighThresholdTestCase : public
     void DoRun() override
     {
         BandwidthAwareControlFixture fixture(TrafficManagerConfig::DramTriggerMode::PROACTIVE);
-        constexpr uint32_t highThreshold = 512 << 10;
-        fixture.SetEvictHighTh(highThreshold);
         fixture.SetEvictLowTh(1);
-        fixture.PreloadSram(highThreshold - 1, 1);
+        fixture.PreloadSram(10 * 256, 10);
 
         fixture.GetEviction()->CheckEviction();
-        NS_TEST_ASSERT_MSG_EQ(
-            ToInt(fixture.GetState()),
-            ToInt(VirtualOutputQueue::State::STABLE),
-            "Proactive mode must remain stable below the configured VOQ high threshold");
+        NS_TEST_ASSERT_MSG_EQ(ToInt(fixture.GetState()),
+                              ToInt(VirtualOutputQueue::State::STABLE),
+                              "Uninitialized step must remain stable at the default DT threshold");
 
         fixture.PreloadSram(1, 1);
         fixture.GetEviction()->CheckEviction();
         NS_TEST_ASSERT_MSG_EQ(
             ToInt(fixture.GetState()),
             ToInt(VirtualOutputQueue::State::CONGEST),
-            "Proactive mode should enter congestion at the configured VOQ high threshold");
+            "Uninitialized step must enter congestion above the default DT threshold");
     }
 };
 
@@ -346,7 +378,7 @@ class BandwidthAwareProactiveTriggerRequiresQueueAboveLowThresholdTestCase : pub
         BandwidthAwareControlFixture fixture(TrafficManagerConfig::DramTriggerMode::PROACTIVE);
         constexpr uint32_t lowThreshold = 1 << 20;
         fixture.SetEvictLowTh(lowThreshold);
-        fixture.PreloadSram(lowThreshold, 1);
+        fixture.PreloadSram(lowThreshold, 11);
 
         fixture.GetEviction()->CheckEviction();
         NS_TEST_ASSERT_MSG_EQ(
@@ -361,6 +393,207 @@ class BandwidthAwareProactiveTriggerRequiresQueueAboveLowThresholdTestCase : pub
             ToInt(VirtualOutputQueue::State::CONGEST),
             "Proactive mode should enter congestion only after queue bytes exceed the low "
             "threshold");
+    }
+};
+
+class BandwidthAwareProactiveTriggerUsesEvictionClassesTestCase : public TestCase
+{
+  public:
+    BandwidthAwareProactiveTriggerUsesEvictionClassesTestCase()
+        : TestCase("Bandwidth-aware proactive trigger uses step-based eviction classes")
+    {
+    }
+
+  private:
+    void DoRun() override
+    {
+        struct EvictionClass
+        {
+            uint32_t step;
+            uint32_t stableOccupancy;
+        };
+
+        // With 20 SRAM units, these occupancies are the largest stable integer values for
+        // DT alphas 1/8, 1/4, 1/2, and 1. Adding one unit crosses each class threshold.
+        constexpr EvictionClass cases[] = {
+            {16, 2},
+            {31, 2},
+            {32, 4},
+            {63, 4},
+            {64, 6},
+            {127, 6},
+            {128, 10},
+            {255, 10},
+        };
+
+        for (const auto& test : cases)
+        {
+            BandwidthAwareControlFixture fixture(TrafficManagerConfig::DramTriggerMode::PROACTIVE);
+            fixture.SetEvictLowTh(1);
+            fixture.SetStep(test.step);
+
+            fixture.PreloadSram(1024, test.stableOccupancy);
+            fixture.GetEviction()->CheckEviction();
+            NS_TEST_ASSERT_MSG_EQ(ToInt(fixture.GetState()),
+                                  ToInt(VirtualOutputQueue::State::STABLE),
+                                  "Proactive mode must remain stable at the class DT threshold");
+
+            fixture.PreloadSram(1, 1);
+            fixture.GetEviction()->CheckEviction();
+            NS_TEST_ASSERT_MSG_EQ(
+                ToInt(fixture.GetState()),
+                ToInt(VirtualOutputQueue::State::CONGEST),
+                "Proactive mode must enter congestion above the class DT threshold");
+        }
+    }
+};
+
+class BandwidthAwarePerVoqBandwidthWeightIsIndependentOfWcachePolicyTestCase : public TestCase
+{
+  public:
+    BandwidthAwarePerVoqBandwidthWeightIsIndependentOfWcachePolicyTestCase()
+        : TestCase("Per-VOQ bandwidth weight calculation is independent of WCache policy")
+    {
+    }
+
+  private:
+    void DoRun() override
+    {
+        constexpr uint32_t lowThreshold = 512;
+        constexpr uint32_t highThreshold = 2048;
+        constexpr uint32_t updateThreshold = 1024;
+
+        auto populatePeriod = [&](BandwidthAwareControlFixture& fixture) {
+            fixture.SetEvictLowTh(lowThreshold);
+            fixture.SetEvictHighTh(highThreshold);
+            fixture.SetWeightUpdateTh(updateThreshold);
+            fixture.PreloadSram(1024, 4);
+            fixture.PreloadSram(1024, 4);
+            fixture.Dequeue(1024);
+
+            NS_TEST_ASSERT_MSG_EQ(fixture.GetPeriodArrivalBytes(),
+                                  2048u,
+                                  "Fixture should account periodic arrivals");
+            NS_TEST_ASSERT_MSG_EQ(fixture.GetPeriodDequeuedBytes(),
+                                  1024u,
+                                  "Fixture should account periodic dequeues");
+        };
+
+        BandwidthAwareControlFixture fifoFixture(TrafficManagerConfig::DramTriggerMode::PROACTIVE,
+                                                 TrafficManagerConfig::WcachePolicy::FIFO,
+                                                 true);
+        populatePeriod(fifoFixture);
+        fifoFixture.GetEviction()->CheckEviction();
+
+        // diff == WeightUpdateTh maps to step 16, whose threshold is the low bucket
+        // (low + one eighth of the low/high range), below High.
+        NS_TEST_ASSERT_MSG_EQ(fifoFixture.GetStep(),
+                              16u,
+                              "Enabled per-VOQ bandwidth weight should update under FIFO WCache");
+        NS_TEST_ASSERT_MSG_EQ(
+            ToInt(fifoFixture.GetState()),
+            ToInt(VirtualOutputQueue::State::CONGEST),
+            "Enabled per-VOQ bandwidth weight should trigger the low proactive threshold");
+        NS_TEST_ASSERT_MSG_EQ(fifoFixture.GetPeriodArrivalBytes(),
+                              0u,
+                              "A completed weight update should clear periodic arrivals");
+        NS_TEST_ASSERT_MSG_EQ(fifoFixture.GetPeriodDequeuedBytes(),
+                              0u,
+                              "A completed weight update should clear periodic dequeues");
+
+        BandwidthAwareControlFixture disabledFixture(
+            TrafficManagerConfig::DramTriggerMode::PROACTIVE,
+            TrafficManagerConfig::WcachePolicy::BANDWIDTH_AWARE,
+            false);
+        populatePeriod(disabledFixture);
+        disabledFixture.GetEviction()->CheckEviction();
+
+        NS_TEST_ASSERT_MSG_EQ(disabledFixture.GetStep(),
+                              0u,
+                              "Disabled per-VOQ bandwidth weight should remain uninitialized");
+        NS_TEST_ASSERT_MSG_EQ(ToInt(disabledFixture.GetState()),
+                              ToInt(VirtualOutputQueue::State::STABLE),
+                              "Disabled per-VOQ bandwidth weight should not trigger below High");
+
+        disabledFixture.PreloadSram(1024, 7);
+        disabledFixture.GetEviction()->CheckEviction();
+        NS_TEST_ASSERT_MSG_EQ(disabledFixture.GetStep(),
+                              0u,
+                              "Disabled per-VOQ bandwidth weight should remain uninitialized");
+        NS_TEST_ASSERT_MSG_EQ(
+            ToInt(disabledFixture.GetState()),
+            ToInt(VirtualOutputQueue::State::CONGEST),
+            "Disabled per-VOQ bandwidth weight should use the default DT threshold");
+    }
+};
+
+class BandwidthAwareWeightCalculationRoundsDownTestCase : public TestCase
+{
+  public:
+    BandwidthAwareWeightCalculationRoundsDownTestCase()
+        : TestCase("Bandwidth-aware weight calculation rounds the score down")
+    {
+    }
+
+  private:
+    void DoRun() override
+    {
+        BandwidthAwareControlFixture fixture(TrafficManagerConfig::DramTriggerMode::PROACTIVE,
+                                             TrafficManagerConfig::WcachePolicy::FIFO,
+                                             true);
+        fixture.SetWeightUpdateTh(10);
+        fixture.PreloadSram(2, 1);
+        fixture.PreloadSram(6, 1);
+        fixture.Dequeue(2);
+
+        // score = (10 * 16) / (8 - 2) = 26.666..., so step must be 26, not 27.
+        fixture.GetEviction()->CheckEviction();
+
+        NS_TEST_ASSERT_MSG_EQ(fixture.GetStep(),
+                              26u,
+                              "Bandwidth-aware weight score must be rounded down");
+    }
+};
+
+class BbmVariantsEnablePerVoqBandwidthWeightTestCase : public TestCase
+{
+  public:
+    BbmVariantsEnablePerVoqBandwidthWeightTestCase()
+        : TestCase("BBM variants enable per-VOQ bandwidth weight calculation")
+    {
+    }
+
+  private:
+    void DoRun() override
+    {
+        constexpr const char* variants[] = {
+            "bbm",
+            "bbm-reactive",
+            "bbm-pushout",
+            "bbm-bandwidth-agnostic",
+            "bbm-no-bandwidth",
+        };
+
+        for (const auto* variant : variants)
+        {
+            TrafficManagerConfig config;
+            NS_TEST_ASSERT_MSG_EQ(config.ConfigureBbmVariant(variant),
+                                  true,
+                                  "Expected BBM variant is missing");
+            NS_TEST_ASSERT_MSG_EQ(config.enablePerVoqBandwidthWeight,
+                                  true,
+                                  "Every BBM variant must enable per-VOQ bandwidth weights");
+        }
+
+        TrafficManagerConfig bandwidthAgnostic;
+        bandwidthAgnostic.ConfigureBbmVariant("bbm-bandwidth-agnostic");
+        NS_TEST_ASSERT_MSG_EQ(
+            static_cast<int>(bandwidthAgnostic.wcachePolicy),
+            static_cast<int>(TrafficManagerConfig::WcachePolicy::FIFO),
+            "Bandwidth-agnostic BBM must retain FIFO WCache while calculating VOQ weights");
+        NS_TEST_ASSERT_MSG_EQ(static_cast<int>(bandwidthAgnostic.dramTriggerMode),
+                              static_cast<int>(TrafficManagerConfig::DramTriggerMode::PROACTIVE),
+                              "Bandwidth-agnostic BBM must retain proactive triggering");
     }
 };
 
@@ -671,10 +904,16 @@ static class BandwidthAwareControlTestSuite : public TestSuite
                     TestCase::QUICK);
         AddTestCase(new BandwidthAwareEvictionKeepsStableAtEqualThresholdTestCase(),
                     TestCase::QUICK);
-        AddTestCase(new BandwidthAwareProactiveTriggerUsesConfiguredHighThresholdTestCase(),
+        AddTestCase(new BandwidthAwareProactiveUninitializedStepUsesDefaultDtThresholdTestCase(),
                     TestCase::QUICK);
         AddTestCase(new BandwidthAwareProactiveTriggerRequiresQueueAboveLowThresholdTestCase(),
                     TestCase::QUICK);
+        AddTestCase(new BandwidthAwareProactiveTriggerUsesEvictionClassesTestCase(),
+                    TestCase::QUICK);
+        AddTestCase(new BandwidthAwarePerVoqBandwidthWeightIsIndependentOfWcachePolicyTestCase(),
+                    TestCase::QUICK);
+        AddTestCase(new BandwidthAwareWeightCalculationRoundsDownTestCase(), TestCase::QUICK);
+        AddTestCase(new BbmVariantsEnablePerVoqBandwidthWeightTestCase(), TestCase::QUICK);
         AddTestCase(new BandwidthAwareEvictionClearsCongestionBelowLowThresholdTestCase(),
                     TestCase::QUICK);
         AddTestCase(new BandwidthAwareEvictionClearsCongestionAtEqualLowThresholdTestCase(),

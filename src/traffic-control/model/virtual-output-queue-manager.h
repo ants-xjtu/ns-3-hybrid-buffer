@@ -84,6 +84,7 @@ class VirtualOutputQueueManager : public Object
 
     void SetState(uint32_t id, State state);
     State GetState(uint32_t id) const;
+    uint32_t GetNCongestedVOQ() const;
 
     void SetMaxQueueSize(uint32_t id, uint64_t size);
     uint64_t GetMaxQueueSize(uint32_t id) const;
@@ -113,12 +114,14 @@ class VirtualOutputQueueManager : public Object
     std::vector<Ptr<VirtualOutputQueue>> m_voqTable;
 
     uint32_t m_nVOQ;
+    uint32_t m_nCongestedVOQ = 0;
 
     // trace per voq status
     TracedCallback<uint32_t, Ptr<const Node>> m_tracePacketDropped;
     TracedCallback<uint32_t, Ptr<const Node>> m_tracePacketEnqueued;
     TracedCallback<uint32_t, Ptr<const Node>> m_tracePacketDequeued;
     TracedCallback<uint32_t, Ptr<const Node>> m_tracePacketEvicted;
+    TracedCallback<uint32_t, Ptr<const Node>> m_traceCongestedVoqCount;
 };
 
 } // namespace ns3

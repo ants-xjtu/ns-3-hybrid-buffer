@@ -60,6 +60,7 @@ class StarSimBase : public SimHelper
     void EnableWCacheUsageTracing();
     void EnableVOQStatsTracing();
     void EnableTrafficManagerStatsTracing();
+    void EnableCongestedVoqTracing();
     void EnablePortThroughputTracing(Time measureWindow = MicroSeconds(10));
     void EnablePacketReadLatencyTracing();
     void EnableAverageVOQUsageTracing();
@@ -192,6 +193,7 @@ class StarSimBase : public SimHelper
     bool m_enableWCacheUsageTracing;
     bool m_enableDramBufferUsageTracing;
     bool m_enableTrafficManagerStatsTracing; // global statistics
+    bool m_enableCongestedVoqTracing;
     bool m_enableVOQStatsTracing;
     bool m_enablePacketReadLatencyTracing;
     bool m_enablePacketArrivalTracing;
@@ -284,6 +286,15 @@ TraceTrafficManagerStats(Ptr<OutputStreamWrapper> stream, Ptr<const Node> node)
                          << nSramDroppedBytes << "," << nDramDroppedPackets << ","
                          << nDramDroppedBytes << "," << nAqmDroppedPackets << ","
                          << nAqmDroppedBytes << std::endl;
+}
+
+inline void
+TraceCongestedVoqCount(Ptr<OutputStreamWrapper> stream,
+                       uint32_t congestedVoqCount,
+                       Ptr<const Node> node)
+{
+    (void)node;
+    *stream->GetStream() << Simulator::Now().GetSeconds() << "," << congestedVoqCount << std::endl;
 }
 
 inline void

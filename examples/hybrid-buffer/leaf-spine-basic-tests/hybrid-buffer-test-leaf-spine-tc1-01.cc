@@ -68,6 +68,10 @@ ConfigureBufferModel(ns3::hb::LeafSpineSimHelper& simHelper, const std::string& 
     {
         spineConfig.ConfigureBbmVariant(bm);
     }
+    else if (leafConfig.ConfigureThemisVariant(bm))
+    {
+        spineConfig.ConfigureThemisVariant(bm);
+    }
     else if (strcasecmp(bm.c_str(), "occamy") == 0)
     {
         leafConfig.bufferModel = TrafficManagerConfig::BufferModel::SRAM_EVICT_DRAM;
@@ -88,8 +92,7 @@ ConfigureBufferModel(ns3::hb::LeafSpineSimHelper& simHelper, const std::string& 
     }
     else
     {
-        NS_FATAL_ERROR("Unsupported bm '" << bm
-                                          << "'. Use dt, bbm, occamy, pushout, or dt-spill.");
+        NS_FATAL_ERROR("Unsupported bm '" << bm << "'. Use dt, bbm, occamy, pushout, or dt-spill.");
     }
 
     leafConfig.sramBufferNum = 64 << 10;
@@ -216,7 +219,9 @@ main(int argc, char* argv[])
     cmd.AddValue("SimName", "Simulation name used for trace and flow-monitor files.", simName);
     cmd.AddValue("CDFFilePath", "CDFFilePath.", csvFile);
     cmd.AddValue("RdmaFlowFile", "Path to RDMA flow CSV.", rdmaFlowFile);
-    cmd.AddValue("bm", "Buffer model: dt, bbm, occamy, pushout, dt-spill.", bm);
+    cmd.AddValue("bm",
+                 "Buffer model: dt, bbm, occamy, pushout, dt-spill, themis, themis-portwise.",
+                 bm);
     cmd.AddValue("OutputDir", "Directory for generated trace outputs.", outputDir);
     cmd.AddValue("CDFload", "CDFload.", load);
     cmd.AddValue("TrafficDuration", "trafficDuration.", trafficDuration);

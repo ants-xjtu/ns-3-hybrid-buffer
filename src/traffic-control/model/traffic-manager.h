@@ -199,9 +199,14 @@ class TrafficManager : public Object
     uint64_t GetNTotalAqmDroppedPackets() const;
     uint64_t GetNTotalAqmDroppedBytes() const;
     uint64_t GetThemisHbmMinRank() const;
+    uint64_t GetThemisHbmMinRank(uint32_t port) const;
     Ptr<DramBundle> GetThemisOpenDramBundle() const;
+    Ptr<DramBundle> GetThemisOpenDramBundle(uint32_t port) const;
     bool ShouldStartThemisSwapOut() const;
+    bool ShouldStartThemisSwapOut(uint32_t port) const;
     bool ShouldStartThemisSwapIn() const;
+    bool ShouldStartThemisSwapIn(uint32_t port) const;
+    bool ShouldStartThemisMigration() const;
 
     void CheckAdmission(Ptr<QueueDiscItem> item);
 
@@ -257,6 +262,13 @@ class TrafficManager : public Object
     using ThemisSramIndex = std::multiset<Ptr<QueueDiscItem>, ThemisSramRankComp>;
     using ThemisHbmIndex = std::multiset<Ptr<DramBundle>, ThemisHbmRankComp>;
 
+    struct ThemisPortwiseState
+    {
+        ThemisSramIndex sramIndex;
+        ThemisHbmIndex hbmIndex;
+        Ptr<DramBundle> openBundle;
+    };
+
     void PacketAdmissionChecked(Ptr<QueueDiscItem> item, AdmissionControl::AdmissionDecision decision);
     void PacketDropped(Ptr<QueueDiscItem> item, AdmissionControl::DropClass dropClass);
     void PacketEnqueued(Ptr<QueueDiscItem> item);
@@ -272,7 +284,9 @@ class TrafficManager : public Object
     void DoEvict();
     bool DoRankBasedPushout();
     void StartThemisSwapOut();
+    void StartThemisSwapOut(uint32_t port);
     void StartThemisSwapIn();
+    void StartThemisSwapIn(uint32_t port);
     ThemisOverflowSelection SelectThemisOverflowVictims(
         const std::vector<Ptr<QueueDiscItem>>& incoming) const;
     void DropThemisBufferedSramItem(Ptr<QueueDiscItem> item);
@@ -281,9 +295,15 @@ class TrafficManager : public Object
                                     bool removeDramBuffer);
     void InsertThemisSramItem(Ptr<QueueDiscItem> item);
     bool RemoveThemisSramItem(Ptr<QueueDiscItem> item);
+    void InsertThemisHbmBundle(Ptr<DramBundle> bundle, uint32_t port);
     bool RemoveThemisHbmBundle(Ptr<DramBundle> bundle);
     Ptr<DramBundle> SealThemisOpenDramBundle();
+    Ptr<DramBundle> SealThemisOpenDramBundle(uint32_t port);
     void SetThemisOpenDramBundle(Ptr<DramBundle> bundle);
+    void SetThemisOpenDramBundle(uint32_t port, Ptr<DramBundle> bundle);
+    bool IsThemisPortwise() const;
+    uint64_t GetThemisPortSramBufferOccupy(uint32_t port) const;
+    uint32_t GetThemisBundlePort(Ptr<DramBundle> bundle) const;
     bool RequestThemisHeadBundleRead(Ptr<QueueDiscItem> head);
     bool StartThemisBundleReadback(Ptr<DramBundle> bundle,
                                    ThemisReadReason reason,
@@ -320,6 +340,8 @@ class TrafficManager : public Object
     ThemisSramIndex m_themisSramIndex;
     ThemisHbmIndex m_themisHbmIndex;
     Ptr<DramBundle> m_themisOpenDramBundle;
+    std::vector<ThemisPortwiseState> m_themisPortwiseStates;
+    uint32_t m_themisPortwiseNextPort{0};
     std::unordered_map<uint32_t, ThemisReadbackContext> m_themisReadbackBundles;
     std::vector<ThemisPortBlockState> m_themisPortBlocks;
 

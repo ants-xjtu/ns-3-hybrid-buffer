@@ -197,6 +197,13 @@ TrafficManager::DoDispose()
     m_themisSramIndex.clear();
     m_themisHbmIndex.clear();
     m_themisOpenDramBundle = nullptr;
+    for (auto& state : m_themisPortwiseStates)
+    {
+        state.sramIndex.clear();
+        state.hbmIndex.clear();
+        state.openBundle = nullptr;
+    }
+    m_themisPortwiseStates.clear();
     m_themisReadbackBundles.clear();
     m_offChipBuffer = nullptr;
     m_onChipBuffer = nullptr;
@@ -331,6 +338,8 @@ TrafficManager::SetNPort(uint32_t nPort)
     NS_LOG_FUNCTION(this << nPort);
     m_nPort = nPort;
     m_themisPortBlocks.assign(nPort, ThemisPortBlockState{});
+    m_themisPortwiseStates.assign(nPort, ThemisPortwiseState{});
+    m_themisPortwiseNextPort = 0;
 }
 
 uint32_t
@@ -706,11 +715,51 @@ TrafficManager::GetThemisHbmMinRank() const
     return (*m_themisHbmIndex.begin())->GetRank();
 }
 
+bool
+TrafficManager::IsThemisPortwise() const
+{
+    return m_config.themisVariant == TrafficManagerConfig::ThemisVariant::PORTWISE;
+}
+
+uint64_t
+TrafficManager::GetThemisHbmMinRank(uint32_t port) const
+{
+    NS_LOG_FUNCTION(this << port);
+    if (!IsThemisPortwise())
+    {
+        return GetThemisHbmMinRank();
+    }
+
+    NS_ASSERT_MSG(port < m_themisPortwiseStates.size(),
+                  "TrafficManager::GetThemisHbmMinRank: port index overflow");
+    const ThemisHbmIndex& index = m_themisPortwiseStates[port].hbmIndex;
+    if (index.empty())
+    {
+        return std::numeric_limits<uint64_t>::max();
+    }
+
+    return (*index.begin())->GetRank();
+}
+
 Ptr<DramBundle>
 TrafficManager::GetThemisOpenDramBundle() const
 {
     NS_LOG_FUNCTION(this);
     return m_themisOpenDramBundle;
+}
+
+Ptr<DramBundle>
+TrafficManager::GetThemisOpenDramBundle(uint32_t port) const
+{
+    NS_LOG_FUNCTION(this << port);
+    if (!IsThemisPortwise())
+    {
+        return GetThemisOpenDramBundle();
+    }
+
+    NS_ASSERT_MSG(port < m_themisPortwiseStates.size(),
+                  "TrafficManager::GetThemisOpenDramBundle: port index overflow");
+    return m_themisPortwiseStates[port].openBundle;
 }
 
 bool
@@ -759,6 +808,58 @@ TrafficManager::ShouldStartThemisSwapOut() const
     return false;
 }
 
+uint64_t
+TrafficManager::GetThemisPortSramBufferOccupy(uint32_t port) const
+{
+    NS_LOG_FUNCTION(this << port);
+    NS_ASSERT_MSG(port < GetNPort(),
+                  "TrafficManager::GetThemisPortSramBufferOccupy: port index overflow");
+
+    uint64_t occupy = 0;
+    for (uint32_t tc = 0; tc < GetNTrafficClass(); ++tc)
+    {
+        occupy += m_voqManager->GetNSramBufferOccupy(MapVOQId(port, tc));
+    }
+    return occupy;
+}
+
+bool
+TrafficManager::ShouldStartThemisSwapOut(uint32_t port) const
+{
+    NS_LOG_FUNCTION(this << port);
+    if (!IsThemisPortwise())
+    {
+        return ShouldStartThemisSwapOut();
+    }
+
+    NS_ASSERT_MSG(port < m_themisPortwiseStates.size(),
+                  "TrafficManager::ShouldStartThemisSwapOut: port index overflow");
+    uint64_t qp = GetThemisPortSramBufferOccupy(port);
+    uint64_t freeSram = GetNFreeOnChipBuffer();
+    if (static_cast<double>(qp) <= m_config.themisPortwiseSwapOutAlpha * freeSram ||
+        m_offChipBuffer->GetNFreeOffChipBuffer() < 1)
+    {
+        return false;
+    }
+
+    uint32_t maxChunkNum = GetOffChipBufferSize() / GetWcacheChunckSize();
+    if (m_offChipBuffer->GetNFreeWcacheCunck() < maxChunkNum)
+    {
+        return false;
+    }
+
+    for (const auto& item : m_themisPortwiseStates[port].sramIndex)
+    {
+        uint32_t voqId = MapVOQId(port, item->GetPacket()->GetTmTrafficClass());
+        if (item->GetPacket()->GetLocation() == Packet::Location::SRAM &&
+            !m_voqManager->GetSramOnlyFlag(voqId))
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
 bool
 TrafficManager::ShouldStartThemisSwapIn() const
 {
@@ -802,6 +903,68 @@ TrafficManager::ShouldStartThemisSwapIn() const
     return openCandidate;
 }
 
+bool
+TrafficManager::ShouldStartThemisSwapIn(uint32_t port) const
+{
+    NS_LOG_FUNCTION(this << port);
+    if (!IsThemisPortwise())
+    {
+        return ShouldStartThemisSwapIn();
+    }
+
+    NS_ASSERT_MSG(port < m_themisPortwiseStates.size(),
+                  "TrafficManager::ShouldStartThemisSwapIn: port index overflow");
+    uint64_t qp = GetThemisPortSramBufferOccupy(port);
+    uint64_t freeSram = GetNFreeOnChipBuffer();
+    if (static_cast<double>(qp) >= m_config.themisPortwiseSwapInAlpha * freeSram)
+    {
+        return false;
+    }
+
+    const ThemisPortwiseState& state = m_themisPortwiseStates[port];
+    bool openCandidate = false;
+    for (const auto& bundle : state.hbmIndex)
+    {
+        if (bundle == nullptr || m_themisReadbackBundles.count(bundle->GetDramBundleId()))
+        {
+            continue;
+        }
+        if (bundle == state.openBundle)
+        {
+            openCandidate = true;
+            continue;
+        }
+        return true;
+    }
+    return openCandidate;
+}
+
+bool
+TrafficManager::ShouldStartThemisMigration() const
+{
+    NS_LOG_FUNCTION(this);
+    if (!IsThemisPortwise())
+    {
+        return ShouldStartThemisSwapOut() || ShouldStartThemisSwapIn();
+    }
+
+    for (uint32_t port = 0; port < GetNPort(); ++port)
+    {
+        if (ShouldStartThemisSwapOut(port))
+        {
+            return true;
+        }
+    }
+    for (uint32_t port = 0; port < GetNPort(); ++port)
+    {
+        if (ShouldStartThemisSwapIn(port))
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
 void
 TrafficManager::CheckAdmission(Ptr<QueueDiscItem> item)
 {
@@ -833,7 +996,7 @@ TrafficManager::PacketAdmissionChecked(Ptr<QueueDiscItem> item,
         uint32_t maxChunckNum = dramBufferSize / wcacheChunckSize;
         uint32_t wcacheChunckOccupy = item->GetPacket()->GetWcacheChunckOccupy();
 
-        Ptr<DramBundle> bundle = GetThemisOpenDramBundle();
+        Ptr<DramBundle> bundle = GetThemisOpenDramBundle(port);
         bool needNewBundle = (bundle == nullptr) ||
                              (wcacheChunckOccupy + bundle->GetWcacheChunckOccupy() > maxChunckNum);
 
@@ -901,7 +1064,7 @@ TrafficManager::PacketAdmissionChecked(Ptr<QueueDiscItem> item,
 
         if (m_config.bmPolicy == TrafficManagerConfig::BufferManagerPolicy::THEMIS)
         {
-            Ptr<DramBundle> bundle = GetThemisOpenDramBundle();
+            Ptr<DramBundle> bundle = GetThemisOpenDramBundle(port);
             bool needNewBundle =
                 (bundle == nullptr) ||
                 (wcacheChunckOccupy + bundle->GetWcacheChunckOccupy() > maxChunckNum);
@@ -917,7 +1080,7 @@ TrafficManager::PacketAdmissionChecked(Ptr<QueueDiscItem> item,
                 bundle->SetNextOffset(0);
                 bundle->SetWcacheChunckOccupy(0);
                 bundle->SetRank(item->GetPacket()->GetRank());
-                SetThemisOpenDramBundle(bundle);
+                SetThemisOpenDramBundle(port, bundle);
             }
             else if (item->GetPacket()->GetRank() < bundle->GetRank())
             {
@@ -932,7 +1095,7 @@ TrafficManager::PacketAdmissionChecked(Ptr<QueueDiscItem> item,
 
             if (reinsertHbmBundle)
             {
-                m_themisHbmIndex.insert(bundle);
+                InsertThemisHbmBundle(bundle, port);
             }
 
             voq->AttachDramBundle(bundle);
@@ -943,7 +1106,7 @@ TrafficManager::PacketAdmissionChecked(Ptr<QueueDiscItem> item,
 
             if (bundle->GetWcacheChunckOccupy() >= maxChunckNum)
             {
-                SetThemisOpenDramBundle(nullptr);
+                SetThemisOpenDramBundle(port, nullptr);
             }
         }
         else
@@ -1174,7 +1337,15 @@ TrafficManager::PacketDequeued(std::vector<Ptr<QueueDiscItem>>& items)
                 if (dequeuedDramBundle)
                 {
                     RemoveThemisHbmBundle(dequeuedDramBundle);
-                    if (dequeuedDramBundle == m_themisOpenDramBundle)
+                    if (IsThemisPortwise())
+                    {
+                        uint32_t bundlePort = GetThemisBundlePort(dequeuedDramBundle);
+                        if (dequeuedDramBundle == GetThemisOpenDramBundle(bundlePort))
+                        {
+                            SetThemisOpenDramBundle(bundlePort, nullptr);
+                        }
+                    }
+                    else if (dequeuedDramBundle == m_themisOpenDramBundle)
                     {
                         SetThemisOpenDramBundle(nullptr);
                     }
@@ -1399,6 +1570,31 @@ TrafficManager::DoEvict()
 
     if (m_config.bmPolicy == TrafficManagerConfig::BufferManagerPolicy::THEMIS)
     {
+        if (IsThemisPortwise())
+        {
+            for (uint32_t offset = 0; offset < GetNPort(); ++offset)
+            {
+                uint32_t port = (m_themisPortwiseNextPort + offset) % GetNPort();
+                if (ShouldStartThemisSwapOut(port))
+                {
+                    StartThemisSwapOut(port);
+                    m_themisPortwiseNextPort = (port + 1) % GetNPort();
+                    return;
+                }
+            }
+            for (uint32_t offset = 0; offset < GetNPort(); ++offset)
+            {
+                uint32_t port = (m_themisPortwiseNextPort + offset) % GetNPort();
+                if (ShouldStartThemisSwapIn(port))
+                {
+                    StartThemisSwapIn(port);
+                    m_themisPortwiseNextPort = (port + 1) % GetNPort();
+                    return;
+                }
+            }
+            return;
+        }
+
         if (ShouldStartThemisSwapOut())
         {
             StartThemisSwapOut();
@@ -1506,7 +1702,19 @@ TrafficManager::DoRankBasedPushout()
 void
 TrafficManager::StartThemisSwapOut()
 {
-    NS_LOG_FUNCTION(this);
+    StartThemisSwapOut(GetNPort());
+}
+
+void
+TrafficManager::StartThemisSwapOut(uint32_t port)
+{
+    NS_LOG_FUNCTION(this << port);
+
+    bool portScoped = IsThemisPortwise() && port < GetNPort();
+    NS_ASSERT_MSG(!IsThemisPortwise() || portScoped,
+                  "TrafficManager::StartThemisSwapOut: port index overflow");
+    ThemisSramIndex& sramIndex =
+        portScoped ? m_themisPortwiseStates[port].sramIndex : m_themisSramIndex;
 
     uint32_t wcacheChunckSize = GetWcacheChunckSize();
     uint32_t dramBufferSize = GetOffChipBufferSize();
@@ -1515,17 +1723,20 @@ TrafficManager::StartThemisSwapOut()
     Ptr<DramBundle> bundle = m_offChipBuffer->AllocDramBundle();
     NS_ASSERT_MSG(bundle, "TrafficManager::StartThemisSwapOut: can not alloc dram bundle");
 
-    std::vector<ThemisSramIndex::iterator> selectedIters;
     std::vector<Ptr<QueueDiscItem>> selectedItems;
     std::vector<uint32_t> selectedChunks;
 
     uint32_t totalChunck = 0;
-    for (auto it = m_themisSramIndex.begin(); it != m_themisSramIndex.end(); ++it)
+    for (const auto& item : sramIndex)
     {
-        Ptr<QueueDiscItem> item = *it;
         if (item->GetPacket()->GetLocation() != Packet::Location::SRAM)
         {
             continue;
+        }
+        if (portScoped)
+        {
+            NS_ASSERT_MSG(item->GetPacket()->GetTmDstPort() == port,
+                          "TrafficManager::StartThemisSwapOut: port index contains foreign item");
         }
 
         uint32_t voqId =
@@ -1541,7 +1752,6 @@ TrafficManager::StartThemisSwapOut()
             break;
         }
 
-        selectedIters.emplace_back(it);
         selectedItems.emplace_back(item);
         selectedChunks.emplace_back(chunckOccupy);
         totalChunck += chunckOccupy;
@@ -1573,17 +1783,17 @@ TrafficManager::StartThemisSwapOut()
     bundle->SetRank(bundleRank);
 
     m_offChipBuffer->MapChannelId(bundle);
-    m_themisHbmIndex.insert(bundle);
+    InsertThemisHbmBundle(bundle, selectedItems.front()->GetPacket()->GetTmDstPort());
 
     std::set<uint32_t> touchedVoqs;
-    for (size_t i = 0; i < selectedItems.size(); ++i)
+    for (const auto& item : selectedItems)
     {
-        Ptr<QueueDiscItem> item = selectedItems[i];
         uint32_t voqId =
             MapVOQId(item->GetPacket()->GetTmDstPort(), item->GetPacket()->GetTmTrafficClass());
         bool newDramBuffer = touchedVoqs.insert(voqId).second;
 
-        m_themisSramIndex.erase(selectedIters[i]);
+        bool removed = RemoveThemisSramItem(item);
+        NS_ASSERT_MSG(removed, "TrafficManager::StartThemisSwapOut: SRAM index remove failed");
 
         Ptr<VirtualOutputQueue> voq = m_voqManager->GetInternalQueue(voqId);
         NS_ASSERT_MSG(voq, "TrafficManager::StartThemisSwapOut: can not get voq");
@@ -1611,10 +1821,24 @@ TrafficManager::StartThemisSwapOut()
 void
 TrafficManager::StartThemisSwapIn()
 {
-    NS_LOG_FUNCTION(this);
+    StartThemisSwapIn(GetNPort());
+}
+
+void
+TrafficManager::StartThemisSwapIn(uint32_t port)
+{
+    NS_LOG_FUNCTION(this << port);
+
+    bool portScoped = IsThemisPortwise() && port < GetNPort();
+    NS_ASSERT_MSG(!IsThemisPortwise() || portScoped,
+                  "TrafficManager::StartThemisSwapIn: port index overflow");
+    const ThemisHbmIndex& hbmIndex =
+        portScoped ? m_themisPortwiseStates[port].hbmIndex : m_themisHbmIndex;
+    Ptr<DramBundle> openBundle =
+        portScoped ? m_themisPortwiseStates[port].openBundle : m_themisOpenDramBundle;
 
     bool openCandidate = false;
-    for (const auto& bundle : m_themisHbmIndex)
+    for (const auto& bundle : hbmIndex)
     {
         if (bundle == nullptr)
         {
@@ -1627,7 +1851,7 @@ TrafficManager::StartThemisSwapIn()
             continue;
         }
 
-        if (bundle == m_themisOpenDramBundle)
+        if (bundle == openBundle)
         {
             openCandidate = true;
             continue;
@@ -1642,7 +1866,8 @@ TrafficManager::StartThemisSwapIn()
         return;
     }
 
-    Ptr<DramBundle> bundle = SealThemisOpenDramBundle();
+    Ptr<DramBundle> bundle =
+        portScoped ? SealThemisOpenDramBundle(port) : SealThemisOpenDramBundle();
     if (bundle != nullptr)
     {
         StartThemisBundleReadback(bundle, ThemisReadReason::LOW_WATERMARK_SWAP_IN, {});
@@ -1672,9 +1897,9 @@ TrafficManager::RequestThemisHeadBundleRead(Ptr<QueueDiscItem> head)
         return true;
     }
 
-    if (bundle == m_themisOpenDramBundle)
+    if (bundle == GetThemisOpenDramBundle(port))
     {
-        bundle = SealThemisOpenDramBundle();
+        bundle = SealThemisOpenDramBundle(port);
         if (bundle == nullptr)
         {
             return false;
@@ -1701,7 +1926,13 @@ TrafficManager::StartThemisBundleReadback(Ptr<DramBundle> bundle,
     NS_ASSERT_MSG(bundle, "TrafficManager::StartThemisBundleReadback: bundle should not be null");
 
     uint32_t bundleId = bundle->GetDramBundleId();
-    if (bundle == m_themisOpenDramBundle || m_themisReadbackBundles.count(bundleId))
+    Ptr<DramBundle> openBundle = m_themisOpenDramBundle;
+    if (IsThemisPortwise())
+    {
+        uint32_t port = GetThemisBundlePort(bundle);
+        openBundle = GetThemisOpenDramBundle(port);
+    }
+    if (bundle == openBundle || m_themisReadbackBundles.count(bundleId))
     {
         return false;
     }
@@ -1825,6 +2056,11 @@ TrafficManager::OnThemisBundleReadComplete(Ptr<DramBundle> bundle,
             }
             oqManager->CreditRequest();
         }
+    }
+
+    if (IsThemisPortwise())
+    {
+        CheckEviction();
     }
 }
 
@@ -2042,36 +2278,117 @@ TrafficManager::InsertThemisSramItem(Ptr<QueueDiscItem> item)
 {
     NS_LOG_FUNCTION(this);
     m_themisSramIndex.insert(item);
+    if (IsThemisPortwise())
+    {
+        uint32_t port = item->GetPacket()->GetTmDstPort();
+        NS_ASSERT_MSG(port < m_themisPortwiseStates.size(),
+                      "TrafficManager::InsertThemisSramItem: port index overflow");
+        m_themisPortwiseStates[port].sramIndex.insert(item);
+    }
 }
 
 bool
 TrafficManager::RemoveThemisSramItem(Ptr<QueueDiscItem> item)
 {
     NS_LOG_FUNCTION(this);
+    bool removed = false;
     for (auto it = m_themisSramIndex.begin(); it != m_themisSramIndex.end(); ++it)
     {
         if (*it == item)
         {
             m_themisSramIndex.erase(it);
-            return true;
+            removed = true;
+            break;
         }
     }
-    return false;
+
+    if (IsThemisPortwise())
+    {
+        uint32_t port = item->GetPacket()->GetTmDstPort();
+        NS_ASSERT_MSG(port < m_themisPortwiseStates.size(),
+                      "TrafficManager::RemoveThemisSramItem: port index overflow");
+        ThemisSramIndex& index = m_themisPortwiseStates[port].sramIndex;
+        bool portRemoved = false;
+        for (auto it = index.begin(); it != index.end(); ++it)
+        {
+            if (*it == item)
+            {
+                index.erase(it);
+                portRemoved = true;
+                break;
+            }
+        }
+        NS_ASSERT_MSG(portRemoved == removed,
+                      "TrafficManager::RemoveThemisSramItem: index state mismatch");
+    }
+    return removed;
+}
+
+uint32_t
+TrafficManager::GetThemisBundlePort(Ptr<DramBundle> bundle) const
+{
+    NS_ASSERT_MSG(bundle && !bundle->GetItems().empty(),
+                  "TrafficManager::GetThemisBundlePort: empty bundle");
+    uint32_t port = bundle->GetItems().front()->GetPacket()->GetTmDstPort();
+    for (const auto& item : bundle->GetItems())
+    {
+        NS_ASSERT_MSG(item->GetPacket()->GetTmDstPort() == port,
+                      "TrafficManager::GetThemisBundlePort: bundle spans ports");
+    }
+    return port;
+}
+
+void
+TrafficManager::InsertThemisHbmBundle(Ptr<DramBundle> bundle, uint32_t port)
+{
+    NS_LOG_FUNCTION(this << bundle << port);
+    NS_ASSERT_MSG(bundle, "TrafficManager::InsertThemisHbmBundle: bundle should not be null");
+    m_themisHbmIndex.insert(bundle);
+    if (IsThemisPortwise())
+    {
+        NS_ASSERT_MSG(port < m_themisPortwiseStates.size(),
+                      "TrafficManager::InsertThemisHbmBundle: port index overflow");
+        NS_ASSERT_MSG(GetThemisBundlePort(bundle) == port,
+                      "TrafficManager::InsertThemisHbmBundle: bundle port mismatch");
+        m_themisPortwiseStates[port].hbmIndex.insert(bundle);
+    }
 }
 
 bool
 TrafficManager::RemoveThemisHbmBundle(Ptr<DramBundle> bundle)
 {
     NS_LOG_FUNCTION(this);
+    bool removed = false;
     for (auto it = m_themisHbmIndex.begin(); it != m_themisHbmIndex.end(); ++it)
     {
         if (*it == bundle)
         {
             m_themisHbmIndex.erase(it);
-            return true;
+            removed = true;
+            break;
         }
     }
-    return false;
+
+    if (IsThemisPortwise())
+    {
+        uint32_t port = GetThemisBundlePort(bundle);
+        NS_ASSERT_MSG(port < m_themisPortwiseStates.size(),
+                      "TrafficManager::RemoveThemisHbmBundle: port index overflow");
+        ThemisHbmIndex& index = m_themisPortwiseStates[port].hbmIndex;
+        bool portRemoved = false;
+        for (auto it = index.begin(); it != index.end(); ++it)
+        {
+            if (*it == bundle)
+            {
+                index.erase(it);
+                portRemoved = true;
+                break;
+            }
+        }
+        NS_ASSERT_MSG(portRemoved == removed,
+                      "TrafficManager::RemoveThemisHbmBundle: index state mismatch");
+    }
+    return removed;
 }
 
 Ptr<DramBundle>
@@ -2096,11 +2413,58 @@ TrafficManager::SealThemisOpenDramBundle()
     return bundle;
 }
 
+Ptr<DramBundle>
+TrafficManager::SealThemisOpenDramBundle(uint32_t port)
+{
+    NS_LOG_FUNCTION(this << port);
+    if (!IsThemisPortwise())
+    {
+        return SealThemisOpenDramBundle();
+    }
+
+    NS_ASSERT_MSG(port < m_themisPortwiseStates.size(),
+                  "TrafficManager::SealThemisOpenDramBundle: port index overflow");
+    Ptr<DramBundle> bundle = m_themisPortwiseStates[port].openBundle;
+    m_themisPortwiseStates[port].openBundle = nullptr;
+    if (bundle == nullptr)
+    {
+        return nullptr;
+    }
+    if (bundle->GetItems().empty())
+    {
+        RemoveThemisHbmBundle(bundle);
+        return nullptr;
+    }
+    NS_ASSERT_MSG(GetThemisBundlePort(bundle) == port,
+                  "TrafficManager::SealThemisOpenDramBundle: bundle port mismatch");
+    return bundle;
+}
+
 void
 TrafficManager::SetThemisOpenDramBundle(Ptr<DramBundle> bundle)
 {
     NS_LOG_FUNCTION(this);
     m_themisOpenDramBundle = bundle;
+}
+
+void
+TrafficManager::SetThemisOpenDramBundle(uint32_t port, Ptr<DramBundle> bundle)
+{
+    NS_LOG_FUNCTION(this << port << bundle);
+    if (!IsThemisPortwise())
+    {
+        SetThemisOpenDramBundle(bundle);
+        return;
+    }
+
+    NS_ASSERT_MSG(port < m_themisPortwiseStates.size(),
+                  "TrafficManager::SetThemisOpenDramBundle: port index overflow");
+    if (bundle)
+    {
+        NS_ASSERT_MSG(bundle->GetItems().empty() || GetThemisBundlePort(bundle) == port,
+                      "TrafficManager::SetThemisOpenDramBundle: bundle port mismatch");
+    }
+    m_themisPortwiseStates[port].openBundle = bundle;
 }
 
 void

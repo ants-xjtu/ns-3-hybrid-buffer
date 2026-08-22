@@ -15,15 +15,16 @@
  * Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
  */
 
+#include "ns3/mac48-address.h"
+#include "ns3/memory-system.h"
+#include "ns3/packet.h"
+#include "ns3/queue-item.h"
+#include "ns3/test.h"
+
 #include <algorithm>
 #include <initializer_list>
 #include <set>
 #include <vector>
-
-#include "ns3/mac48-address.h"
-#include "ns3/packet.h"
-#include "ns3/queue-item.h"
-#include "ns3/test.h"
 
 #define private public
 #define protected public
@@ -81,16 +82,19 @@ struct BundleData
 class ThemisControlFixture
 {
   public:
-    ThemisControlFixture()
+    explicit ThemisControlFixture(TrafficManagerConfig::ThemisVariant themisVariant =
+                                      TrafficManagerConfig::ThemisVariant::LEGACY,
+                                  uint32_t sramBufferNum = 64)
     {
         TrafficManagerConfig config;
         config.nPort = 2;
         config.nTrafficClass = 2;
         config.bufferModel = TrafficManagerConfig::BufferModel::DRAM_DIRECT;
         config.bmPolicy = TrafficManagerConfig::BufferManagerPolicy::THEMIS;
+        config.themisVariant = themisVariant;
         config.admissionPolicy = TrafficManagerConfig::AdmissionPolicy::HYBRID;
         config.sramBufferSize = 256;
-        config.sramBufferNum = 64;
+        config.sramBufferNum = sramBufferNum;
         config.wcacheChunckSize = 256;
         config.wcacheChunckNum = 16;
         config.dramBufferSize = 1024;
@@ -129,6 +133,10 @@ class ThemisControlFixture
         m_offChipBuffer->SetNTotalWcacheChunck(config.wcacheChunckNum);
         m_offChipBuffer->SetOffChipBufferSize(config.dramBufferSize);
         m_offChipBuffer->SetNTotalOffChipBuffer(config.dramBufferNum);
+
+        Ptr<MemorySystem> memorySystem = CreateObject<MemorySystem>();
+        memorySystem->SetNDramChannel(config.dramChannelNum);
+        m_offChipBuffer->SetMemorySystem(memorySystem);
 
         m_scheduler = CreateObject<DramRequestScheduler>();
         m_offChipBuffer->SetDramScheduler(m_scheduler);
@@ -201,10 +209,29 @@ class ThemisControlFixture
 
         m_offChipBuffer->m_allocatedDramBundleBuffer[bundleId] = bundle;
         m_offChipBuffer->m_stats.m_nAllocatedDramBuffer += 1;
-        m_tm->m_themisHbmIndex.insert(bundle);
-        if (open)
+        if (m_tm->GetConfig().themisVariant == TrafficManagerConfig::ThemisVariant::PORTWISE)
         {
-            m_tm->SetThemisOpenDramBundle(bundle);
+            NS_ASSERT_MSG(!data.items.empty(),
+                          "A portwise Themis test bundle should contain at least one item");
+            uint32_t port = data.items.front()->GetPacket()->GetTmDstPort();
+            for (const auto& item : data.items)
+            {
+                NS_ASSERT_MSG(item->GetPacket()->GetTmDstPort() == port,
+                              "A portwise Themis bundle must not span destination ports");
+            }
+            m_tm->InsertThemisHbmBundle(bundle, port);
+            if (open)
+            {
+                m_tm->SetThemisOpenDramBundle(port, bundle);
+            }
+        }
+        else
+        {
+            m_tm->m_themisHbmIndex.insert(bundle);
+            if (open)
+            {
+                m_tm->SetThemisOpenDramBundle(bundle);
+            }
         }
 
         return data;
@@ -336,6 +363,242 @@ class ThemisControlFixture
     Ptr<DramRequestScheduler> m_scheduler;
     Ptr<VirtualOutputQueueManager> m_voqManager;
     Ptr<ThemisAdmissionControl> m_admission;
+};
+
+class ThemisLegacyVariantIsDefaultTestCase : public TestCase
+{
+  public:
+    ThemisLegacyVariantIsDefaultTestCase()
+        : TestCase("Themis keeps the legacy global policy as its default variant")
+    {
+    }
+
+  private:
+    void DoRun() override
+    {
+        TrafficManagerConfig config;
+
+        NS_TEST_ASSERT_MSG_EQ(
+            static_cast<int>(config.themisVariant),
+            static_cast<int>(TrafficManagerConfig::ThemisVariant::LEGACY),
+            "Themis should remain on the legacy global policy unless portwise mode is selected");
+        NS_TEST_ASSERT_MSG_EQ(config.themisPortwiseSwapOutAlpha,
+                              8.0,
+                              "The portwise swap-out threshold should default to 8R");
+        NS_TEST_ASSERT_MSG_EQ(config.themisPortwiseSwapInAlpha,
+                              1.0,
+                              "The portwise swap-in threshold should default to R");
+    }
+};
+
+class ThemisPortwiseThresholdAggregatesTrafficClassesTestCase : public TestCase
+{
+  public:
+    ThemisPortwiseThresholdAggregatesTrafficClassesTestCase()
+        : TestCase("Themis portwise 8R swap-out threshold aggregates all traffic classes per port")
+    {
+    }
+
+  private:
+    void DoRun() override
+    {
+        ThemisControlFixture fixture(TrafficManagerConfig::ThemisVariant::PORTWISE, 16);
+        Ptr<TrafficManager> tm = fixture.GetTrafficManager();
+
+        for (uint32_t i = 0; i < 9; ++i)
+        {
+            fixture.BufferResidentSramItem(fixture.CreateSramItem(256, 0, i % 2, 100 + i));
+        }
+        for (uint32_t i = 0; i < 6; ++i)
+        {
+            fixture.BufferResidentSramItem(fixture.CreateSramItem(256, 1, i % 2, 200 + i));
+        }
+
+        NS_TEST_ASSERT_MSG_EQ(tm->m_themisPortwiseStates.at(0).sramIndex.size(),
+                              9u,
+                              "Port 0 should aggregate SRAM residents from both traffic classes");
+        NS_TEST_ASSERT_MSG_EQ(tm->m_themisPortwiseStates.at(1).sramIndex.size(),
+                              6u,
+                              "Port 1 should aggregate SRAM residents from both traffic classes");
+        NS_TEST_ASSERT_MSG_EQ(tm->GetNFreeOnChipBuffer(),
+                              1u,
+                              "The threshold setup should leave exactly one SRAM block free");
+        NS_TEST_ASSERT_MSG_EQ(tm->ShouldStartThemisSwapOut(0),
+                              true,
+                              "Port 0 occupancy of 9 blocks should exceed 8R when R is one block");
+        NS_TEST_ASSERT_MSG_EQ(tm->ShouldStartThemisSwapOut(1),
+                              false,
+                              "Port 1 occupancy of 6 blocks should remain below 8R");
+        NS_TEST_ASSERT_MSG_EQ(
+            tm->ShouldStartThemisMigration(),
+            true,
+            "The unified migration entry point should observe the port 0 trigger");
+    }
+};
+
+class ThemisPortwiseSwapOutSelectsTriggeredPortTestCase : public TestCase
+{
+  public:
+    ThemisPortwiseSwapOutSelectsTriggeredPortTestCase()
+        : TestCase("Themis portwise swap-out selects the triggering port's maximum ranks only")
+    {
+    }
+
+  private:
+    void DoRun() override
+    {
+        ThemisControlFixture fixture(TrafficManagerConfig::ThemisVariant::PORTWISE, 16);
+        Ptr<TrafficManager> tm = fixture.GetTrafficManager();
+        Ptr<QueueDiscItem> port0Max;
+        Ptr<QueueDiscItem> port1Max;
+
+        for (uint32_t i = 0; i < 9; ++i)
+        {
+            Ptr<QueueDiscItem> item = fixture.CreateSramItem(256, 0, i % 2, 100 + i);
+            fixture.BufferResidentSramItem(item);
+            port0Max = item;
+        }
+        for (uint32_t i = 0; i < 6; ++i)
+        {
+            Ptr<QueueDiscItem> item = fixture.CreateSramItem(256, 1, i % 2, 1000 + i);
+            fixture.BufferResidentSramItem(item);
+            port1Max = item;
+        }
+
+        NS_TEST_ASSERT_MSG_EQ(tm->ShouldStartThemisSwapOut(0),
+                              true,
+                              "Port 0 should be the portwise swap-out trigger");
+        tm->StartThemisSwapOut(0);
+
+        NS_TEST_ASSERT_MSG_EQ(static_cast<int>(port0Max->GetPacket()->GetLocation()),
+                              static_cast<int>(Packet::Location::DRAM),
+                              "The triggering port's maximum-rank packet should move to DRAM");
+        NS_TEST_ASSERT_MSG_EQ(static_cast<int>(port1Max->GetPacket()->GetLocation()),
+                              static_cast<int>(Packet::Location::SRAM),
+                              "A larger rank on another port must remain in SRAM");
+        NS_TEST_ASSERT_MSG_EQ(tm->m_themisPortwiseStates.at(0).hbmIndex.size(),
+                              1u,
+                              "Swap-out should create one bundle for the triggering port");
+        NS_TEST_ASSERT_MSG_EQ(tm->m_themisPortwiseStates.at(1).hbmIndex.empty(),
+                              true,
+                              "Swap-out should not create a bundle for another port");
+        Ptr<DramBundle> bundle = *tm->m_themisPortwiseStates.at(0).hbmIndex.begin();
+        for (const auto& item : bundle->GetItems())
+        {
+            NS_TEST_ASSERT_MSG_EQ(
+                item->GetPacket()->GetTmDstPort(),
+                0u,
+                "A portwise swap-out bundle must contain only the triggering port");
+        }
+    }
+};
+
+class ThemisPortwiseSwapInSelectsLocalMinimumRankTestCase : public TestCase
+{
+  public:
+    ThemisPortwiseSwapInSelectsLocalMinimumRankTestCase()
+        : TestCase(
+              "Themis portwise swap-in selects the local minimum-rank bundle when Qp is below R")
+    {
+    }
+
+  private:
+    void DoRun() override
+    {
+        ThemisControlFixture fixture(TrafficManagerConfig::ThemisVariant::PORTWISE, 16);
+        Ptr<TrafficManager> tm = fixture.GetTrafficManager();
+
+        for (uint32_t i = 0; i < 2; ++i)
+        {
+            fixture.BufferResidentSramItem(fixture.CreateSramItem(256, 0, i, 100 + i));
+        }
+        for (uint32_t i = 0; i < 8; ++i)
+        {
+            fixture.BufferResidentSramItem(fixture.CreateSramItem(256, 1, i % 2, 200 + i));
+        }
+
+        fixture.CreateBundle(50, {{128, 0, 0, 20}}, false);
+        fixture.CreateBundle(51, {{128, 0, 1, 10}}, false);
+        fixture.CreateBundle(52, {{128, 1, 0, 1}}, false);
+
+        NS_TEST_ASSERT_MSG_EQ(tm->GetNFreeOnChipBuffer(),
+                              6u,
+                              "The swap-in setup should leave six SRAM blocks free");
+        NS_TEST_ASSERT_MSG_EQ(tm->ShouldStartThemisSwapIn(0),
+                              true,
+                              "Port 0 occupancy of two blocks should be below R of six blocks");
+        NS_TEST_ASSERT_MSG_EQ(tm->ShouldStartThemisSwapIn(1),
+                              false,
+                              "Port 1 occupancy of eight blocks should not be below R");
+        NS_TEST_ASSERT_MSG_EQ(tm->GetThemisHbmMinRank(0),
+                              10u,
+                              "Port 0 should expose its own minimum bundle rank");
+        NS_TEST_ASSERT_MSG_EQ(tm->GetThemisHbmMinRank(1),
+                              1u,
+                              "Port 1's smaller rank should remain isolated from port 0");
+
+        tm->StartThemisSwapIn(0);
+
+        NS_TEST_ASSERT_MSG_EQ(tm->m_themisReadbackBundles.count(51u),
+                              1u,
+                              "Port 0 should read back its own minimum-rank bundle");
+        NS_TEST_ASSERT_MSG_EQ(tm->m_themisReadbackBundles.count(52u),
+                              0u,
+                              "Port 0 swap-in must not select another port's smaller-rank bundle");
+    }
+};
+
+class ThemisPortwiseOpenBundleIsPerPortTestCase : public TestCase
+{
+  public:
+    ThemisPortwiseOpenBundleIsPerPortTestCase()
+        : TestCase("Themis portwise DRAM admission keeps a separate open bundle per port")
+    {
+    }
+
+  private:
+    void DoRun() override
+    {
+        ThemisControlFixture fixture(TrafficManagerConfig::ThemisVariant::PORTWISE);
+        Ptr<TrafficManager> tm = fixture.GetTrafficManager();
+        Ptr<QueueDiscItem> port0Item = fixture.CreateItem(128, 0, 0);
+        Ptr<QueueDiscItem> port1Item = fixture.CreateItem(128, 1, 0);
+        port0Item->GetPacket()->SetRank(10);
+        port1Item->GetPacket()->SetRank(20);
+        port0Item->GetPacket()->SetWcacheChunckOccupy(1);
+        port1Item->GetPacket()->SetWcacheChunckOccupy(1);
+
+        tm->PacketAdmissionChecked(port0Item,
+                                   {AdmissionControl::AdmissionCheckResult::ENQUEUE_DRAM,
+                                    AdmissionControl::DropClass::NONE});
+        Ptr<DramBundle> port0Bundle = tm->GetThemisOpenDramBundle(0);
+        tm->PacketAdmissionChecked(port1Item,
+                                   {AdmissionControl::AdmissionCheckResult::ENQUEUE_DRAM,
+                                    AdmissionControl::DropClass::NONE});
+        Ptr<DramBundle> port1Bundle = tm->GetThemisOpenDramBundle(1);
+
+        NS_TEST_ASSERT_MSG_NE(port0Bundle,
+                              nullptr,
+                              "Port 0 DRAM admission should create an open bundle");
+        NS_TEST_ASSERT_MSG_NE(port1Bundle,
+                              nullptr,
+                              "Port 1 DRAM admission should create an open bundle");
+        NS_TEST_ASSERT_MSG_NE(port0Bundle,
+                              port1Bundle,
+                              "Different ports must not share a portwise open bundle");
+        NS_TEST_ASSERT_MSG_EQ(port0Bundle->GetItems().size(),
+                              1u,
+                              "Port 0's open bundle should contain only its admitted packet");
+        NS_TEST_ASSERT_MSG_EQ(port1Bundle->GetItems().size(),
+                              1u,
+                              "Port 1's open bundle should contain only its admitted packet");
+        NS_TEST_ASSERT_MSG_EQ(port0Bundle->GetItems().front(),
+                              port0Item,
+                              "Port 0's packet should remain in port 0's open bundle");
+        NS_TEST_ASSERT_MSG_EQ(port1Bundle->GetItems().front(),
+                              port1Item,
+                              "Port 1's packet should remain in port 1's open bundle");
+    }
 };
 
 class ThemisHeadReadbackSealsOpenBundleTestCase : public TestCase
@@ -1028,6 +1291,11 @@ static class ThemisControlTestSuite : public TestSuite
     ThemisControlTestSuite()
         : TestSuite("themis-control", UNIT)
     {
+        AddTestCase(new ThemisLegacyVariantIsDefaultTestCase(), TestCase::QUICK);
+        AddTestCase(new ThemisPortwiseThresholdAggregatesTrafficClassesTestCase(), TestCase::QUICK);
+        AddTestCase(new ThemisPortwiseSwapOutSelectsTriggeredPortTestCase(), TestCase::QUICK);
+        AddTestCase(new ThemisPortwiseSwapInSelectsLocalMinimumRankTestCase(), TestCase::QUICK);
+        AddTestCase(new ThemisPortwiseOpenBundleIsPerPortTestCase(), TestCase::QUICK);
         AddTestCase(new ThemisHeadReadbackSealsOpenBundleTestCase(), TestCase::QUICK);
         AddTestCase(new ThemisHeadReadbackDeduplicatesInflightBundleTestCase(), TestCase::QUICK);
         AddTestCase(new ThemisSchedulerBlocksOnHeadReadbackTestCase(), TestCase::QUICK);

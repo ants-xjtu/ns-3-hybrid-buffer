@@ -21,30 +21,37 @@ VirtualOutputQueueManager::GetTypeId()
             .SetParent<Object>()
             .SetGroupName("TrafficControl")
             .AddConstructor<VirtualOutputQueueManager>()
-            .AddAttribute(
-                "VOQNum",
-                "Total Number of VOQs",
-                UintegerValue(VirtualOutputQueueManager::MAX_VOQ_NUM),
-                MakeUintegerAccessor(&VirtualOutputQueueManager::SetNVOQ, &VirtualOutputQueueManager::GetNVOQ),
-                MakeUintegerChecker<uint32_t>(1, VirtualOutputQueueManager::MAX_VOQ_NUM)
-            )
-            .AddTraceSource("PacketEnqueue",
-                            "Enqueue a packet to VOQ",
-                            MakeTraceSourceAccessor(&VirtualOutputQueueManager::m_tracePacketEnqueued),
-                            "ns3::VirtualOutputQueueManager::TracedCallback")
-            .AddTraceSource("PacketDequeue",
-                            "Dequeue a packet from VOQ",
-                            MakeTraceSourceAccessor(&VirtualOutputQueueManager::m_tracePacketDequeued),
-                            "ns3::VirtualOutputQueueManager::TracedCallback")
-            .AddTraceSource("PacketDrop",
-                            "Drop one packet before enqueue",
-                            MakeTraceSourceAccessor(&VirtualOutputQueueManager::m_tracePacketDropped),
-                            "ns3::VirtualOutputQueueManager::TracedCallback")
-            .AddTraceSource("PacketEvict",
-                            "Evict a packet to dram",
-                            MakeTraceSourceAccessor(&VirtualOutputQueueManager::m_tracePacketEvicted),
-                            "ns3::VirtualOutputQueueManager::TracedCallback")
-    ;
+            .AddAttribute("VOQNum",
+                          "Total Number of VOQs",
+                          UintegerValue(VirtualOutputQueueManager::MAX_VOQ_NUM),
+                          MakeUintegerAccessor(&VirtualOutputQueueManager::SetNVOQ,
+                                               &VirtualOutputQueueManager::GetNVOQ),
+                          MakeUintegerChecker<uint32_t>(1, VirtualOutputQueueManager::MAX_VOQ_NUM))
+            .AddTraceSource(
+                "PacketEnqueue",
+                "Enqueue a packet to VOQ",
+                MakeTraceSourceAccessor(&VirtualOutputQueueManager::m_tracePacketEnqueued),
+                "ns3::VirtualOutputQueueManager::TracedCallback")
+            .AddTraceSource(
+                "PacketDequeue",
+                "Dequeue a packet from VOQ",
+                MakeTraceSourceAccessor(&VirtualOutputQueueManager::m_tracePacketDequeued),
+                "ns3::VirtualOutputQueueManager::TracedCallback")
+            .AddTraceSource(
+                "PacketDrop",
+                "Drop one packet before enqueue",
+                MakeTraceSourceAccessor(&VirtualOutputQueueManager::m_tracePacketDropped),
+                "ns3::VirtualOutputQueueManager::TracedCallback")
+            .AddTraceSource(
+                "PacketEvict",
+                "Evict a packet to dram",
+                MakeTraceSourceAccessor(&VirtualOutputQueueManager::m_tracePacketEvicted),
+                "ns3::VirtualOutputQueueManager::TracedCallback")
+            .AddTraceSource(
+                "CongestedVoqCount",
+                "Current number of VOQs in the CONGEST state",
+                MakeTraceSourceAccessor(&VirtualOutputQueueManager::m_traceCongestedVoqCount),
+                "ns3::VirtualOutputQueueManager::TracedCallback");
 
     return tid;
 }
@@ -57,9 +64,14 @@ VirtualOutputQueueManager::DoInitialize()
     NS_ASSERT_MSG(m_voqTable.size() == m_nVOQ, 
         "VirtualOutputQueueManager::DoInitialize: voq num mismatch");
 
+    m_nCongestedVOQ = 0;
     for (uint32_t i = 0; i < GetNVOQ(); i++) {
         Ptr<VirtualOutputQueue> voq = GetInternalQueue(i);
         NS_ASSERT_MSG(voq, "VirtualOutputQueueManager::DoInitialize: can not get voq");
+        if (voq->GetState() == State::CONGEST)
+        {
+            ++m_nCongestedVOQ;
+        }
         voq->Initialize();
     }
     
@@ -71,6 +83,7 @@ VirtualOutputQueueManager::DoDispose()
 {
     NS_LOG_FUNCTION(this);
     m_voqTable.clear();
+    m_nCongestedVOQ = 0;
     Object::DoDispose();
 }
 
@@ -485,7 +498,26 @@ VirtualOutputQueueManager::SetState(uint32_t id, State state)
     Ptr<VirtualOutputQueue> voq = GetInternalQueue(id);
     NS_ASSERT_MSG(voq, "VirtualOutputQueueManager::SetState: can not get voq");
 
+    State oldState = voq->GetState();
+    if (oldState == state)
+    {
+        return;
+    }
+
     voq->SetState(state);
+
+    if (state == State::CONGEST)
+    {
+        ++m_nCongestedVOQ;
+    }
+    else
+    {
+        NS_ASSERT_MSG(m_nCongestedVOQ > 0,
+                      "VirtualOutputQueueManager::SetState: congested VOQ count underflow");
+        --m_nCongestedVOQ;
+    }
+
+    m_traceCongestedVoqCount(m_nCongestedVOQ, GetObject<Node>());
 }
 
 VirtualOutputQueueManager::State
@@ -497,6 +529,13 @@ VirtualOutputQueueManager::GetState(uint32_t id) const
     NS_ASSERT_MSG(voq, "VirtualOutputQueueManager::GetState: can not get voq");
 
     return voq->GetState();
+}
+
+uint32_t
+VirtualOutputQueueManager::GetNCongestedVOQ() const
+{
+    NS_LOG_FUNCTION(this);
+    return m_nCongestedVOQ;
 }
 
 void 

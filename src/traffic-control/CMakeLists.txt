@@ -40,6 +40,7 @@ build_lib(
     model/unified-virtual-output-queue.cc
     ### eviction control
     model/eviction-control.cc
+    model/proactive-eviction-threshold.cc
     model/bandwidth-aware-eviction-control.cc
     model/DT-eviction-control.cc
     model/occamy-eviction-control.cc

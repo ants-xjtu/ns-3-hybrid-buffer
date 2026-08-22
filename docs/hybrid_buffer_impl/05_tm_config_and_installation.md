@@ -178,10 +178,16 @@
 
 ### 5.5 配 per-VOQ threshold 和 protected queue
 
-helper 会按 `MapVOQTC(i)` 设置：
+helper 会先用 `MapVOQPort(i)` 找到 VOQ 的出端口，再读取交换机侧 `NetDevice` 的
+`DataRate`。同一出端口下的 VOQ 共享由线速时间窗口换算得到的基础阈值：
 
-- `EvictHighTh`
-- `EvictLowTh`
+- `EvictLowTh = egressRate * 10 us / 8`
+- `EvictHighTh = egressRate * 80 us / 8`
+
+这里按当前实现中的数值常量描述：高水位窗口是 `80 us`；源码紧邻该常量的行尾注释仍写
+着 `20 us`，但实际参与计算的是 `80'000 ns`。换算和缓存按端口执行一次，最终阈值仍以
+byte 存入每个 VOQ。端口不存在、设备没有
+`DataRate` 属性或速率/阈值无效时，安装会直接失败，避免静默退回与线速不匹配的固定值。
 
 然后把 `m_protectedMap` 中的 `(port, tc)` 映射到 `voqId`，并调用：
 

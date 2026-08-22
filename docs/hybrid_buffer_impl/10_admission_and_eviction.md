@@ -143,7 +143,8 @@ Themis admission 也返回同样的三类结果，但语义上更偏 rank-aware�
 Themis policy 自身的关键分支是：
 
 ```cpp
-uint64_t minRank = tm->GetThemisHbmMinRank();
+uint32_t port = item->GetPacket()->GetTmDstPort();
+uint64_t minRank = tm->GetThemisHbmMinRank(port);
 if (rank < minRank) {
     item->GetPacket()->SetSramBufferOccupy(sramBufferRequired);
     return {AdmissionCheckResult::ENQUEUE_SRAM, DropClass::NONE};
@@ -211,19 +212,57 @@ if (state == VirtualOutputQueue::State::STABLE) {
 
 因此，DT eviction policy 维护的是 VOQ 的拥塞状态边界，而不是直接搬数据。
 
-## 7. `ThemisEvictionControl`
+## 7. Per-VOQ bandwidth-weight proactive eviction
+
+`BandwidthAwareEvictionControl` 和 `DTEvictionControl` 在 proactive 模式下使用 VOQ 的
+带宽权重（内部编码字段仍名为 `step`）选择 eviction class。每个 class 对应一个 DT
+系数 `alpha`，进入 `CONGEST` 的条件为：
+
+```text
+sramBufferOccupy > alpha * sramBufferRemain && totalBytes > EvictLowTh
+```
+
+`TrafficManagerConfig::enablePerVoqBandwidthWeight` 独立控制是否根据每个 VOQ 的周期
+arrival/dequeue 统计计算带宽权重，不再由 WCache policy 隐式决定。variant 的默认规则是：
+proactive trigger 或 bandwidth-aware WCache 任一启用时就开启该特性；普通 reactive FIFO
+模式关闭。因此 `dt-proactive` 和 `bbm-bandwidth-agnostic` 虽然使用 FIFO WCache，也会更新
+每个 VOQ 的带宽权重。
+
+| 带宽权重编码 | eviction class 的 DT 系数 `alpha` |
+|---|---|
+| `[16, 32)` | `1/4` |
+| `[32, 96)` | `1/2` |
+| `0`、`[1, 16)` 或 `>= 96` | `1`（未初始化、最高 class 或越界时的保守回退） |
+
+原有的 `CalculateProactiveEvictThreshold()` 字节门限计算函数仍然保留；主动驱逐主路径
+使用新增的 `CalculateProactiveDTEvictAlpha()` 计算 class 系数。队列不高于
+`EvictLowTh` 时保持或回到 `STABLE`；已经拥塞的队列仍保持到总长度回落至该低水位，
+从而保留原有迟滞。
+
+## 8. `ThemisEvictionControl`
 
 Themis eviction 的特殊之处在于：
 
 - 它不主要依赖普通 VOQ `Evict()`。
-- 它更多是配合 `TrafficManager` 中的：
+- legacy `themis` 配合 `TrafficManager` 中的全局：
   - `ShouldStartThemisSwapOut()`
   - `ShouldStartThemisSwapIn()`
   - SRAM/HBM rank 索引
+- `themis-portwise` 则为每个目的端口维护独立的 SRAM/HBM rank 索引和 open bundle，
+  `ShouldStartThemisMigration()` 逐端口检查迁出与迁入条件。
+
+当前 `TrafficManagerConfig` 中 portwise 门限的默认值是：
+
+- swap-out：`Qp > 4 * freeSram`
+- swap-in：`Qp < 0.5 * freeSram`
+
+其中 `Qp` 是该目的端口下所有 traffic class 的 SRAM 占用之和；迁移调度以轮转端口作为
+下一次搜索起点。`themis` 仍是 legacy 全局策略，只有显式选择 `themis-portwise` 才启用
+上述 per-port 状态。
 
 因此，在 Themis 路径里，policy 与 `TrafficManager` 的耦合度要明显高于普通 DT 路径。
 
-## 8. 策略对象与 `TrafficManager` 的边界
+## 9. 策略对象与 `TrafficManager` 的边界
 
 从当前代码结构看，策略对象只应负责：
 
@@ -240,7 +279,7 @@ Themis eviction 的特殊之处在于：
 
 这些都属于 `TrafficManager`、VOQ 和 buffer 模块的职责。
 
-## 9. 小结
+## 10. 小结
 
 当前主线中的策略对象可以概括为：
 

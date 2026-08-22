@@ -13,7 +13,7 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 
 
-BM_ORDER = ["dt-sram", "dt", "bbm", "occamy", "pushout", "themis", "dt-spill", "dt-bandwidth-aware", "dt-proactive", "bbm-reactive", "bbm-pushout", "bbm-bandwidth-agnostic"]
+BM_ORDER = ["dt-sram", "dt", "bbm", "occamy", "pushout", "themis", "themis-portwise", "dt-spill", "dt-bandwidth-aware", "dt-proactive", "bbm-reactive", "bbm-pushout", "bbm-bandwidth-agnostic"]
 BM_LABELS = {
     "dt-sram": "DT-SRAM",
     "dt": "DT",
@@ -27,6 +27,7 @@ BM_LABELS = {
     "occamy": "OCCAMY",
     "pushout": "PUSHOUT",
     "themis": "THEMIS",
+    "themis-portwise": "THEMIS-Portwise",
 }
 BM_STYLES = {
     "dt-sram": {"color": "#404040", "marker": "s"},
@@ -41,6 +42,7 @@ BM_STYLES = {
     "occamy": {"color": "#5060d0", "marker": ">"},
     "pushout": {"color": "#f25900", "marker": "+"},
     "themis": {"color": "#500050", "marker": "*"},
+    "themis-portwise": {"color": "#8c564b", "marker": "d"},
 }
 FALLBACK_MARKERS = ["o", "s", "^", "D", "v", "P", "X", "<", ">", "*"]
 FALLBACK_COLORS = [

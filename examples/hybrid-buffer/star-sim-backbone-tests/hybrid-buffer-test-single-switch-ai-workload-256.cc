@@ -135,6 +135,15 @@ ConfigureBufferManagement(AiWorkloadStarSimHelper& simHelper,
             simHelper.SetSramBufferNum(64 << 10);
         }
     }
+    else if (TrafficManagerConfig routerConfig = simHelper.GetRouterConfig();
+             routerConfig.ConfigureThemisVariant(bm))
+    {
+        simHelper.SetRouterConfig(routerConfig);
+        if (!keepFixedConfig)
+        {
+            simHelper.SetSramBufferNum(64 << 10);
+        }
+    }
     else if (strcasecmp(bm.c_str(), "occamy") == 0)
     {
         simHelper.SetBufferModel(TrafficManagerConfig::BufferModel::SRAM_EVICT_DRAM);
@@ -299,7 +308,7 @@ main(int argc, char* argv[])
     cmd.AddValue("SelfTest", "Run AI workload helper self-tests only.", selfTest);
     cmd.AddValue("SimName", "Simulation name used for the trace files.", simName);
     cmd.AddValue("Workload", "AI workload type: alltoall, alltoallv, ring, or tree.", workload);
-    cmd.AddValue("bm", "Buffer model: dt, bbm, occamy, dt-spill.", bm);
+    cmd.AddValue("bm", "Buffer model: dt, bbm, themis, themis-portwise, occamy, dt-spill.", bm);
     cmd.AddValue("OutputDir", "Directory for generated trace outputs.", outputDir);
     cmd.AddValue("TopologyYaml", "Topology/links/TrafficManager YAML file.", topologyYaml);
     cmd.AddValue("NumRounds", "Number of AI workload rounds to run.", numRounds);
