@@ -274,6 +274,56 @@ Example outputs:
 - `/tmp/germany50-scaled/part-001.txt`
 - `/tmp/germany50-scaled/part-002.txt`
 
+## PCAP Summary And Plot Outputs
+
+The PCAP workflow is launched with `run-star-sim-backbone-pcap-trace.sh`. Its
+`--auto-*` flags retain independent meanings:
+
+- `--auto-summary` enables the PCAP summary data and plots.
+- `--auto-flow-size-cdf` enables flow-size CDF data and plots.
+- `--auto-heatmap` enables traffic-heatmap data and plots.
+
+These flags request post-simulation analysis; they do not change which BM/load
+simulations run. After all selected BM/load simulations finish, the runner uses
+separate summary phases:
+
+1. The parallel per-load data phase processes `(load, BM)` pairs, bounded by
+   `--summary-parallel` (default `2`). It writes CSV files only below
+   `<scenario-output>/per-load-summary-data/<load>/`.
+2. After every data worker finishes, all requested plot substages start
+   concurrently: flow-size CDF, traffic heatmap/hotspot, congested VOQ,
+   across-load metrics, and optional ablation groups. Each substage uses
+   `--summary-parallel` for its own load/metric workers.
+3. Per-load plots contain PNG/PDF files only below
+   `<scenario-output>/per-load-summary-plot/<load>/`. Buffer usage remains in
+   the data CSVs and is not plotted per load. Across-load plots contain PNG/PDF
+   files only below `<scenario-output>/across-load-summary-plot/`.
+
+Each plot substage writes a separate log below
+`<scenario-output>/summary-stage-logs/`:
+
+- `plot-flow-size-cdf.log`
+- `plot-heatmap.log`
+- `plot-congested-voq.log`
+- `plot-across-load.log`
+- `plot-ablation-groups.log` when requested
+
+Every completed or failed stage prints its wall-clock duration to the terminal
+as `elapsed_s=<seconds>`, with millisecond precision. Concurrent plot
+substages report their own durations independently.
+
+`--parallel` continues to control simulation (and per-run postprocess) workers;
+`--summary-parallel` controls the data workers and the internal workers of
+each concurrently running plot substage. For example:
+
+```bash
+./run-star-sim-backbone-pcap-trace.sh \
+  --auto-summary \
+  --auto-flow-size-cdf \
+  --auto-heatmap \
+  --summary-parallel 2
+```
+
 ## How To Run A Backbone Experiment
 
 Example:

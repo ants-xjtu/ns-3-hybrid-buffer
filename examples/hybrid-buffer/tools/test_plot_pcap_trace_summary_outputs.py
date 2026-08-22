@@ -1,0 +1,246 @@
+"""Tests for per-load PCAP summary plotting orchestration."""
+
+from __future__ import annotations
+
+import csv
+import io
+import sys
+import unittest
+from contextlib import redirect_stdout
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest import mock
+
+
+TOOLS_DIR = Path(__file__).resolve().parent
+if str(TOOLS_DIR) not in sys.path:
+    sys.path.insert(0, str(TOOLS_DIR))
+
+import plot_pcap_trace_summary_outputs as summary  # noqa: E402
+
+
+METRIC_FIELDS = tuple(spec["metric"] for spec in summary.SUMMARY_PLOTS)
+LOADS = ("20%", "40%")
+
+
+def write_csv(path: Path, fieldnames: tuple[str, ...], rows: list[dict[str, object]]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("w", newline="", encoding="ascii") as handle:
+        writer = csv.DictWriter(handle, fieldnames=fieldnames)
+        writer.writeheader()
+        writer.writerows(rows)
+
+
+def write_load_fixture(data_dir: Path, load: str, with_plot_inputs: bool = True) -> None:
+    load_dir = data_dir / load
+    load_dir.mkdir(parents=True, exist_ok=True)
+    load_value = float(load.rstrip("%"))
+
+    summary_fields = ("bm", "load_percent", *METRIC_FIELDS)
+    write_csv(
+        load_dir / "bm-summary.csv",
+        summary_fields,
+        [
+            {
+                "bm": bm,
+                "load_percent": load_value,
+                **{metric: index + 1 for index, metric in enumerate(METRIC_FIELDS)},
+            }
+            for bm in ("bbm", "occamy")
+        ],
+    )
+    if not with_plot_inputs:
+        return
+
+    write_csv(
+        load_dir / "flow-size-cdf.csv",
+        ("flow_size_bytes", "cdf_percent"),
+        [{"flow_size_bytes": 1000, "cdf_percent": 50.0}, {"flow_size_bytes": 2000, "cdf_percent": 100.0}],
+    )
+    write_csv(
+        load_dir / "traffic-demand-matrix.csv",
+        ("src_port", "dst_port", "demand_bytes"),
+        [
+            {"src_port": 0, "dst_port": 0, "demand_bytes": 0},
+            {"src_port": 0, "dst_port": 1, "demand_bytes": 1000},
+            {"src_port": 1, "dst_port": 0, "demand_bytes": 2000},
+            {"src_port": 1, "dst_port": 1, "demand_bytes": 0},
+        ],
+    )
+    write_csv(
+        load_dir / "hotspot-share-distribution.csv",
+        (
+            "rank",
+            "port_index",
+            "ingress_bytes",
+            "average_ingress_gbps",
+            "port_egress_rate_gbps",
+            "egress_load_percent",
+        ),
+        [
+            {
+                "rank": 1,
+                "port_index": 0,
+                "ingress_bytes": 2000,
+                "average_ingress_gbps": 0.016,
+                "port_egress_rate_gbps": 100,
+                "egress_load_percent": 0.016,
+            },
+            {
+                "rank": 2,
+                "port_index": 1,
+                "ingress_bytes": 1000,
+                "average_ingress_gbps": 0.008,
+                "port_egress_rate_gbps": 100,
+                "egress_load_percent": 0.008,
+            },
+        ],
+    )
+
+    voq_rows = [
+        {"bm": bm, "time": time_value, "congested_voq_count": count}
+        for bm in ("bbm", "occamy")
+        for time_value, count in ((0.0, 0), (1.0, 2))
+    ]
+    write_csv(
+        load_dir / "congested-voq-timeseries.csv",
+        ("bm", "time", "congested_voq_count"),
+        voq_rows,
+    )
+    usage_rows = [
+        {"bm": bm, "usage_key": usage_key, "time": time_value, "value": value}
+        for bm in ("bbm", "occamy")
+        for usage_key, value in (("sram", 10), ("dram", 20), ("wcache", 30))
+        for time_value in (0.0, 1.0)
+    ]
+    write_csv(
+        load_dir / "buffer-usage-timeseries.csv",
+        ("bm", "usage_key", "time", "value"),
+        usage_rows,
+    )
+
+
+class SummaryPlotOutputsTest(unittest.TestCase):
+    def invoke(self, data_dir: Path, per_dir: Path, across_dir: Path, *flags: str) -> tuple[int, str]:
+        argv = [
+            "--data-dir",
+            str(data_dir),
+            "--per-load-output-dir",
+            str(per_dir),
+            "--across-load-output-dir",
+            str(across_dir),
+            "--parallel",
+            "2",
+            "--bm",
+            "bbm,occamy",
+            *flags,
+        ]
+        output = io.StringIO()
+        with redirect_stdout(output):
+            result = summary.main(argv)
+        return result, output.getvalue()
+
+    def test_per_load_layout_logs_and_no_csv_outputs(self) -> None:
+        with TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            data_dir, per_dir, across_dir = root / "data", root / "per", root / "across"
+            for load in LOADS:
+                write_load_fixture(data_dir, load)
+
+            result, logs = self.invoke(
+                data_dir,
+                per_dir,
+                across_dir,
+                "--flow-size-cdf",
+                "--heatmap",
+                "--congested-voq",
+                "--buffer-usage",
+                "--group",
+                "test-group",
+                "--scenario",
+                "test-scenario",
+            )
+
+            self.assertEqual(result, 0)
+            self.assertEqual(sorted(path.name for path in per_dir.iterdir()), sorted(LOADS))
+            for load in LOADS:
+                load_dir = per_dir / load
+                for stem in (
+                    "flow-size-cdf",
+                    "traffic-demand-heatmap",
+                    "hotspot-share-distribution",
+                    "congested-voq-over-time",
+                    "sram-buffered-bytes-by-bm",
+                    "dram-buffered-bytes-by-bm",
+                    "wcache-usage-by-bm",
+                ):
+                    self.assertTrue((load_dir / f"{stem}.png").is_file(), stem)
+                    self.assertTrue((load_dir / f"{stem}.pdf").is_file(), stem)
+            self.assertFalse(list(per_dir.rglob("*.csv")))
+            self.assertIn(
+                "[stage:summary-plot-flow-size-cdf] group=test-group scenario=test-scenario "
+                "status=start",
+                logs,
+            )
+            for name in ("flow-size-cdf", "heatmap", "congested-voq", "buffer-usage"):
+                self.assertIn(f"[stage:summary-plot-{name}]", logs)
+                self.assertRegex(
+                    logs,
+                    rf"\[stage:summary-plot-{name}\].*status=done elapsed_s=\d+\.\d{{3}}",
+                )
+            self.assertIn("status=done", logs)
+
+    def test_across_load_metric_outputs_are_png_pdf_only(self) -> None:
+        with TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            data_dir, per_dir, across_dir = root / "data", root / "per", root / "across"
+            for load in LOADS:
+                write_load_fixture(data_dir, load, with_plot_inputs=False)
+
+            result, logs = self.invoke(data_dir, per_dir, across_dir, "--across-load")
+
+            self.assertEqual(result, 0)
+            for spec in summary.SUMMARY_PLOTS:
+                output_png = across_dir / spec["output_png"]
+                self.assertTrue(output_png.is_file(), output_png)
+                self.assertTrue(output_png.with_suffix(".pdf").is_file(), output_png)
+            self.assertFalse(list(across_dir.rglob("*.csv")))
+            self.assertIn("[stage:summary-plot-across-load]", logs)
+            self.assertIn("status=start", logs)
+            self.assertIn("status=done", logs)
+            self.assertRegex(
+                logs, r"\[stage:summary-plot-across-load\].*status=done elapsed_s=\d+\.\d{3}"
+            )
+
+    def test_ablation_only_merges_rows_without_across_load_metric_stage(self) -> None:
+        with TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            data_dir, per_dir, across_dir = root / "data", root / "per", root / "across"
+            for load in LOADS:
+                write_load_fixture(data_dir, load, with_plot_inputs=False)
+
+            with mock.patch.object(summary, "run_across_load_stage") as across_stage, mock.patch.object(
+                summary, "run_ablation_stage"
+            ) as ablation_stage:
+                result, logs = self.invoke(data_dir, per_dir, across_dir, "--ablation-groups")
+
+            self.assertEqual(result, 0)
+            self.assertEqual(sorted(path.name for path in per_dir.iterdir()), sorted(LOADS))
+            self.assertTrue(across_dir.is_dir())
+            self.assertFalse(list(across_dir.rglob("*.csv")))
+            across_stage.assert_not_called()
+            ablation_stage.assert_called_once()
+            self.assertFalse(
+                any((across_dir / spec["output_png"]).exists() for spec in summary.SUMMARY_PLOTS)
+            )
+            self.assertNotIn("[stage:summary-plot-across-load]", logs)
+            self.assertIn("[stage:summary-plot-ablation-groups]", logs)
+            self.assertIn("status=done", logs)
+
+            self.assertRegex(
+                logs,
+                r"\[stage:summary-plot-ablation-groups\].*status=done elapsed_s=\d+\.\d{3}",
+            )
+
+if __name__ == "__main__":
+    unittest.main()

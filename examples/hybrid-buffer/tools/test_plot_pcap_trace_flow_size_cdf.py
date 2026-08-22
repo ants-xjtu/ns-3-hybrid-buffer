@@ -61,6 +61,28 @@ class RelativeUdpFlowSizeCdfTest(unittest.TestCase):
                 ),
                 root / "100G-100us-100us-aggregate" / "flow-size-cdf",
             )
+            for run_group in ("comparison", "ablation"):
+                grouped_output = root / "100G-100us-100us" / run_group / "flow-size-cdf"
+                self.assertEqual(
+                    module.resolve_output_dir(grouped_output, 100, 100, 100),
+                    grouped_output,
+                )
+
+    def test_resolve_output_dir_keeps_destination_nested_timeslice_cdf(self):
+        module = load_module()
+        scenario_root = Path("/tmp/results/40G-400us-400us-timeslice-400us")
+        for destination in ("ip", "prefix-ecmp-8way"):
+            standalone_output = scenario_root / destination / "flow-size-cdf"
+            self.assertEqual(
+                module.resolve_output_dir(standalone_output, 40, 400, 400),
+                standalone_output,
+            )
+            for run_group in ("comparison", "ablation"):
+                grouped_output = scenario_root / destination / run_group / "flow-size-cdf"
+                self.assertEqual(
+                    module.resolve_output_dir(grouped_output, 40, 400, 400),
+                    grouped_output,
+                )
 
     def test_collects_load_only_directory_with_scenario_context(self):
         module = load_module()

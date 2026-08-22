@@ -6,10 +6,17 @@ import csv
 import logging
 import os
 import re
+import sys
 import xml.etree.ElementTree as ET
 from collections import defaultdict
 from pathlib import Path
 from typing import NamedTuple
+
+SCRIPT_DIR = Path(__file__).resolve().parent
+if str(SCRIPT_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPT_DIR))
+
+import ablation_plot_groups
 
 import matplotlib
 
@@ -23,11 +30,11 @@ REPO_ROOT = Path(__file__).resolve().parents[3]
 DEFAULT_RESULTS_ROOT = REPO_ROOT / "results" / "star-sim-backbone" / "pcap-trace" / "star-sim-backbone-trace-sram32MB-dram8GB-default"
 DEFAULT_OUTPUT_DIR = DEFAULT_RESULTS_ROOT / "summary"
 TEST_NAME = "star-sim-backbone-trace"
-BMS = ["dt", "bbm", "occamy", "pushout", "themis", "dt-sram", "dt-spill", "dt-bandwidth-aware", "dt-proactive", "bbm-reactive", "bbm-pushout", "bbm-bandwidth-agnostic"]
+BMS = ["dt", "bbm", "occamy", "pushout", "themis", "themis-portwise", "dt-sram", "dt-spill", "dt-bandwidth-aware", "dt-proactive", "bbm-reactive", "bbm-pushout", "bbm-bandwidth-agnostic"]
 DT_VARIANT_BMS = ("dt-spill", "dt-bandwidth-aware", "dt-proactive")
 BBM_VARIANT_BMS = ("bbm-reactive", "bbm-pushout", "bbm-bandwidth-agnostic")
 SUMMARY_BMS = [bm for bm in BMS if bm not in DT_VARIANT_BMS + BBM_VARIANT_BMS]
-markers = ("o", "x", ">", "+", "*", "s", "v", "h", "<", "^", "D", "P")
+markers = ("o", "x", ">", "+", "*", "d", "s", "v", "h", "<", "^", "D", "P")
 mstyles = []
 for marker in markers:
     mstyle = MarkerStyle(
@@ -43,6 +50,7 @@ colors = (
     "#5060d0",
     "#f25900",
     "#500050",
+    "#8c564b",
     "#ffb700",
     "#0072b2",
     "#d55e00",
@@ -302,7 +310,12 @@ class RunScenario(NamedTuple):
 
 DURATION_RE = r"([0-9]+(?:\.[0-9]+)?)(us|ms)"
 SCENARIO_DIR_RE = re.compile(
-    rf"^[0-9]+(?:\.[0-9]+)?G-{DURATION_RE}-{DURATION_RE}(?:-aggregate)?(?:-ablation)?$", re.IGNORECASE
+    rf"^[0-9]+(?:\.[0-9]+)?G-{DURATION_RE}-{DURATION_RE}"
+    rf"(?:-timeslice-{DURATION_RE})?(?:-aggregate)?(?:-ablation)?$",
+    re.IGNORECASE,
+)
+DESTINATION_DIR_RE = re.compile(
+    r"^(?:ip|prefix|pure-ecmp|prefix-ecmp-[0-9]+way)$", re.IGNORECASE
 )
 
 
@@ -443,7 +456,29 @@ def resolve_output_dir(
     input_bin_us: int | None = None,
     total_us: int | None = None,
 ) -> Path:
-    if link_gbps is None or output_dir.name != "summary" or SCENARIO_DIR_RE.fullmatch(output_dir.parent.name):
+    parent = output_dir.parent
+    parent_is_scenario = SCENARIO_DIR_RE.fullmatch(parent.name)
+    parent_is_destination = (
+        DESTINATION_DIR_RE.fullmatch(parent.name)
+        and SCENARIO_DIR_RE.fullmatch(parent.parent.name)
+    )
+    parent_is_run_group = (
+        parent.name in {"comparison", "ablation"}
+        and (
+            SCENARIO_DIR_RE.fullmatch(parent.parent.name)
+            or (
+                DESTINATION_DIR_RE.fullmatch(parent.parent.name)
+                and SCENARIO_DIR_RE.fullmatch(parent.parent.parent.name)
+            )
+        )
+    )
+    if (
+        link_gbps is None
+        or output_dir.name != "summary"
+        or parent_is_scenario
+        or parent_is_destination
+        or parent_is_run_group
+    ):
         return output_dir
     return output_dir.parent / summary_dir_name(link_gbps, input_bin_us, total_us)
 
@@ -522,6 +557,12 @@ def parse_args() -> argparse.Namespace:
         help="Scenario test name. Defaults to auto-detect per run directory.",
     )
     parser.add_argument(
+        "--ablation-groups",
+        action="store_true",
+        help="Write the three-factor ablation group plots from the collected summary rows.",
+    )
+
+    parser.add_argument(
         "--log-level",
         default="INFO",
         choices=("DEBUG", "INFO", "WARNING", "ERROR"),
@@ -546,6 +587,7 @@ def infer_test_name(run_dir: Path, explicit_test_name: str | None) -> str:
         ("flow-monitor/flow-monitor-*.xml", "flow-monitor-"),
         ("tm-stats-*.csv", "tm-stats-"),
         ("wbuffer/wcache-usage-*.csv", "wcache-usage-"),
+        ("tm-congested-voq-*.csv", "tm-congested-voq-"),
     ]:
         matches = sorted(run_dir.glob(pattern))
         if matches:
@@ -613,6 +655,113 @@ def read_time_series(csv_path: Path, value_key: str) -> list[tuple[float, int]]:
     rows = read_csv_rows(csv_path)
     series = read_time_series_from_rows(rows, value_key)
     return series
+
+
+def normalize_congested_voq_series(
+    rows: list[dict[str, str]],
+) -> list[tuple[float, int]]:
+    values_by_time: dict[float, int] = {}
+    for row in rows:
+        values_by_time[float(row["time"])] = int(float(row["congested_voq_count"]))
+    values_by_time.setdefault(0.0, 0)
+    return sorted(values_by_time.items())
+
+
+def collect_congested_voq_series(
+    results_root: Path,
+    expected_total_us: int,
+    test_name: str | None,
+    link_gbps: float | None = None,
+    bms: list[str] | None = None,
+    input_bin_us: int | None = None,
+) -> list[dict[str, object]]:
+    collected: list[dict[str, object]] = []
+    for bm in bms if bms is not None else BMS:
+        bm_dir = results_root / bm
+        if not bm_dir.is_dir():
+            continue
+        scenarios = iter_run_scenarios(bm_dir, expected_total_us, link_gbps, input_bin_us)
+        for scenario in scenarios:
+            if link_gbps is not None and (
+                scenario.link_gbps is None or abs(scenario.link_gbps - link_gbps) > 1e-9
+            ):
+                continue
+            if input_bin_us is not None and scenario.bin_us != input_bin_us:
+                continue
+            run_test_name = infer_test_name(scenario.run_dir, test_name)
+            trace_path = scenario.run_dir / f"tm-congested-voq-{run_test_name}.csv"
+            if not trace_path.is_file():
+                continue
+            series = normalize_congested_voq_series(read_csv_rows(trace_path))
+            if not series:
+                continue
+            collected.append(
+                {
+                    "bm": bm,
+                    "run_name": scenario.run_name,
+                    "load_percent": scenario.load_percent,
+                    "gbps": scenario.gbps,
+                    "series": series,
+                }
+            )
+    return collected
+
+
+def group_congested_voq_series_by_load(
+    collected: list[dict[str, object]],
+) -> dict[float, dict[str, list[tuple[float, int]]]]:
+    grouped: dict[float, dict[str, list[tuple[float, int]]]] = defaultdict(dict)
+    for entry in collected:
+        load_percent = entry["load_percent"]
+        if load_percent is None:
+            LOGGER.info("Skipping congestion trace without load metadata: %s", entry["run_name"])
+            continue
+        grouped[float(load_percent)][str(entry["bm"])] = entry["series"]
+    return dict(sorted(grouped.items()))
+
+
+def write_scenario_congested_voq_outputs(
+    collected: list[dict[str, object]],
+    output_dir: Path,
+) -> list[Path]:
+    grouped = group_congested_voq_series_by_load(collected)
+    if not grouped:
+        LOGGER.info("Skipping scenario congested VOQ plots: no congestion traces found")
+        return []
+
+    scenario_dir = output_dir / "scenario"
+    written: list[Path] = []
+    for load_percent, series_by_bm in grouped.items():
+        scenario_label = f"{format_number(load_percent)}% Load"
+
+        plot = LinePlot()
+        for bm in BMS:
+            series = series_by_bm.get(bm)
+            if not series:
+                continue
+            x = [time_value for time_value, _ in series]
+            y = [value for _, value in series]
+            style = get_bm_plot_args(bm, markevery=max(1, len(x) // 20))
+            plot.plot(
+                x,
+                y,
+                label=bm,
+                drawstyle="steps-post",
+                linewidth=1.5,
+                **style,
+            )
+
+        plot.ax.set_title(f"PCAP Trace - Congested VOQs over Time ({scenario_label})")
+        plot.ax.set_xlabel("Time (s)")
+        plot.ax.set_ylabel("Congested VOQ count")
+        plot.ax.set_ylim(bottom=0)
+        add_compact_legend(plot.fig, plot.ax)
+        scenario_output_dir = scenario_dir / f"load-{format_number(load_percent)}"
+        output_png = scenario_output_dir / "congested-voq-over-time.png"
+        plot.savefig(output_png)
+        written.append(output_png)
+        LOGGER.info("Wrote scenario congested VOQ plot to %s and PDF", output_png)
+    return written
 
 
 def read_last_counter(rows: list[dict[str, str]], value_key: str) -> int:
@@ -1011,6 +1160,14 @@ def main() -> int:
             spec["ylabel"],
         )
 
+
+    if getattr(args, "ablation_groups", False):
+        ablation_plot_groups.write_ablation_group_plots(
+            rows,
+            args.output_dir,
+            SUMMARY_PLOTS,
+            plot_metric,
+        )
     LOGGER.info("Finished pcap-trace summary for %s", args.results_root)
     print(f"Wrote summary CSV to {output_csv}")
     print(f"Wrote plots to {args.output_dir}")

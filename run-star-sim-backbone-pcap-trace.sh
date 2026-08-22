@@ -17,22 +17,30 @@ TOPOLOGY_SRAM32MB_DRAM8GB="$REPO_ROOT/examples/hybrid-buffer/star-sim-backbone-t
 INPUT="$DEFAULT_INPUT"
 CAPACITIES="sram32MB-dram8GB"
 PROFILES="default"
-COMPARISON_BMS="dt bbm occamy pushout themis"
+COMPARISON_BMS="dt bbm occamy pushout themis themis-portwise"
+PACKET_INPUT=""
+TRAFFIC_MODE="destination-only"
+DESTINATION_KEY="ip"
+ECMP_WIDTH="8"
+HASH_TIME_SLICE_US="0"
 ABLATION_BMS="dt dt-spill dt-bandwidth-aware dt-proactive bbm bbm-reactive bbm-pushout bbm-bandwidth-agnostic"
 RUN_MODE="comparison"
-BM_PROFILES="dt-sram=dt-2,dt=dt-2,bbm=dt-2,bbm-reactive=dt-2,bbm-pushout=dt-2,bbm-bandwidth-agnostic=dt-2,bbm-no-bandwidth=dt-2,occamy=dt-8,pushout=dt-2,dt-spill=dt-2,dt-bandwidth-aware=dt-2,dt-proactive=dt-2,themis=dt-2"
+BM_PROFILES="dt-sram=dt-2,dt=dt-2,bbm=dt-2,bbm-reactive=dt-2,bbm-pushout=dt-2,bbm-bandwidth-agnostic=dt-2,bbm-no-bandwidth=dt-2,occamy=dt-8,pushout=dt-2,dt-spill=dt-2,dt-bandwidth-aware=dt-2,dt-proactive=dt-2,themis=dt-2,themis-portwise=dt-2"
 LINK_GBPS="100"
 START_LOAD_PERCENT="20"
 END_LOAD_PERCENT="90"
 STEP_LOAD_PERCENT="10"
-NUM_SEGMENTS="32"
+NUM_SEGMENTS="64"
 SEGMENTS_PER_TRACE="1"
 SEGMENT_US="1000"
 INPUT_BIN_US="10"
 SCALE_WINDOW_US="1000"
 MIN_TOTAL_BYTES="1"
 SEED="11"
+FLOW_START_MODE="random"
+FLOW_START_MEAN_US="auto"
 PARALLEL="35"
+SUMMARY_PARALLEL="2"
 PORT_COUNT="64"
 LINK_DELAY_US="1"
 MTU="1024"
@@ -42,6 +50,9 @@ DRAIN_GUARD_US="10000"
 ENABLE_TRACING="1"
 POSTPROCESS="${POSTPROCESS:-0}"
 AUTO_SUMMARY="0"
+ABLATION_GROUPS="0"
+AUTO_FLOW_SIZE_CDF="0"
+AUTO_HEATMAP="0"
 AGGREGATE="0"
 PROGRESS="0"
 SKIP_GENERATE="1"
@@ -56,11 +67,16 @@ examples/hybrid-buffer/tools/run_pcap_trace_pipeline.py underneath.
 
 Options:
   --input FILE              Wide backbone CSV input. Only used when --skip-generate=0.
-  --result-base DIR         Root for per-scenario outputs. Default: $RESULT_BASE
-  --trace-root DIR          Trace root shared by pcap-trace scenarios. Default: $TRACE_ROOT
-  --run-root DIR            Root for per-scenario simulation outputs. Default: $RUN_ROOT
+  --result-base DIR         Base root; destination subdirectory is appended to each config directory. Default: $RESULT_BASE
+  --trace-root DIR          Base for <link-feature>/<variant>/<load%> traces. Default: $TRACE_ROOT
+  --run-root DIR            Simulation base root; destination is appended to each config directory. Default: $RESULT_BASE
   --binary-dir DIR          Directory containing built scenario binaries. Default: $BINARY_DIR
   --capacities "LIST"       Space-separated scenarios: sram256MB sram32MB-dram8GB. Default: "$CAPACITIES"
+  --packet-input FILE       Time-sorted packet CSV containing sip/dip for source-destination mode.
+  --traffic-mode MODE       destination-only or source-destination. Default: $TRAFFIC_MODE
+  --destination-key KEY     ip, prefix, pure-ecmp, or prefix-ecmp. Default: $DESTINATION_KEY
+  --ecmp-width N            Candidate ports for prefix-ecmp. Default: $ECMP_WIDTH
+  --hash-time-slice-us N     Hash time-slice duration in microseconds; 0 disables it. Default: $HASH_TIME_SLICE_US
   --profiles "LIST"         Space-separated profiles: default 8qos dt-8 dt-4 dt-2. Default: "$PROFILES"
   --run-mode MODE           comparison, ablation, or all. Default: $RUN_MODE
   --comparison-bm "LIST"    BMs for the normal comparison run. Default: "$COMPARISON_BMS"
@@ -78,8 +94,12 @@ Options:
   --scale-window-us N       Scaling window in microseconds. Default: $SCALE_WINDOW_US
   --min-total-bytes N       Minimum bytes per sampled segment. Default: $MIN_TOTAL_BYTES
   --seed N                  Sampling seed. Default: $SEED
+  --flow-start-mode MODE    Flow start offset mode: random or zero. Default: $FLOW_START_MODE
+  --flow-start-mean-us US   Exponential offset mean in microseconds, or auto. Default: $FLOW_START_MEAN_US
   --parallel N              Maximum concurrent runs in comparison/ablation mode. In all mode,
                             every BM x load task is started concurrently. Default: $PARALLEL
+  --summary-parallel N      Workers for summary data and for each concurrent plot substage.
+                            Default: $SUMMARY_PARALLEL
   --port-count N            Number of star ports / hosts. Default: $PORT_COUNT
   --link-delay-us N         One-way link delay. Default: $LINK_DELAY_US
   --mtu BYTES               Link MTU. Default: $MTU
@@ -89,8 +109,11 @@ Options:
   --topology-sram256mb FILE           Topology YAML for pure 256MB SRAM scenario. Default: $TOPOLOGY_SRAM256MB
   --topology-sram32mb-dram8gb FILE  Topology YAML for 32MB SRAM + 8GB DRAM scenario. Default: $TOPOLOGY_SRAM32MB_DRAM8GB
   --enable-tracing 0|1      Enable scenario tracing and postprocess. Default: $ENABLE_TRACING
-  --postprocess 0|1         Split traces, render plots, and summarize runs after simulation. Default: $POSTPROCESS
+  --postprocess 0|1         Split traces and render per-run plots. Default: $POSTPROCESS
   --auto-summary             Automatically render summary plots after simulations complete.
+  --ablation-groups          Add controlled 2^3 ablation-group plots to the summary output.
+  --auto-flow-size-cdf       Automatically render the flow-size CDF after simulations complete.
+  --auto-heatmap             Automatically render traffic heatmaps after simulations complete.
   --aggregate                Aggregate all segment/bin bytes into one flow per source/destination.
   --progress 0|1            Pass progress output to trace generation. Default: $PROGRESS
   --skip-generate 0|1       Reuse existing traces in --trace-root. Default: $SKIP_GENERATE
@@ -127,7 +150,7 @@ validate_profile() {
 
 validate_bm() {
   case "$1" in
-    dt-sram|dt|bbm|bbm-reactive|bbm-pushout|bbm-bandwidth-agnostic|bbm-no-bandwidth|occamy|pushout|dt-spill|dt-bandwidth-aware|dt-proactive|themis) ;;
+    dt-sram|dt|bbm|bbm-reactive|bbm-pushout|bbm-bandwidth-agnostic|bbm-no-bandwidth|occamy|pushout|dt-spill|dt-bandwidth-aware|dt-proactive|themis|themis-portwise) ;;
     *)
       echo "unsupported bm: $1" >&2
       exit 1
@@ -139,6 +162,26 @@ while [[ $# -gt 0 ]]; do
   case "$1" in
     --input)
       INPUT="$2"
+      shift 2
+      ;;
+    --packet-input)
+      PACKET_INPUT="$2"
+      shift 2
+      ;;
+    --traffic-mode)
+      TRAFFIC_MODE="$2"
+      shift 2
+      ;;
+    --destination-key)
+      DESTINATION_KEY="$2"
+      shift 2
+      ;;
+    --ecmp-width)
+      ECMP_WIDTH="$2"
+      shift 2
+      ;;
+    --hash-time-slice-us)
+      HASH_TIME_SLICE_US="$2"
       shift 2
       ;;
     --result-base)
@@ -238,8 +281,20 @@ while [[ $# -gt 0 ]]; do
       SEED="$2"
       shift 2
       ;;
+    --flow-start-mode)
+      FLOW_START_MODE="$2"
+      shift 2
+      ;;
+    --flow-start-mean-us)
+      FLOW_START_MEAN_US="$2"
+      shift 2
+      ;;
     --parallel)
       PARALLEL="$2"
+      shift 2
+      ;;
+    --summary-parallel)
+      SUMMARY_PARALLEL="$2"
       shift 2
       ;;
     --port-count)
@@ -282,6 +337,18 @@ while [[ $# -gt 0 ]]; do
       AUTO_SUMMARY="1"
       shift
       ;;
+    --ablation-groups)
+      ABLATION_GROUPS="1"
+      shift
+      ;;
+    --auto-flow-size-cdf)
+      AUTO_FLOW_SIZE_CDF="1"
+      shift
+      ;;
+    --auto-heatmap)
+      AUTO_HEATMAP="1"
+      shift
+      ;;
     --aggregate)
       AGGREGATE="1"
       shift
@@ -314,6 +381,46 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
+case "$TRAFFIC_MODE" in
+  destination-only|source-destination) ;;
+  *)
+    echo "--traffic-mode must be destination-only or source-destination" >&2
+    exit 1
+    ;;
+esac
+
+case "$DESTINATION_KEY" in
+  ip|prefix|pure-ecmp|prefix-ecmp) ;;
+  *)
+    echo "--destination-key must be ip, prefix, pure-ecmp, or prefix-ecmp" >&2
+    exit 1
+    ;;
+esac
+if ! [[ "$HASH_TIME_SLICE_US" =~ ^[0-9]+$ ]]; then
+  echo "--hash-time-slice-us must be a non-negative integer" >&2
+  exit 1
+fi
+
+case "$FLOW_START_MODE" in
+  random|zero) ;;
+  *)
+    echo "--flow-start-mode must be random or zero" >&2
+    exit 1
+    ;;
+esac
+
+if [[ "$FLOW_START_MEAN_US" != "auto" ]]; then
+  if ! [[ "$FLOW_START_MEAN_US" =~ ^([0-9]+([.][0-9]*)?|[.][0-9]+)([eE][-+]?[0-9]+)?$ ]] ||
+     ! awk -v mean="$FLOW_START_MEAN_US" 'BEGIN { exit !(mean > 0) }'; then
+    echo "--flow-start-mean-us must be auto or a positive number" >&2
+    exit 1
+  fi
+fi
+
+if [[ "$TRAFFIC_MODE" == "source-destination" && "$SKIP_GENERATE" == "0" && -z "$PACKET_INPUT" ]]; then
+  echo "--packet-input is required for source-destination trace generation" >&2
+  exit 1
+fi
 case "$RUN_MODE" in
   comparison)
     run_groups=(comparison)
@@ -329,6 +436,15 @@ case "$RUN_MODE" in
     exit 1
     ;;
 esac
+
+if [[ "$ABLATION_GROUPS" == "1" && "$AUTO_SUMMARY" != "1" ]]; then
+  echo "--ablation-groups requires --auto-summary" >&2
+  exit 1
+fi
+if [[ "$ABLATION_GROUPS" == "1" && "$RUN_MODE" == "comparison" ]]; then
+  echo "--ablation-groups requires --run-mode ablation or all" >&2
+  exit 1
+fi
 
 for required in "$PIPELINE_SCRIPT" "$TRACE_SCRIPT"; do
   if [[ ! -f "$required" ]]; then
@@ -375,7 +491,7 @@ case "$SKIP_GENERATE" in
     ;;
 esac
 
-for numeric_name in LINK_GBPS START_LOAD_PERCENT END_LOAD_PERCENT STEP_LOAD_PERCENT NUM_SEGMENTS SEGMENTS_PER_TRACE SEGMENT_US INPUT_BIN_US SCALE_WINDOW_US MIN_TOTAL_BYTES SEED PARALLEL PORT_COUNT LINK_DELAY_US MTU PKT_SIZE HOST_QUEUE_MB DRAIN_GUARD_US; do
+for numeric_name in LINK_GBPS START_LOAD_PERCENT END_LOAD_PERCENT STEP_LOAD_PERCENT NUM_SEGMENTS SEGMENTS_PER_TRACE SEGMENT_US INPUT_BIN_US SCALE_WINDOW_US MIN_TOTAL_BYTES SEED PARALLEL SUMMARY_PARALLEL PORT_COUNT ECMP_WIDTH LINK_DELAY_US MTU PKT_SIZE HOST_QUEUE_MB DRAIN_GUARD_US; do
   numeric_value="${!numeric_name}"
   if ! [[ "$numeric_value" =~ ^[0-9]+$ ]] || [[ "$numeric_value" -lt 1 ]]; then
     echo "${numeric_name,,} must be a positive integer" >&2
@@ -383,6 +499,15 @@ for numeric_name in LINK_GBPS START_LOAD_PERCENT END_LOAD_PERCENT STEP_LOAD_PERC
   fi
 done
 
+if [[ "$DESTINATION_KEY" == "prefix-ecmp" && "$ECMP_WIDTH" -gt "$PORT_COUNT" ]]; then
+  echo "--ecmp-width must not exceed --port-count" >&2
+  exit 1
+fi
+
+destination_result_dir="$DESTINATION_KEY"
+if [[ "$DESTINATION_KEY" == "prefix-ecmp" ]]; then
+  destination_result_dir+="-${ECMP_WIDTH}way"
+fi
 for topology_yaml in "$TOPOLOGY_SRAM256MB" "$TOPOLOGY_SRAM32MB_DRAM8GB"; do
   if [[ ! -f "$topology_yaml" ]]; then
     echo "topology YAML does not exist: $topology_yaml" >&2
@@ -396,12 +521,16 @@ if [[ "$END_LOAD_PERCENT" -lt "$START_LOAD_PERCENT" ]]; then
 fi
 
 if [[ "$SKIP_GENERATE" == "0" ]]; then
-  if [[ -z "$INPUT" ]]; then
-    echo "--input is required when --skip-generate=0" >&2
+  if [[ -z "$INPUT" && -z "$PACKET_INPUT" ]]; then
+    echo "--input or --packet-input is required when --skip-generate=0" >&2
     exit 1
   fi
-  if [[ ! -f "$INPUT" ]]; then
+  if [[ -n "$INPUT" && ! -f "$INPUT" ]]; then
     echo "input CSV does not exist: $INPUT" >&2
+    exit 1
+  fi
+  if [[ -n "$PACKET_INPUT" && ! -f "$PACKET_INPUT" ]]; then
+    echo "packet CSV does not exist: $PACKET_INPUT" >&2
     exit 1
   fi
 else
@@ -516,6 +645,58 @@ join_csv() {
   done
 }
 
+print_terminal_stage() {
+  local stage="$1"
+  local group="$2"
+  local status="$3"
+  local elapsed_s="${4:-}"
+
+  if [[ -n "$elapsed_s" ]]; then
+    printf '[stage:%s] group=%s status=%s elapsed_s=%s\n' \
+      "$stage" "$group" "$status" "$elapsed_s"
+  else
+    printf '[stage:%s] group=%s status=%s\n' "$stage" "$group" "$status"
+  fi
+}
+
+stage_elapsed_s() {
+  local started_at="$1"
+
+  awk -v start="$started_at" -v end="$EPOCHREALTIME" \
+    'BEGIN { printf "%.3f", end - start }'
+}
+
+print_experiment_info() {
+  printf '[info] experiment=pcap-trace run_mode=%s capacities=%s profiles=%s comparison_bms=%s ablation_bms=%s link_gbps=%s load_percent=%s:%s:%s port_count=%s segment_us=%s segments_per_trace=%s input_bin_us=%s flow_start_mode=%s flow_start_mean_us=%s aggregate=%s tracing=%s postprocess=%s auto_summary=%s ablation_groups=%s auto_flow_size_cdf=%s auto_heatmap=%s summary_parallel=%s destination_key=%s ecmp_width=%s result_base=%s destination_dir=%s\n' \
+    "$RUN_MODE" \
+    "$(join_csv "${capacities[@]}")" \
+    "$(join_csv "${profiles[@]}")" \
+    "$(join_csv "${comparison_bms[@]}")" \
+    "$(join_csv "${ablation_bms[@]}")" \
+    "$LINK_GBPS" \
+    "$START_LOAD_PERCENT" \
+    "$END_LOAD_PERCENT" \
+    "$STEP_LOAD_PERCENT" \
+    "$PORT_COUNT" \
+    "$SEGMENT_US" \
+    "$SEGMENTS_PER_TRACE" \
+    "$INPUT_BIN_US" \
+    "$FLOW_START_MODE" \
+    "$FLOW_START_MEAN_US" \
+    "$AGGREGATE" \
+    "$ENABLE_TRACING" \
+    "$POSTPROCESS" \
+    "$AUTO_SUMMARY" \
+    "$ABLATION_GROUPS" \
+    "$AUTO_FLOW_SIZE_CDF" \
+    "$AUTO_HEATMAP" \
+    "$SUMMARY_PARALLEL" \
+    "$DESTINATION_KEY" \
+    "$ECMP_WIDTH" \
+    "$RUN_ROOT" \
+    "$destination_result_dir"
+}
+
 topology_yaml_for_capacity() {
   case "$1" in
     sram256MB)
@@ -599,6 +780,9 @@ format_duration_us() {
 scenario_config_dir_name() {
   local total_us=$((SEGMENT_US * SEGMENTS_PER_TRACE))
   local name="${LINK_GBPS}G-$(format_duration_us "$INPUT_BIN_US")-$(format_duration_us "$total_us")"
+  if [[ "$HASH_TIME_SLICE_US" != "0" ]]; then
+    name+="-timeslice-${HASH_TIME_SLICE_US}us"
+  fi
   if [[ "$AGGREGATE" == "1" ]]; then
     name+="-aggregate"
   fi
@@ -641,14 +825,21 @@ run_pipeline() {
     "--min-total-bytes" "$MIN_TOTAL_BYTES"
     "--seed" "$SEED"
     "--parallel" "$pipeline_parallel"
+    "--summary-parallel" "$SUMMARY_PARALLEL"
     "--port-count" "$PORT_COUNT"
     "--link-delay-us" "$LINK_DELAY_US"
     "--mtu" "$MTU"
     "--pkt-size" "$PKT_SIZE"
+    "--flow-start-mode" "$FLOW_START_MODE"
+    "--flow-start-mean-us" "$FLOW_START_MEAN_US"
     "--host-queue-mb" "$HOST_QUEUE_MB"
     "--drain-guard-us" "$DRAIN_GUARD_US"
     "--bm" "$bm_csv"
     "--skip-generate"
+    "--traffic-mode" "$TRAFFIC_MODE"
+    "--destination-key" "$DESTINATION_KEY"
+    "--ecmp-width" "$ECMP_WIDTH"
+    "--hash-time-slice-us" "$HASH_TIME_SLICE_US"
   )
 
   if [[ "$enable_8qos" == "1" ]]; then
@@ -660,11 +851,23 @@ run_pipeline() {
   if [[ "$INPUT" != "" ]]; then
     cmd+=("--input" "$INPUT")
   fi
+  if [[ "$PACKET_INPUT" != "" ]]; then
+    cmd+=("--packet-input" "$PACKET_INPUT")
+  fi
   if [[ "$ENABLE_TRACING" == "1" ]]; then
     cmd+=("--enable-tracing")
   fi
   if [[ "$AUTO_SUMMARY" == "1" ]]; then
     cmd+=("--auto-summary")
+  fi
+  if [[ "$ABLATION_GROUPS" == "1" && "$run_group" == "ablation" ]]; then
+    cmd+=("--ablation-groups")
+  fi
+  if [[ "$AUTO_FLOW_SIZE_CDF" == "1" ]]; then
+    cmd+=("--auto-flow-size-cdf")
+  fi
+  if [[ "$AUTO_HEATMAP" == "1" ]]; then
+    cmd+=("--auto-heatmap")
   fi
   if [[ "$AGGREGATE" == "1" ]]; then
     cmd+=("--aggregate")
@@ -679,30 +882,44 @@ run_pipeline() {
     cmd+=("--dry-run")
   fi
 
-  printf '[run] %s\n' "$scenario"
-  printf '  %q' "${cmd[@]}"
-  printf '\n'
+  mkdir -p "$(dirname "$log_file")"
+  {
+    printf '[run] group=%s scenario=%s\n' "$run_group" "$scenario"
+    printf '[mode] group=%s scenario=%s bms=%s parallel=%s\n' \
+      "$run_group" "$scenario" "$bm_csv" "$pipeline_parallel"
+    printf '  %q' "${cmd[@]}"
+    printf '\n'
+  } >"$log_file"
 
   if [[ "$DRY_RUN" == "1" ]]; then
+    printf '[planned] group=%s scenario=%s\n' "$run_group" "$scenario" >>"$log_file"
     return 0
   fi
 
-  mkdir -p "$(dirname "$log_file")"
   if (
     set -euo pipefail
-    "${cmd[@]}"
-  ) >"$log_file" 2>&1; then
-    printf '[done] %s\n' "$scenario"
+    "${cmd[@]}" 2>&1 |
+      tee -a "$log_file" |
+      awk '
+        /^\[stage:/ && $1 != "[stage:pipeline]" {
+          printf "%s %s %s", $1, $2, $4
+          for (i = 1; i <= NF; i++)
+            if ($i ~ /^elapsed_s=/) printf " %s", $i
+          printf "\n"
+          fflush()
+        }'
+  ); then
+    printf '[done] group=%s scenario=%s\n' "$run_group" "$scenario" >>"$log_file"
     return 0
   fi
 
-  printf '[fail] %s\n' "$scenario" >&2
-  printf '  log: %s\n' "$log_file" >&2
+  printf '[fail] group=%s scenario=%s\n' "$run_group" "$scenario" >>"$log_file"
   return 1
 }
 
 generate_traces() {
   local trace_root="$1"
+  local log_file="$RUN_ROOT/trace-generation.log"
 
   local cmd=(
     python3
@@ -722,8 +939,15 @@ generate_traces() {
     "--min-total-bytes" "$MIN_TOTAL_BYTES"
     "--seed" "$SEED"
     "--port-count" "$PORT_COUNT"
+    "--traffic-mode" "$TRAFFIC_MODE"
+    "--destination-key" "$DESTINATION_KEY"
+    "--ecmp-width" "$ECMP_WIDTH"
+    "--hash-time-slice-us" "$HASH_TIME_SLICE_US"
   )
 
+  if [[ "$PACKET_INPUT" != "" ]]; then
+    cmd+=("--packet-input" "$PACKET_INPUT")
+  fi
   if [[ "$PROGRESS" == "1" ]]; then
     cmd+=("--progress")
   fi
@@ -731,33 +955,79 @@ generate_traces() {
     cmd+=("--dry-run")
   fi
 
-  printf '[generate]\n'
-  printf '  %q' "${cmd[@]}"
-  printf '\n'
+  local started_at="$EPOCHREALTIME"
+  print_terminal_stage "trace-generation" "shared" "start"
+  mkdir -p "$(dirname "$log_file")"
+  {
+    printf '[run] trace-generation\n'
+    printf '  %q' "${cmd[@]}"
+    printf '\n'
+  } >"$log_file"
 
   if [[ "$DRY_RUN" == "1" ]]; then
+    print_terminal_stage "trace-generation" "shared" "done" "$(stage_elapsed_s "$started_at")"
     return 0
   fi
 
   mkdir -p "$trace_root"
-  "${cmd[@]}"
+  if "${cmd[@]}" >>"$log_file" 2>&1; then
+    print_terminal_stage "trace-generation" "shared" "done" "$(stage_elapsed_s "$started_at")"
+    return 0
+  fi
+
+  print_terminal_stage "trace-generation" "shared" "failed" "$(stage_elapsed_s "$started_at")" >&2
+  return 1
 }
 
-scenario_count=0
 bandwidth_count=$(( (END_LOAD_PERCENT - START_LOAD_PERCENT) / STEP_LOAD_PERCENT + 1 ))
-run_count=0
+
+print_experiment_info
+
+build_logs=()
+for capacity in "${capacities[@]}"; do
+  for profile in "${profiles[@]}"; do
+    scenario="star-sim-backbone-trace-${capacity}-${profile}"
+    build_logs+=("$RUN_ROOT/$scenario/$(scenario_config_dir_name)/$destination_result_dir/build.log")
+  done
+done
+primary_build_log="${build_logs[0]}"
+mkdir -p "$(dirname "$primary_build_log")"
+build_failed=0
 
 if [[ "$DRY_RUN" != "1" ]]; then
-  (cd "$REPO_ROOT" && ./ns3 build "$PROGRAM")
-  binary=$(resolve_binary "$PROGRAM")
+  build_started_at="$EPOCHREALTIME"
+  printf '[stage:build] status=start\n'
+  if (cd "$REPO_ROOT" && ./ns3 build "$PROGRAM") >"$primary_build_log" 2>&1; then
+    printf '[stage:build] status=done elapsed_s=%s\n' \
+      "$(stage_elapsed_s "$build_started_at")"
+  else
+    printf '[stage:build] status=failed elapsed_s=%s\n' \
+      "$(stage_elapsed_s "$build_started_at")" >&2
+    build_failed=1
+  fi
 else
+  printf '[planned] ./ns3 build %s\n' "$PROGRAM" >"$primary_build_log"
   binary="$BINARY_DIR/ns3.37-${PROGRAM}-optimized"
+fi
+
+for build_log in "${build_logs[@]:1}"; do
+  mkdir -p "$(dirname "$build_log")"
+  cp -- "$primary_build_log" "$build_log"
+done
+
+if [[ "$build_failed" == "1" ]]; then
+  exit 1
+fi
+if [[ "$DRY_RUN" != "1" ]]; then
+  binary=$(resolve_binary "$PROGRAM")
 fi
 
 if [[ "$SKIP_GENERATE" == "0" && -n "${TRACE_ROOT:-}" ]]; then
   generate_traces "$TRACE_ROOT"
 fi
 
+all_pipelines_started_at="$EPOCHREALTIME"
+print_terminal_stage "all-pipelines" "$RUN_MODE" "start"
 for capacity in "${capacities[@]}"; do
   for profile in "${profiles[@]}"; do
     scenario="star-sim-backbone-trace-${capacity}-${profile}"
@@ -765,8 +1035,6 @@ for capacity in "${capacities[@]}"; do
     enable_8qos=$(enable_8qos_for_profile "$profile")
     sim_output_root="$RUN_ROOT/$scenario"
     pipeline_pids=()
-    pipeline_groups=()
-    pipeline_logs=()
 
     for run_group in "${run_groups[@]}"; do
       case "$run_group" in
@@ -784,31 +1052,27 @@ for capacity in "${capacities[@]}"; do
         pipeline_parallel="$group_task_count"
       fi
       bm_default_profile_map=$(bm_default_traffic_class_map_for_profile "$profile")
-      log_file="$sim_output_root/$(scenario_config_dir_name)/$run_group/pipeline.log"
+      log_file="$sim_output_root/$(scenario_config_dir_name)/$destination_result_dir/$run_group/pipeline.log"
 
-      printf '[mode] %s (bm: %s, parallel: %s)\n' "$run_group" "${bms[*]}" "$pipeline_parallel"
       (
-        run_pipeline "$run_group/$scenario" "$binary" "$log_file" "$sim_output_root" "$TRACE_ROOT" "$topology_yaml" "$enable_8qos" "$bm_default_profile_map" "$run_group" "$pipeline_parallel"
+        run_pipeline "$scenario" "$binary" "$log_file" "$sim_output_root" "$TRACE_ROOT" "$topology_yaml" "$enable_8qos" "$bm_default_profile_map" "$run_group" "$pipeline_parallel"
       ) &
       pipeline_pids+=("$!")
-      pipeline_groups+=("$run_group")
-      pipeline_logs+=("$log_file")
-      scenario_count=$((scenario_count + 1))
-      run_count=$((run_count + group_task_count))
     done
 
     pipeline_failed=0
     for index in "${!pipeline_pids[@]}"; do
       if ! wait "${pipeline_pids[$index]}"; then
-        printf '[fail] %s/%s\n' "${pipeline_groups[$index]}" "$scenario" >&2
-        printf '  log: %s\n' "${pipeline_logs[$index]}" >&2
         pipeline_failed=1
       fi
     done
     if [[ "$pipeline_failed" -ne 0 ]]; then
+      print_terminal_stage "all-pipelines" "$RUN_MODE" "failed" \
+        "$(stage_elapsed_s "$all_pipelines_started_at")" >&2
       exit 1
     fi
   done
 done
 
-printf '[summary] completed %d scenario pipeline(s), %d total ns-3 runs\n' "$scenario_count" "$run_count"
+print_terminal_stage "all-pipelines" "$RUN_MODE" "done" \
+  "$(stage_elapsed_s "$all_pipelines_started_at")"

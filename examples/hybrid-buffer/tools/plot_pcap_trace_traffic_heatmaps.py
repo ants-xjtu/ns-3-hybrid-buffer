@@ -120,16 +120,34 @@ def plot_heatmap(matrix: np.ndarray, output_path: Path, title: str) -> None:
     plt.close(figure)
 
 
-def write_hotspot_distribution_csv(
-    output_path: Path, matrix: np.ndarray, duration_us: int | None
-) -> None:
+def destination_port_load(
+    matrix: np.ndarray,
+    duration_us: int,
+    port_rate_gbps: float,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    if duration_us <= 0:
+        raise ValueError("trace duration must be positive")
+    if port_rate_gbps <= 0.0:
+        raise ValueError("port egress rate must be positive")
     ingress_bytes = matrix.sum(axis=0)
-    total_bytes = float(ingress_bytes.sum())
-    if total_bytes <= 0.0:
+    average_ingress_gbps = ingress_bytes * 8.0 / (duration_us * 1000.0)
+    egress_load_percent = average_ingress_gbps * 100.0 / port_rate_gbps
+    return ingress_bytes, average_ingress_gbps, egress_load_percent
+
+
+def write_hotspot_distribution_csv(
+    output_path: Path,
+    matrix: np.ndarray,
+    duration_us: int,
+    port_rate_gbps: float,
+) -> None:
+    ingress_bytes, average_ingress_gbps, egress_load_percent = destination_port_load(
+        matrix, duration_us, port_rate_gbps
+    )
+    if float(ingress_bytes.sum()) <= 0.0:
         raise ValueError("pcap trace has no offered traffic")
 
-    shares = ingress_bytes * 100.0 / total_bytes
-    order = np.argsort(-shares, kind="stable")
+    order = np.argsort(-egress_load_percent, kind="stable")
     with output_path.open("w", newline="", encoding="ascii") as handle:
         writer = csv.DictWriter(
             handle,
@@ -138,43 +156,61 @@ def write_hotspot_distribution_csv(
                 "port_index",
                 "ingress_bytes",
                 "average_ingress_gbps",
-                "share_percent",
+                "port_egress_rate_gbps",
+                "egress_load_percent",
             ),
         )
         writer.writeheader()
         for rank, port_index in enumerate(order, start=1):
-            average_ingress_gbps = ""
-            if duration_us is not None and duration_us > 0:
-                average_ingress_gbps = format_number(
-                    ingress_bytes[port_index] * 8.0 / (duration_us * 1000.0)
-                )
             writer.writerow(
                 {
                     "rank": rank,
                     "port_index": int(port_index),
                     "ingress_bytes": f"{ingress_bytes[port_index]:.12g}",
-                    "average_ingress_gbps": average_ingress_gbps,
-                    "share_percent": f"{shares[port_index]:.12g}",
+                    "average_ingress_gbps": f"{average_ingress_gbps[port_index]:.12g}",
+                    "port_egress_rate_gbps": format_number(port_rate_gbps),
+                    "egress_load_percent": f"{egress_load_percent[port_index]:.12g}",
                 }
             )
 
 
-def plot_hotspot_distribution(matrix: np.ndarray, output_path: Path, title: str) -> None:
-    ingress_bytes = matrix.sum(axis=0)
-    total_bytes = float(ingress_bytes.sum())
-    if total_bytes <= 0.0:
+def plot_hotspot_distribution(
+    matrix: np.ndarray,
+    output_path: Path,
+    title: str,
+    duration_us: int,
+    port_rate_gbps: float,
+) -> None:
+    _, _, egress_load_percent = destination_port_load(
+        matrix, duration_us, port_rate_gbps
+    )
+    if float(matrix.sum()) <= 0.0:
         raise ValueError("pcap trace has no offered traffic")
 
-    sorted_shares = np.sort(ingress_bytes * 100.0 / total_bytes)[::-1]
-    ranks = np.arange(1, len(sorted_shares) + 1)
+    ports = np.arange(len(egress_load_percent))
     figure, axis = plt.subplots(figsize=(11, 6), constrained_layout=True)
-    axis.bar(ranks, sorted_shares, color="#3b82f6", width=0.8)
-    axis.plot(ranks, sorted_shares, color="#1d4ed8", linewidth=1.2)
-    axis.set_title(f"{title}: destination port traffic shares")
-    axis.set_xlabel("Destination port rank (highest share first)")
-    axis.set_ylabel("Ingress share (% of total offered traffic)")
-    axis.set_xlim(0.25, len(sorted_shares) + 0.75)
+    axis.bar(
+        ports,
+        egress_load_percent,
+        color="#3b82f6",
+        width=0.8,
+        label="Offered ingress load",
+    )
+    axis.plot(ports, egress_load_percent, color="#1d4ed8", linewidth=1.2)
+    axis.axhline(
+        100.0,
+        color="#dc2626",
+        linestyle="--",
+        linewidth=1.2,
+        label="Port egress capacity",
+    )
+    axis.set_title(f"{title}: destination port load vs egress capacity")
+    axis.set_xlabel("Destination port")
+    axis.set_ylabel("Offered ingress load (% of port egress rate)")
+    axis.set_xlim(-0.75, len(ports) - 0.25)
+    axis.set_ylim(bottom=0.0)
     axis.grid(axis="y", alpha=0.25)
+    axis.legend(loc="best")
     figure.savefig(output_path, dpi=180)
     plt.close(figure)
 
@@ -196,6 +232,10 @@ def main() -> int:
     args = parse_args()
     if args.port_count is not None and args.port_count < 2:
         raise SystemExit("--port-count must be at least 2")
+    if args.segment_us is None or args.segment_us <= 0:
+        raise SystemExit("--segment-us must be positive to calculate per-port load")
+    if args.link_gbps is None or args.link_gbps <= 0.0:
+        raise SystemExit("--link-gbps must be positive to calculate per-port load")
 
     output_dir = args.output_dir or args.results_root / "traffic-matrix-heat-map"
     representatives = representative_flow_files(args.results_root)
@@ -209,10 +249,17 @@ def main() -> int:
         matrix = build_demand_matrix(flow_csv, args.port_count)
         plot_heatmap(matrix, target_dir / "traffic-demand-heatmap.png", title)
         write_hotspot_distribution_csv(
-            target_dir / "hotspot-share-distribution.csv", matrix, args.segment_us
+            target_dir / "hotspot-share-distribution.csv",
+            matrix,
+            args.segment_us,
+            args.link_gbps,
         )
         plot_hotspot_distribution(
-            matrix, target_dir / "hotspot-share-distribution.png", title
+            matrix,
+            target_dir / "hotspot-share-distribution.png",
+            title,
+            args.segment_us,
+            args.link_gbps,
         )
     print(f"wrote {len(representatives)} pcap-trace heatmap(s) to {output_dir}")
     return 0

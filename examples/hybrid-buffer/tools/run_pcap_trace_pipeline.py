@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
 
 import argparse
+import math
 import re
 import shlex
 import subprocess
 import sys
+import time
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from pathlib import Path
 from typing import NamedTuple
@@ -14,26 +16,30 @@ REPO_ROOT = Path(__file__).resolve().parents[3]
 TEST_NAME = "star-sim-backbone-trace"
 DEFAULT_RESULT_BASE = REPO_ROOT / "results" / "star-sim-backbone" / "pcap-trace"
 DEFAULT_TRACE_ROOT = REPO_ROOT / "examples" / "hybrid-buffer" / "star-sim-backbone-tests" / "traces"
-DEFAULT_INPUT = REPO_ROOT / "202604111400.single-node-backbone-10us.csv"
 DEFAULT_RESULTS_ROOT = DEFAULT_TRACE_ROOT
 DEFAULT_SIM_OUTPUT_ROOT = DEFAULT_RESULT_BASE / TEST_NAME
 TRACE_BATCH_SCRIPT = REPO_ROOT / "examples/hybrid-buffer/tools/batch_sample_single_node_backbone_segments.py"
-SUMMARY_PLOT_SCRIPT = REPO_ROOT / "examples/hybrid-buffer/tools/plot_pcap_trace_drop_summary.py"
-SCENARIO_SUMMARY_PLOT_SCRIPT = REPO_ROOT / "examples/hybrid-buffer/tools/plot_pcap_trace_scenario_summary.py"
-FLOW_SIZE_CDF_PLOT_SCRIPT = REPO_ROOT / "examples/hybrid-buffer/tools/plot_pcap_trace_flow_size_cdf.py"
-TRAFFIC_HEATMAP_PLOT_SCRIPT = REPO_ROOT / "examples/hybrid-buffer/tools/plot_pcap_trace_traffic_heatmaps.py"
+SUMMARY_DATA_SCRIPT = REPO_ROOT / "examples/hybrid-buffer/tools/process_pcap_trace_summary_data.py"
+SUMMARY_OUTPUT_PLOT_SCRIPT = REPO_ROOT / "examples/hybrid-buffer/tools/plot_pcap_trace_summary_outputs.py"
 DEFAULT_BINARY = REPO_ROOT / "build" / "examples" / "hybrid-buffer" / "ns3.37-star-sim-backbone-trace-optimized"
 PLOT_SCRIPT = REPO_ROOT / "scripts" / "plot-stats.py"
 SPLIT_SCRIPT = REPO_ROOT / "scripts" / "split-stats.py"
 
 # Must stay in sync with ConfigBufferManagement() in
 # examples/hybrid-buffer/star-sim-backbone-tests/star-sim-backbone-trace.cc
-VALID_BMS = ("dt-sram", "dt", "bbm", "occamy", "pushout", "themis", "dt-spill", "dt-bandwidth-aware", "dt-proactive", "bbm-reactive", "bbm-pushout", "bbm-bandwidth-agnostic")
+VALID_BMS = ("dt-sram", "dt", "bbm", "occamy", "pushout", "themis", "themis-portwise", "dt-spill", "dt-bandwidth-aware", "dt-proactive", "bbm-reactive", "bbm-pushout", "bbm-bandwidth-agnostic")
 LEGACY_BM_ALIASES = {
     "bbm-no-bandwidth": "bbm-bandwidth-agnostic",
     "dt-evict": "dt",
 }
-COMPARISON_BMS = ("dt", "bbm", "occamy", "pushout", "themis")
+COMPARISON_BMS = ("dt", "bbm", "occamy", "pushout", "themis", "themis-portwise")
+DEFAULT_TRAFFIC_MODE = "destination-only"
+TRAFFIC_MODE_CHOICES = ("destination-only", "source-destination")
+DEFAULT_DESTINATION_KEY = "ip"
+DESTINATION_KEY_CHOICES = ("ip", "prefix", "pure-ecmp", "prefix-ecmp")
+DEFAULT_ECMP_WIDTH = 8
+DEFAULT_HASH_TIME_SLICE_US = 0
+DEFAULT_SUMMARY_PARALLEL = 2
 
 
 class LoadTarget(NamedTuple):
@@ -59,25 +65,80 @@ def format_input_bin_us(input_bin_us: int) -> str:
     return f"{input_bin_us}us"
 
 
-def trace_dir_name(
-    link_gbps: float,
-    load_percent: float,
-    input_bin_us: int,
-    total_us: int,
-) -> str:
+def traffic_mode_for(args: argparse.Namespace) -> str:
+    return getattr(args, "traffic_mode", DEFAULT_TRAFFIC_MODE)
+
+
+def destination_key_for(args: argparse.Namespace) -> str:
+    return getattr(args, "destination_key", DEFAULT_DESTINATION_KEY)
+
+
+def ecmp_width_for(args: argparse.Namespace) -> int:
+    return getattr(args, "ecmp_width", DEFAULT_ECMP_WIDTH)
+
+
+def format_destination_key(destination_key: str, ecmp_width: int) -> str:
+    if destination_key == "prefix-ecmp":
+        return f"{destination_key}-{ecmp_width}way"
+    return destination_key
+
+
+def optional_path(value: str) -> Path | None:
+    return Path(value) if value else None
+
+
+def hash_time_slice_us_for(args: argparse.Namespace) -> int:
+    return getattr(args, "hash_time_slice_us", DEFAULT_HASH_TIME_SLICE_US)
+
+
+def trace_link_feature_name(link_gbps: float, input_bin_us: int, total_us: int) -> str:
+    """Return the shared trace directory name for a link and trace duration."""
     return (
-        f"{format_number(link_gbps)}G-{format_number(load_percent)}%-"
+        f"{format_number(link_gbps)}G-"
         f"{format_input_bin_us(input_bin_us)}-{format_duration_us(total_us)}"
     )
 
 
-def trace_dir_name_for_args(args: argparse.Namespace, target: LoadTarget) -> str:
-    return trace_dir_name(
-        args.link_gbps,
-        target.load_percent,
-        args.input_bin_us,
-        trace_duration_us(args),
+def trace_variant_name(
+    destination_key: str,
+    hash_time_slice_us: int = DEFAULT_HASH_TIME_SLICE_US,
+    ecmp_width: int = DEFAULT_ECMP_WIDTH,
+) -> str:
+    """Return the trace variant directory name."""
+    name = format_destination_key(destination_key, ecmp_width)
+    if hash_time_slice_us:
+        name += f"-timeslice-{hash_time_slice_us}us"
+    return name
+
+
+def trace_load_dir_name(load_percent: float) -> str:
+    """Return the load directory name used below a trace variant."""
+    return f"{format_number(load_percent)}%"
+
+
+def trace_root_for_args(args: argparse.Namespace) -> Path:
+    return (
+        args.results_root
+        / trace_link_feature_name(
+            args.link_gbps,
+            args.input_bin_us,
+            trace_duration_us(args),
+        )
+        / trace_variant_name(
+            destination_key_for(args),
+            hash_time_slice_us_for(args),
+            ecmp_width_for(args),
+        )
     )
+
+
+def trace_dir_name_for_args(args: argparse.Namespace, target: LoadTarget) -> str:
+    return trace_load_dir_name(target.load_percent)
+
+
+def trace_output_dir_for_args(args: argparse.Namespace, target: LoadTarget) -> Path:
+    """Return the trace directory consumed by one simulation target."""
+    return trace_root_for_args(args) / trace_dir_name_for_args(args, target)
 
 
 def scenario_dir_name(args: argparse.Namespace) -> str:
@@ -85,32 +146,70 @@ def scenario_dir_name(args: argparse.Namespace) -> str:
         f"{format_number(args.link_gbps)}G-"
         f"{format_duration_us(args.input_bin_us)}-{format_duration_us(trace_duration_us(args))}"
     )
+    if hash_time_slice_us_for(args):
+        name += f"-timeslice-{hash_time_slice_us_for(args)}us"
     if args.aggregate:
         name += "-aggregate"
     return name
 
 
+def run_group_name(args: argparse.Namespace) -> str:
+    return args.run_group if args.run_group is not None else "standalone"
+
+
+def log_context(args: argparse.Namespace) -> str:
+    return f"group={run_group_name(args)} scenario={scenario_dir_name(args)}"
+
+
+def print_stage(
+    args: argparse.Namespace,
+    stage: str,
+    status: str,
+    **details: object,
+) -> None:
+    fields = [
+        f"[stage:{stage}]",
+        f"group={run_group_name(args)}",
+        f"scenario={scenario_dir_name(args)}",
+        f"status={status}",
+    ]
+    fields.extend(f"{key}={shlex.quote(str(value))}" for key, value in details.items())
+    print(" ".join(fields), flush=True)
+
+
+def elapsed_seconds(started_at: float) -> str:
+    return f"{time.monotonic() - started_at:.3f}"
+
+
 def build_scenario_output_dir(args: argparse.Namespace) -> Path:
-    output_dir = args.sim_output_root / scenario_dir_name(args)
+    output_dir = (
+        args.sim_output_root
+        / scenario_dir_name(args)
+        / format_destination_key(destination_key_for(args), ecmp_width_for(args))
+    )
     if args.run_group is not None:
         output_dir /= args.run_group
     return output_dir
 
 
-def summary_dir_name(args: argparse.Namespace) -> str:
-    return "summary"
+def build_per_load_summary_data_dir(args: argparse.Namespace) -> Path:
+    return build_scenario_output_dir(args) / "per-load-summary-data"
 
 
-def flow_size_cdf_dir_name(args: argparse.Namespace) -> str:
-    return "flow-size-cdf"
+def build_per_load_summary_plot_dir(args: argparse.Namespace) -> Path:
+    return build_scenario_output_dir(args) / "per-load-summary-plot"
 
 
-def build_flow_size_cdf_output_dir(args: argparse.Namespace) -> Path:
-    return build_scenario_output_dir(args) / flow_size_cdf_dir_name(args)
+def build_across_load_summary_plot_dir(args: argparse.Namespace) -> Path:
+    return build_scenario_output_dir(args) / "across-load-summary-plot"
 
 
-def build_traffic_heatmap_output_dir(args: argparse.Namespace) -> Path:
-    return build_scenario_output_dir(args) / "traffic-matrix-heat-map"
+def build_summary_stage_log_dir(args: argparse.Namespace) -> Path:
+    return build_scenario_output_dir(args) / "summary-stage-logs"
+
+
+def summary_requested(args: argparse.Namespace) -> bool:
+    return args.auto_summary or args.auto_flow_size_cdf or args.auto_heatmap
 
 
 def uses_legacy_gbps_range(args: argparse.Namespace) -> bool:
@@ -147,6 +246,19 @@ def parse_bm_list(value: str) -> list[str]:
     return deduped
 
 
+def parse_flow_start_mean_us(value: str) -> float:
+    if value == "auto":
+        return 0.0
+    try:
+        mean_us = float(value)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(
+            "flow-start-mean-us must be auto or a positive number"
+        ) from exc
+    if not math.isfinite(mean_us) or mean_us <= 0.0:
+        raise argparse.ArgumentTypeError("flow-start-mean-us must be auto or a positive number")
+    return mean_us
+
 def parse_bm_default_traffic_class(value: str) -> dict[str, int]:
     mapping: dict[str, int] = {}
     if not value:
@@ -181,7 +293,54 @@ def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description="Generate pcap-trace traces and run star-sim-backbone-trace with bounded parallelism."
     )
-    parser.add_argument("--input", type=Path, default=DEFAULT_INPUT, help="Input wide CSV")
+    parser.add_argument(
+        "--input",
+        type=optional_path,
+        default=None,
+        help=(
+            "Input wide CSV override. When omitted, the trace generator infers it from "
+            "--packet-input and the destination mapping parameters."
+        ),
+    )
+    parser.add_argument(
+        "--packet-input",
+        type=Path,
+        default=None,
+        help="Time-sorted packet CSV containing sip/dip for source-destination mode.",
+    )
+    parser.add_argument(
+        "--traffic-mode",
+        choices=TRAFFIC_MODE_CHOICES,
+        default=DEFAULT_TRAFFIC_MODE,
+        help="Legacy destination-only sampling or SIP/DIP OD generation.",
+    )
+    parser.add_argument(
+        "--destination-key",
+        choices=DESTINATION_KEY_CHOICES,
+        default=DEFAULT_DESTINATION_KEY,
+        help=(
+            "Destination port mapping: complete IP, IP prefix, pure five-tuple ECMP, "
+            "or prefix-group ECMP."
+        ),
+    )
+    parser.add_argument(
+        "--ecmp-width",
+        type=int,
+        default=DEFAULT_ECMP_WIDTH,
+        help=(
+            "Candidate port count for --destination-key prefix-ecmp. "
+            f"Default: {DEFAULT_ECMP_WIDTH}"
+        ),
+    )
+    parser.add_argument(
+        "--hash-time-slice-us",
+        type=int,
+        default=DEFAULT_HASH_TIME_SLICE_US,
+        help=(
+            "Hash time-slice duration in microseconds; 0 disables time slicing. "
+            f"Default: {DEFAULT_HASH_TIME_SLICE_US}"
+        ),
+    )
     parser.add_argument(
         "--results-root",
         type=Path,
@@ -227,6 +386,19 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--mtu", type=int, default=1000, help="Link MTU in bytes")
     parser.add_argument("--pkt-size", type=int, default=972, help="UDP payload size in bytes")
     parser.add_argument(
+        "--flow-start-mode",
+        choices=("random", "zero"),
+        default="random",
+        help="Flow start offset mode. Default: random",
+    )
+    parser.add_argument(
+        "--flow-start-mean-us",
+        type=parse_flow_start_mean_us,
+        default="auto",
+        metavar="US",
+        help="Exponential flow start offset mean in microseconds, or auto. Default: auto",
+    )
+    parser.add_argument(
         "--aggregate",
         action="store_true",
         help="Aggregate all trace bins into one finite flow per source/destination",
@@ -252,14 +424,35 @@ def parse_args() -> argparse.Namespace:
     )
     parser.add_argument("--enable-tracing", action="store_true", help="Enable star-sim tracing")
     parser.add_argument(
+        "--summary-parallel",
+        type=int,
+        default=DEFAULT_SUMMARY_PARALLEL,
+        help="Worker count for summary data and for each concurrent plot stage. Default: 2",
+    )
+    parser.add_argument(
         "--auto-summary",
         action="store_true",
         help="Automatically render summary plots after simulations complete",
     )
     parser.add_argument(
+        "--ablation-groups",
+        action="store_true",
+        help="Generate controlled ablation-group plots from the collected summary rows",
+    )
+    parser.add_argument(
+        "--auto-flow-size-cdf",
+        action="store_true",
+        help="Automatically render the flow-size CDF after simulations complete",
+    )
+    parser.add_argument(
+        "--auto-heatmap",
+        action="store_true",
+        help="Automatically render traffic heatmaps after simulations complete",
+    )
+    parser.add_argument(
         "--postprocess",
         action="store_true",
-        help="Split traces, render plots, and build the summary after simulation completes",
+        help="Split traces and render per-run plots after simulation completes",
     )
     parser.add_argument("--skip-generate", action="store_true", help="Skip trace generation and only run simulations")
     parser.add_argument("--dry-run", action="store_true", help="Print commands without executing them")
@@ -291,11 +484,40 @@ def validate_args(args: argparse.Namespace) -> None:
             raise ValueError("step-load-percent must be positive")
     if args.parallel <= 0:
         raise ValueError("parallel must be positive")
+    if args.summary_parallel <= 0:
+        raise ValueError("summary-parallel must be positive")
+    if args.flow_start_mode not in ("random", "zero"):
+        raise ValueError("flow-start-mode must be random or zero")
+    if not math.isfinite(args.flow_start_mean_us) or args.flow_start_mean_us < 0.0:
+        raise ValueError("flow-start-mean-us must be auto or a positive number")
+    if destination_key_for(args) not in DESTINATION_KEY_CHOICES:
+        raise ValueError(
+            f"destination-key must be one of {', '.join(DESTINATION_KEY_CHOICES)}"
+        )
+    if ecmp_width_for(args) <= 0:
+        raise ValueError("ecmp-width must be positive")
+    if (
+        destination_key_for(args) == "prefix-ecmp"
+        and ecmp_width_for(args) > args.port_count
+    ):
+        raise ValueError("ecmp-width must not exceed port-count")
+    if args.num_segments != args.port_count:
+        raise ValueError("num-segments must equal port-count so each source has one trace")
     if args.segments_per_trace <= 0:
         raise ValueError("segments-per-trace must be positive")
+    if hash_time_slice_us_for(args) < 0:
+        raise ValueError("hash-time-slice-us must be non-negative")
     if args.default_traffic_class < 0:
         raise ValueError("default-traffic-class must be non-negative")
-    if not args.input.exists() and not args.skip_generate:
+    if args.ablation_groups and not args.auto_summary:
+        raise ValueError("--ablation-groups requires --auto-summary")
+    if traffic_mode_for(args) == "source-destination" and not args.skip_generate:
+        packet_input = getattr(args, "packet_input", None)
+        if packet_input is None:
+            raise ValueError("source-destination mode requires --packet-input")
+        if not packet_input.exists():
+            raise ValueError(f"packet CSV does not exist: {packet_input}")
+    if args.input is not None and not args.input.exists() and not args.skip_generate:
         raise ValueError(f"input CSV does not exist: {args.input}")
     if not args.binary.exists() and not args.dry_run:
         raise ValueError(f"binary does not exist: {args.binary}")
@@ -325,13 +547,23 @@ def build_trace_generate_command(args: argparse.Namespace) -> list[str]:
     cmd = [
         sys.executable,
         str(TRACE_BATCH_SCRIPT),
-        "--input",
-        str(args.input),
         "--results-root",
         str(args.results_root),
         "--link-gbps",
         format_number(args.link_gbps),
+        "--destination-key",
+        destination_key_for(args),
+        "--ecmp-width",
+        str(ecmp_width_for(args)),
+        "--hash-time-slice-us",
+        str(hash_time_slice_us_for(args)),
     ]
+    if args.input is not None:
+        cmd.extend(["--input", str(args.input)])
+    if args.packet_input is not None:
+        cmd.extend(["--packet-input", str(args.packet_input)])
+    if traffic_mode_for(args) == "source-destination":
+        cmd.extend(["--traffic-mode", "source-destination"])
     if uses_legacy_gbps_range(args):
         cmd.extend([
             "--start-gbps",
@@ -374,7 +606,7 @@ def build_trace_generate_command(args: argparse.Namespace) -> list[str]:
 
 
 def load_dir_name(target: LoadTarget) -> str:
-    return f"{format_number(target.load_percent)}%"
+    return trace_load_dir_name(target.load_percent)
 
 
 def build_run_dir(args: argparse.Namespace, target: LoadTarget, bm: str) -> Path:
@@ -390,7 +622,7 @@ def build_sim_command(args: argparse.Namespace, target: LoadTarget, bm: str) -> 
     test_name = infer_test_name(args.binary)
     cmd = [
         str(args.binary),
-        f"--CsvDir={args.results_root / trace_dir_name_for_args(args, target)}",
+        f"--CsvDir={trace_output_dir_for_args(args, target)}",
         f"--SimName={test_name}",
         f"--OutputDir={build_run_dir(args, target, bm)}",
         f"--PortRateGbps={format_number(args.link_gbps)}",
@@ -402,6 +634,8 @@ def build_sim_command(args: argparse.Namespace, target: LoadTarget, bm: str) -> 
         f"--DrainGuardUs={args.drain_guard_us}",
         f"--Enable8Qos={1 if args.enable_8qos else 0}",
         f"--DefaultTrafficClass={default_traffic_class}",
+        f"--FlowStartMode={args.flow_start_mode}",
+        f"--FlowStartMeanUs={format_number(args.flow_start_mean_us)}",
         f"--Aggregate={1 if args.aggregate else 0}",
         f"--bm={bm}",
         f"--EnableTracing={1 if args.enable_tracing else 0}",
@@ -411,11 +645,7 @@ def build_sim_command(args: argparse.Namespace, target: LoadTarget, bm: str) -> 
     return cmd
 
 
-def build_summary_output_dir(args: argparse.Namespace) -> Path:
-    return build_scenario_output_dir(args) / summary_dir_name(args)
-
-
-def build_summary_command(
+def build_summary_data_command(
     args: argparse.Namespace,
     test_name: str,
     bms: list[str] | None = None,
@@ -423,83 +653,75 @@ def build_summary_command(
     selected_bms = args.bm if bms is None else bms
     return [
         sys.executable,
-        str(SUMMARY_PLOT_SCRIPT),
+        str(SUMMARY_DATA_SCRIPT),
         "--results-root",
         str(build_scenario_output_dir(args)),
         "--output-dir",
-        str(build_summary_output_dir(args)),
+        str(build_per_load_summary_data_dir(args)),
         "--segment-us",
         str(trace_duration_us(args)),
         "--input-bin-us",
         str(args.input_bin_us),
         "--link-gbps",
         format_number(args.link_gbps),
-        "--bm",
-        ",".join(selected_bms),
-        "--test-name",
-        test_name,
-    ]
-
-
-def build_flow_size_cdf_command(args: argparse.Namespace) -> list[str]:
-    return [
-        sys.executable,
-        str(FLOW_SIZE_CDF_PLOT_SCRIPT),
-        "--results-root",
-        str(build_scenario_output_dir(args)),
-        "--output-dir",
-        str(build_flow_size_cdf_output_dir(args)),
-        "--link-gbps",
-        format_number(args.link_gbps),
-        "--input-bin-us",
-        str(args.input_bin_us),
-        "--segment-us",
-        str(trace_duration_us(args)),
-    ]
-
-
-def build_traffic_heatmap_command(args: argparse.Namespace) -> list[str]:
-    return [
-        sys.executable,
-        str(TRAFFIC_HEATMAP_PLOT_SCRIPT),
-        "--results-root",
-        str(build_scenario_output_dir(args)),
-        "--output-dir",
-        str(build_traffic_heatmap_output_dir(args)),
         "--port-count",
         str(args.port_count),
-        "--link-gbps",
-        format_number(args.link_gbps),
-        "--input-bin-us",
-        str(args.input_bin_us),
-        "--segment-us",
-        str(trace_duration_us(args)),
-    ]
-
-
-def build_scenario_summary_command(
-    args: argparse.Namespace,
-    test_name: str,
-    bms: list[str] | None = None,
-) -> list[str]:
-    selected_bms = args.bm if bms is None else bms
-    return [
-        sys.executable,
-        str(SCENARIO_SUMMARY_PLOT_SCRIPT),
-        "--results-root",
-        str(build_scenario_output_dir(args)),
-        "--output-dir",
-        str(build_summary_output_dir(args)),
-        "--segment-us",
-        str(trace_duration_us(args)),
-        "--input-bin-us",
-        str(args.input_bin_us),
-        "--link-gbps",
-        format_number(args.link_gbps),
         "--bm",
         ",".join(selected_bms),
         "--test-name",
         test_name,
+        "--parallel",
+        str(args.summary_parallel),
+        "--log-level",
+        "INFO",
+    ]
+
+
+def requested_summary_plot_stages(args: argparse.Namespace) -> list[tuple[str, str]]:
+    stages: list[tuple[str, str]] = []
+    if args.auto_flow_size_cdf:
+        stages.append(("flow-size-cdf", "--flow-size-cdf"))
+    if args.auto_heatmap:
+        stages.append(("heatmap", "--heatmap"))
+    if args.auto_summary:
+        stages.extend(
+            [
+                ("congested-voq", "--congested-voq"),
+                ("across-load", "--across-load"),
+            ]
+        )
+    if args.ablation_groups:
+        stages.append(("ablation-groups", "--ablation-groups"))
+    return stages
+
+
+def build_summary_plot_command(
+    args: argparse.Namespace,
+    stage_flag: str,
+    bms: list[str] | None = None,
+) -> list[str]:
+    valid_flags = {flag for _, flag in requested_summary_plot_stages(args)}
+    if stage_flag not in valid_flags:
+        raise ValueError(f"summary plot stage is not requested: {stage_flag}")
+    selected_bms = args.bm if bms is None else bms
+    return [
+        sys.executable,
+        str(SUMMARY_OUTPUT_PLOT_SCRIPT),
+        "--data-dir",
+        str(build_per_load_summary_data_dir(args)),
+        "--per-load-output-dir",
+        str(build_per_load_summary_plot_dir(args)),
+        "--across-load-output-dir",
+        str(build_across_load_summary_plot_dir(args)),
+        "--parallel",
+        str(args.summary_parallel),
+        "--bm",
+        ",".join(selected_bms),
+        "--group",
+        run_group_name(args),
+        "--scenario",
+        scenario_dir_name(args),
+        stage_flag,
     ]
 
 
@@ -529,6 +751,38 @@ def run_command(cmd: list[str], log_path: Path | None = None) -> None:
             handle.write(f"returncode={exc.returncode}\n")
             handle.flush()
             raise
+
+
+def run_command_forwarding_stages(cmd: list[str], log_path: Path) -> None:
+    log_path.parent.mkdir(parents=True, exist_ok=True)
+    with log_path.open("w", encoding="utf-8") as handle:
+        handle.write("[command]\n")
+        handle.write(" ".join(shlex.quote(part) for part in cmd))
+        handle.write("\n\n")
+        handle.write(f"[cwd]\n{REPO_ROOT}\n\n")
+        handle.write("[output]\n")
+        handle.flush()
+
+        process = subprocess.Popen(
+            cmd,
+            cwd=REPO_ROOT,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+        )
+        assert process.stdout is not None
+        for line in process.stdout:
+            handle.write(line)
+            handle.flush()
+            if line.startswith("[stage:"):
+                print(line, end="", flush=True)
+
+        returncode = process.wait()
+        if returncode != 0:
+            handle.write("\n[failed]\n")
+            handle.write(f"returncode={returncode}\n")
+            handle.flush()
+            raise subprocess.CalledProcessError(returncode, cmd)
 
 
 def append_log(log_path: Path, message: str) -> None:
@@ -759,33 +1013,128 @@ def postprocess_one_run(run_dir: Path, test_name: str) -> None:
     postprocess_run(run_dir, test_name)
 
 
-def run_summary_plots(
-    args: argparse.Namespace,
-    test_name: str,
-    include_scenario_summary: bool = True,
-) -> None:
-    summary_cmd = build_summary_command(args, test_name)
-    print("[summary]", flush=True)
-    print(" ".join(summary_cmd), flush=True)
-    summary_output_dir = build_summary_output_dir(args)
-    run_command(summary_cmd, summary_output_dir / "summary.log")
+def run_summary_pipeline(args: argparse.Namespace, test_name: str) -> None:
+    if not summary_requested(args):
+        return
 
-    if include_scenario_summary:
-        scenario_summary_cmd = build_scenario_summary_command(args, test_name)
-        print("[summary-scenario]", flush=True)
-        print(" ".join(scenario_summary_cmd), flush=True)
-        run_command(
-            scenario_summary_cmd,
-            summary_output_dir / "scenario-summary.log",
+    log_dir = build_summary_stage_log_dir(args)
+    data_output_dir = build_per_load_summary_data_dir(args)
+    data_log = log_dir / "data-processing.log"
+    data_cmd = build_summary_data_command(args, test_name)
+    data_started_at = time.monotonic()
+    print_stage(
+        args,
+        "summary-data-processing",
+        "start",
+        workers=args.summary_parallel,
+        output=data_output_dir,
+        log=data_log,
+    )
+    print(" ".join(data_cmd), flush=True)
+    try:
+        run_command(data_cmd, data_log)
+    except Exception:
+        print_stage(
+            args,
+            "summary-data-processing",
+            "failed",
+            elapsed_s=elapsed_seconds(data_started_at),
+            output=data_output_dir,
+            log=data_log,
         )
+        raise
+    print_stage(
+        args,
+        "summary-data-processing",
+        "done",
+        elapsed_s=elapsed_seconds(data_started_at),
+        output=data_output_dir,
+        log=data_log,
+    )
+
+    per_load_plot_dir = build_per_load_summary_plot_dir(args)
+    across_load_plot_dir = build_across_load_summary_plot_dir(args)
+    plot_jobs = [
+        (
+            stage_name,
+            build_summary_plot_command(args, stage_flag),
+            log_dir / f"plot-{stage_name}.log",
+        )
+        for stage_name, stage_flag in requested_summary_plot_stages(args)
+    ]
+    plotting_started_at = time.monotonic()
+    print_stage(
+        args,
+        "summary-plotting",
+        "start",
+        workers=args.summary_parallel,
+        parallel_stages=len(plot_jobs),
+        stages=",".join(stage_name for stage_name, _, _ in plot_jobs),
+        per_load_output=per_load_plot_dir,
+        across_load_output=across_load_plot_dir,
+        log_dir=log_dir,
+    )
+    for stage_name, plot_cmd, plot_log in plot_jobs:
+        print(
+            f"[plot-stage] name={stage_name} log={plot_log}",
+            flush=True,
+        )
+        print(" ".join(plot_cmd), flush=True)
+
+    failures: list[tuple[str, Path]] = []
+    with ThreadPoolExecutor(max_workers=len(plot_jobs)) as executor:
+        in_flight = {
+            executor.submit(run_command_forwarding_stages, plot_cmd, plot_log): (
+                stage_name,
+                plot_log,
+            )
+            for stage_name, plot_cmd, plot_log in plot_jobs
+        }
+        done, _ = wait(in_flight)
+        for future in done:
+            stage_name, plot_log = in_flight[future]
+            try:
+                future.result()
+            except Exception:
+                failures.append((stage_name, plot_log))
+
+    if failures:
+        failed_stages = ",".join(stage_name for stage_name, _ in sorted(failures))
+        print_stage(
+            args,
+            "summary-plotting",
+            "failed",
+            elapsed_s=elapsed_seconds(plotting_started_at),
+            failed_stages=failed_stages,
+            per_load_output=per_load_plot_dir,
+            across_load_output=across_load_plot_dir,
+            log_dir=log_dir,
+        )
+        raise RuntimeError(f"summary plot stages failed: {failed_stages}")
+    print_stage(
+        args,
+        "summary-plotting",
+        "done",
+        elapsed_s=elapsed_seconds(plotting_started_at),
+        per_load_output=per_load_plot_dir,
+        across_load_output=across_load_plot_dir,
+        log_dir=log_dir,
+    )
+
 
 def postprocess_all_runs(args: argparse.Namespace, grid: list[tuple[str, LoadTarget]], test_name: str) -> None:
     if not args.enable_tracing or not args.postprocess:
         return
 
-    if not args.auto_summary:
-        run_summary_plots(args, test_name)
-
+    started_at = time.monotonic()
+    print_stage(
+        args,
+        "postprocess",
+        "start",
+        runs=len(grid),
+        parallel=args.parallel,
+        output=build_scenario_output_dir(args),
+    )
     failures: list[tuple[str, LoadTarget]] = []
     with ThreadPoolExecutor(max_workers=args.parallel) as executor:
         in_flight: dict = {}
@@ -798,7 +1147,7 @@ def postprocess_all_runs(args: argparse.Namespace, grid: list[tuple[str, LoadTar
                 except StopIteration:
                     break
                 run_dir = build_run_dir(args, target, bm)
-                print(f"[postprocess] bm={bm} load={format_number(target.load_percent)}% target={format_number(target.target_gbps)}Gbps", flush=True)
+                print(f"[postprocess] {log_context(args)} bm={bm} load={format_number(target.load_percent)}% target={format_number(target.target_gbps)}Gbps", flush=True)
                 future = executor.submit(postprocess_one_run, run_dir, test_name)
                 in_flight[future] = (bm, target)
 
@@ -810,40 +1159,103 @@ def postprocess_all_runs(args: argparse.Namespace, grid: list[tuple[str, LoadTar
                 bm, target = in_flight.pop(future)
                 try:
                     future.result()
-                    print(f"[postprocess-done] bm={bm} load={format_number(target.load_percent)}% target={format_number(target.target_gbps)}Gbps", flush=True)
+                    print(f"[postprocess-done] {log_context(args)} bm={bm} load={format_number(target.load_percent)}% target={format_number(target.target_gbps)}Gbps", flush=True)
                 except Exception:
                     failures.append((bm, target))
-                    print(f"[postprocess-failed] bm={bm} load={format_number(target.load_percent)}% target={format_number(target.target_gbps)}Gbps", file=sys.stderr, flush=True)
+                    print(f"[postprocess-failed] {log_context(args)} bm={bm} load={format_number(target.load_percent)}% target={format_number(target.target_gbps)}Gbps", file=sys.stderr, flush=True)
 
     if failures:
         formatted = ", ".join(f"{bm}@{format_number(target.load_percent)}%/{format_number(target.target_gbps)}Gbps" for bm, target in sorted(failures, key=lambda item: (item[0], item[1].target_gbps)))
+        print_stage(
+            args,
+            "postprocess",
+            "failed",
+            elapsed_s=elapsed_seconds(started_at),
+            runs=len(grid),
+            failures=len(failures),
+            failed_runs=formatted,
+        )
         raise RuntimeError(f"postprocess failed for: {formatted}")
+
+    print_stage(
+        args,
+        "postprocess",
+        "done",
+        elapsed_s=elapsed_seconds(started_at),
+        runs=len(grid),
+        output=build_scenario_output_dir(args),
+    )
 
 
 def run_simulations(args: argparse.Namespace, grid: list[tuple[str, LoadTarget]], test_name: str) -> None:
-    build_scenario_output_dir(args).mkdir(parents=True, exist_ok=True)
+    started_at = time.monotonic()
+    output_dir = build_scenario_output_dir(args)
+    output_dir.mkdir(parents=True, exist_ok=True)
+    print_stage(
+        args,
+        "simulation",
+        "start",
+        runs=len(grid),
+        parallel=args.parallel,
+        output=output_dir,
+        dry_run=int(args.dry_run),
+    )
 
     if args.dry_run:
         for bm, target in grid:
             cmd = build_sim_command(args, target, bm)
-            print(f"[run] bm={bm} link={format_number(args.link_gbps)}Gbps load={format_number(target.load_percent)}% target={format_number(target.target_gbps)}Gbps", flush=True)
+            print(f"[run] {log_context(args)} bm={bm} link={format_number(args.link_gbps)}Gbps load={format_number(target.load_percent)}% target={format_number(target.target_gbps)}Gbps", flush=True)
             print(" ".join(cmd), flush=True)
-        if args.auto_summary or (args.enable_tracing and args.postprocess):
-            print("[summary]", flush=True)
-            print(" ".join(build_summary_command(args, test_name)), flush=True)
-            if not args.auto_summary:
-                print("[summary-scenario]", flush=True)
-                print(
-                    " ".join(build_scenario_summary_command(args, test_name)),
-                    flush=True,
+        if summary_requested(args):
+            print_stage(
+                args,
+                "summary-data-processing",
+                "planned",
+                workers=args.summary_parallel,
+                output=build_per_load_summary_data_dir(args),
+            )
+            print(" ".join(build_summary_data_command(args, test_name)), flush=True)
+            plot_stages = requested_summary_plot_stages(args)
+            print_stage(
+                args,
+                "summary-plotting",
+                "planned",
+                workers=args.summary_parallel,
+                parallel_stages=len(plot_stages),
+                stages=",".join(stage_name for stage_name, _ in plot_stages),
+                per_load_output=build_per_load_summary_plot_dir(args),
+                across_load_output=build_across_load_summary_plot_dir(args),
+                log_dir=build_summary_stage_log_dir(args),
+            )
+            for stage_name, stage_flag in plot_stages:
+                plot_log = build_summary_stage_log_dir(args) / f"plot-{stage_name}.log"
+                print_stage(
+                    args,
+                    f"summary-plot-{stage_name}",
+                    "planned",
+                    log=plot_log,
                 )
-            print("[flow-size-cdf]", flush=True)
-            print(" ".join(build_flow_size_cdf_command(args)), flush=True)
-            print("[traffic-matrix-heat-map]", flush=True)
-            print(" ".join(build_traffic_heatmap_command(args)), flush=True)
+                print(" ".join(build_summary_plot_command(args, stage_flag)), flush=True)
         if args.enable_tracing and args.postprocess:
+            print_stage(
+                args,
+                "postprocess",
+                "planned",
+                runs=len(grid),
+                parallel=args.parallel,
+                output=output_dir,
+            )
             for bm, target in grid:
-                print(f"[postprocess] bm={bm} load={format_number(target.load_percent)}% target={format_number(target.target_gbps)}Gbps", flush=True)
+                print(f"[postprocess] {log_context(args)} bm={bm} load={format_number(target.load_percent)}% target={format_number(target.target_gbps)}Gbps", flush=True)
+        print_stage(
+            args,
+            "simulation",
+            "done",
+            elapsed_s=elapsed_seconds(started_at),
+            runs=len(grid),
+            output=output_dir,
+            dry_run=1,
+        )
         return
 
     failures: list[tuple[str, LoadTarget]] = []
@@ -859,7 +1271,7 @@ def run_simulations(args: argparse.Namespace, grid: list[tuple[str, LoadTarget]]
                     break
                 run_dir = build_run_dir(args, target, bm)
                 cmd = build_sim_command(args, target, bm)
-                print(f"[run] bm={bm} link={format_number(args.link_gbps)}Gbps load={format_number(target.load_percent)}% target={format_number(target.target_gbps)}Gbps", flush=True)
+                print(f"[run] {log_context(args)} bm={bm} link={format_number(args.link_gbps)}Gbps load={format_number(target.load_percent)}% target={format_number(target.target_gbps)}Gbps", flush=True)
                 print(" ".join(cmd), flush=True)
                 future = executor.submit(
                     run_one_target,
@@ -876,12 +1288,12 @@ def run_simulations(args: argparse.Namespace, grid: list[tuple[str, LoadTarget]]
                 bm, target = in_flight.pop(future)
                 try:
                     future.result()
-                    print(f"[done] bm={bm} load={format_number(target.load_percent)}% target={format_number(target.target_gbps)}Gbps", flush=True)
+                    print(f"[done] {log_context(args)} bm={bm} load={format_number(target.load_percent)}% target={format_number(target.target_gbps)}Gbps", flush=True)
                 except Exception:
                     failures.append((bm, target))
                     run_dir = build_run_dir(args, target, bm)
                     print(
-                        f"[failed] bm={bm} load={format_number(target.load_percent)}% "
+                        f"[failed] {log_context(args)} bm={bm} load={format_number(target.load_percent)}% "
                         f"target={format_number(target.target_gbps)}Gbps log={run_dir / 'run.log'}",
                         file=sys.stderr,
                         flush=True,
@@ -889,27 +1301,94 @@ def run_simulations(args: argparse.Namespace, grid: list[tuple[str, LoadTarget]]
 
     if failures:
         formatted = ", ".join(f"{bm}@{format_number(target.load_percent)}%/{format_number(target.target_gbps)}Gbps" for bm, target in sorted(failures, key=lambda item: (item[0], item[1].target_gbps)))
+        print_stage(
+            args,
+            "simulation",
+            "failed",
+            elapsed_s=elapsed_seconds(started_at),
+            runs=len(grid),
+            failures=len(failures),
+            failed_runs=formatted,
+            output=output_dir,
+        )
         raise RuntimeError(f"simulations failed for: {formatted}")
+
+    print_stage(
+        args,
+        "simulation",
+        "done",
+        elapsed_s=elapsed_seconds(started_at),
+        runs=len(grid),
+        output=output_dir,
+    )
 
 
 def main() -> int:
+    pipeline_started_at = time.monotonic()
     args = parse_args()
     validate_args(args)
     test_name = infer_test_name(args.binary)
     grid = build_run_grid(args)
+    print_stage(
+        args,
+        "pipeline",
+        "start",
+        bms=",".join(args.bm),
+        runs=len(grid),
+        parallel=args.parallel,
+        summary_parallel=args.summary_parallel,
+        output=build_scenario_output_dir(args),
+        tracing=int(args.enable_tracing),
+        postprocess=int(args.postprocess),
+        auto_summary=int(args.auto_summary),
+        auto_flow_size_cdf=int(args.auto_flow_size_cdf),
+        auto_heatmap=int(args.auto_heatmap),
+        dry_run=int(args.dry_run),
+    )
 
     if not args.skip_generate:
+        trace_started_at = time.monotonic()
         generate_cmd = build_trace_generate_command(args)
-        print("[generate]", flush=True)
+        print_stage(
+            args,
+            "trace-generation",
+            "start",
+            input=args.input if args.input is not None else "auto",
+            output=args.results_root,
+        )
         print(" ".join(generate_cmd), flush=True)
-        if not args.dry_run:
-            run_command(generate_cmd)
+        try:
+            if not args.dry_run:
+                run_command(generate_cmd)
+        except Exception:
+            print_stage(
+                args,
+                "trace-generation",
+                "failed",
+                elapsed_s=elapsed_seconds(trace_started_at),
+                output=args.results_root,
+            )
+            raise
+        print_stage(
+            args,
+            "trace-generation",
+            "done",
+            elapsed_s=elapsed_seconds(trace_started_at),
+            output=args.results_root,
+        )
 
     run_simulations(args, grid, test_name)
     if not args.dry_run:
-        if args.auto_summary:
-            run_summary_plots(args, test_name, include_scenario_summary=False)
+        run_summary_pipeline(args, test_name)
         postprocess_all_runs(args, grid, test_name)
+    print_stage(
+        args,
+        "pipeline",
+        "done",
+        elapsed_s=elapsed_seconds(pipeline_started_at),
+        runs=len(grid),
+        output=build_scenario_output_dir(args),
+    )
     return 0
 
 

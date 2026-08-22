@@ -25,6 +25,11 @@ def load_script_module():
 def make_args(module, tmp: Path, **overrides):
     values = {
         "input": tmp / "input.csv",
+        "packet_input": None,
+        "traffic_mode": "destination-only",
+        "destination_key": "ip",
+        "ecmp_width": 8,
+        "hash_time_slice_us": 0,
         "results_root": tmp / "results",
         "sim_output_root": tmp / "sim-results",
         "run_group": None,
@@ -45,10 +50,13 @@ def make_args(module, tmp: Path, **overrides):
         "min_total_bytes": 1,
         "seed": 11,
         "parallel": 2,
+        "summary_parallel": 2,
         "port_count": 32,
         "link_delay_us": 1,
         "mtu": 1500,
         "pkt_size": 1000,
+        "flow_start_mode": "random",
+        "flow_start_mean_us": 0.0,
         "host_queue_mb": 64,
         "drain_guard_us": 10,
         "enable_8qos": False,
@@ -58,6 +66,9 @@ def make_args(module, tmp: Path, **overrides):
         "enable_tracing": False,
         "aggregate": False,
         "auto_summary": False,
+        "ablation_groups": False,
+        "auto_flow_size_cdf": False,
+        "auto_heatmap": False,
         "postprocess": False,
         "skip_generate": False,
         "dry_run": False,
@@ -68,6 +79,13 @@ def make_args(module, tmp: Path, **overrides):
 
 
 class RunPcapTracePipelineTest(unittest.TestCase):
+    def test_destination_key_cli_has_exact_four_choices(self):
+        module = load_script_module()
+        self.assertEqual(
+            module.DESTINATION_KEY_CHOICES,
+            ("ip", "prefix", "pure-ecmp", "prefix-ecmp"),
+        )
+
     def test_build_trace_generate_command_contains_expected_flags(self):
         module = load_script_module()
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -81,6 +99,72 @@ class RunPcapTracePipelineTest(unittest.TestCase):
             self.assertIn("--progress", cmd)
             self.assertIn("--segments-per-trace", cmd)
 
+    def test_source_destination_mode_forwards_inputs_and_isolates_paths(self):
+        module = load_script_module()
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp = Path(tmpdir)
+            packet_input = tmp / "packets.csv"
+            args = make_args(
+                module,
+                tmp,
+                packet_input=packet_input,
+                traffic_mode="source-destination",
+                destination_key="prefix-ecmp",
+                ecmp_width=16,
+                hash_time_slice_us=100,
+            )
+
+            generate_cmd = module.build_trace_generate_command(args)
+            self.assertIn("--packet-input", generate_cmd)
+            self.assertIn(str(packet_input), generate_cmd)
+            self.assertIn("--traffic-mode", generate_cmd)
+            self.assertIn("source-destination", generate_cmd)
+            self.assertIn("--destination-key", generate_cmd)
+            self.assertEqual(
+                generate_cmd[generate_cmd.index("--destination-key") + 1],
+                "prefix-ecmp",
+            )
+            self.assertEqual(
+                generate_cmd[generate_cmd.index("--ecmp-width") + 1],
+                "16",
+            )
+            self.assertEqual(
+                generate_cmd[generate_cmd.index("--hash-time-slice-us") + 1],
+                "100",
+            )
+
+            target = module.LoadTarget(load_percent=60.0, target_gbps=60.0)
+            sim_cmd = module.build_sim_command(args, target, "dt")
+            self.assertIn(
+                "--CsvDir="
+                + str(tmp / "results/100G-10us-1ms/prefix-ecmp-16way-timeslice-100us/60%"),
+                sim_cmd,
+            )
+            self.assertEqual(
+                module.build_scenario_output_dir(args),
+                tmp / "sim-results/100G-10us-1ms-timeslice-100us/prefix-ecmp-16way",
+            )
+    def test_trace_root_groups_all_loads_by_destination_key(self):
+        module = load_script_module()
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp = Path(tmpdir)
+            prefix_args = make_args(
+                module,
+                tmp,
+                destination_key="prefix-ecmp",
+                ecmp_width=16,
+            )
+            pure_args = make_args(module, tmp, destination_key="pure-ecmp")
+
+            self.assertEqual(
+                module.trace_root_for_args(prefix_args),
+                tmp / "results/100G-10us-1ms/prefix-ecmp-16way",
+            )
+            self.assertEqual(
+                module.trace_root_for_args(pure_args),
+                tmp / "results/100G-10us-1ms/pure-ecmp",
+            )
+
     def test_build_sim_command_points_to_matching_trace_and_output_dirs(self):
         module = load_script_module()
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -88,14 +172,16 @@ class RunPcapTracePipelineTest(unittest.TestCase):
             args = make_args(module, tmp, bm=["bbm", "occamy"], enable_tracing=True, segments_per_trace=10)
             cmd = module.build_sim_command(args, module.LoadTarget(load_percent=70.0, target_gbps=70.0), "bbm")
             self.assertEqual(cmd[0], str(args.binary))
-            self.assertIn("--CsvDir=" + str(tmp / "results/100G-70%-10us-10ms"), cmd)
-            self.assertIn("--OutputDir=" + str(tmp / "sim-results/100G-10us-10ms/bbm/70%"), cmd)
+            self.assertIn("--CsvDir=" + str(tmp / "results/100G-10us-10ms/ip/70%"), cmd)
+            self.assertIn("--OutputDir=" + str(tmp / "sim-results/100G-10us-10ms/ip/bbm/70%"), cmd)
             self.assertIn("--PortRateGbps=100", cmd)
             self.assertIn("--bm=bbm", cmd)
             self.assertIn("--Enable8Qos=0", cmd)
             self.assertIn("--DefaultTrafficClass=7", cmd)
             self.assertIn("--EnableTracing=1", cmd)
             self.assertIn("--Aggregate=0", cmd)
+            self.assertIn("--FlowStartMode=random", cmd)
+            self.assertIn("--FlowStartMeanUs=0", cmd)
 
     def test_parse_args_defaults_use_scenario_local_trace_and_run_roots(self):
         module = load_script_module()
@@ -115,7 +201,68 @@ class RunPcapTracePipelineTest(unittest.TestCase):
         self.assertEqual(args.results_root, expected_trace_root)
         self.assertEqual(args.sim_output_root, expected_output_root)
         self.assertEqual(args.bm, list(module.COMPARISON_BMS))
+        self.assertEqual(args.flow_start_mode, "random")
+        self.assertEqual(args.flow_start_mean_us, 0.0)
+        self.assertEqual(args.summary_parallel, 2)
         self.assertFalse(hasattr(args, "ablation"))
+        self.assertFalse(args.auto_summary)
+        self.assertFalse(args.ablation_groups)
+        self.assertFalse(args.auto_flow_size_cdf)
+        self.assertFalse(args.auto_heatmap)
+
+    def test_parse_args_accepts_independent_plot_switches(self):
+        module = load_script_module()
+        argv = [
+            "run_pcap_trace_pipeline.py",
+            "--auto-summary",
+            "--ablation-groups",
+            "--auto-flow-size-cdf",
+            "--auto-heatmap",
+            "--summary-parallel",
+            "3",
+        ]
+        with mock.patch.object(module.sys, "argv", argv):
+            args = module.parse_args()
+
+        self.assertTrue(args.auto_summary)
+        self.assertTrue(args.ablation_groups)
+        self.assertTrue(args.auto_flow_size_cdf)
+        self.assertTrue(args.auto_heatmap)
+        self.assertEqual(args.summary_parallel, 3)
+
+    def test_flow_start_options_are_parsed_and_forwarded(self):
+        module = load_script_module()
+        argv = [
+            "run_pcap_trace_pipeline.py",
+            "--flow-start-mode",
+            "zero",
+            "--flow-start-mean-us",
+            "50",
+        ]
+        with mock.patch.object(module.sys, "argv", argv):
+            parsed = module.parse_args()
+        self.assertEqual(parsed.flow_start_mode, "zero")
+        self.assertEqual(parsed.flow_start_mean_us, 50.0)
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            args = make_args(
+                module,
+                Path(tmpdir),
+                flow_start_mode="zero",
+                flow_start_mean_us=50.0,
+            )
+            cmd = module.build_sim_command(
+                args, module.LoadTarget(load_percent=20.0, target_gbps=20.0), "dt"
+            )
+        self.assertIn("--FlowStartMode=zero", cmd)
+        self.assertIn("--FlowStartMeanUs=50", cmd)
+
+    def test_flow_start_mean_parser_rejects_non_positive_and_non_finite_values(self):
+        module = load_script_module()
+        for value in ("0", "-1", "nan", "inf", "bad"):
+            with self.subTest(value=value):
+                with self.assertRaises(module.argparse.ArgumentTypeError):
+                    module.parse_flow_start_mean_us(value)
 
     def test_build_sim_command_uses_topology_and_bm_default_class(self):
         module = load_script_module()
@@ -143,7 +290,7 @@ class RunPcapTracePipelineTest(unittest.TestCase):
             args = make_args(module, tmp, aggregate=True, segment_us=100, input_bin_us=100)
             self.assertEqual(
                 module.build_scenario_output_dir(args),
-                Path(tmpdir) / "sim-results" / "100G-100us-100us-aggregate",
+                Path(tmpdir) / "sim-results" / "100G-100us-100us-aggregate" / "ip",
             )
             cmd = module.build_sim_command(
                 args, module.LoadTarget(load_percent=20.0, target_gbps=20.0), "dt"
@@ -156,96 +303,102 @@ class RunPcapTracePipelineTest(unittest.TestCase):
             args = make_args(module, Path(tmpdir), segment_us=100, input_bin_us=100)
             self.assertEqual(
                 module.build_scenario_output_dir(args),
-                Path(tmpdir) / "sim-results" / "100G-100us-100us",
+                Path(tmpdir) / "sim-results" / "100G-100us-100us" / "ip",
             )
 
-    def test_build_summary_command_targets_summary_dir_under_sim_output_root(self):
+    def test_build_summary_commands_target_separate_data_and_plot_roots(self):
         module = load_script_module()
         with tempfile.TemporaryDirectory() as tmpdir:
             tmp = Path(tmpdir)
-            args = make_args(module, tmp, bm=["bbm", "occamy"], enable_tracing=True)
-            cmd = module.build_summary_command(args, "star-sim-backbone-trace")
-            self.assertEqual(cmd[0], module.sys.executable)
-            self.assertEqual(cmd[1], str(module.SUMMARY_PLOT_SCRIPT))
-            results_root_index = cmd.index("--results-root")
-            self.assertEqual(
-                cmd[results_root_index + 1],
-                str(tmp / "sim-results" / "100G-10us-1ms"),
+            args = make_args(
+                module,
+                tmp,
+                bm=["bbm", "occamy"],
+                summary_parallel=4,
+                auto_summary=True,
+                auto_flow_size_cdf=True,
+                auto_heatmap=True,
             )
-            self.assertIn("--output-dir", cmd)
-            self.assertIn(str(tmp / "sim-results" / "100G-10us-1ms" / "summary"), cmd)
-            self.assertIn("--segment-us", cmd)
-            self.assertIn("1000", cmd)
-            self.assertIn("--link-gbps", cmd)
-            self.assertIn("100", cmd)
-            self.assertIn("--bm", cmd)
-            self.assertIn("bbm,occamy", cmd)
+            data_cmd = module.build_summary_data_command(
+                args, "star-sim-backbone-trace"
+            )
+            self.assertEqual(data_cmd[0], module.sys.executable)
+            self.assertEqual(data_cmd[1], str(module.SUMMARY_DATA_SCRIPT))
+            results_root_index = data_cmd.index("--results-root")
+            self.assertEqual(
+                data_cmd[results_root_index + 1],
+                str(tmp / "sim-results" / "100G-10us-1ms" / "ip"),
+            )
+            self.assertEqual(
+                data_cmd[data_cmd.index("--output-dir") + 1],
+                str(tmp / "sim-results/100G-10us-1ms/ip/per-load-summary-data"),
+            )
+            self.assertEqual(data_cmd[data_cmd.index("--parallel") + 1], "4")
+            self.assertEqual(data_cmd[data_cmd.index("--bm") + 1], "bbm,occamy")
+
+            plot_stages = module.requested_summary_plot_stages(args)
+            self.assertEqual(
+                plot_stages,
+                [
+                    ("flow-size-cdf", "--flow-size-cdf"),
+                    ("heatmap", "--heatmap"),
+                    ("congested-voq", "--congested-voq"),
+                    ("across-load", "--across-load"),
+                ],
+            )
+            plot_cmd = module.build_summary_plot_command(args, "--flow-size-cdf")
+            self.assertEqual(plot_cmd[1], str(module.SUMMARY_OUTPUT_PLOT_SCRIPT))
+            self.assertEqual(
+                plot_cmd[plot_cmd.index("--data-dir") + 1],
+                str(tmp / "sim-results/100G-10us-1ms/ip/per-load-summary-data"),
+            )
+            self.assertEqual(
+                plot_cmd[plot_cmd.index("--per-load-output-dir") + 1],
+                str(tmp / "sim-results/100G-10us-1ms/ip/per-load-summary-plot"),
+            )
+            self.assertEqual(
+                plot_cmd[plot_cmd.index("--across-load-output-dir") + 1],
+                str(tmp / "sim-results/100G-10us-1ms/ip/across-load-summary-plot"),
+            )
+            self.assertEqual(plot_cmd[plot_cmd.index("--parallel") + 1], "4")
+            plot_flags = {flag for _, flag in plot_stages}
+            for _, stage_flag in plot_stages:
+                stage_cmd = module.build_summary_plot_command(args, stage_flag)
+                self.assertIn(stage_flag, stage_cmd)
+                self.assertEqual(
+                    [flag for flag in plot_flags if flag in stage_cmd],
+                    [stage_flag],
+                )
+                self.assertNotIn("--buffer-usage", stage_cmd)
+
             grouped_args = make_args(
                 module,
                 tmp,
                 run_group="ablation",
                 bm=["bbm", "bbm-reactive"],
             )
-            grouped_cmd = module.build_summary_command(grouped_args, "star-sim-backbone-trace")
+            grouped_cmd = module.build_summary_data_command(
+                grouped_args, "star-sim-backbone-trace"
+            )
             self.assertIn(
-                str(tmp / "sim-results" / "100G-10us-1ms" / "ablation" / "summary"),
+                str(
+                    tmp
+                    / "sim-results/100G-10us-1ms/ip/ablation/per-load-summary-data"
+                ),
                 grouped_cmd,
             )
-            self.assertIn("bbm,bbm-reactive", grouped_cmd)
 
-    def test_build_scenario_summary_command_targets_summary_dir_under_sim_output_root(self):
+    def test_build_summary_data_command_preserves_sub_millisecond_duration(self):
         module = load_script_module()
         with tempfile.TemporaryDirectory() as tmpdir:
-            tmp = Path(tmpdir)
-            args = make_args(module, tmp, bm=["bbm", "occamy"], enable_tracing=True)
-            cmd = module.build_scenario_summary_command(args, "star-sim-backbone-trace")
-            self.assertEqual(cmd[0], module.sys.executable)
-            self.assertEqual(cmd[1], str(module.SCENARIO_SUMMARY_PLOT_SCRIPT))
-            results_root_index = cmd.index("--results-root")
-            self.assertEqual(
-                cmd[results_root_index + 1],
-                str(tmp / "sim-results" / "100G-10us-1ms"),
+            args = make_args(module, Path(tmpdir), segment_us=100)
+            command = module.build_summary_data_command(
+                args, "star-sim-backbone-trace"
             )
-            self.assertIn("--output-dir", cmd)
-            self.assertIn(str(tmp / "sim-results" / "100G-10us-1ms" / "summary"), cmd)
-            self.assertIn("--segment-us", cmd)
-            self.assertIn("1000", cmd)
-            self.assertIn("--link-gbps", cmd)
-            self.assertIn("100", cmd)
-            self.assertIn("--bm", cmd)
-            self.assertIn("bbm,occamy", cmd)
-
-    def test_build_summary_commands_preserve_sub_millisecond_duration(self):
-        module = load_script_module()
-        with tempfile.TemporaryDirectory() as tmpdir:
-            tmp = Path(tmpdir)
-            args = make_args(module, tmp, segment_us=100)
-            commands = (
-                module.build_summary_command(args, "star-sim-backbone-trace"),
-                module.build_scenario_summary_command(args, "star-sim-backbone-trace"),
-                module.build_flow_size_cdf_command(args),
-                module.build_traffic_heatmap_command(args),
-            )
-            for command in commands:
-                duration_index = command.index("--segment-us")
-                self.assertEqual(command[duration_index + 1], "100")
-
-            cdf_command = commands[2]
-            output_index = cdf_command.index("--output-dir")
-            self.assertEqual(
-                cdf_command[output_index + 1],
-                str(tmp / "sim-results" / "100G-10us-100us" / "flow-size-cdf"),
-            )
-            self.assertIn("--input-bin-us", cdf_command)
-            self.assertIn("10", cdf_command)
-
-            heatmap_command = commands[3]
-            output_index = heatmap_command.index("--output-dir")
-            self.assertEqual(
-                heatmap_command[output_index + 1],
-                str(tmp / "sim-results" / "100G-10us-100us" / "traffic-matrix-heat-map"),
-            )
-            self.assertIn("--port-count", heatmap_command)
+            duration_index = command.index("--segment-us")
+            self.assertEqual(command[duration_index + 1], "100")
+            self.assertIn("--input-bin-us", command)
+            self.assertIn("--port-count", command)
 
     def test_parse_bm_list_validates_and_dedupes(self):
         module = load_script_module()
@@ -256,14 +409,21 @@ class RunPcapTracePipelineTest(unittest.TestCase):
         )
         self.assertEqual(module.parse_bm_list("dt-evict"), ["dt"])
         self.assertEqual(module.parse_bm_default_traffic_class("dt-evict=7"), {"dt": 7})
-        self.assertEqual(module.COMPARISON_BMS, ("dt", "bbm", "occamy", "pushout", "themis"))
+        self.assertEqual(
+            module.parse_bm_list("themis,themis-portwise"),
+            ["themis", "themis-portwise"],
+        )
+        self.assertEqual(
+            module.COMPARISON_BMS,
+            ("dt", "bbm", "occamy", "pushout", "themis", "themis-portwise"),
+        )
         self.assertEqual(module.parse_bm_list("BBM, bbm , Occamy, PUSHOUT"), ["bbm", "occamy", "pushout"])
         with self.assertRaises(module.argparse.ArgumentTypeError):
             module.parse_bm_list("dt,bogus")
         with self.assertRaises(module.argparse.ArgumentTypeError):
             module.parse_bm_list("")
 
-    def test_postprocess_all_runs_runs_summary_before_parallel_postprocess(self):
+    def test_postprocess_all_runs_only_processes_individual_runs(self):
         module = load_script_module()
         with tempfile.TemporaryDirectory() as tmpdir:
             tmp = Path(tmpdir)
@@ -291,33 +451,127 @@ class RunPcapTracePipelineTest(unittest.TestCase):
                 with lock:
                     events.append(("end", str(run_dir)))
 
-            def fake_run_command(cmd: list[str], log_path: Path | None = None) -> None:
-                with lock:
-                    name = "scenario-summary" if log_path and log_path.name == "scenario-summary.log" else "summary"
-                    events.append((name, str(log_path)))
 
             module.append_log = fake_append_log
             module.postprocess_run = fake_postprocess_run
-            module.run_command = fake_run_command
 
             module.postprocess_all_runs(args, grid, "star-sim-backbone-trace")
 
-            summary_index = next(i for i, event in enumerate(events) if event[0] == "summary")
-            scenario_summary_index = next(
-                i for i, event in enumerate(events) if event[0] == "scenario-summary"
-            )
             start_indices = [i for i, event in enumerate(events) if event[0] == "start"]
             self.assertEqual(len(start_indices), len(grid))
-            self.assertLess(summary_index, scenario_summary_index)
-            self.assertLess(scenario_summary_index, min(start_indices))
+            self.assertEqual(len(events), len(grid) * 3)
 
-    def test_run_simulations_dry_run_prints_summary_before_postprocess_stage(self):
+    def test_run_summary_pipeline_processes_data_before_plotting(self):
         module = load_script_module()
         with tempfile.TemporaryDirectory() as tmpdir:
             tmp = Path(tmpdir)
             args = make_args(
                 module,
                 tmp,
+                bm=["bbm", "occamy"],
+                summary_parallel=4,
+                auto_summary=True,
+                auto_flow_size_cdf=True,
+                auto_heatmap=True,
+            )
+            calls: list[tuple[str, list[str], Path]] = []
+            plot_barrier = threading.Barrier(4)
+
+            def fake_run_command(cmd: list[str], log_path: Path | None = None) -> None:
+                assert log_path is not None
+                calls.append(("data", cmd, log_path))
+
+            def fake_run_command_forwarding_stages(
+                cmd: list[str], log_path: Path
+            ) -> None:
+                calls.append(("plot", cmd, log_path))
+                plot_barrier.wait(timeout=2)
+
+            module.run_command = fake_run_command
+            module.run_command_forwarding_stages = (
+                fake_run_command_forwarding_stages
+            )
+            stdout = io.StringIO()
+            with contextlib.redirect_stdout(stdout):
+                module.run_summary_pipeline(args, "star-sim-backbone-trace")
+
+            self.assertEqual(calls[0][0], "data")
+            self.assertEqual(
+                calls[0][1],
+                module.build_summary_data_command(
+                    args, "star-sim-backbone-trace"
+                ),
+            )
+            self.assertEqual(calls[0][2].name, "data-processing.log")
+            plot_calls = calls[1:]
+            self.assertEqual(len(plot_calls), 4)
+            self.assertEqual(
+                sorted(log_path.name for _, _, log_path in plot_calls),
+                [
+                    "plot-across-load.log",
+                    "plot-congested-voq.log",
+                    "plot-flow-size-cdf.log",
+                    "plot-heatmap.log",
+                ],
+            )
+
+            stage_lines = stdout.getvalue().splitlines()
+            for stage in ("summary-data-processing", "summary-plotting"):
+                done_line = next(
+                    line
+                    for line in stage_lines
+                    if line.startswith(f"[stage:{stage}] ") and "status=done" in line
+                )
+                self.assertRegex(done_line, r" elapsed_s=\d+\.\d{3}(?: |$)")
+
+    def test_run_summary_pipeline_respects_individual_plot_switches(self):
+        cases = (
+            (
+                "auto_summary",
+                {"--congested-voq", "--across-load"},
+            ),
+            ("auto_flow_size_cdf", {"--flow-size-cdf"}),
+            ("auto_heatmap", {"--heatmap"}),
+        )
+
+        for switch, expected_flags in cases:
+            with self.subTest(switch=switch), tempfile.TemporaryDirectory() as tmpdir:
+                module = load_script_module()
+                args = make_args(
+                    module,
+                    Path(tmpdir),
+                    **{switch: True},
+                )
+                plot_commands: list[list[str]] = []
+
+                def fake_run_command(
+                    cmd: list[str], log_path: Path | None = None
+                ) -> None:
+                    return None
+
+                module.run_command = fake_run_command
+                module.run_command_forwarding_stages = (
+                    lambda cmd, log_path: plot_commands.append(cmd)
+                )
+                module.run_summary_pipeline(args, "star-sim-backbone-trace")
+
+                self.assertEqual(len(plot_commands), len(expected_flags))
+                actual_flags = {
+                    flag
+                    for command in plot_commands
+                    for flag in expected_flags
+                    if flag in command
+                }
+                self.assertEqual(actual_flags, expected_flags)
+
+    def test_run_simulations_dry_run_postprocess_does_not_plan_summary_plots(self):
+        module = load_script_module()
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp = Path(tmpdir)
+            args = make_args(
+                module,
+                tmp,
+                run_group="comparison",
                 bm=["bbm"],
                 end_load_percent=40.0,
                 enable_tracing=True,
@@ -332,21 +586,26 @@ class RunPcapTracePipelineTest(unittest.TestCase):
 
             lines = stdout.getvalue().splitlines()
             postprocess_indices = [i for i, line in enumerate(lines) if line.startswith("[postprocess]")]
-            summary_index = next(i for i, line in enumerate(lines) if line == "[summary]")
-            scenario_summary_index = next(
-                i for i, line in enumerate(lines) if line == "[summary-scenario]"
-            )
+            stage_lines = [line for line in lines if line.startswith("[stage:")]
+            self.assertTrue(stage_lines)
+            self.assertTrue(all("group=comparison" in line for line in stage_lines))
             self.assertEqual(len(postprocess_indices), len(grid))
-            self.assertLess(summary_index, scenario_summary_index)
-            self.assertLess(scenario_summary_index, min(postprocess_indices))
+            summary_stages = ("summary-data-processing", "summary-plotting")
+            self.assertFalse(
+                any(
+                    line.startswith(tuple(f"[stage:{stage}]" for stage in summary_stages))
+                    for line in lines
+                )
+            )
 
-    def test_run_simulations_dry_run_auto_summary_omits_postprocess_stage(self):
+    def test_run_simulations_dry_run_plans_data_before_plotting(self):
         module = load_script_module()
         with tempfile.TemporaryDirectory() as tmpdir:
             tmp = Path(tmpdir)
             args = make_args(
                 module,
                 tmp,
+                run_group="ablation",
                 bm=["bbm"],
                 end_load_percent=40.0,
                 enable_tracing=True,
@@ -360,11 +619,79 @@ class RunPcapTracePipelineTest(unittest.TestCase):
                 module.run_simulations(args, grid, "star-sim-backbone-trace")
 
             lines = stdout.getvalue().splitlines()
-            self.assertTrue(any(line == "[summary]" for line in lines))
-            self.assertTrue(any(line == "[flow-size-cdf]" for line in lines))
-            self.assertTrue(any(line == "[traffic-matrix-heat-map]" for line in lines))
-            self.assertFalse(any(line == "[summary-scenario]" for line in lines))
+            def has_stage(stage: str, status: str) -> bool:
+                return any(line.startswith(f"[stage:{stage}] ") and f"status={status}" in line for line in lines)
+
+            stage_lines = [line for line in lines if line.startswith("[stage:")]
+            self.assertTrue(stage_lines)
+            self.assertTrue(all("group=ablation" in line for line in stage_lines))
+            for stage in ("summary-data-processing", "summary-plotting"):
+                self.assertTrue(has_stage(stage, "planned"))
+            for stage in ("summary-plot-congested-voq", "summary-plot-across-load"):
+                self.assertTrue(has_stage(stage, "planned"))
+            self.assertTrue(any("plot-congested-voq.log" in line for line in lines))
+            self.assertTrue(any("plot-across-load.log" in line for line in lines))
+            data_index = next(
+                i
+                for i, line in enumerate(lines)
+                if line.startswith("[stage:summary-data-processing]")
+            )
+            plot_index = next(
+                i
+                for i, line in enumerate(lines)
+                if line.startswith("[stage:summary-plotting]")
+            )
+            self.assertLess(data_index, plot_index)
             self.assertFalse(any(line.startswith("[postprocess]") for line in lines))
+            self.assertTrue(has_stage("simulation", "start"))
+            self.assertTrue(has_stage("simulation", "done"))
+
+            simulation_done = next(
+                line
+                for line in lines
+                if line.startswith("[stage:simulation]") and "status=done" in line
+            )
+            self.assertRegex(simulation_done, r" elapsed_s=\d+\.\d{3}(?: |$)")
+
+    def test_run_simulations_dry_run_plans_cdf_and_heatmap_independently(self):
+        module = load_script_module()
+        with tempfile.TemporaryDirectory() as tmpdir:
+            args = make_args(
+                module,
+                Path(tmpdir),
+                run_group="comparison",
+                bm=["bbm"],
+                end_load_percent=20.0,
+                auto_flow_size_cdf=True,
+                auto_heatmap=True,
+                dry_run=True,
+            )
+            grid = [("bbm", module.LoadTarget(20.0, 20.0))]
+            stdout = io.StringIO()
+
+            with contextlib.redirect_stdout(stdout):
+                module.run_simulations(args, grid, "star-sim-backbone-trace")
+
+            lines = stdout.getvalue().splitlines()
+
+            def has_stage(stage: str, status: str) -> bool:
+                return any(
+                    line.startswith(f"[stage:{stage}] ") and f"status={status}" in line
+                    for line in lines
+                )
+
+            self.assertTrue(has_stage("summary-data-processing", "planned"))
+            self.assertTrue(has_stage("summary-plotting", "planned"))
+            self.assertTrue(has_stage("summary-plot-flow-size-cdf", "planned"))
+            self.assertTrue(has_stage("summary-plot-heatmap", "planned"))
+            plot_commands = [
+                line for line in lines if "--per-load-output-dir" in line
+            ]
+            self.assertEqual(len(plot_commands), 2)
+            self.assertTrue(any("--flow-size-cdf" in command for command in plot_commands))
+            self.assertTrue(any("--heatmap" in command for command in plot_commands))
+            self.assertTrue(any("plot-flow-size-cdf.log" in line for line in lines))
+            self.assertTrue(any("plot-heatmap.log" in line for line in lines))
 
 
 if __name__ == "__main__":

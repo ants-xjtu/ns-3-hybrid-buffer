@@ -63,16 +63,21 @@ class PcapTraceTrafficHeatmapTest(unittest.TestCase):
             module.plot_heatmap(matrix, output_path, "test")
             distribution_csv = output_path.with_name("hotspot-share-distribution.csv")
             distribution_png = output_path.with_name("hotspot-share-distribution.png")
-            module.write_hotspot_distribution_csv(distribution_csv, matrix, duration_us=100)
-            module.plot_hotspot_distribution(matrix, distribution_png, "test")
+            module.write_hotspot_distribution_csv(
+                distribution_csv, matrix, duration_us=100, port_rate_gbps=0.01
+            )
+            module.plot_hotspot_distribution(
+                matrix, distribution_png, "test", duration_us=100, port_rate_gbps=0.01
+            )
 
             with distribution_csv.open(newline="", encoding="ascii") as handle:
                 rows = list(csv.DictReader(handle))
             self.assertTrue(output_path.is_file())
             self.assertTrue(distribution_png.is_file())
             self.assertEqual(rows[0]["port_index"], "1")
-            self.assertEqual(rows[0]["share_percent"], "100")
             self.assertEqual(rows[0]["average_ingress_gbps"], "0.008")
+            self.assertEqual(rows[0]["port_egress_rate_gbps"], "0.01")
+            self.assertEqual(rows[0]["egress_load_percent"], "80")
 
 
 if __name__ == "__main__":

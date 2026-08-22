@@ -27,7 +27,12 @@ RUN_DIR_RE = re.compile(
     re.IGNORECASE,
 )
 SCENARIO_DIR_RE = re.compile(
-    rf"^[0-9]+(?:\.[0-9]+)?G-{DURATION_RE}-{DURATION_RE}(?:-aggregate)?$", re.IGNORECASE
+    rf"^[0-9]+(?:\.[0-9]+)?G-{DURATION_RE}-{DURATION_RE}"
+    rf"(?:-timeslice-{DURATION_RE})?(?:-aggregate)?$",
+    re.IGNORECASE,
+)
+DESTINATION_DIR_RE = re.compile(
+    r"^(?:ip|prefix|pure-ecmp|prefix-ecmp-[0-9]+way)$", re.IGNORECASE
 )
 
 
@@ -69,9 +74,27 @@ def resolve_output_dir(
     input_bin_us: int | None,
     total_us: int | None,
 ) -> Path:
+    parent = output_dir.parent
+    parent_is_scenario = SCENARIO_DIR_RE.fullmatch(parent.name)
+    parent_is_destination = (
+        DESTINATION_DIR_RE.fullmatch(parent.name)
+        and SCENARIO_DIR_RE.fullmatch(parent.parent.name)
+    )
+    parent_is_run_group = (
+        parent.name in {"comparison", "ablation"}
+        and (
+            SCENARIO_DIR_RE.fullmatch(parent.parent.name)
+            or (
+                DESTINATION_DIR_RE.fullmatch(parent.parent.name)
+                and SCENARIO_DIR_RE.fullmatch(parent.parent.parent.name)
+            )
+        )
+    )
     if (
         output_dir.name != "flow-size-cdf"
-        or SCENARIO_DIR_RE.fullmatch(output_dir.parent.name)
+        or parent_is_scenario
+        or parent_is_destination
+        or parent_is_run_group
         or link_gbps is None
         or input_bin_us is None
         or total_us is None

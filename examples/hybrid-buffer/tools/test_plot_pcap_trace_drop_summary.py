@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 
 import csv
+import sys
 import importlib.util
 import tempfile
 import unittest
@@ -32,11 +33,15 @@ def load_scenario_script_module():
 class PlotRelativeUdpDropSummaryTest(unittest.TestCase):
     def test_bm_styles_are_registered(self):
         module = load_script_module()
-        for bm in ("bbm-reactive", "bbm-pushout", "bbm-bandwidth-agnostic", "pushout", "dt-sram"):
+        for bm in ("bbm-reactive", "bbm-pushout", "bbm-bandwidth-agnostic", "pushout", "dt-sram", "themis-portwise"):
             self.assertIn(bm, module.BMS)
             plot_args = module.get_bm_plot_args(bm)
             self.assertIn("color", plot_args)
             self.assertIn("marker", plot_args)
+        self.assertNotEqual(
+            module.get_bm_plot_args("themis")["marker"],
+            module.get_bm_plot_args("themis-portwise")["marker"],
+        )
 
     def test_parse_run_scenario_supports_new_and_legacy_names(self):
         module = load_script_module()
@@ -78,6 +83,46 @@ class PlotRelativeUdpDropSummaryTest(unittest.TestCase):
         module = load_script_module()
         self.assertEqual(module.metric_display_value("drop_rate", 0.0125), 1.25)
         self.assertEqual(module.metric_display_value("total_dropped_pkts", 3), 3)
+
+    def test_congested_voq_series_is_step_ready(self):
+        module = load_script_module()
+        rows = [
+            {"time": "0.1", "congested_voq_count": "1"},
+            {"time": "0.1", "congested_voq_count": "3"},
+            {"time": "0.2", "congested_voq_count": "2"},
+        ]
+        self.assertEqual(
+            module.normalize_congested_voq_series(rows),
+            [(0.0, 0), (0.1, 3), (0.2, 2)],
+        )
+
+    def test_congested_voq_scenarios_group_by_load_and_bm(self):
+        module = load_script_module()
+        grouped = module.group_congested_voq_series_by_load(
+            [
+                {
+                    "bm": "bbm",
+                    "load_percent": 20.0,
+                    "gbps": 20.0,
+                    "series": [(0.0, 0), (0.1, 1)],
+                },
+                {
+                    "bm": "occamy",
+                    "load_percent": 20.0,
+                    "gbps": 20.0,
+                    "series": [(0.0, 0), (0.1, 2)],
+                },
+                {
+                    "bm": "bbm",
+                    "load_percent": 30.0,
+                    "gbps": 30.0,
+                    "series": [(0.0, 0), (0.1, 3)],
+                },
+            ]
+        )
+        self.assertEqual(set(grouped), {20.0, 30.0})
+        self.assertEqual(set(grouped[20.0]), {"bbm", "occamy"})
+        self.assertEqual(set(grouped[30.0]), {"bbm"})
 
     def test_title_link_context_reports_link_rate(self):
         module = load_script_module()
@@ -295,6 +340,30 @@ class PlotRelativeUdpDropSummaryTest(unittest.TestCase):
             ),
             Path("/tmp/results/100G-100us-100us-aggregate-ablation/summary"),
         )
+        for run_group in ("comparison", "ablation"):
+            grouped_summary = Path(
+                f"/tmp/results/100G-100us-100us/{run_group}/summary"
+            )
+            self.assertEqual(
+                module.resolve_output_dir(grouped_summary, 100.0, 100, 100),
+                grouped_summary,
+            )
+
+    def test_resolve_output_dir_keeps_destination_nested_timeslice_summary(self):
+        module = load_script_module()
+        scenario_root = Path("/tmp/results/40G-400us-400us-timeslice-400us")
+        for destination in ("ip", "prefix-ecmp-8way"):
+            standalone_summary = scenario_root / destination / "summary"
+            self.assertEqual(
+                module.resolve_output_dir(standalone_summary, 40.0, 400, 400),
+                standalone_summary,
+            )
+            for run_group in ("comparison", "ablation"):
+                grouped_summary = scenario_root / destination / run_group / "summary"
+                self.assertEqual(
+                    module.resolve_output_dir(grouped_summary, 40.0, 400, 400),
+                    grouped_summary,
+                )
 
     def test_parse_bm_filter_accepts_commas_spaces_and_dedupes(self):
         module = load_script_module()
@@ -455,6 +524,11 @@ class PlotRelativeUdpDropSummaryTest(unittest.TestCase):
                 [(0.1, 64), (0.2, 128)],
             )
 
+            (run_dir / f"tm-congested-voq-{module.TEST_NAME}.csv").write_text(
+                "time,congested_voq_count\n0.1,1\n0.1,3\n0.2,2\n",
+                encoding="ascii",
+            )
+
             module.parse_args = lambda: module.argparse.Namespace(
                 results_root=root,
                 output_dir=output_dir,
@@ -475,62 +549,50 @@ class PlotRelativeUdpDropSummaryTest(unittest.TestCase):
             self.assertTrue((output_dir / "avg-wcache-usage-bytes-vs-load.png").is_file())
             self.assertTrue((output_dir / "avg-wcache-usage-bytes-vs-load.pdf").is_file())
             self.assertFalse((output_dir / "scenario-usage").exists())
+            self.assertFalse((output_dir / "congested-voq-over-time.png").exists())
+            self.assertFalse((output_dir / "congested-voq-over-time.pdf").exists())
 
-    def test_scenario_main_writes_per_bandwidth_usage_outputs(self):
+    def test_scenario_main_writes_one_congested_voq_plot_per_load(self):
         scenario_module = load_scenario_script_module()
         common = scenario_module.common
         with tempfile.TemporaryDirectory() as tmpdir:
             root = Path(tmpdir) / "results"
             output_dir = Path(tmpdir) / "summary"
-            run_dir = root / "bbm" / "30g-1ms"
-            flow_dir = run_dir / "flow-monitor"
-            flow_dir.mkdir(parents=True)
-            (flow_dir / f"flow-monitor-{common.TEST_NAME}.xml").write_text(
-                """<FlowMonitor>
-<FlowStats>
-  <Flow flowId="1" txBytes="1000" rxBytes="900" txPackets="10" rxPackets="9" lostPackets="0"/>
-</FlowStats>
-</FlowMonitor>
-""",
-                encoding="ascii",
-            )
-            self.write_tm_stats_csv(
-                run_dir / f"tm-stats-{common.TEST_NAME}.csv",
-                [(0.1, 128), (0.2, 256)],
-                [(0.1, 1024), (0.2, 2048)],
-                sram_dropped_pkts=[0, 2],
-                dram_dropped_pkts=[0, 5],
-            )
-            self.write_usage_csv(
-                run_dir / "wbuffer" / f"wcache-usage-{common.TEST_NAME}.csv",
-                "allocated_wbuffer_bytes",
-                [(0.1, 64), (0.2, 128)],
-            )
+            for bm in ("bbm", "occamy"):
+                for load in (20, 30):
+                    run_dir = root / bm / f"100G-{load}%-10us-1ms"
+                    run_dir.mkdir(parents=True)
+                    (run_dir / f"tm-congested-voq-{common.TEST_NAME}.csv").write_text(
+                        "time,congested_voq_count\n0.1,1\n0.2,2\n",
+                        encoding="ascii",
+                    )
 
             scenario_module.parse_args = lambda: scenario_module.argparse.Namespace(
                 results_root=root,
                 output_dir=output_dir,
                 segment_ms=1,
                 segment_us=None,
-                input_bin_us=None,
+                input_bin_us=10,
                 link_gbps=None,
-                bm=list(common.BMS),
+                bm=["bbm", "occamy"],
                 test_name=common.TEST_NAME,
             )
             self.assertEqual(scenario_module.main(), 0)
-            self.assertTrue(
-                (output_dir / "scenario-usage" / "30g-sram-buffered-bytes-by-bm.csv").is_file()
+
+            scenario_dir = output_dir / "scenario"
+            self.assertEqual(
+                {path.name for path in scenario_dir.iterdir() if path.is_dir()},
+                {"load-20", "load-30"},
             )
-            self.assertTrue(
-                (output_dir / "scenario-usage" / "30g-sram-buffered-bytes-by-bm.pdf").is_file()
-            )
-            self.assertTrue(
-                (output_dir / "scenario-usage" / "30g-dram-buffered-bytes-by-bm.pdf").is_file()
-            )
-            self.assertTrue(
-                (output_dir / "scenario-usage" / "30g-wcache-usage-by-bm.pdf").is_file()
-            )
+            for load in (20, 30):
+                load_dir = scenario_dir / f"load-{load}"
+                self.assertEqual(
+                    {path.name for path in load_dir.iterdir()},
+                    {"congested-voq-over-time.png", "congested-voq-over-time.pdf"},
+                )
+            self.assertFalse((output_dir / "scenario-usage").exists())
             self.assertFalse((output_dir / "pcap-trace-drop-summary.csv").exists())
+            self.assertFalse((output_dir / "congested-voq-over-time.png").exists())
 
     def test_collect_rows_without_flow_monitor_falls_back_to_tm_stats(self):
         module = load_script_module()

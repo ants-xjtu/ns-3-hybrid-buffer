@@ -20,8 +20,8 @@ LOGGER = logging.getLogger("pcap_trace_scenario_summary")
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description=(
-            "Generate per-bandwidth pcap-trace SRAM/DRAM/WCACHE usage summaries "
-            "with all BM modes on the same figure."
+            "Generate one congested-VOQ-over-time figure per load with all BM modes "
+            "on the same figure."
         )
     )
     parser.add_argument(
@@ -34,7 +34,7 @@ def parse_args() -> argparse.Namespace:
         "--output-dir",
         type=Path,
         default=DEFAULT_OUTPUT_DIR,
-        help="Directory for per-scenario summary CSVs and plots",
+        help="Directory for per-load congested VOQ plots",
     )
     parser.add_argument(
         "--segment-ms",
@@ -101,7 +101,7 @@ def main() -> int:
         args.bm,
         args.test_name,
     )
-    rows, scenario_usage = common.collect_rows(
+    congested_voq_series = common.collect_congested_voq_series(
         args.results_root,
         total_us,
         args.test_name,
@@ -109,13 +109,16 @@ def main() -> int:
         args.bm,
         args.input_bin_us,
     )
-    if not rows:
-        raise ValueError(f"no matching pcap-trace run directories found under {args.results_root}")
-
-    common.write_scenario_usage_outputs(scenario_usage, args.output_dir)
-    scenario_dir = args.output_dir / "scenario-usage"
+    written = common.write_scenario_congested_voq_outputs(
+        congested_voq_series,
+        args.output_dir,
+    )
     LOGGER.info("Finished pcap-trace scenario summary for %s", args.results_root)
-    print(f"Wrote per-scenario usage plots to {scenario_dir}")
+    if written:
+        scenario_dir = args.output_dir / "scenario"
+        print(f"Wrote scenario congested VOQ plots to {scenario_dir}")
+    else:
+        print("No matching congested VOQ traces found; no plots written")
     return 0
 
 
