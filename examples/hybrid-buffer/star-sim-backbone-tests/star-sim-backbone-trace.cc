@@ -14,6 +14,7 @@
 #include "ns3/traffic-control-module.h"
 
 #include <algorithm>
+#include <cmath>
 #include <filesystem>
 #include <fstream>
 #include <sstream>
@@ -200,11 +201,10 @@ ConfigBufferManagement(ns3::hb::RelativePortUdpStarSimHelper& simHelper,
         simHelper.SetBMPolicy(TrafficManagerConfig::BufferManagerPolicy::PUSHOUT);
         simHelper.SetAdminPolicy(TrafficManagerConfig::AdmissionPolicy::SRAM_ONLY);
     }
-    else if (strcasecmp(bm.c_str(), "themis") == 0)
+    else if (TrafficManagerConfig routerConfig = simHelper.GetRouterConfig();
+             routerConfig.ConfigureThemisVariant(bm))
     {
-        simHelper.SetBufferModel(TrafficManagerConfig::BufferModel::DRAM_DIRECT);
-        simHelper.SetBMPolicy(TrafficManagerConfig::BufferManagerPolicy::THEMIS);
-        simHelper.SetAdminPolicy(TrafficManagerConfig::AdmissionPolicy::HYBRID);
+        simHelper.SetRouterConfig(routerConfig);
     }
     else
     {
@@ -221,40 +221,47 @@ RunSelfTest()
     fs::remove_all(testDir);
     fs::create_directories(testDir);
 
-    const std::string header =
-        "time_us,port0_bytes,port1_bytes,port2_bytes,port3_bytes,port4_bytes,port5_bytes,"
-        "port6_bytes,port7_bytes,port8_bytes,port9_bytes,port10_bytes,port11_bytes,"
-        "port12_bytes,port13_bytes,port14_bytes,port15_bytes,port16_bytes,port17_bytes,"
-        "port18_bytes,port19_bytes,port20_bytes,port21_bytes,port22_bytes,port23_bytes,"
-        "port24_bytes,port25_bytes,port26_bytes,port27_bytes,port28_bytes,port29_bytes,"
-        "port30_bytes\n";
+    std::ostringstream header;
+    header << "time_us";
+    for (uint32_t dst = 0; dst < 32; ++dst)
+    {
+        header << ",port" << dst << "_bytes";
+    }
+    header << "\n";
 
     for (uint32_t src = 0; src < 32; ++src)
     {
-        std::ofstream output(testDir / ("port" + std::to_string(src) + ".csv"));
-        output << header;
-        if (src == 0)
+        const std::string filename =
+            src == 31 ? "trace-31.csv" : "port" + std::to_string(src) + ".csv";
+        std::ofstream output(testDir / filename);
+        output << header.str() << (src == 31 ? 20 : 10);
+        for (uint32_t dst = 0; dst < 32; ++dst)
         {
-            output << "10,1500,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0\n";
+            uint64_t bytes = dst == src ? 900 : 0;
+            if (src == 0 && dst == 1)
+            {
+                bytes = 1500;
+            }
+            else if (src == 31 && dst == 0)
+            {
+                bytes = 2000;
+            }
+            output << "," << bytes;
         }
-        else if (src == 31)
-        {
-            output << "20,2000,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0\n";
-        }
-        else
-        {
-            output << "10,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0\n";
-        }
+        output << "\n";
     }
 
     const auto scenario = ns3::hb::LoadRelativePortTrafficScenario(testDir.string(), 32);
     NS_ABORT_MSG_IF(scenario.numPorts != 32, "expected 32 ports");
     NS_ABORT_MSG_IF(scenario.flows[0][1].events.size() != 1, "expected 0->1 event");
     NS_ABORT_MSG_IF(scenario.flows[0][1].events[0].bytes != 1500, "expected 0->1 bytes");
-    NS_ABORT_MSG_IF(scenario.flows[31][0].events.size() != 1, "expected wrap-around 31->0 event");
+    NS_ABORT_MSG_IF(scenario.flows[31][0].events.size() != 1, "expected absolute 31->0 event");
     NS_ABORT_MSG_IF(scenario.flows[31][0].events[0].time != MicroSeconds(20),
-                    "expected wrap-around time at 20us");
+                    "expected absolute-destination time at 20us");
 
+    NS_ABORT_MSG_IF(!scenario.flows[0][0].events.empty(), "expected self traffic to be ignored");
+    NS_ABORT_MSG_IF(scenario.totalBytesPerSource[0] != 1500,
+                    "expected source total to exclude self traffic");
     NS_ABORT_MSG_IF(scenario.flows[0][1].totalBytes != 1500,
                     "expected 0->1 flow size to equal the CSV byte count");
     NS_ABORT_MSG_IF(scenario.flows[31][0].totalBytes != 2000,
@@ -291,6 +298,8 @@ main(int argc, char* argv[])
     uint32_t hostQueueMb = 64;
     uint32_t drainGuardUs = 500;
     uint32_t defaultTrafficClass = 7;
+    std::string flowStartMode = "random";
+    double flowStartMeanUs = 0.0;
     bool enable8Qos = false;
     bool enableTracing = true;
     bool aggregate = false;
@@ -304,7 +313,7 @@ main(int argc, char* argv[])
 
     CommandLine cmd(__FILE__);
     cmd.AddValue("CsvDir",
-                 "Directory containing one per-source relative-traffic CSV file.",
+                 "Directory containing one absolute-destination CSV file per source.",
                  csvDir);
     cmd.AddValue("SimName", "Simulation name used for trace and flow-monitor files.", simName);
     cmd.AddValue("OutputDir", "Directory for flow monitor and trace outputs.", outputDir);
@@ -328,6 +337,10 @@ main(int argc, char* argv[])
                  "Extra drain guard time after the last traffic event in microseconds.",
                  drainGuardUs);
     cmd.AddValue("Enable8Qos", "Map UDP destination ports across 8 traffic classes.", enable8Qos);
+    cmd.AddValue("FlowStartMode", "Flow start offset mode: random or zero.", flowStartMode);
+    cmd.AddValue("FlowStartMeanUs",
+                 "Exponential flow start offset mean in microseconds; 0 selects auto.",
+                 flowStartMeanUs);
     cmd.AddValue("DefaultTrafficClass",
                  "Traffic class used when Enable8Qos is false.",
                  defaultTrafficClass);
@@ -348,6 +361,11 @@ main(int argc, char* argv[])
     NS_ABORT_MSG_IF(portRateGbps <= 0.0, "PortRateGbps must be positive");
 
     ns3::hb::TopologyYamlConfig topologyConfig;
+    NS_ABORT_MSG_IF(flowStartMode != "random" && flowStartMode != "zero",
+                    "FlowStartMode must be random or zero");
+    NS_ABORT_MSG_IF(!std::isfinite(flowStartMeanUs) || flowStartMeanUs < 0.0,
+                    "FlowStartMeanUs must be finite and non-negative");
+    const bool randomizeFlowStartTimes = flowStartMode == "random";
     bool hasTopologyYaml = false;
     if (!topologyYaml.empty())
     {
@@ -396,6 +414,8 @@ main(int argc, char* argv[])
     }
     simHelper.SetPktSize(pktSize);
     simHelper.SetAggregateFlows(aggregate);
+    simHelper.SetRandomizeFlowStartTimes(randomizeFlowStartTimes);
+    simHelper.SetFlowStartMean(MicroSeconds(flowStartMeanUs));
     simHelper.SetTrafficClassPolicy(enable8Qos, defaultTrafficClass);
     if (!outputDir.empty())
     {

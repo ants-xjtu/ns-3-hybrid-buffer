@@ -16,14 +16,14 @@ from pathlib import Path
 DEFAULT_PORT_COUNT = 32
 
 
-def relative_port_count_for(port_count: int) -> int:
+def validate_port_count(port_count: int) -> int:
     if port_count < 2:
         raise ValueError("port_count must be at least 2")
-    return port_count - 1
+    return port_count
 
 
 def port_columns_for(port_count: int) -> list[str]:
-    return [f"port{i}_bytes" for i in range(relative_port_count_for(port_count))]
+    return [f"port{i}_bytes" for i in range(validate_port_count(port_count))]
 
 
 def fieldnames_for(port_count: int) -> list[str]:
@@ -124,8 +124,30 @@ def load_rows(input_csv: Path, port_count: int = DEFAULT_PORT_COUNT) -> list[dic
     return list(iter_rows(input_csv, port_count=port_count))
 
 
-def row_total_bytes(row: dict[str, int], port_count: int = DEFAULT_PORT_COUNT) -> int:
-    return sum(row[column] for column in port_columns_for(port_count))
+def row_total_bytes(
+    row: dict[str, int],
+    port_count: int = DEFAULT_PORT_COUNT,
+    source_port: int | None = None,
+) -> int:
+    validate_source_port(source_port, port_count)
+    return sum(
+        row[column]
+        for port, column in enumerate(port_columns_for(port_count))
+        if port != source_port
+    )
+
+
+def validate_source_port(source_port: int | None, port_count: int) -> None:
+    if source_port is not None and not 0 <= source_port < port_count:
+        raise ValueError(f"source_port must be in [0, {port_count})")
+
+
+def validate_trace_count(trace_count: int, port_count: int) -> None:
+    validate_port_count(port_count)
+    if trace_count > port_count:
+        raise ValueError(
+            f"trace count {trace_count} exceeds configured port count {port_count}"
+        )
 
 
 def in_time_range(time_us: int, range_start_us: int | None, range_end_us: int | None) -> bool:
@@ -147,7 +169,9 @@ def collect_window_totals(
     range_end_us: int | None,
     zero_base_time: bool,
     port_count: int = DEFAULT_PORT_COUNT,
+    source_port: int | None = None,
 ) -> tuple[dict[int, int], int | None]:
+    validate_source_port(source_port, port_count)
     window_totals: dict[int, int] = {}
     base_time_us = None
 
@@ -157,7 +181,9 @@ def collect_window_totals(
         if not in_time_range(row["time_us"], range_start_us, range_end_us):
             continue
         window_start = window_start_for(row["time_us"], scale_window_us)
-        window_totals[window_start] = window_totals.get(window_start, 0) + row_total_bytes(row, port_count=port_count)
+        window_totals[window_start] = window_totals.get(window_start, 0) + row_total_bytes(
+            row, port_count=port_count, source_port=source_port
+        )
 
     return window_totals, base_time_us
 
@@ -175,10 +201,12 @@ def scale_row_values(
     row: dict[str, int],
     scale: float,
     port_count: int = DEFAULT_PORT_COUNT,
+    source_port: int | None = None,
 ) -> dict[str, int]:
+    validate_source_port(source_port, port_count)
     scaled = {"time_us": row["time_us"]}
-    for column in port_columns_for(port_count):
-        scaled[column] = round(row[column] * scale)
+    for port, column in enumerate(port_columns_for(port_count)):
+        scaled[column] = 0 if port == source_port else round(row[column] * scale)
     return scaled
 
 
@@ -191,14 +219,20 @@ def iter_scaled_rows(
     zero_base_time: bool,
     base_time_us: int | None,
     port_count: int = DEFAULT_PORT_COUNT,
+    source_port: int | None = None,
 ):
+    validate_source_port(source_port, port_count)
     for row in iter_rows(input_csv, port_count=port_count):
         output_row = row
         if in_time_range(row["time_us"], range_start_us, range_end_us):
             scale = window_scales.get(window_start_for(row["time_us"], scale_window_us), 1.0)
-            output_row = scale_row_values(row, scale, port_count=port_count)
+            output_row = scale_row_values(
+                row, scale, port_count=port_count, source_port=source_port
+            )
         else:
             output_row = dict(row)
+            if source_port is not None:
+                output_row[f"port{source_port}_bytes"] = 0
 
         if zero_base_time and base_time_us is not None:
             output_row["time_us"] -= base_time_us
@@ -213,6 +247,7 @@ def scale_rows(
     range_end_us: int | None,
     zero_base_time: bool = False,
     port_count: int = DEFAULT_PORT_COUNT,
+    source_port: int | None = None,
 ) -> list[dict[str, int]]:
     window_totals, base_time_us = collect_window_totals(
         input_csv=input_csv,
@@ -221,6 +256,7 @@ def scale_rows(
         range_end_us=range_end_us,
         zero_base_time=zero_base_time,
         port_count=port_count,
+        source_port=source_port,
     )
     window_scales = compute_window_scales(window_totals, target_gbps, scale_window_us)
     return list(
@@ -233,6 +269,7 @@ def scale_rows(
             zero_base_time=zero_base_time,
             base_time_us=base_time_us,
             port_count=port_count,
+            source_port=source_port,
         )
     )
 
@@ -487,11 +524,15 @@ def collect_concatenated_window_totals(
     segment_us: int,
     scale_window_us: int,
     port_count: int = DEFAULT_PORT_COUNT,
+    source_port: int | None = None,
 ) -> dict[int, int]:
+    validate_source_port(source_port, port_count)
     window_totals: dict[int, int] = {}
     for row in iter_concatenated_segment_rows(temp_paths, segment_us, port_count=port_count):
         window_start = window_start_for(row["time_us"], scale_window_us)
-        window_totals[window_start] = window_totals.get(window_start, 0) + row_total_bytes(row, port_count=port_count)
+        window_totals[window_start] = window_totals.get(window_start, 0) + row_total_bytes(
+            row, port_count=port_count, source_port=source_port
+        )
     return window_totals
 
 
@@ -501,24 +542,32 @@ def iter_scaled_concatenated_segment_rows(
     segment_us: int,
     scale_window_us: int,
     port_count: int = DEFAULT_PORT_COUNT,
+    source_port: int | None = None,
 ):
+    validate_source_port(source_port, port_count)
     for row in iter_concatenated_segment_rows(temp_paths, segment_us, port_count=port_count):
         scale = window_scales.get(window_start_for(row["time_us"], scale_window_us), 1.0)
-        yield scale_row_values(row, scale, port_count=port_count)
+        yield scale_row_values(
+            row, scale, port_count=port_count, source_port=source_port
+        )
 
 
 def collect_temp_window_totals(
     temp_path: Path,
     scale_window_us: int,
     port_count: int = DEFAULT_PORT_COUNT,
+    source_port: int | None = None,
 ) -> tuple[dict[int, int], int | None]:
+    validate_source_port(source_port, port_count)
     window_totals: dict[int, int] = {}
     base_time_us = None
     for row in iter_rows(temp_path, port_count=port_count):
         if base_time_us is None:
             base_time_us = row["time_us"]
         window_start = window_start_for(row["time_us"], scale_window_us)
-        window_totals[window_start] = window_totals.get(window_start, 0) + row_total_bytes(row, port_count=port_count)
+        window_totals[window_start] = window_totals.get(window_start, 0) + row_total_bytes(
+            row, port_count=port_count, source_port=source_port
+        )
     return window_totals, base_time_us
 
 
@@ -531,6 +580,7 @@ def write_sampled_segments(
     zero_base_time: bool,
     port_count: int = DEFAULT_PORT_COUNT,
 ) -> list[Path]:
+    validate_trace_count(len(segments), port_count)
     output_dir.mkdir(parents=True, exist_ok=True)
     paths = []
 
@@ -565,7 +615,12 @@ def write_sampled_segments(
                 handle.close()
 
         for index, temp_path in enumerate(temp_paths):
-            window_totals, base_time_us = collect_temp_window_totals(temp_path, scale_window_us, port_count=port_count)
+            window_totals, base_time_us = collect_temp_window_totals(
+                temp_path,
+                scale_window_us,
+                port_count=port_count,
+                source_port=index,
+            )
             window_scales = compute_window_scales(window_totals, target_gbps, scale_window_us)
             output_path = output_dir / f"trace-{index:02d}.csv"
             count = write_rows(
@@ -578,6 +633,7 @@ def write_sampled_segments(
                     zero_base_time=zero_base_time,
                     base_time_us=base_time_us,
                     port_count=port_count,
+                    source_port=index,
                 ),
                 output_path,
                 port_count=port_count,
@@ -716,6 +772,7 @@ def scale_extracted_segment_groups(
     progress: bool = False,
     port_count: int = DEFAULT_PORT_COUNT,
 ) -> list[Path]:
+    validate_trace_count(len(temp_path_groups), port_count)
     output_dir.mkdir(parents=True, exist_ok=True)
     paths: list[Path] = []
     for trace_index, temp_paths in enumerate(temp_path_groups):
@@ -731,6 +788,7 @@ def scale_extracted_segment_groups(
             segment_us=segment_us,
             scale_window_us=scale_window_us,
             port_count=port_count,
+            source_port=trace_index,
         )
         window_scales = compute_window_scales(window_totals, target_gbps, scale_window_us)
         output_path = output_dir / f"trace-{trace_index:02d}.csv"
@@ -741,6 +799,7 @@ def scale_extracted_segment_groups(
                 segment_us=segment_us,
                 scale_window_us=scale_window_us,
                 port_count=port_count,
+                source_port=trace_index,
             ),
             output_path,
             port_count=port_count,
@@ -838,7 +897,13 @@ def parse_args() -> argparse.Namespace:
         "--port-count",
         type=int,
         default=DEFAULT_PORT_COUNT,
-        help="Number of switch ports. Input/output has port-count - 1 relative destination columns.",
+        help="Number of switch ports. Input/output has one absolute destination column per port.",
+    )
+    parser.add_argument(
+        "--source-port",
+        type=int,
+        default=None,
+        help="Source port for single-output mode; its destination column is forced to zero.",
     )
     parser.add_argument("--scale-window-us", type=int, required=True, help="Scaling window in microseconds")
     parser.add_argument("--range-start-us", type=int, default=None, help="Inclusive scaling start time")
@@ -872,7 +937,8 @@ def parse_args() -> argparse.Namespace:
 def main() -> int:
     args = parse_args()
     validate_args(args.target_gbps, args.scale_window_us, args.range_start_us, args.range_end_us)
-    relative_port_count_for(args.port_count)
+    validate_port_count(args.port_count)
+    validate_source_port(args.source_port, args.port_count)
 
     if args.sample_segments:
         validate_sampling_args(args.num_segments, args.segment_us, args.min_total_bytes, args.segments_per_trace)
@@ -943,6 +1009,7 @@ def main() -> int:
         range_end_us=args.range_end_us,
         zero_base_time=args.zero_base_time,
         port_count=args.port_count,
+        source_port=args.source_port,
     )
     window_scales = compute_window_scales(window_totals, args.target_gbps, args.scale_window_us)
     count = write_rows(
@@ -955,6 +1022,7 @@ def main() -> int:
             zero_base_time=args.zero_base_time,
             base_time_us=base_time_us,
             port_count=args.port_count,
+            source_port=args.source_port,
         ),
         args.output,
         port_count=args.port_count,

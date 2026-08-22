@@ -27,7 +27,7 @@ def build_row(
     port_index: int = 0,
     port_count: int = 32,
 ) -> str:
-    ports = ["0"] * (port_count - 1)
+    ports = ["0"] * (port_count)
     ports[port_index] = str(total_bytes)
     return ",".join([str(time_us)] + ports)
 
@@ -54,7 +54,7 @@ class ScaleSingleNodeBackboneCsvTest(unittest.TestCase):
             tmp_path = Path(tmpdir)
             input_csv = tmp_path / "input.csv"
             input_csv.write_text(
-                "time_us," + ",".join(f"port{i}_bytes" for i in range(31)) + "\n"
+                "time_us," + ",".join(f"port{i}_bytes" for i in range(32)) + "\n"
                 + build_row(0, 10) + "\n"
                 + build_row(10, 20) + "\n"
                 + build_row(20, 30) + "\n"
@@ -89,7 +89,7 @@ class ScaleSingleNodeBackboneCsvTest(unittest.TestCase):
             tmp_path = Path(tmpdir)
             input_csv = tmp_path / "input.csv"
             input_csv.write_text(
-                "time_us," + ",".join(f"port{i}_bytes" for i in range(31)) + "\n"
+                "time_us," + ",".join(f"port{i}_bytes" for i in range(32)) + "\n"
                 + build_row(0, 10) + "\n"
                 + build_row(15, 20) + "\n",
                 encoding="ascii",
@@ -180,7 +180,7 @@ class ScaleSingleNodeBackboneCsvTest(unittest.TestCase):
             tmp_path = Path(tmpdir)
             input_csv = tmp_path / "input.csv"
             input_csv.write_text(
-                "time_us," + ",".join(f"port{i}_bytes" for i in range(31)) + "\n"
+                "time_us," + ",".join(f"port{i}_bytes" for i in range(32)) + "\n"
                 + build_row(0, 100) + "\n"
                 + build_row(1, 200) + "\n"
                 + build_row(2, 300) + "\n",
@@ -204,7 +204,7 @@ class ScaleSingleNodeBackboneCsvTest(unittest.TestCase):
             tmp_path = Path(tmpdir)
             input_csv = tmp_path / "input.csv"
             input_csv.write_text(
-                "time_us," + ",".join(f"port{i}_bytes" for i in range(31)) + "\n"
+                "time_us," + ",".join(f"port{i}_bytes" for i in range(32)) + "\n"
                 + build_row(10, 5) + "\n"
                 + build_row(11, 7) + "\n"
                 + build_row(15, 11) + "\n",
@@ -224,7 +224,7 @@ class ScaleSingleNodeBackboneCsvTest(unittest.TestCase):
             tmp_path = Path(tmpdir)
             input_csv = tmp_path / "input.csv"
             input_csv.write_text(
-                "time_us," + ",".join(f"port{i}_bytes" for i in range(31)) + "\n"
+                "time_us," + ",".join(f"port{i}_bytes" for i in range(32)) + "\n"
                 + "".join(build_row(time_us, 1000) + "\n" for time_us in range(20)),
                 encoding="ascii",
             )
@@ -255,7 +255,7 @@ class ScaleSingleNodeBackboneCsvTest(unittest.TestCase):
             tmp_path = Path(tmpdir)
             input_csv = tmp_path / "input.csv"
             input_csv.write_text(
-                "time_us," + ",".join(f"port{i}_bytes" for i in range(31)) + "\n"
+                "time_us," + ",".join(f"port{i}_bytes" for i in range(32)) + "\n"
                 + build_row(10, 1250) + "\n"
                 + build_row(11, 1250) + "\n",
                 encoding="ascii",
@@ -278,7 +278,7 @@ class ScaleSingleNodeBackboneCsvTest(unittest.TestCase):
             tmp_path = Path(tmpdir)
             input_csv = tmp_path / "input.csv"
             input_csv.write_text(
-                "time_us," + ",".join(f"port{i}_bytes" for i in range(31)) + "\n"
+                "time_us," + ",".join(f"port{i}_bytes" for i in range(32)) + "\n"
                 + build_row(0, 1250) + "\n"
                 + build_row(1, 1250) + "\n",
                 encoding="ascii",
@@ -302,7 +302,7 @@ class ScaleSingleNodeBackboneCsvTest(unittest.TestCase):
             input_csv = tmp_path / "input.csv"
             output_csv = tmp_path / "output.csv"
             input_csv.write_text(
-                "time_us," + ",".join(f"port{i}_bytes" for i in range(31)) + "\n"
+                "time_us," + ",".join(f"port{i}_bytes" for i in range(32)) + "\n"
                 + build_row(10, 5000) + "\n",
                 encoding="ascii",
             )
@@ -337,7 +337,7 @@ class ScaleSingleNodeBackboneCsvTest(unittest.TestCase):
             tmp_path = Path(tmpdir)
             input_csv = tmp_path / "input.csv"
             input_csv.write_text(
-                "time_us," + ",".join(f"port{i}_bytes" for i in range(31)) + "\n"
+                "time_us," + ",".join(f"port{i}_bytes" for i in range(32)) + "\n"
                 + build_row(0, 1250) + "\n"
                 + build_row(1, 1250) + "\n"
                 + build_row(2, 1250) + "\n",
@@ -372,7 +372,7 @@ class ScaleSingleNodeBackboneCsvTest(unittest.TestCase):
             tmp_path = Path(tmpdir)
             input_csv = tmp_path / "bad.csv"
             input_csv.write_text(
-                "time_us," + ",".join(f"port{i}_bytes" for i in range(31)) + "\n"
+                "time_us," + ",".join(f"port{i}_bytes" for i in range(32)) + "\n"
                 + build_row(0, 1250) + "\n"
                 + "1,100,200\n",
                 encoding="ascii",
@@ -389,7 +389,7 @@ class ScaleSingleNodeBackboneCsvTest(unittest.TestCase):
             input_csv = tmp_path / "input.csv"
             output_dir = tmp_path / "traces"
             input_csv.write_text(
-                "time_us," + ",".join(f"port{i}_bytes" for i in range(31)) + "\n"
+                "time_us," + ",".join(f"port{i}_bytes" for i in range(32)) + "\n"
                 + "".join(build_row(100 + time_us, 2000) + "\n" for time_us in range(12)),
                 encoding="ascii",
             )
@@ -412,13 +412,44 @@ class ScaleSingleNodeBackboneCsvTest(unittest.TestCase):
             self.assertEqual(trace_rows[0]["time_us"], "0")
             self.assertEqual(trace_rows[-1]["time_us"], "3")
 
+    def test_sampled_trace_excludes_and_zeroes_self_traffic(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp_path = Path(tmpdir)
+            input_csv = tmp_path / "input.csv"
+            output_dir = tmp_path / "traces"
+            input_csv.write_text(
+                "time_us,port0_bytes,port1_bytes,port2_bytes,port3_bytes\n"
+                "0,900,0,500,0\n",
+                encoding="ascii",
+            )
+
+            module = load_script_module()
+            paths = module.write_sampled_segments(
+                input_csv=input_csv,
+                segments=[{"start_us": 0, "end_us": 1}],
+                output_dir=output_dir,
+                target_gbps=8.0,
+                scale_window_us=1,
+                zero_base_time=True,
+                port_count=4,
+            )
+
+            with paths[0].open(newline="", encoding="ascii") as handle:
+                row = next(csv.DictReader(handle))
+            self.assertEqual(row["port0_bytes"], "0")
+            self.assertEqual(row["port2_bytes"], "1000")
+            self.assertEqual(
+                sum(int(row[f"port{port}_bytes"]) for port in range(4)),
+                1000,
+            )
+
     def test_cli_sample_segments_supports_configurable_port_count(self):
         with tempfile.TemporaryDirectory() as tmpdir:
             tmp_path = Path(tmpdir)
             input_csv = tmp_path / "input-48.csv"
             output_dir = tmp_path / "traces"
             input_csv.write_text(
-                "time_us," + ",".join(f"port{i}_bytes" for i in range(47)) + "\n"
+                "time_us," + ",".join(f"port{i}_bytes" for i in range(48)) + "\n"
                 + "".join(
                     build_row(time_us, 2000, port_count=48) + "\n" for time_us in range(12)
                 ),
@@ -461,8 +492,8 @@ class ScaleSingleNodeBackboneCsvTest(unittest.TestCase):
             with files[0].open(newline="", encoding="ascii") as handle:
                 reader = csv.DictReader(handle)
                 rows = list(reader)
-            self.assertEqual(len(reader.fieldnames), 48)
-            self.assertEqual(reader.fieldnames[-1], "port46_bytes")
+            self.assertEqual(len(reader.fieldnames), 49)
+            self.assertEqual(reader.fieldnames[-1], "port47_bytes")
             self.assertEqual(rows[0]["time_us"], "0")
 
     def test_rejects_segments_below_min_total_bytes(self):
@@ -470,7 +501,7 @@ class ScaleSingleNodeBackboneCsvTest(unittest.TestCase):
             tmp_path = Path(tmpdir)
             input_csv = tmp_path / "input.csv"
             input_csv.write_text(
-                "time_us," + ",".join(f"port{i}_bytes" for i in range(31)) + "\n"
+                "time_us," + ",".join(f"port{i}_bytes" for i in range(32)) + "\n"
                 + "".join(build_row(time_us, 1) + "\n" for time_us in range(10)),
                 encoding="ascii",
             )
@@ -493,7 +524,7 @@ class ScaleSingleNodeBackboneCsvTest(unittest.TestCase):
             input_csv = tmp_path / "input.csv"
             output_dir = tmp_path / "traces"
             input_csv.write_text(
-                "time_us," + ",".join(f"port{i}_bytes" for i in range(31)) + "\n"
+                "time_us," + ",".join(f"port{i}_bytes" for i in range(32)) + "\n"
                 + "".join(build_row(time_us, 2000) + "\n" for time_us in range(30)),
                 encoding="ascii",
             )
@@ -534,7 +565,7 @@ class ScaleSingleNodeBackboneCsvTest(unittest.TestCase):
             input_csv = tmp_path / "input.csv"
             output_dir = tmp_path / "traces-fast"
             input_csv.write_text(
-                "time_us," + ",".join(f"port{i}_bytes" for i in range(31)) + "\n"
+                "time_us," + ",".join(f"port{i}_bytes" for i in range(32)) + "\n"
                 + "".join(build_row(time_us * 10, 2000) + "\n" for time_us in range(30)),
                 encoding="ascii",
             )
@@ -577,7 +608,7 @@ class ScaleSingleNodeBackboneCsvTest(unittest.TestCase):
             input_csv = tmp_path / "input.csv"
             output_dir = tmp_path / "traces-concat"
             input_csv.write_text(
-                "time_us," + ",".join(f"port{i}_bytes" for i in range(31)) + "\n"
+                "time_us," + ",".join(f"port{i}_bytes" for i in range(32)) + "\n"
                 + "".join(build_row(time_us * 10, 2000) + "\n" for time_us in range(12)),
                 encoding="ascii",
             )
@@ -626,7 +657,7 @@ class ScaleSingleNodeBackboneCsvTest(unittest.TestCase):
             input_csv = tmp_path / "input.csv"
             output_dir = tmp_path / "traces-fast-sparse"
             input_csv.write_text(
-                "time_us," + ",".join(f"port{i}_bytes" for i in range(31)) + "\n"
+                "time_us," + ",".join(f"port{i}_bytes" for i in range(32)) + "\n"
                 + build_row(100, 2000) + "\n"
                 + build_row(250, 2000) + "\n"
                 + build_row(900, 2000) + "\n"
@@ -674,7 +705,7 @@ class ScaleSingleNodeBackboneCsvTest(unittest.TestCase):
             input_csv = tmp_path / "input.csv"
             output_dir = tmp_path / "traces-progress"
             input_csv.write_text(
-                "time_us," + ",".join(f"port{i}_bytes" for i in range(31)) + "\n"
+                "time_us," + ",".join(f"port{i}_bytes" for i in range(32)) + "\n"
                 + "".join(build_row(time_us * 10, 2000) + "\n" for time_us in range(12)),
                 encoding="ascii",
             )
@@ -721,7 +752,7 @@ class ScaleSingleNodeBackboneCsvTest(unittest.TestCase):
             input_csv = tmp_path / "input.csv"
             output_dir = tmp_path / "segments"
             input_csv.write_text(
-                "time_us," + ",".join(f"port{i}_bytes" for i in range(31)) + "\n"
+                "time_us," + ",".join(f"port{i}_bytes" for i in range(32)) + "\n"
                 + "".join(build_row(time_us * 10, 1000) + "\n" for time_us in range(8)),
                 encoding="ascii",
             )

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Plot switch-level incast timeline for backbone relative-port traces.
+"""Plot switch-level incast timeline for backbone absolute-destination traces.
 
-The trace files define per-source bytes to relative destination ports every time
+The trace files define per-source bytes to absolute destination ports every time
 bin. This tool aggregates them by destination port and time to show how incast
 changes across the whole switch:
 
@@ -104,18 +104,17 @@ def load_trace_incast(trace_dir: Path, port_count: int, bin_us: int):
     for src, path in enumerate(source_files):
         with path.open(newline="", encoding="ascii") as handle:
             reader = csv.DictReader(handle)
-            expected = ["time_us"] + [f"port{i}_bytes" for i in range(port_count - 1)]
+            expected = ["time_us"] + [f"port{i}_bytes" for i in range(port_count)]
             missing = [name for name in expected if name not in (reader.fieldnames or [])]
             if missing:
                 raise ValueError(f"{path} missing expected columns: {missing}")
             for row in reader:
                 time_us = int(row["time_us"])
                 bin_start = (time_us // bin_us) * bin_us
-                for offset in range(port_count - 1):
-                    bytes_value = int(row[f"port{offset}_bytes"])
-                    if bytes_value == 0:
+                for dst in range(port_count):
+                    bytes_value = int(row[f"port{dst}_bytes"])
+                    if dst == src or bytes_value == 0:
                         continue
-                    dst = (src + offset + 1) % port_count
                     per_bin_dst[bin_start][dst]["bytes"] += bytes_value
                     per_bin_dst[bin_start][dst]["srcs"].add(src)
     return per_bin_dst

@@ -7,7 +7,7 @@ actual VOQ enqueue/dequeue bytes from consecutive occupancy samples:
     positive occupancy delta -> enqueue estimate
     negative occupancy delta -> dequeue/drop-removal estimate
 
-The relative-port CSV trace is still used to reconstruct offered load and fan-in,
+The absolute-destination CSV trace is used to reconstruct offered load and fan-in,
 so the plots can mark incast bins. In the default profile all UDP traffic maps to
 one traffic class, normally TC7. For --enable-8qos the tool mirrors the helper's
 per-destination listen-port assignment and maps UDP destination port modulo 8.
@@ -112,7 +112,7 @@ def resolve_source_files(trace_dir: Path, port_count: int) -> list[Path]:
     return files
 
 
-def load_relative_trace(trace_dir: Path, port_count: int, bin_us: int):
+def load_absolute_trace(trace_dir: Path, port_count: int, bin_us: int):
     """Return flow events and source fan-in sets keyed by (dst, tc later)."""
     source_files = resolve_source_files(trace_dir, port_count)
     flow_events: dict[tuple[int, int], list[tuple[int, int]]] = defaultdict(list)
@@ -120,18 +120,17 @@ def load_relative_trace(trace_dir: Path, port_count: int, bin_us: int):
     for src, path in enumerate(source_files):
         with path.open(newline="", encoding="ascii") as handle:
             reader = csv.DictReader(handle)
-            expected = ["time_us"] + [f"port{i}_bytes" for i in range(port_count - 1)]
+            expected = ["time_us"] + [f"port{i}_bytes" for i in range(port_count)]
             missing = [name for name in expected if name not in (reader.fieldnames or [])]
             if missing:
                 raise ValueError(f"{path} missing expected columns: {missing}")
             for row in reader:
                 time_us = int(row["time_us"])
                 bin_start = (time_us // bin_us) * bin_us
-                for offset in range(port_count - 1):
-                    bytes_value = int(row[f"port{offset}_bytes"])
-                    if bytes_value == 0:
+                for dst in range(port_count):
+                    bytes_value = int(row[f"port{dst}_bytes"])
+                    if dst == src or bytes_value == 0:
                         continue
-                    dst = (src + offset + 1) % port_count
                     flow_events[(src, dst)].append((bin_start, bytes_value))
     return flow_events
 
@@ -400,7 +399,7 @@ def main() -> int:
     output_dir.mkdir(parents=True, exist_ok=True)
     line_rate_gbps = args.port_rate_gbps if args.port_rate_gbps is not None else infer_rate_gbps(run_dir)
 
-    flow_events = load_relative_trace(trace_dir, args.port_count, args.bin_us)
+    flow_events = load_absolute_trace(trace_dir, args.port_count, args.bin_us)
     flow_tc = assign_flow_tcs(flow_events, args.port_count, args.default_traffic_class, args.enable_8qos)
     enqueue, fanin = build_enqueue_series(flow_events, flow_tc, args.bin_us)
     voq_stats = load_voq_stats(run_dir, args.test_name, args.bin_us)

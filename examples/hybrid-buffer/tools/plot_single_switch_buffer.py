@@ -68,7 +68,7 @@ def parse_args() -> argparse.Namespace:
     )
     parser.add_argument("--test-name", default=DEFAULT_TEST_NAME, help=f"Default: {DEFAULT_TEST_NAME}")
     parser.add_argument("--bin-us", type=int, default=10, help="VOQ bandwidth bin in microseconds")
-    parser.add_argument("--trace-dir", type=Path, default=None, help="Optional relative-port trace directory")
+    parser.add_argument("--trace-dir", type=Path, default=None, help="Optional absolute-destination trace directory")
     parser.add_argument("--port-count", type=int, default=32, help="Port count for trace reconstruction")
     parser.add_argument("--default-traffic-class", type=int, default=7, help="Default traffic class")
     parser.add_argument("--enable-8qos", action="store_true", help="Map pcap-trace flows to TC=dport % 8")
@@ -538,24 +538,23 @@ def resolve_source_files(trace_dir: Path, port_count: int) -> list[Path]:
     return files
 
 
-def load_relative_trace(trace_dir: Path, port_count: int, bin_us: int):
+def load_absolute_trace(trace_dir: Path, port_count: int, bin_us: int):
     source_files = resolve_source_files(trace_dir, port_count)
     flow_events: dict[tuple[int, int], list[tuple[int, int]]] = defaultdict(list)
     for src, path in enumerate(source_files):
         with path.open(newline="", encoding="ascii") as handle:
             reader = csv.DictReader(handle)
-            expected = ["time_us"] + [f"port{i}_bytes" for i in range(port_count - 1)]
+            expected = ["time_us"] + [f"port{i}_bytes" for i in range(port_count)]
             missing = [name for name in expected if name not in (reader.fieldnames or [])]
             if missing:
                 raise ValueError(f"{path} missing expected columns: {missing}")
             for row in reader:
                 time_us = safe_int(row["time_us"])
                 bin_start = (time_us // bin_us) * bin_us
-                for offset in range(port_count - 1):
-                    bytes_value = safe_int(row[f"port{offset}_bytes"])
-                    if bytes_value == 0:
+                for dst in range(port_count):
+                    bytes_value = safe_int(row[f"port{dst}_bytes"])
+                    if dst == src or bytes_value == 0:
                         continue
-                    dst = (src + offset + 1) % port_count
                     flow_events[(src, dst)].append((bin_start, bytes_value))
     return flow_events
 
@@ -592,7 +591,7 @@ def load_offered_series(config: AnalyzeConfig, diagnostics: RunDiagnostics):
         diagnostics.warning(f"trace directory not found, offered enqueue skipped: {config.trace_dir}")
         return {}, {}
     try:
-        flow_events = load_relative_trace(config.trace_dir, config.port_count, config.bin_us)
+        flow_events = load_absolute_trace(config.trace_dir, config.port_count, config.bin_us)
         flow_tc = assign_flow_tcs(
             flow_events,
             config.port_count,

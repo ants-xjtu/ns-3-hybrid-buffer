@@ -14,6 +14,7 @@ namespace ns3
 namespace hb
 {
 
+// Legacy type names are retained; CSV port columns now identify absolute destinations.
 struct RelativePortTrafficEvent
 {
     Time time;

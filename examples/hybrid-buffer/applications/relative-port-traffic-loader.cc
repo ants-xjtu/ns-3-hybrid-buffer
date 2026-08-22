@@ -85,7 +85,7 @@ ResolveSourceFiles(const std::string& csvDir, uint32_t numPorts)
     std::vector<fs::path> mapped(numPorts);
     std::vector<bool> occupied(numPorts, false);
     bool usedExplicitNames = false;
-    std::regex explicitRegex("^(port|src)([0-9]+)", std::regex::icase);
+    std::regex explicitRegex("^(port|src|trace)-?([0-9]+)", std::regex::icase);
     std::smatch match;
 
     for (const auto& path : csvFiles)
@@ -121,27 +121,27 @@ ResolveSourceFiles(const std::string& csvDir, uint32_t numPorts)
 }
 
 void
-ValidateHeader(const std::vector<std::string>& headerFields, uint32_t numPorts, const fs::path& path)
+ValidateHeader(const std::vector<std::string>& headerFields,
+               uint32_t numPorts,
+               const fs::path& path)
 {
-    NS_ABORT_MSG_IF(headerFields.size() != numPorts,
-                    "CSV header in " << path << " must contain " << numPorts
-                                      << " columns (time_us + " << (numPorts - 1) << " destinations)");
+    NS_ABORT_MSG_IF(headerFields.size() != numPorts + 1,
+                    "CSV header in " << path << " must contain " << (numPorts + 1)
+                                     << " columns (time_us + " << numPorts << " destinations)");
     NS_ABORT_MSG_IF(headerFields[0] != "time_us",
                     "CSV header in " << path << " must start with time_us");
 
-    for (uint32_t offset = 0; offset + 1 < numPorts; ++offset)
+    for (uint32_t dst = 0; dst < numPorts; ++dst)
     {
-        const std::string expected = "port" + std::to_string(offset) + "_bytes";
-        NS_ABORT_MSG_IF(headerFields[offset + 1] != expected,
+        const std::string expected = "port" + std::to_string(dst) + "_bytes";
+        NS_ABORT_MSG_IF(headerFields[dst + 1] != expected,
                         "CSV header in " << path << " expected column " << expected
-                                          << " at position " << (offset + 1));
+                                         << " at position " << (dst + 1));
     }
 }
 
 void
-LoadSourceCsv(const fs::path& path,
-              uint32_t src,
-              RelativePortTrafficScenario& scenario)
+LoadSourceCsv(const fs::path& path, uint32_t src, RelativePortTrafficScenario& scenario)
 {
     std::ifstream input(path);
     NS_ABORT_MSG_IF(!input.is_open(), "Failed to open CSV file: " << path);
@@ -161,15 +161,15 @@ LoadSourceCsv(const fs::path& path,
         }
 
         const auto fields = SplitCsvLine(line);
-        NS_ABORT_MSG_IF(fields.size() != scenario.numPorts,
+        NS_ABORT_MSG_IF(fields.size() != scenario.numPorts + 1,
                         "CSV row " << lineNumber << " in " << path << " must contain "
-                                   << scenario.numPorts << " columns");
+                                   << (scenario.numPorts + 1) << " columns");
 
         const int64_t timeUs = std::stoll(fields[0]);
-        NS_ABORT_MSG_IF(timeUs < 0, "CSV row " << lineNumber << " in " << path << " has negative time");
+        NS_ABORT_MSG_IF(timeUs < 0,
+                        "CSV row " << lineNumber << " in " << path << " has negative time");
         NS_ABORT_MSG_IF(timeUs < lastTimeUs,
-                        "CSV row " << lineNumber << " in " << path
-                                   << " must be time-monotonic");
+                        "CSV row " << lineNumber << " in " << path << " must be time-monotonic");
         lastTimeUs = timeUs;
 
         const Time eventTime = MicroSeconds(timeUs);
@@ -178,15 +178,13 @@ LoadSourceCsv(const fs::path& path,
             scenario.lastEventTime = eventTime;
         }
 
-        for (uint32_t offset = 0; offset + 1 < scenario.numPorts; ++offset)
+        for (uint32_t dst = 0; dst < scenario.numPorts; ++dst)
         {
-            const uint64_t bytes = std::stoull(fields[offset + 1]);
-            if (bytes == 0)
+            const uint64_t bytes = std::stoull(fields[dst + 1]);
+            if (dst == src || bytes == 0)
             {
                 continue;
             }
-
-            const uint32_t dst = (src + offset + 1) % scenario.numPorts;
             auto& flow = scenario.flows[src][dst];
             flow.events.push_back({eventTime, bytes});
             flow.totalBytes += bytes;
@@ -200,7 +198,7 @@ LoadSourceCsv(const fs::path& path,
 RelativePortTrafficScenario
 LoadRelativePortTrafficScenario(const std::string& csvDir, uint32_t numPorts)
 {
-    NS_ABORT_MSG_IF(numPorts < 2, "Relative-port traffic requires at least 2 ports");
+    NS_ABORT_MSG_IF(numPorts < 2, "Port traffic requires at least 2 ports");
 
     RelativePortTrafficScenario scenario;
     scenario.numPorts = numPorts;

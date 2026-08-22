@@ -21,6 +21,8 @@ class RelativePortUdpStarSimHelper : public StarSimHelper
     void SetScenario(const RelativePortTrafficScenario& scenario);
     void SetPktSize(uint32_t size);
     void SetAggregateFlows(bool aggregate);
+    void SetRandomizeFlowStartTimes(bool randomize);
+    void SetFlowStartMean(Time mean);
     void CreateTraffic() override;
 
     void SetupRouterPacketFilter() override;
@@ -29,6 +31,8 @@ class RelativePortUdpStarSimHelper : public StarSimHelper
     RelativePortTrafficScenario m_scenario;
     bool m_hasScenario;
     bool m_aggregateFlows;
+    bool m_randomizeFlowStartTimes;
+    Time m_flowStartMean;
     uint32_t m_pktSize;
 };
 

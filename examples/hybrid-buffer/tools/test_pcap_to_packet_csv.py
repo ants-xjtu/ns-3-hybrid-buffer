@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 
 import csv
+import contextlib
 import importlib.util
+import io
 import struct
 import subprocess
 import tempfile
@@ -163,6 +165,8 @@ class PcapToPacketCsvTest(unittest.TestCase):
                         "dip": "10.0.0.2",
                         "sport": 1234,
                         "dport": 4321,
+                        "protocol": 17,
+                        "next_header": "",
                     },
                     {
                         "packet_size": 57,
@@ -171,6 +175,8 @@ class PcapToPacketCsvTest(unittest.TestCase):
                         "dip": "198.51.100.2",
                         "sport": 80,
                         "dport": 50000,
+                        "protocol": 6,
+                        "next_header": "",
                     },
                     {
                         "packet_size": 66,
@@ -179,6 +185,8 @@ class PcapToPacketCsvTest(unittest.TestCase):
                         "dip": "2001:db8::2",
                         "sport": 53,
                         "dport": 53000,
+                        "protocol": "",
+                        "next_header": 17,
                     },
                     {
                         "packet_size": 76,
@@ -187,9 +195,46 @@ class PcapToPacketCsvTest(unittest.TestCase):
                         "dip": "2001:db8::20",
                         "sport": 443,
                         "dport": 60000,
+                        "protocol": "",
+                        "next_header": 6,
                     },
                 ],
             )
+
+    def test_parse_pcap_reports_live_progress(self):
+        class TerminalBuffer(io.StringIO):
+            def isatty(self):
+                return True
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp_path = Path(tmpdir)
+            pcap_path = tmp_path / "sample.pcap"
+            packet = ethernet_frame(
+                0x0800,
+                ipv4_packet(17, "10.0.0.1", "10.0.0.2", udp_segment(1234, 4321, 5)),
+            )
+            write_pcap(pcap_path, [(10, 125000, packet)])
+            stderr = TerminalBuffer()
+
+            module = load_script_module()
+            with contextlib.redirect_stderr(stderr):
+                rows = list(
+                    module.parse_pcap(
+                        pcap_path,
+                        progress=True,
+                        progress_every_packets=1,
+                    )
+                )
+
+            self.assertEqual(len(rows), 1)
+            progress_output = stderr.getvalue()
+            self.assertIn("\r[parse] sample.pcap", progress_output)
+            self.assertRegex(progress_output, r"\r\[#+\] 100\.0%")
+            self.assertIn("ETA", progress_output)
+            self.assertEqual(progress_output.count("\n"), 1)
+            for refresh in progress_output.split("\r")[1:]:
+                visible = refresh.split("\033", 1)[0]
+                self.assertLessEqual(len(visible), 79)
 
     def test_cli_writes_requested_csv(self):
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -203,8 +248,17 @@ class PcapToPacketCsvTest(unittest.TestCase):
             )
             write_pcap(pcap_path, [(42, 7, packet)])
 
-            subprocess.run(
-                ["python3", str(SCRIPT), str(pcap_path), "--output", str(csv_path)],
+            result = subprocess.run(
+                [
+                    "python3",
+                    str(SCRIPT),
+                    str(pcap_path),
+                    "--output",
+                    str(csv_path),
+                    "--progress",
+                    "--progress-every-packets",
+                    "1",
+                ],
                 check=True,
                 capture_output=True,
                 text=True,
@@ -223,9 +277,13 @@ class PcapToPacketCsvTest(unittest.TestCase):
                         "dip": "172.16.1.20",
                         "sport": "1000",
                         "dport": "2000",
+                        "protocol": "17",
+                        "next_header": "",
                     }
                 ],
             )
+            self.assertIn("100.0%", result.stderr)
+            self.assertIn("[parse] sample.pcap", result.stderr)
 
 
 if __name__ == "__main__":

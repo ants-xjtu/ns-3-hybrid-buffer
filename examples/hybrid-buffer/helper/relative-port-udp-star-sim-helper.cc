@@ -44,6 +44,8 @@ RelativePortUdpStarSimHelper::RelativePortUdpStarSimHelper(std::string simName, 
     : StarSimHelper(simName, start, stop),
       m_hasScenario(false),
       m_aggregateFlows(false),
+      m_randomizeFlowStartTimes(true),
+      m_flowStartMean(TimeStep(0)),
       m_pktSize(0)
 {
 }
@@ -67,6 +69,19 @@ void
 RelativePortUdpStarSimHelper::SetAggregateFlows(bool aggregate)
 {
     m_aggregateFlows = aggregate;
+}
+
+void
+RelativePortUdpStarSimHelper::SetRandomizeFlowStartTimes(bool randomize)
+{
+    m_randomizeFlowStartTimes = randomize;
+}
+
+void
+RelativePortUdpStarSimHelper::SetFlowStartMean(Time mean)
+{
+    NS_ABORT_MSG_IF(mean < TimeStep(0), "Flow start mean must be non-negative");
+    m_flowStartMean = mean;
 }
 
 void
@@ -154,7 +169,7 @@ RelativePortUdpStarSimHelper::CreateTraffic()
     std::vector<std::map<int64_t, Time>> binStartOffsets(m_scenario.numPorts);
     std::vector<Time> aggregateStartOffsets(m_scenario.numPorts, TimeStep(0));
     std::vector<bool> aggregateStartInitialized(m_scenario.numPorts, false);
-    if (activeDestinationCount > 0)
+    if (m_randomizeFlowStartTimes && activeDestinationCount > 0)
     {
         // Keep the traffic-matrix arrival model: the average destination
         // demand divided by aggregate offered bit rate defines the exponential
@@ -164,7 +179,11 @@ RelativePortUdpStarSimHelper::CreateTraffic()
         const long double aggregateTargetBitRate =
             totalDestinationBits / trafficDuration.GetSeconds();
         const double destinationStartMeanSeconds =
-            static_cast<double>(averageDestinationBits / aggregateTargetBitRate);
+            m_flowStartMean > TimeStep(0)
+                ? m_flowStartMean.GetSeconds()
+                : static_cast<double>(averageDestinationBits / aggregateTargetBitRate);
+        NS_ABORT_MSG_IF(destinationStartMeanSeconds <= 0.0,
+                        "Flow start mean must be positive in random mode");
 
         for (uint32_t dst = 0; dst < m_scenario.numPorts; ++dst)
         {
@@ -174,86 +193,21 @@ RelativePortUdpStarSimHelper::CreateTraffic()
             }
 
             destinationStartRvs[dst] = CreateObject<ExponentialRandomVariable>();
-            destinationStartRvs[dst]->SetAttribute("Mean", DoubleValue(destinationStartMeanSeconds));
+            destinationStartRvs[dst]->SetAttribute(
+                "Mean", DoubleValue(destinationStartMeanSeconds));
             destinationStartRvs[dst]->SetStream(dst);
         }
     }
 
-    std::vector<uint64_t> flowSizes;
-    flowSizes.reserve(m_scenario.numPorts * m_scenario.numPorts);
-    for (uint32_t src = 0; src < m_scenario.numPorts; ++src)
-    {
-        for (uint32_t dst = 0; dst < m_scenario.numPorts; ++dst)
-        {
-            if (src == dst)
-            {
-                continue;
-            }
-            if (m_aggregateFlows)
-            {
-                if (aggregateFlowBytes[src][dst] > 0)
-                {
-                    flowSizes.push_back(aggregateFlowBytes[src][dst]);
-                }
-                continue;
-            }
-            for (const auto& event : m_scenario.flows[src][dst].events)
-            {
-                flowSizes.push_back(event.bytes);
-            }
-        }
-    }
-    std::sort(flowSizes.begin(), flowSizes.end());
-    NS_ABORT_MSG_IF(flowSizes.empty(), "Relative-port traffic scenario contains no flow sizes");
-
-    long double totalFlowBytes = 0.0L;
-    for (const uint64_t flowSize : flowSizes)
-    {
-        totalFlowBytes += flowSize;
-    }
-    const long double averageFlowSize = totalFlowBytes / flowSizes.size();
-    const size_t p99Index = (99 * flowSizes.size() + 99) / 100 - 1;
-    const uint64_t p99FlowSize = flowSizes[p99Index];
-    std::cout << "[traffic-flow-size-summary] aggregate=" << m_aggregateFlows
-              << " flow_count=" << flowSizes.size()
-              << " avg_flow_size=" << static_cast<double>(averageFlowSize) << "B"
-              << " p99_flow_size=" << p99FlowSize << "B" << std::endl;
-    for (size_t index = 0; index < flowSizes.size(); ++index)
-    {
-        const double cdfPercent = 100.0 * static_cast<double>(index + 1) / flowSizes.size();
-        std::cout << "[traffic-flow-size-cdf] flow_size=" << flowSizes[index]
-                  << "B cdf=" << cdfPercent << "%" << std::endl;
-    }
-
     std::ofstream flowCsv;
-    std::ofstream flowSizeCdfCsv;
-    std::ofstream flowSizeSummaryCsv;
     if (!m_outputDir.empty())
     {
         std::filesystem::create_directories(m_outputDir);
         const std::filesystem::path flowCsvPath =
             std::filesystem::path(m_outputDir) / "generated-traffic-flows.csv";
-        const std::filesystem::path flowSizeCdfCsvPath =
-            std::filesystem::path(m_outputDir) / "generated-traffic-flow-size-cdf.csv";
-        const std::filesystem::path flowSizeSummaryCsvPath =
-            std::filesystem::path(m_outputDir) / "generated-traffic-flow-size-summary.csv";
         flowCsv.open(flowCsvPath);
-        flowSizeCdfCsv.open(flowSizeCdfCsvPath);
-        flowSizeSummaryCsv.open(flowSizeSummaryCsvPath);
         NS_ABORT_MSG_IF(!flowCsv.is_open(), "Failed to open " << flowCsvPath);
-        NS_ABORT_MSG_IF(!flowSizeCdfCsv.is_open(), "Failed to open " << flowSizeCdfCsvPath);
-        NS_ABORT_MSG_IF(!flowSizeSummaryCsv.is_open(),
-                        "Failed to open " << flowSizeSummaryCsvPath);
         flowCsv << "src_port,dst_port,start_time_us,flow_size_bytes,pkt_size_bytes,mtu_size_bytes\n";
-        flowSizeCdfCsv << "flow_size_bytes,cdf_percent\n";
-        for (size_t index = 0; index < flowSizes.size(); ++index)
-        {
-            const double cdfPercent = 100.0 * static_cast<double>(index + 1) / flowSizes.size();
-            flowSizeCdfCsv << flowSizes[index] << ',' << cdfPercent << '\n';
-        }
-        flowSizeSummaryCsv << "flow_count,avg_flow_size_bytes,p99_flow_size_bytes\n";
-        flowSizeSummaryCsv << flowSizes.size() << ',' << static_cast<double>(averageFlowSize) << ','
-                           << p99FlowSize << '\n';
     }
 
     const auto installFlow = [&](uint32_t src, uint32_t dst, Time startTime, uint64_t bytes) {
@@ -304,7 +258,7 @@ RelativePortUdpStarSimHelper::CreateTraffic()
                         Seconds(static_cast<double>(aggregateMaxBytesByDestination[dst] * 8) /
                                 static_cast<double>(onRate.GetBitRate()));
                     const Time maximumStartOffset = m_stopTime - trafficStartTime - flowDuration;
-                    if (maximumStartOffset > TimeStep(0))
+                    if (m_randomizeFlowStartTimes && maximumStartOffset > TimeStep(0))
                     {
                         destinationStartRvs[dst]->SetAttribute(
                             "Bound", DoubleValue(maximumStartOffset.GetSeconds()));
@@ -329,7 +283,7 @@ RelativePortUdpStarSimHelper::CreateTraffic()
                         Seconds(static_cast<double>(binMaxBytesByDestination[dst].at(binTime) * 8) /
                                 static_cast<double>(onRate.GetBitRate()));
                     const Time maximumStartOffset = m_stopTime - event.time - flowDuration;
-                    if (maximumStartOffset > TimeStep(0))
+                    if (m_randomizeFlowStartTimes && maximumStartOffset > TimeStep(0))
                     {
                         destinationStartRvs[dst]->SetAttribute(
                             "Bound", DoubleValue(maximumStartOffset.GetSeconds()));

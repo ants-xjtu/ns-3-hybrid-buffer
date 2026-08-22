@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 
 import argparse
+import csv
 import os
 import subprocess
 import sys
@@ -16,16 +17,36 @@ DEFAULT_PACKET_CSV_DIR = DEFAULT_TRACE_DIR
 DEFAULT_OUTPUT_DIR = DEFAULT_TRACE_DIR
 DEFAULT_PORT_COUNT = 32
 DEFAULT_BIN_SIZE_US = 10
+DEFAULT_DESTINATION_KEY = "prefix"
+DEFAULT_ECMP_WIDTH = 8
+DEFAULT_HASH_TIME_SLICE_US = 0
+DEFAULT_WORKERS = 1
+DESTINATION_KEY_CHOICES = ("prefix", "ip", "ip-port", "pure-ecmp", "prefix-ecmp")
+LEGACY_PACKET_CSV_FIELDS = ["packet_size", "time", "sip", "dip", "sport", "dport"]
+PACKET_CSV_FIELDS = [*LEGACY_PACKET_CSV_FIELDS, "protocol", "next_header"]
 
 
 def default_packet_csv_path(pcap: Path, packet_csv_dir: Path) -> Path:
     return packet_csv_dir / f"{pcap.stem}.packet.csv"
 
 
-def default_backbone_csv_path(pcap: Path, output_dir: Path, bin_size_us: int, port_count: int) -> Path:
+def default_backbone_csv_path(
+    pcap: Path,
+    output_dir: Path,
+    bin_size_us: int,
+    port_count: int,
+    destination_key: str = DEFAULT_DESTINATION_KEY,
+    ecmp_width: int = DEFAULT_ECMP_WIDTH,
+    hash_time_slice_us: int = DEFAULT_HASH_TIME_SLICE_US,
+) -> Path:
     suffix = f"single-node-backbone-{bin_size_us}us"
     if port_count != DEFAULT_PORT_COUNT:
         suffix += f"-{port_count}port"
+    suffix += f"-{destination_key}"
+    if destination_key == "prefix-ecmp":
+        suffix += f"-{ecmp_width}way"
+    if hash_time_slice_us:
+        suffix += f"-timeslice-{hash_time_slice_us}us"
     return output_dir / f"{pcap.stem}.{suffix}.csv"
 
 
@@ -53,9 +74,9 @@ def sort_packet_csv(input_path: Path, output_path: Path, dry_run: bool) -> None:
     try:
         with temporary_output.open("w", encoding="ascii") as handle:
             subprocess.run(command, check=True, stdout=handle, env=environment)
-        with temporary_output.open(encoding="ascii") as handle:
-            header = handle.readline().rstrip("\n")
-        if header != "packet_size,time,sip,dip,sport,dport":
+        with temporary_output.open(newline="", encoding="ascii") as handle:
+            header = next(csv.reader(handle), [])
+        if header not in (LEGACY_PACKET_CSV_FIELDS, PACKET_CSV_FIELDS):
             raise RuntimeError(f"Timestamp sort did not preserve the packet CSV header: {input_path}")
         temporary_output.replace(output_path)
     finally:
@@ -68,6 +89,10 @@ def build_packet_to_backbone_command(
     port_count: int,
     bin_size_us: int,
     zero_base_time: bool,
+    destination_key: str = DEFAULT_DESTINATION_KEY,
+    ecmp_width: int = DEFAULT_ECMP_WIDTH,
+    hash_time_slice_us: int = DEFAULT_HASH_TIME_SLICE_US,
+    workers: int = DEFAULT_WORKERS,
 ) -> list[str]:
     cmd = [
         sys.executable,
@@ -79,10 +104,17 @@ def build_packet_to_backbone_command(
         str(port_count),
         "--bin-size-us",
         str(bin_size_us),
+        "--destination-key",
+        destination_key,
+        "--ecmp-width",
+        str(ecmp_width),
+        "--hash-time-slice-us",
+        str(hash_time_slice_us),
+        "--workers",
+        str(workers),
     ]
     if zero_base_time:
         cmd.append("--zero-base-time")
-    cmd.append("--assume-time-sorted")
     return cmd
 
 
@@ -134,13 +166,48 @@ def parse_args() -> argparse.Namespace:
         "--port-count",
         type=int,
         default=DEFAULT_PORT_COUNT,
-        help="Switch port count. Output has port-count - 1 relative destination columns.",
+        help="Switch port count. Output has one absolute destination column per port.",
     )
     parser.add_argument(
         "--bin-size-us",
         type=int,
         default=DEFAULT_BIN_SIZE_US,
         help=f"Backbone CSV time bin size in microseconds. Default: {DEFAULT_BIN_SIZE_US}",
+    )
+    parser.add_argument(
+        "--destination-key",
+        choices=DESTINATION_KEY_CHOICES,
+        default=DEFAULT_DESTINATION_KEY,
+        help=(
+            "Destination identity used for stable port hashing. Automatically generated "
+            "backbone CSV names end in -prefix.csv, -ip.csv, -ip-port.csv, or "
+            "-pure-ecmp.csv, or -prefix-ecmp-Nway.csv. "
+            f"Default: {DEFAULT_DESTINATION_KEY}"
+        ),
+    )
+    parser.add_argument(
+        "--ecmp-width",
+        type=int,
+        default=DEFAULT_ECMP_WIDTH,
+        help=(
+            "Number of Top-K candidate ports used by prefix-ecmp. "
+            f"Default: {DEFAULT_ECMP_WIDTH}"
+        ),
+    )
+    parser.add_argument(
+        "--hash-time-slice-us",
+        type=int,
+        default=DEFAULT_HASH_TIME_SLICE_US,
+        help=(
+            "Hash time-slice duration in microseconds; 0 disables time slicing. "
+            f"Default: {DEFAULT_HASH_TIME_SLICE_US}"
+        ),
+    )
+    parser.add_argument(
+        "--workers",
+        type=int,
+        default=DEFAULT_WORKERS,
+        help=f"Worker processes for packet CSV conversion. Default: {DEFAULT_WORKERS}",
     )
     parser.add_argument(
         "--no-zero-base-time",
@@ -161,6 +228,15 @@ def validate_args(args: argparse.Namespace) -> None:
         raise ValueError("--port-count must be at least 2")
     if args.bin_size_us <= 0:
         raise ValueError("--bin-size-us must be positive")
+    if args.hash_time_slice_us < 0:
+        raise ValueError("--hash-time-slice-us must be non-negative")
+    if args.workers <= 0:
+        raise ValueError("--workers must be positive")
+    if args.destination_key == "prefix-ecmp":
+        if args.ecmp_width <= 0:
+            raise ValueError("--ecmp-width must be positive")
+        if args.ecmp_width > args.port_count:
+            raise ValueError("--ecmp-width must not exceed --port-count")
     if args.output is not None and len(args.pcaps) != 1:
         raise ValueError("--output can only be used with exactly one positional pcap")
 
@@ -198,6 +274,9 @@ def main() -> int:
             args.output_dir,
             args.bin_size_us,
             args.port_count,
+            args.destination_key,
+            args.ecmp_width,
+            args.hash_time_slice_us,
         )
         print(f"[convert] pcap={pcap}")
         print(f"          packet-csv={packet_csv}")
@@ -213,6 +292,10 @@ def main() -> int:
                 args.port_count,
                 args.bin_size_us,
                 zero_base_time,
+                args.destination_key,
+                args.ecmp_width,
+                args.hash_time_slice_us,
+                args.workers,
             ),
             args.dry_run,
         )
