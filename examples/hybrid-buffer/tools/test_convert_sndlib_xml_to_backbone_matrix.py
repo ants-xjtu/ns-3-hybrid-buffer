@@ -1244,6 +1244,7 @@ class ConvertSndlibXmlToBackboneMatrixTest(unittest.TestCase):
                     "--output-dir", str(output_dir), "--epochs-per-output", "1",
                     "--mode", "oversubscribed_dst", "--port-rate-gbps", "200",
                     "--target-port-count", "2",
+                    "--reduction-method", "aggregate",
                 ],
                 capture_output=True, text=True, check=True,
             )
@@ -1259,6 +1260,110 @@ class ConvertSndlibXmlToBackboneMatrixTest(unittest.TestCase):
         self.assertIn("0,107,105,2", summary)
         self.assertIn("internal_traffic_gbps", internal)
 
+    def test_drops_coldest_nodes_using_heat_across_all_epochs(self):
+        spec = importlib.util.spec_from_file_location(
+            "convert_sndlib_xml_to_backbone_matrix", SCRIPT
+        )
+        module = importlib.util.module_from_spec(spec)
+        assert spec.loader is not None
+        spec.loader.exec_module(module)
+
+        node_ids = ["a", "b", "c", "d"]
+        first = [
+            [0.0, 10.0, 0.0, 0.0],
+            [0.0, 0.0, 0.0, 0.0],
+            [0.0, 0.0, 0.0, 2.0],
+            [0.0, 0.0, 0.0, 0.0],
+        ]
+        second = [
+            [0.0, 0.0, 0.0, 0.0],
+            [0.0, 0.0, 0.0, 0.0],
+            [0.0, 0.0, 0.0, 20.0],
+            [0.0, 0.0, 0.0, 0.0],
+        ]
+        mapping, reduced, dropped, heat = module.drop_coldest_traffic_nodes(
+            node_ids, [first, second], 2
+        )
+
+        self.assertEqual(mapping, [-1, -1, 0, 1])
+        self.assertEqual(heat, [10.0, 10.0, 22.0, 22.0])
+        self.assertEqual(reduced[0], [[0.0, 2.0], [0.0, 0.0]])
+        self.assertEqual(reduced[1], [[0.0, 20.0], [0.0, 0.0]])
+        self.assertEqual(dropped, [10.0, 0.0])
+
+    def test_target_port_count_defaults_to_dropping_coldest_nodes(self):
+        node_ids = ["a", "b", "c", "d"]
+        matrix = [
+            [0.0, 80.0, 1.0, 5.0],
+            [0.0, 0.0, 0.0, 1.0],
+            [0.0, 0.0, 0.0, 20.0],
+            [0.0, 0.0, 0.0, 0.0],
+        ]
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            input_dir = root / "input"
+            output_dir = root / "output"
+            input_dir.mkdir()
+            (input_dir / "epoch-000.xml").write_text(
+                build_xml(node_ids, matrix), encoding="utf-8"
+            )
+            completed = subprocess.run(
+                [
+                    "python3", str(SCRIPT), "--input-dir", str(input_dir),
+                    "--output-dir", str(output_dir), "--epochs-per-output", "1",
+                    "--mode", "oversubscribed_dst", "--port-rate-gbps", "200",
+                    "--target-port-count", "2",
+                ],
+                capture_output=True, text=True, check=True,
+            )
+            reduced = read_first_epoch_matrix(only_output_matrix(output_dir))
+            port_map = (output_dir / "reduced-port-map.csv").read_text(encoding="ascii")
+            summary = (output_dir / "reduction-summary.csv").read_text(encoding="ascii")
+            aggregate_map_exists = (output_dir / "aggregated-port-map.csv").exists()
+
+        self.assertIn("reduction_method=drop-coldest", completed.stdout)
+        self.assertEqual(len(reduced), 2)
+        self.assertAlmostEqual(sum(sum(row) for row in reduced), 80.0)
+        self.assertIn("0,0,a,1,86", port_map)
+        self.assertIn("1,1,b,1,81", port_map)
+        self.assertIn("-1,2,c,0,21", port_map)
+        self.assertIn("-1,3,d,0,26", port_map)
+        self.assertIn("0,107,80,27,", summary)
+        self.assertFalse(aggregate_map_exists)
+
+    def test_heatmap_reduces_raw_matrix_by_dropping_mapped_nodes(self):
+        spec = importlib.util.spec_from_file_location(
+            "plot_traffic_matrix_heatmaps", HEATMAP_SCRIPT
+        )
+        module = importlib.util.module_from_spec(spec)
+        assert spec.loader is not None
+        spec.loader.exec_module(module)
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            map_path = Path(tmpdir) / "reduced-port-map.csv"
+            map_path.write_text(
+                "logical_port,host_index,host_id,retained,node_heat_gbps\n"
+                "0,2,c,1,22\n"
+                "1,3,d,1,22\n"
+                "-1,0,a,0,10\n"
+                "-1,1,b,0,10\n",
+                encoding="ascii",
+            )
+            port_map = module.read_reduced_port_map(map_path)
+
+        raw = module.np.array(
+            [
+                [0.0, 10.0, 0.0, 0.0],
+                [0.0, 0.0, 0.0, 0.0],
+                [0.0, 0.0, 0.0, 2.0],
+                [0.0, 0.0, 0.0, 0.0],
+            ]
+        )
+        reduced = module.reduce_raw_matrix(["a", "b", "c", "d"], raw, port_map)
+
+        self.assertEqual(reduced.shape, (2, 2))
+        self.assertAlmostEqual(float(reduced.sum()), 2.0)
+        self.assertAlmostEqual(reduced[0, 1], 2.0)
 
     def test_heatmap_aggregates_raw_matrix_to_target_port_count(self):
         spec = importlib.util.spec_from_file_location("plot_traffic_matrix_heatmaps", HEATMAP_SCRIPT)

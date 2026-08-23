@@ -127,6 +127,7 @@ run_group_test() {
   grep -Fq "split_selection=$split_selection" "$stdout_log"
   grep -Fq "flow_start_mode=$flow_start_mode" "$stdout_log"
   grep -Fq "flow_start_mean_us=$flow_start_mean_us" "$stdout_log"
+  grep -Fq "reduction_method=drop-coldest" "$stdout_log"
   grep -Fqx "[stage:all-pipelines] group=$group status=done" "$stdout_log"
   if grep -q "group=$other_group" "$stdout_log"; then
     echo "unexpected cross-group stage in $group output" >&2
@@ -167,7 +168,9 @@ run_group_test() {
   grep -Fq "split_alpha=$split_alpha" "$cache_config"
   grep -Fq "split_selection=$split_selection" "$cache_config"
   grep -Fq "split_method=recursive-row-column-v1" "$cache_config"
+  grep -Fq "reduction_method=drop-coldest" "$cache_config"
   grep -Fq "split_method=recursive-row-column-v1" "$preparation_log"
+  grep -Fq "reduction_method=drop-coldest" "$preparation_log"
   recursive_map="$(dirname "$cache_config")/expanded-port-map.csv"
   matrix_file="$(dirname "$cache_config")/matrix.txt"
   grep -Fqx     "logical_port,host_index,host_id,parent_logical_port,split_step,split_depth,weight"     < <(head -1 "$recursive_map")
@@ -179,6 +182,10 @@ run_group_test() {
   fi
   if [[ "$split_selection" == "heat" && "$cache_config" == *"split-receive"* ]]; then
     echo "default heat split selection unexpectedly changed matrix cache path" >&2
+    exit 1
+  fi
+  if [[ "$cache_config" != *"reduce-drop-coldest"* ]]; then
+    echo "default reduction method is missing from matrix cache path" >&2
     exit 1
   fi
   if [[ "$cache_config" != *"split-a$split_alpha"* ]]; then
@@ -271,6 +278,57 @@ run_build_log_location_test() {
   fi
 }
 
+run_reduction_test() {
+  local test_dir="$TEST_ROOT/reduction"
+  local stdout_log="$test_dir/stdout.log"
+  local stderr_log="$test_dir/stderr.log"
+  local cache_config
+  local matrix_dir
+
+  mkdir -p "$test_dir"
+  bash "$RUNNER" \
+    --kind germany17 \
+    --run-mode comparison \
+    --comparison-bm dt \
+    --loads 30 \
+    --epoch-sample-count 1 \
+    --epoch-xml "$XML_PATH" \
+    --run-root "$test_dir/results" \
+    --port-count 15 \
+    --matrix-base "$test_dir/matrix" \
+    --prepare-only 1 \
+    >"$stdout_log" \
+    2>"$stderr_log"
+
+  if [[ -s "$stderr_log" ]]; then
+    cat "$stderr_log" >&2
+    exit 1
+  fi
+  cache_config=$(find "$test_dir/matrix" -type f -name cache-config.txt -print -quit)
+  matrix_dir=$(dirname "$cache_config")
+  grep -Fq "reduction_method=drop-coldest" "$cache_config"
+  grep -Fqx "num_ports 15" "$matrix_dir/matrix.txt"
+  grep -Fqx "logical_port,host_index,host_id,retained,node_heat_gbps" \
+    < <(head -1 "$matrix_dir/reduced-port-map.csv")
+  [[ "$(awk -F, 'NR > 1 && $4 == 1 {count++} END {print count + 0}' \
+    "$matrix_dir/reduced-port-map.csv")" -eq 15 ]]
+  [[ "$(awk -F, 'NR > 1 && $4 == 0 {count++} END {print count + 0}' \
+    "$matrix_dir/reduced-port-map.csv")" -eq 2 ]]
+  [[ -s "$matrix_dir/reduction-summary.csv" ]]
+  [[ ! -e "$matrix_dir/aggregated-port-map.csv" ]]
+}
+
+run_invalid_reduction_method_test() {
+  local stdout_log="$TEST_ROOT/invalid-reduction.stdout.log"
+  local stderr_log="$TEST_ROOT/invalid-reduction.stderr.log"
+
+  if bash "$RUNNER" --reduction-method random >"$stdout_log" 2>"$stderr_log"; then
+    echo "expected invalid reduction method to fail" >&2
+    exit 1
+  fi
+  grep -Fq -- "--reduction-method must be drop-coldest or aggregate" "$stderr_log"
+}
+
 run_invalid_split_alpha_test() {
   local stdout_log="$TEST_ROOT/invalid-alpha.stdout.log"
   local stderr_log="$TEST_ROOT/invalid-alpha.stderr.log"
@@ -324,16 +382,19 @@ grep -Fq -- '--auto-summary' <<< "$help_output"
 grep -Fq -- '--ablation-groups' <<< "$help_output"
 grep -Fq -- '--auto-flow-size-cdf' <<< "$help_output"
 grep -Fq -- '--auto-heatmap' <<< "$help_output"
+grep -Fq -- '--reduction-method' <<< "$help_output"
 grep -Fq -- '--split-alpha' <<< "$help_output"
 grep -Fq -- '--split-selection' <<< "$help_output"
 grep -Fq -- '--flow-start-mode' <<< "$help_output"
 grep -Fq -- '--flow-start-mean-us' <<< "$help_output"
 grep -Fq -- '--matrix-prepare-parallel' <<< "$help_output"
 
+run_invalid_reduction_method_test
 run_invalid_split_alpha_test
 run_invalid_split_selection_test
 run_invalid_flow_start_mode_test
 run_invalid_flow_start_mean_test
+run_reduction_test
 run_group_test comparison
 run_group_test ablation
 run_build_log_location_test

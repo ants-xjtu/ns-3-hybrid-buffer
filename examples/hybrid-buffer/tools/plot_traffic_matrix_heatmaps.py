@@ -115,6 +115,52 @@ def read_aggregated_port_map(path: Path) -> dict[str, int]:
     return mapping
 
 
+def read_reduced_port_map(path: Path) -> dict[str, int]:
+    with path.open(newline="", encoding="ascii") as handle:
+        reader = csv.DictReader(handle)
+        required = {"logical_port", "host_id", "retained"}
+        if not required.issubset(reader.fieldnames or set()):
+            raise ValueError(f"invalid reduced port map {path}")
+        mapping: dict[str, int] = {}
+        for row in reader:
+            host_id = row["host_id"]
+            logical_port = int(row["logical_port"])
+            retained = int(row["retained"])
+            if host_id in mapping or retained not in {0, 1}:
+                raise ValueError(f"invalid reduced port map entry in {path}")
+            if (logical_port >= 0) != (retained == 1):
+                raise ValueError(f"invalid reduced port map entry in {path}")
+            mapping[host_id] = logical_port
+    retained_ports = [port for port in mapping.values() if port >= 0]
+    if not mapping or not retained_ports:
+        raise ValueError(f"reduced port map is empty: {path}")
+    if len(set(retained_ports)) != len(retained_ports) or sorted(retained_ports) != list(
+        range(len(retained_ports))
+    ):
+        raise ValueError(f"reduced port map has non-contiguous logical ports: {path}")
+    return mapping
+
+
+def reduce_raw_matrix(
+    node_ids: list[str], matrix: np.ndarray, port_map: dict[str, int]
+) -> np.ndarray:
+    if set(node_ids) != set(port_map):
+        missing = sorted(set(node_ids) - set(port_map))
+        extra = sorted(set(port_map) - set(node_ids))
+        raise ValueError(f"reduced port map node mismatch: missing={missing}, extra={extra}")
+    retained_port_count = sum(port >= 0 for port in port_map.values())
+    reduced = np.zeros((retained_port_count, retained_port_count), dtype=float)
+    for src, row in enumerate(matrix):
+        reduced_src = port_map[node_ids[src]]
+        if reduced_src < 0:
+            continue
+        for dst, demand in enumerate(row):
+            reduced_dst = port_map[node_ids[dst]]
+            if demand != 0.0 and reduced_dst >= 0 and reduced_src != reduced_dst:
+                reduced[reduced_src, reduced_dst] += demand
+    return reduced
+
+
 def aggregate_raw_matrix(
     node_ids: list[str], matrix: np.ndarray, port_map: dict[str, int]
 ) -> np.ndarray:
@@ -261,6 +307,12 @@ def main() -> int:
         if expanded_port_map_path.is_file()
         else None
     )
+    reduced_port_map_path = args.matrix_dir / "reduced-port-map.csv"
+    reduced_port_map = (
+        read_reduced_port_map(reduced_port_map_path)
+        if reduced_port_map_path.is_file()
+        else None
+    )
     aggregated_port_map_path = args.matrix_dir / "aggregated-port-map.csv"
     aggregated_port_map = (
         read_aggregated_port_map(aggregated_port_map_path)
@@ -283,6 +335,9 @@ def main() -> int:
         if expanded_port_map is not None:
             raw_matrix = expand_raw_matrix(raw_node_ids, raw_matrix, expanded_port_map)
             raw_label = "Raw SNDlib demand (expanded)"
+        elif reduced_port_map is not None:
+            raw_matrix = reduce_raw_matrix(raw_node_ids, raw_matrix, reduced_port_map)
+            raw_label = "Raw SNDlib demand (cold nodes dropped)"
         elif aggregated_port_map is not None:
             raw_matrix = aggregate_raw_matrix(raw_node_ids, raw_matrix, aggregated_port_map)
             raw_label = "Raw SNDlib demand (aggregated)"

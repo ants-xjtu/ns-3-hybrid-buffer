@@ -41,10 +41,20 @@ def parse_args() -> argparse.Namespace:
         type=int,
         default=0,
         help=(
-            "Target logical-port count. Smaller values aggregate nodes with a "
-            "communication-aware balanced mapping; larger values recursively split "
-            "matrix rows and columns. "
+            "Target logical-port count. Smaller values reduce nodes according to "
+            "--reduction-method; larger values recursively split matrix rows and columns. "
             "0 preserves the source-node count."
+        ),
+    )
+    parser.add_argument(
+        "--reduction-method",
+        choices=["drop-coldest", "aggregate"],
+        default="drop-coldest",
+        help=(
+            "Reduction used when --target-port-count is smaller than the source-node "
+            "count. drop-coldest keeps the hottest nodes and removes the rest; "
+            "aggregate uses the communication-aware balanced mapping. Default: "
+            "drop-coldest"
         ),
     )
     parser.add_argument(
@@ -868,6 +878,86 @@ def aggregate_traffic_nodes(
     return mapping, aggregated_matrices, internal_by_epoch, heat
 
 
+def drop_coldest_traffic_nodes(
+    node_ids: list[str], matrices: list[list[list[float]]], target_port_count: int
+) -> tuple[list[int], list[list[list[float]]], list[float], list[float]]:
+    """Keep the hottest nodes and remove all rows and columns for the rest."""
+    source_count = len(node_ids)
+    require(
+        2 <= target_port_count < source_count,
+        "drop-coldest target port count must be in [2, source-node-count)",
+    )
+
+    heat = [0.0 for _ in node_ids]
+    for matrix in matrices:
+        for src, row in enumerate(matrix):
+            for dst, demand in enumerate(row):
+                if demand == 0.0 or src == dst:
+                    continue
+                heat[src] += demand
+                heat[dst] += demand
+
+    kept_indices = sorted(
+        range(source_count), key=lambda index: (-heat[index], node_ids[index])
+    )[:target_port_count]
+    mapping = [-1 for _ in node_ids]
+    for logical_port, node_index in enumerate(kept_indices):
+        mapping[node_index] = logical_port
+
+    reduced_matrices: list[list[list[float]]] = []
+    dropped_by_epoch: list[float] = []
+    for matrix in matrices:
+        reduced = [
+            [matrix[src][dst] for dst in kept_indices]
+            for src in kept_indices
+        ]
+        reduced_matrices.append(reduced)
+        dropped_by_epoch.append(matrix_total(matrix) - matrix_total(reduced))
+
+    return mapping, reduced_matrices, dropped_by_epoch, heat
+
+
+def write_reduced_port_map(
+    output_path: Path, node_ids: list[str], mapping: list[int], heat: list[float]
+) -> None:
+    with output_path.open("w", encoding="ascii") as handle:
+        handle.write("logical_port,host_index,host_id,retained,node_heat_gbps\n")
+        ordered_hosts = sorted(
+            range(len(node_ids)),
+            key=lambda index: (mapping[index] < 0, mapping[index], node_ids[index]),
+        )
+        for host_index in ordered_hosts:
+            logical_port = mapping[host_index]
+            handle.write(
+                f"{logical_port},{host_index},{node_ids[host_index]},"
+                f"{int(logical_port >= 0)},{format_float(heat[host_index])}\n"
+            )
+
+
+def write_reduction_summary(
+    output_path: Path,
+    original_matrices: list[list[list[float]]],
+    reduced_matrices: list[list[list[float]]],
+    dropped_by_epoch: list[float],
+) -> None:
+    with output_path.open("w", encoding="ascii") as handle:
+        handle.write(
+            "epoch_index,original_total_gbps,retained_total_gbps,"
+            "dropped_total_gbps,dropped_share\n"
+        )
+        for epoch_index, (original, reduced, dropped) in enumerate(
+            zip(original_matrices, reduced_matrices, dropped_by_epoch)
+        ):
+            original_total = matrix_total(original)
+            retained_total = matrix_total(reduced)
+            dropped_share = dropped / original_total if original_total > 0.0 else 0.0
+            handle.write(
+                f"{epoch_index},{format_float(original_total)},"
+                f"{format_float(retained_total)},{format_float(dropped)},"
+                f"{format_float(dropped_share)}\n"
+            )
+
+
 def write_aggregated_port_map(
     output_path: Path, node_ids: list[str], mapping: list[int], heat: list[float]
 ) -> None:
@@ -1125,6 +1215,11 @@ def main() -> int:
     aggregation_original_matrices = None
     aggregation_raw_matrices = None
     aggregation_heat: list[float] = []
+    reduced_port_mapping = None
+    reduction_original_matrices = None
+    reduction_raw_matrices = None
+    reduction_dropped_by_epoch = None
+    reduction_heat: list[float] = []
     target_port_count = args.target_port_count or num_ports
     if args.prefix_isolated_port_count:
         require(
@@ -1147,16 +1242,27 @@ def main() -> int:
         )
         num_ports = target_port_count
     elif target_port_count < num_ports:
-        aggregation_original_matrices = raw_matrices
-        (
-            aggregated_port_mapping,
-            raw_matrices,
-            aggregation_internal_by_epoch,
-            aggregation_heat,
-        ) = aggregate_traffic_nodes(first_nodes, raw_matrices, target_port_count)
-        aggregation_raw_matrices = raw_matrices
+        if args.reduction_method == "drop-coldest":
+            reduction_original_matrices = raw_matrices
+            (
+                reduced_port_mapping,
+                raw_matrices,
+                reduction_dropped_by_epoch,
+                reduction_heat,
+            ) = drop_coldest_traffic_nodes(
+                first_nodes, raw_matrices, target_port_count
+            )
+            reduction_raw_matrices = raw_matrices
+        else:
+            aggregation_original_matrices = raw_matrices
+            (
+                aggregated_port_mapping,
+                raw_matrices,
+                aggregation_internal_by_epoch,
+                aggregation_heat,
+            ) = aggregate_traffic_nodes(first_nodes, raw_matrices, target_port_count)
+            aggregation_raw_matrices = raw_matrices
         num_ports = target_port_count
-
     raw_epoch_groups: list[list[list[list[float]]]] = []
     input_epoch_groups: list[list[int]] = []
     group_size = args.aggregate_epoch_count if args.aggregate_epochs else 1
@@ -1201,6 +1307,19 @@ def main() -> int:
         )
     if expanded_port_map is not None:
         write_expanded_port_map(output_dir / "expanded-port-map.csv", expanded_port_map)
+    if reduced_port_mapping is not None:
+        write_reduced_port_map(
+            output_dir / "reduced-port-map.csv",
+            first_nodes,
+            reduced_port_mapping,
+            reduction_heat,
+        )
+        write_reduction_summary(
+            output_dir / "reduction-summary.csv",
+            reduction_original_matrices,
+            reduction_raw_matrices,
+            reduction_dropped_by_epoch,
+        )
     if aggregated_port_mapping is not None:
         write_aggregated_port_map(
             output_dir / "aggregated-port-map.csv",
@@ -1226,6 +1345,7 @@ def main() -> int:
     print("zipf_alpha=" + format_float(args.zipf_alpha))
     print("destination_uniform_mix=" + format_float(args.destination_uniform_mix))
     print(f"mode={args.mode}")
+    print(f"reduction_method={args.reduction_method}")
     print(f"aggregate_epochs={int(args.aggregate_epochs)}")
     print(f"aggregate_epoch_count={args.aggregate_epoch_count}")
     if args.aggregate_epochs:
@@ -1236,6 +1356,13 @@ def main() -> int:
         print(f"target_port_count={num_ports}")
         print(f"split_alpha={format_float(args.split_alpha)}")
         print(f"split_selection={args.split_selection}")
+    if reduced_port_mapping is not None:
+        print(f"target_port_count={num_ports}")
+        for epoch_index, dropped in enumerate(reduction_dropped_by_epoch):
+            print(
+                f"epoch {epoch_index} dropped_traffic_gbps="
+                f"{format_float(dropped)}"
+            )
     if aggregated_port_mapping is not None:
         print(f"target_port_count={num_ports}")
         for epoch_index, internal in enumerate(aggregation_internal_by_epoch):

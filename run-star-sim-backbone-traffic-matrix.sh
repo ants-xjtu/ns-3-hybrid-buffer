@@ -42,6 +42,7 @@ ZIPF_ALPHA="0.8"
 SPLIT_ALPHA="0.8"
 SPLIT_SELECTION="heat"
 SPLIT_METHOD="recursive-row-column-v1"
+REDUCTION_METHOD="drop-coldest"
 UNIFORM_MIX="0.0"
 DESTINATION_UNIFORM_MIX="0.0"
 MTU="1000"
@@ -85,7 +86,8 @@ Options:
   --output-dir DIR          Exact output dir for a single kind/load/bm run. Default: derived from --run-root
   --matrix-base DIR         Matrix cache root. Default: $MATRIX_BASE
   --port-rate-gbps RATE     Matrix port rate. Default: $PORT_RATE_GBPS
-  --port-count N            Target logical-port count. Smaller values aggregate nodes with communication-aware balancing; larger values split hot nodes. 0 keeps all original ports. Default: $PORT_COUNT
+  --port-count N            Target logical-port count. Smaller values use --reduction-method; larger values split hot nodes. 0 keeps all original ports. Default: $PORT_COUNT
+  --reduction-method MODE   drop-coldest removes the lowest-heat nodes; aggregate preserves the legacy communication-aware merge. Default: $REDUCTION_METHOD
   --epoch-duration-us US    Matrix epoch duration. Default: $EPOCH_DURATION_US
   --epochs-per-output N     XML epochs per converted matrix file. Default: $EPOCHS_PER_OUTPUT
   --aggregate-epochs        Sum consecutive raw OD demands and rescale each merged epoch. Disabled by default.
@@ -187,6 +189,10 @@ while [[ $# -gt 0 ]]; do
       ;;
     --port-count)
       PORT_COUNT="$2"
+      shift 2
+      ;;
+    --reduction-method)
+      REDUCTION_METHOD="$2"
       shift 2
       ;;
     --epoch-duration-us)
@@ -615,6 +621,14 @@ if ! [[ "$PORT_COUNT" =~ ^[0-9]+$ ]]; then
   exit 1
 fi
 
+case "$REDUCTION_METHOD" in
+  drop-coldest|aggregate)
+    ;;
+  *)
+    echo "--reduction-method must be drop-coldest or aggregate" >&2
+    exit 1
+    ;;
+esac
 case "$SPLIT_SELECTION" in
   heat|receive)
     ;;
@@ -698,7 +712,7 @@ print_terminal_stage() {
 }
 
 print_experiment_info() {
-  printf '[info] experiment=traffic-matrix run_mode=%s kinds=%s comparison_bms=%s ablation_bms=%s loads=%s port_rate_gbps=%s port_count=%s matrix_mode=%s split_alpha=%s split_selection=%s epoch_duration_us=%s epochs_per_output=%s aggregate_epochs=%s aggregate_epoch_count=%s epoch_sample_count=%s epoch_selection_strategies=%s rng_seed=%s rng_run=%s flow_start_mode=%s flow_start_mean_us=%s tracing=%s prepare_only=%s auto_summary=%s ablation_groups=%s auto_flow_size_cdf=%s auto_heatmap=%s parallel=%s matrix_prepare_parallel=%s\n' \
+  printf '[info] experiment=traffic-matrix run_mode=%s kinds=%s comparison_bms=%s ablation_bms=%s loads=%s port_rate_gbps=%s port_count=%s reduction_method=%s matrix_mode=%s split_alpha=%s split_selection=%s epoch_duration_us=%s epochs_per_output=%s aggregate_epochs=%s aggregate_epoch_count=%s epoch_sample_count=%s epoch_selection_strategies=%s rng_seed=%s rng_run=%s flow_start_mode=%s flow_start_mean_us=%s tracing=%s prepare_only=%s auto_summary=%s ablation_groups=%s auto_flow_size_cdf=%s auto_heatmap=%s parallel=%s matrix_prepare_parallel=%s\n' \
     "$RUN_MODE" \
     "$(join_csv "${kinds_to_run[@]}")" \
     "$(join_csv "${comparison_bms[@]}")" \
@@ -706,6 +720,7 @@ print_experiment_info() {
     "$(join_csv $LOADS)" \
     "$PORT_RATE_GBPS" \
     "$PORT_COUNT" \
+    "$REDUCTION_METHOD" \
     "$MATRIX_MODE" \
     "$SPLIT_ALPHA" \
     "$SPLIT_SELECTION" \
@@ -741,6 +756,10 @@ rate_load_dir_name() {
   printf '%sG-%s%%\n' "$(format_number "$PORT_RATE_GBPS")" "$(format_number "$1")"
 }
 
+reduction_method_suffix() {
+  printf '%s\n' "-reduce-$REDUCTION_METHOD"
+}
+
 matrix_variant_dir_name() {
   local variant
   if [[ "$MATRIX_MODE" == "zipf_incast" ]]; then
@@ -752,8 +771,8 @@ matrix_variant_dir_name() {
   else
     variant="$MATRIX_MODE"
   fi
-  printf "%s%s%s%s\n" "$variant" "$(split_alpha_suffix)" \
-    "$(split_selection_suffix)" "$(epoch_aggregation_suffix)"
+  printf "%s%s%s%s%s\n" "$variant" "$(reduction_method_suffix)" \
+    "$(split_alpha_suffix)" "$(split_selection_suffix)" "$(epoch_aggregation_suffix)"
 }
 
 split_alpha_suffix() {
@@ -775,7 +794,8 @@ matrix_variant_suffix() {
   elif [[ "$MATRIX_MODE" == "demand_fitted" ]]; then
     suffix="-m$(format_number "$UNIFORM_MIX")-d$(format_number "$DESTINATION_UNIFORM_MIX")"
   fi
-  printf '%s%s%s\n' "$suffix" "$(split_alpha_suffix)" "$(split_selection_suffix)"
+  printf '%s%s%s%s\n' "$suffix" "$(reduction_method_suffix)" \
+    "$(split_alpha_suffix)" "$(split_selection_suffix)"
 }
 
 epoch_aggregation_suffix() {
@@ -1008,6 +1028,7 @@ epoch_xml_paths=${EPOCH_XML_PATHS[*]:-<none>}
 host_node_id_regex=$host_node_id_regex
 prefix_isolated_port_count=$prefix_isolated_port_count
 target_port_count=$PORT_COUNT
+reduction_method=$REDUCTION_METHOD
 split_alpha=$SPLIT_ALPHA
 split_selection=$SPLIT_SELECTION
 split_method=$SPLIT_METHOD
@@ -1043,9 +1064,14 @@ matrix_cache_matches_config() {
   local original_port_count
   original_port_count=$(original_port_count_for_kind "$kind")
   if [[ "$PORT_COUNT" != "0" && "$PORT_COUNT" -lt "$original_port_count" ]]; then
-    [[ -f "$matrix_dir/aggregated-port-map.csv" ]] || return 1
-    [[ -f "$matrix_dir/aggregation-summary.csv" ]] || return 1
-    [[ -f "$matrix_dir/aggregation-internal-traffic.csv" ]] || return 1
+    if [[ "$REDUCTION_METHOD" == "drop-coldest" ]]; then
+      [[ -f "$matrix_dir/reduced-port-map.csv" ]] || return 1
+      [[ -f "$matrix_dir/reduction-summary.csv" ]] || return 1
+    else
+      [[ -f "$matrix_dir/aggregated-port-map.csv" ]] || return 1
+      [[ -f "$matrix_dir/aggregation-summary.csv" ]] || return 1
+      [[ -f "$matrix_dir/aggregation-internal-traffic.csv" ]] || return 1
+    fi
   elif [[ "$PORT_COUNT" -gt "$original_port_count" ]]; then
     [[ -f "$matrix_dir/expanded-port-map.csv" ]] || return 1
   fi
@@ -1209,6 +1235,7 @@ run_case() {
     echo "aggregate_epochs=$AGGREGATE_EPOCHS"
     echo "aggregate_epoch_count=$AGGREGATE_EPOCH_COUNT"
     echo "aggregate_method=sum_raw_demands_then_scale"
+    echo "reduction_method=$REDUCTION_METHOD"
     echo "split_alpha=$SPLIT_ALPHA"
     echo "split_selection=$SPLIT_SELECTION"
     echo "split_method=$SPLIT_METHOD"
@@ -1644,6 +1671,7 @@ prepare_matrix_files() {
     --host-node-id-regex "$(host_node_id_regex_for_kind "$kind")" \
     --prefix-isolated-port-count "$(prefix_isolated_port_count_for_kind "$kind")" \
     --target-port-count "$PORT_COUNT" \
+    --reduction-method "$REDUCTION_METHOD" \
     --split-alpha "$SPLIT_ALPHA" \
     --split-selection "$SPLIT_SELECTION" \
     --output-dir "$work_dir" \
@@ -1674,6 +1702,8 @@ prepare_matrix_files() {
         "$matrix_dir"/sampled-parts*.txt \
         "$matrix_dir/prefix-isolated-port-map.csv" \
         "$matrix_dir/expanded-port-map.csv" \
+        "$matrix_dir/reduced-port-map.csv" \
+        "$matrix_dir/reduction-summary.csv" \
         "$matrix_dir/aggregated-port-map.csv" \
         "$matrix_dir/aggregation-summary.csv" \
         "$matrix_dir/aggregation-internal-traffic.csv" \
@@ -1686,6 +1716,11 @@ prepare_matrix_files() {
   if [[ -f "$work_dir/expanded-port-map.csv" ]]; then
     mv "$work_dir/expanded-port-map.csv" "$matrix_dir/expanded-port-map.csv"
   fi
+  for reduction_file in reduced-port-map.csv reduction-summary.csv; do
+    if [[ -f "$work_dir/$reduction_file" ]]; then
+      mv "$work_dir/$reduction_file" "$matrix_dir/$reduction_file"
+    fi
+  done
   for aggregation_file in aggregated-port-map.csv aggregation-summary.csv aggregation-internal-traffic.csv; do
     if [[ -f "$work_dir/$aggregation_file" ]]; then
       mv "$work_dir/$aggregation_file" "$matrix_dir/$aggregation_file"
@@ -2249,6 +2284,7 @@ write_scenario_epoch_manifests() {
     echo "aggregate_epochs=$AGGREGATE_EPOCHS"
     echo "aggregate_epoch_count=$AGGREGATE_EPOCH_COUNT"
     echo "aggregate_method=sum_raw_demands_then_scale"
+    echo "reduction_method=$REDUCTION_METHOD"
     echo "split_alpha=$SPLIT_ALPHA"
     echo "split_selection=$SPLIT_SELECTION"
     echo "split_method=$SPLIT_METHOD"
@@ -2612,6 +2648,7 @@ write_run_configuration() {
     echo "shared_epoch_selection_strategy=$(first_configured_epoch_selection_strategy)"
     echo "epoch_selection_strategies=$EPOCH_SELECTION_STRATEGIES"
     echo "zipf_alpha=$ZIPF_ALPHA"
+    echo "reduction_method=$REDUCTION_METHOD"
     echo "split_alpha=$SPLIT_ALPHA"
     echo "split_selection=$SPLIT_SELECTION"
     echo "split_method=$SPLIT_METHOD"
