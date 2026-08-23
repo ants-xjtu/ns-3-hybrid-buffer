@@ -238,9 +238,9 @@ Group-to-group and group-internal totals are preserved, every source port remain
 line rate, the diagonal remains zero, and destination ports are deliberately not capacity-capped.
 The generated `group-port-map.csv` records `logical_port,prefix,group_port_index`. Groups with
 positive internal traffic receive at least two ports; generation fails instead of silently dropping
-traffic when the requested port count cannot satisfy a group's source capacity. Heatmaps compare
-raw and converted matrices after both are aggregated to the same prefix groups, while the hotspot
-plot continues to show the converted logical ports.
+traffic when the requested port count cannot satisfy a group's source capacity. Heatmaps project
+raw prefix-block demand to the group map's logical-port resolution and compare it with the unchanged
+converted matrix, while the hotspot plot continues to show the converted logical ports.
 
 By default, `--group-hash-mode direct` hashes each original non-zero OD pair directly onto one
 logical port in its destination prefix group. This preserves large OD flows and hash-collision

@@ -43,7 +43,7 @@ namespace
 
 // Base eviction thresholds are the bytes transmitted by the egress link in these windows.
 constexpr uint64_t BASE_EVICT_LOW_WINDOW_NS = 10'000;  // 10 us
-constexpr uint64_t BASE_EVICT_HIGH_WINDOW_NS = 80'000; // 20 us
+constexpr uint64_t BASE_EVICT_HIGH_WINDOW_NS = 20'000; // 20 us
 constexpr uint64_t BITS_PER_BYTE = 8;
 constexpr uint64_t NANOSECONDS_PER_SECOND = 1'000'000'000;
 constexpr uint64_t BITS_PER_BYTE_SECOND = BITS_PER_BYTE * NANOSECONDS_PER_SECOND;

@@ -50,7 +50,7 @@ def parse_args() -> argparse.Namespace:
         "--entity",
         choices=["port", "group"],
         default="port",
-        help="Heatmap entity labels; group is selected automatically for group-port maps.",
+        help="Heatmap entity labels for non-group-port maps; group maps use logical ports.",
     )
     return parser.parse_args()
 
@@ -255,6 +255,66 @@ def aggregate_converted_matrix_by_group(
         for destination, demand in enumerate(matrix[source]):
             aggregated[source_group, port_groups[destination]] += demand
     return aggregated
+
+
+def project_raw_matrix_to_group_ports(
+    node_ids: list[str],
+    matrix: np.ndarray,
+    port_map: list[tuple[int, str, int]],
+    group_prefixes: list[str] | None = None,
+) -> np.ndarray:
+    """Expand each raw prefix block evenly across logical ports, excluding self ports.
+
+    The group map has no host-to-port identity, so each prefix-to-prefix block is
+    divided uniformly across its logical source/destination pairs. Intra-prefix
+    pairs with equal logical ports are omitted; a positive block with fewer than
+    two logical ports is rejected because it cannot satisfy both invariants.
+    """
+    ordered_map = sorted(port_map)
+    if not ordered_map:
+        raise ValueError("group port map is empty")
+    logical_ports = [logical_port for logical_port, _, _ in ordered_map]
+    if logical_ports != list(range(len(ordered_map))):
+        raise ValueError("group port map has non-contiguous logical ports")
+    prefixes = (
+        group_prefixes
+        if group_prefixes is not None
+        else group_prefixes_from_port_map(ordered_map)
+    )
+    if not prefixes or len(set(prefixes)) != len(prefixes):
+        raise ValueError("group prefixes must be non-empty and unique")
+    map_prefixes = {prefix for _, prefix, _ in ordered_map}
+    if map_prefixes != set(prefixes):
+        raise ValueError("group prefix list does not match group port map")
+
+    group_matrix = aggregate_raw_matrix_by_group(node_ids, matrix, prefixes)
+    prefix_index = {prefix: index for index, prefix in enumerate(prefixes)}
+    group_ports: dict[str, list[int]] = {prefix: [] for prefix in prefixes}
+    for logical_port, prefix, _ in ordered_map:
+        group_ports[prefix].append(logical_port)
+
+    expanded = np.zeros((len(ordered_map), len(ordered_map)), dtype=float)
+    for source_prefix in prefixes:
+        for destination_prefix in prefixes:
+            demand = group_matrix[
+                prefix_index[source_prefix], prefix_index[destination_prefix]
+            ]
+            if demand == 0.0:
+                continue
+            pairs = [
+                (source_port, destination_port)
+                for source_port in group_ports[source_prefix]
+                for destination_port in group_ports[destination_prefix]
+                if source_port != destination_port
+            ]
+            if not pairs:
+                raise ValueError(
+                    "cannot expand positive intra-group traffic with only one logical port"
+                )
+            share = demand / len(pairs)
+            for source_port, destination_port in pairs:
+                expanded[source_port, destination_port] += share
+    return expanded
 
 
 # Short aliases make the two aggregation directions easy to discover for callers.
@@ -511,12 +571,11 @@ def main() -> int:
         converted_matrix = read_converted_matrix(args.matrix_dir / part_name)
         if group_port_map is not None:
             assert group_prefixes is not None
-            raw_matrix = aggregate_raw_matrix_by_group(raw_node_ids, raw_matrix, group_prefixes)
-            converted_matrix = aggregate_converted_matrix_by_group(
-                converted_matrix, group_port_map, group_prefixes
+            raw_matrix = project_raw_matrix_to_group_ports(
+                raw_node_ids, raw_matrix, group_port_map, group_prefixes
             )
-            raw_label = "Raw SNDlib demand (prefix groups)"
-            plot_entity = "group"
+            raw_label = "Raw SNDlib demand (projected to logical ports)"
+            plot_entity = "port"
         elif expanded_port_map is not None:
             raw_matrix = expand_raw_matrix(raw_node_ids, raw_matrix, expanded_port_map)
             raw_label = "Raw SNDlib demand (expanded)"

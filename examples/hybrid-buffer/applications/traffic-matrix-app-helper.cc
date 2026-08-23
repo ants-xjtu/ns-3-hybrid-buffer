@@ -244,18 +244,39 @@ BuildRandomizedUdpMatrixFlowPlans(const TrafficMatrixScenario& scenario,
         return plans;
     }
 
+    std::vector<std::vector<std::size_t>> planIndicesByDestination(scenario.numPorts);
     for (std::size_t index = 0; index < plans.size(); ++index)
     {
-        auto& plan = plans[index];
-        const Time maximumStartOffset = maximumStartOffsets[index];
+        planIndicesByDestination[plans[index].dstId].push_back(index);
+    }
+
+    for (uint32_t dst = 0; dst < scenario.numPorts; ++dst)
+    {
+        const auto& planIndices = planIndicesByDestination[dst];
+        if (planIndices.empty())
+        {
+            continue;
+        }
+
+        Time maximumStartOffset = maximumStartOffsets[planIndices.front()];
+        for (const std::size_t planIndex : planIndices)
+        {
+            maximumStartOffset = std::min(maximumStartOffset, maximumStartOffsets[planIndex]);
+        }
+
+        Time startOffset = TimeStep(0);
         if (maximumStartOffset > TimeStep(0))
         {
             Ptr<ExponentialRandomVariable> startTimeRv = CreateObject<ExponentialRandomVariable>();
             startTimeRv->SetAttribute("Mean", DoubleValue(flowStartMeanSeconds));
             startTimeRv->SetAttribute("Bound", DoubleValue(maximumStartOffset.GetSeconds()));
-            startTimeRv->SetStream(static_cast<int64_t>(plan.srcId) * scenario.numPorts +
-                                   plan.dstId);
-            plan.startTime += Seconds(startTimeRv->GetValue());
+            startTimeRv->SetStream(static_cast<int64_t>(dst));
+            startOffset = Seconds(startTimeRv->GetValue());
+        }
+
+        for (const std::size_t planIndex : planIndices)
+        {
+            plans[planIndex].startTime = flowStartWindowStart + startOffset;
         }
     }
 

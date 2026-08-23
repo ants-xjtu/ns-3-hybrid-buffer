@@ -192,7 +192,7 @@ ValidateMatrixEpoch(const TrafficMatrixScenario& scenario,
     }
     else if (scenario.mode != "oversubscribed_dst" && scenario.mode != "balanced_incast" &&
              scenario.mode != "demand_weighted" && scenario.mode != "demand_fitted" &&
-             scenario.mode != "zipf_incast")
+             scenario.mode != "zipf_incast" && scenario.mode != "group_weighted")
     {
         NS_FATAL_ERROR(filePath << ": unsupported mode '" << scenario.mode << "'");
     }

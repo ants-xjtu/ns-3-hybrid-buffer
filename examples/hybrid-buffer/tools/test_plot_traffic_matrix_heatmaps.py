@@ -160,6 +160,109 @@ class PlotTrafficMatrixHeatmapsTest(unittest.TestCase):
         self.assertEqual(raw_group.shape, converted_group.shape)
         self.assertEqual(raw_group.shape, (2, 2))
 
+    def test_projects_raw_group_blocks_to_logical_ports_without_self_traffic(self):
+        module = load_module()
+        node_ids = ["aa1", "aa2", "bb1"]
+        raw = np.array(
+            [
+                [0.0, 1.0, 2.0],
+                [0.0, 0.0, 3.0],
+                [4.0, 0.0, 0.0],
+            ]
+        )
+        port_map = [(0, "aa", 0), (1, "aa", 1), (2, "bb", 0)]
+        converted = np.array(
+            [
+                [0.0, 10.0, 2.0],
+                [7.0, 0.0, 1.0],
+                [3.0, 4.0, 0.0],
+            ]
+        )
+
+        projected = module.project_raw_matrix_to_group_ports(node_ids, raw, port_map)
+
+        self.assertEqual(projected.shape, converted.shape)
+        np.testing.assert_allclose(
+            projected,
+            [
+                [0.0, 0.5, 2.5],
+                [0.5, 0.0, 2.5],
+                [2.0, 2.0, 0.0],
+            ],
+        )
+        np.testing.assert_allclose(np.diag(projected), np.zeros(3))
+        self.assertAlmostEqual(float(projected.sum()), float(raw.sum()))
+        np.testing.assert_allclose(
+            module.aggregate_converted_matrix_by_group(projected, port_map),
+            module.aggregate_raw_matrix_by_group(node_ids, raw, ["aa", "bb"]),
+        )
+
+    def test_group_map_main_projects_raw_and_keeps_converted_logical_ports(self):
+        module = load_module()
+        node_ids = ["aa1", "aa2", "bb1"]
+        raw = [[0.0, 1.0, 2.0], [0.0, 0.0, 3.0], [4.0, 0.0, 0.0]]
+        converted = [[0.0, 1.0, 2.0], [3.0, 0.0, 4.0], [5.0, 6.0, 0.0]]
+        port_map = [(0, "aa", 0), (1, "aa", 1), (2, "bb", 0)]
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            input_dir = root / "input"
+            matrix_dir = root / "matrix"
+            output_dir = root / "output"
+            input_dir.mkdir()
+            matrix_dir.mkdir()
+            (input_dir / "raw0.xml").write_text(build_xml(node_ids, raw), encoding="utf-8")
+            (matrix_dir / "group-port-map.csv").write_text(
+                "logical_port,prefix,group_port_index\n0,aa,0\n1,aa,1\n2,bb,0\n",
+                encoding="ascii",
+            )
+            write_converted_matrix(matrix_dir / "epoch-000-raw0.txt", converted)
+            selection = root / "selection.txt"
+            selection.write_text("epoch-000-raw0.txt\n", encoding="ascii")
+            captured = []
+
+            def capture(
+                raw_matrix,
+                converted_matrix,
+                output_path,
+                title,
+                converted_label,
+                raw_label,
+                entity,
+                prefixes,
+            ):
+                captured.append(
+                    (raw_matrix.copy(), converted_matrix.copy(), entity, prefixes)
+                )
+
+            with patch(
+                "sys.argv",
+                [
+                    str(SCRIPT),
+                    "--input-dir",
+                    str(input_dir),
+                    "--matrix-dir",
+                    str(matrix_dir),
+                    "--selection-file",
+                    str(selection),
+                    "--output-dir",
+                    str(output_dir),
+                    "--mode",
+                    "group_weighted",
+                ],
+            ), patch.object(module, "plot_pair", side_effect=capture):
+                self.assertEqual(module.main(), 0)
+
+            self.assertEqual(len(captured), 1)
+            projected, seen_converted, entity, prefixes = captured[0]
+            expected_projected = module.project_raw_matrix_to_group_ports(
+                node_ids, np.array(raw) * 1000.0, port_map
+            )
+            self.assertEqual(projected.shape, (3, 3))
+            np.testing.assert_allclose(projected, expected_projected)
+            np.testing.assert_allclose(seen_converted, converted)
+            self.assertEqual(entity, "port")
+            self.assertIsNone(prefixes)
+
     def test_plot_pair_group_entity_writes_png_with_prefix_ticks(self):
         module = load_module()
         with tempfile.TemporaryDirectory() as tmpdir:

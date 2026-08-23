@@ -57,6 +57,8 @@ RunMatrixParserSelfTest(const std::string& validFile,
     ns3::hb::ValidateTrafficMatrixScenario(balancedScenario, "balanced_incast_self_test");
     balancedScenario.mode = "zipf_incast";
     ns3::hb::ValidateTrafficMatrixScenario(balancedScenario, "zipf_incast_self_test");
+    balancedScenario.mode = "group_weighted";
+    ns3::hb::ValidateTrafficMatrixScenario(balancedScenario, "group_weighted_self_test");
 }
 
 static void
@@ -214,16 +216,16 @@ RunMatrixDestinationStartSelfTest()
                                                                             true,
                                                                             MicroSeconds(10));
 
-    NS_ABORT_MSG_IF(randomizedPlans.size() != 2, "expected two independently randomized plans");
+    NS_ABORT_MSG_IF(randomizedPlans.size() != 2, "expected two destination-grouped plans");
     const auto& firstPlan = randomizedPlans[0];
     const auto& secondPlan = randomizedPlans[1];
     NS_ABORT_MSG_IF(firstPlan.srcId != 0 || firstPlan.dstId != 2 || secondPlan.srcId != 1 ||
                         secondPlan.dstId != 2,
                     "expected plans 0->2 and 1->2");
-    NS_ABORT_MSG_IF(firstPlan.startTime == secondPlan.startTime,
-                    "expected each flow to use an independent random start time");
-    NS_ABORT_MSG_IF(firstPlan.startTime < Seconds(0) || firstPlan.startTime > MicroSeconds(80),
-                    "expected first flow start time to leave room for its transmission");
+    NS_ABORT_MSG_IF(firstPlan.startTime != secondPlan.startTime,
+                    "expected flows sharing a destination to use the same random start time");
+    NS_ABORT_MSG_IF(firstPlan.startTime < Seconds(0) || firstPlan.startTime > MicroSeconds(60),
+                    "expected the shared start time to leave room for every flow");
     NS_ABORT_MSG_IF(secondPlan.startTime < Seconds(0) || secondPlan.startTime > MicroSeconds(60),
                     "expected second flow start time to leave room for its transmission");
     NS_ABORT_MSG_IF(firstPlan.stopTime != MicroSeconds(200),
@@ -235,6 +237,28 @@ RunMatrixDestinationStartSelfTest()
                     "expected the scaled matrix rate to determine each flow byte budget");
     NS_ABORT_MSG_IF(firstPlan.targetWireBytes != 250000 || secondPlan.targetWireBytes != 500000,
                     "expected MaxBytes budgets to preserve the matrix epoch byte volumes");
+
+    auto multiDestinationScenario = scenario;
+    multiDestinationScenario.epochs[0].rateGbps[2][1] = 10.0;
+    const auto multiDestinationPlans =
+        ns3::hb::BuildRandomizedUdpMatrixFlowPlans(multiDestinationScenario,
+                                                   1000,
+                                                   2.0,
+                                                   100.0,
+                                                   Seconds(0),
+                                                   MicroSeconds(200),
+                                                   true,
+                                                   MicroSeconds(10));
+
+    NS_ABORT_MSG_IF(multiDestinationPlans.size() != 3,
+                    "expected plans for two active destinations");
+    const auto& otherDestinationPlan = multiDestinationPlans[2];
+    NS_ABORT_MSG_IF(otherDestinationPlan.srcId != 2 || otherDestinationPlan.dstId != 1,
+                    "expected the third plan to target the other destination");
+    NS_ABORT_MSG_IF(multiDestinationPlans[0].startTime != multiDestinationPlans[1].startTime,
+                    "expected the first destination to retain one shared start time");
+    NS_ABORT_MSG_IF(multiDestinationPlans[0].startTime == otherDestinationPlan.startTime,
+                    "expected different destinations to use different random start times");
 
     const auto autoMeanPlans = ns3::hb::BuildRandomizedUdpMatrixFlowPlans(scenario,
                                                                           1000,
