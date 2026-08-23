@@ -58,6 +58,16 @@ def parse_args() -> argparse.Namespace:
         ),
     )
     parser.add_argument(
+        "--split-selection",
+        choices=["heat", "receive"],
+        default="heat",
+        help=(
+            "Node ranking used within the shallowest recursive split level: heat "
+            "uses outgoing plus incoming traffic; receive uses incoming traffic only. "
+            "Default: heat"
+        ),
+    )
+    parser.add_argument(
         "--host-node-id-regex",
         default=None,
         help=(
@@ -913,12 +923,17 @@ def expand_nodes_by_recursive_splitting(
     matrices: list[list[list[float]]],
     target_port_count: int,
     split_alpha: float = 0.8,
+    split_selection: str = "heat",
 ) -> tuple[list[dict[str, int | float | str]], list[list[list[float]]]]:
     """Expand a square TM using breadth-first recursive row and column splits."""
     source_count = len(node_ids)
     require(
         math.isfinite(split_alpha) and 0.5 <= split_alpha <= 1.0,
         "split_alpha must be a finite value in [0.5, 1]",
+    )
+    require(
+        split_selection in {"heat", "receive"},
+        "split_selection must be heat or receive",
     )
     require(
         target_port_count > source_count,
@@ -941,14 +956,15 @@ def expand_nodes_by_recursive_splitting(
 
     for split_step in range(target_port_count - source_count):
         current_port_count = len(port_map)
-        heat = [0.0 for _ in range(current_port_count)]
+        split_score = [0.0 for _ in range(current_port_count)]
         for matrix in expanded_matrices:
             for src, row in enumerate(matrix):
                 for dst, demand in enumerate(row):
                     if demand == 0.0:
                         continue
-                    heat[src] += demand
-                    heat[dst] += demand
+                    if split_selection == "heat":
+                        split_score[src] += demand
+                    split_score[dst] += demand
 
         minimum_depth = min(int(entry["split_depth"]) for entry in port_map)
         hottest = min(
@@ -957,7 +973,7 @@ def expand_nodes_by_recursive_splitting(
                 for port in range(current_port_count)
                 if int(port_map[port]["split_depth"]) == minimum_depth
             ),
-            key=lambda port: (-heat[port], port),
+            key=lambda port: (-split_score[port], port),
         )
         new_port = current_port_count
         next_matrices: list[list[list[float]]] = []
@@ -1123,7 +1139,11 @@ def main() -> int:
         num_ports = args.prefix_isolated_port_count
     elif target_port_count > num_ports:
         expanded_port_map, raw_matrices = expand_nodes_by_recursive_splitting(
-            first_nodes, raw_matrices, target_port_count, args.split_alpha
+            first_nodes,
+            raw_matrices,
+            target_port_count,
+            args.split_alpha,
+            args.split_selection,
         )
         num_ports = target_port_count
     elif target_port_count < num_ports:
@@ -1215,6 +1235,7 @@ def main() -> int:
     if expanded_port_map is not None:
         print(f"target_port_count={num_ports}")
         print(f"split_alpha={format_float(args.split_alpha)}")
+        print(f"split_selection={args.split_selection}")
     if aggregated_port_mapping is not None:
         print(f"target_port_count={num_ports}")
         for epoch_index, internal in enumerate(aggregation_internal_by_epoch):

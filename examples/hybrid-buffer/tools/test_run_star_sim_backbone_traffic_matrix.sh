@@ -75,6 +75,7 @@ run_group_test() {
   local plot_args=()
   local split_args=()
   local split_alpha="0.8"
+  local split_selection="heat"
   local flow_start_args=()
   local flow_start_mode="random"
   local flow_start_mean_args=()
@@ -87,7 +88,8 @@ run_group_test() {
   if [[ "$group" == "comparison" ]]; then
     other_group=ablation
     plot_args=(--auto-summary --auto-flow-size-cdf --auto-heatmap)
-    split_args=(--split-alpha 0.6)
+    split_args=(--split-alpha 0.6 --split-selection receive)
+    split_selection="receive"
     split_alpha="0.6"
     flow_start_args=(--flow-start-mode zero)
     flow_start_mode="zero"
@@ -122,6 +124,7 @@ run_group_test() {
   fi
   assert_compact_terminal_output "$stdout_log" "$group"
   grep -Fq "split_alpha=$split_alpha" "$stdout_log"
+  grep -Fq "split_selection=$split_selection" "$stdout_log"
   grep -Fq "flow_start_mode=$flow_start_mode" "$stdout_log"
   grep -Fq "flow_start_mean_us=$flow_start_mean_us" "$stdout_log"
   grep -Fqx "[stage:all-pipelines] group=$group status=done" "$stdout_log"
@@ -152,6 +155,7 @@ run_group_test() {
   grep -Fq "run_mode=$group" "$preparation_log"
   grep -Fq "themis-portwise" "$preparation_log"
   grep -Fq "split_alpha=$split_alpha" "$preparation_log"
+  grep -Fq "split_selection=$split_selection" "$preparation_log"
   grep -Fq "flow_start_mode=$flow_start_mode" "$preparation_log"
   grep -Fq "flow_start_mean_us=$flow_start_mean_us" "$preparation_log"
   cache_config=$(find "$group_root/matrix" -type f -name cache-config.txt -print -quit)
@@ -161,6 +165,7 @@ run_group_test() {
   fi
   grep -Fq "matrix_prepare_parallel=2" "$preparation_log"
   grep -Fq "split_alpha=$split_alpha" "$cache_config"
+  grep -Fq "split_selection=$split_selection" "$cache_config"
   grep -Fq "split_method=recursive-row-column-v1" "$cache_config"
   grep -Fq "split_method=recursive-row-column-v1" "$preparation_log"
   recursive_map="$(dirname "$cache_config")/expanded-port-map.csv"
@@ -168,6 +173,14 @@ run_group_test() {
   grep -Fqx     "logical_port,host_index,host_id,parent_logical_port,split_step,split_depth,weight"     < <(head -1 "$recursive_map")
   [[ "$(wc -l < "$recursive_map")" -eq 19 ]]
   grep -Fqx "num_ports 18" "$matrix_file"
+  if [[ "$split_selection" == "receive" && "$cache_config" != *"split-receive"* ]]; then
+    echo "receive split selection is missing from matrix cache path" >&2
+    exit 1
+  fi
+  if [[ "$split_selection" == "heat" && "$cache_config" == *"split-receive"* ]]; then
+    echo "default heat split selection unexpectedly changed matrix cache path" >&2
+    exit 1
+  fi
   if [[ "$cache_config" != *"split-a$split_alpha"* ]]; then
     echo "split alpha is missing from matrix cache path" >&2
     exit 1
@@ -269,6 +282,18 @@ run_invalid_split_alpha_test() {
   grep -Fq -- "--split-alpha must be a numeric value in [0.5, 1]" "$stderr_log"
 }
 
+run_invalid_split_selection_test() {
+  local stdout_log="$TEST_ROOT/invalid-split-selection.stdout.log"
+  local stderr_log="$TEST_ROOT/invalid-split-selection.stderr.log"
+
+  if bash "$RUNNER" --split-selection outgoing >"$stdout_log" 2>"$stderr_log"; then
+    echo "expected invalid split selection to fail" >&2
+    exit 1
+  fi
+  grep -Fq -- "--split-selection must be heat or receive" "$stderr_log"
+}
+
+
 run_invalid_flow_start_mode_test() {
   local stdout_log="$TEST_ROOT/invalid-flow-start.stdout.log"
   local stderr_log="$TEST_ROOT/invalid-flow-start.stderr.log"
@@ -300,11 +325,13 @@ grep -Fq -- '--ablation-groups' <<< "$help_output"
 grep -Fq -- '--auto-flow-size-cdf' <<< "$help_output"
 grep -Fq -- '--auto-heatmap' <<< "$help_output"
 grep -Fq -- '--split-alpha' <<< "$help_output"
+grep -Fq -- '--split-selection' <<< "$help_output"
 grep -Fq -- '--flow-start-mode' <<< "$help_output"
 grep -Fq -- '--flow-start-mean-us' <<< "$help_output"
 grep -Fq -- '--matrix-prepare-parallel' <<< "$help_output"
 
 run_invalid_split_alpha_test
+run_invalid_split_selection_test
 run_invalid_flow_start_mode_test
 run_invalid_flow_start_mean_test
 run_group_test comparison

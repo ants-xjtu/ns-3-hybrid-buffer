@@ -40,6 +40,7 @@ FLOW_START_MEAN_US="auto"
 MATRIX_MODE="oversubscribed_dst"
 ZIPF_ALPHA="0.8"
 SPLIT_ALPHA="0.8"
+SPLIT_SELECTION="heat"
 SPLIT_METHOD="recursive-row-column-v1"
 UNIFORM_MIX="0.0"
 DESTINATION_UNIFORM_MIX="0.0"
@@ -104,6 +105,7 @@ Options:
   --matrix-mode MODE        feasible, oversubscribed_dst, balanced_incast, demand_weighted, demand_fitted, or zipf_incast. Default: $MATRIX_MODE
   --zipf-alpha A           Zipf alpha for zipf_incast. Default: $ZIPF_ALPHA
   --split-alpha A          Top row/column share for each recursive split; the bottom pair receives the remainder. Must be in [0.5, 1]. Default: $SPLIT_ALPHA
+  --split-selection MODE   Node ranking within the shallowest split level: heat uses send+receive traffic; receive uses receive traffic only. Default: $SPLIT_SELECTION
   --uniform-mix R          Uniform prior weight for demand_weighted and demand_fitted in [0, 1]. Default: $UNIFORM_MIX
   --destination-uniform-mix R
                             Destination-share smoothing weight for demand_fitted in [0, 1]. Default: $DESTINATION_UNIFORM_MIX
@@ -249,6 +251,10 @@ while [[ $# -gt 0 ]]; do
       ;;
     --split-alpha)
       SPLIT_ALPHA="$2"
+      shift 2
+      ;;
+    --split-selection)
+      SPLIT_SELECTION="$2"
       shift 2
       ;;
     --uniform-mix)
@@ -609,6 +615,15 @@ if ! [[ "$PORT_COUNT" =~ ^[0-9]+$ ]]; then
   exit 1
 fi
 
+case "$SPLIT_SELECTION" in
+  heat|receive)
+    ;;
+  *)
+    echo "--split-selection must be heat or receive" >&2
+    exit 1
+    ;;
+esac
+
 if ! [[ "$SPLIT_ALPHA" =~ ^([0-9]+([.][0-9]*)?|[.][0-9]+)([eE][-+]?[0-9]+)?$ ]] ||
    ! awk -v alpha="$SPLIT_ALPHA" 'BEGIN { exit !(alpha >= 0.5 && alpha <= 1) }'; then
   echo "--split-alpha must be a numeric value in [0.5, 1]" >&2
@@ -683,7 +698,7 @@ print_terminal_stage() {
 }
 
 print_experiment_info() {
-  printf '[info] experiment=traffic-matrix run_mode=%s kinds=%s comparison_bms=%s ablation_bms=%s loads=%s port_rate_gbps=%s port_count=%s matrix_mode=%s split_alpha=%s epoch_duration_us=%s epochs_per_output=%s aggregate_epochs=%s aggregate_epoch_count=%s epoch_sample_count=%s epoch_selection_strategies=%s rng_seed=%s rng_run=%s flow_start_mode=%s flow_start_mean_us=%s tracing=%s prepare_only=%s auto_summary=%s ablation_groups=%s auto_flow_size_cdf=%s auto_heatmap=%s parallel=%s matrix_prepare_parallel=%s\n' \
+  printf '[info] experiment=traffic-matrix run_mode=%s kinds=%s comparison_bms=%s ablation_bms=%s loads=%s port_rate_gbps=%s port_count=%s matrix_mode=%s split_alpha=%s split_selection=%s epoch_duration_us=%s epochs_per_output=%s aggregate_epochs=%s aggregate_epoch_count=%s epoch_sample_count=%s epoch_selection_strategies=%s rng_seed=%s rng_run=%s flow_start_mode=%s flow_start_mean_us=%s tracing=%s prepare_only=%s auto_summary=%s ablation_groups=%s auto_flow_size_cdf=%s auto_heatmap=%s parallel=%s matrix_prepare_parallel=%s\n' \
     "$RUN_MODE" \
     "$(join_csv "${kinds_to_run[@]}")" \
     "$(join_csv "${comparison_bms[@]}")" \
@@ -693,6 +708,7 @@ print_experiment_info() {
     "$PORT_COUNT" \
     "$MATRIX_MODE" \
     "$SPLIT_ALPHA" \
+    "$SPLIT_SELECTION" \
     "$EPOCH_DURATION_US" \
     "$EPOCHS_PER_OUTPUT" \
     "$AGGREGATE_EPOCHS" \
@@ -736,11 +752,18 @@ matrix_variant_dir_name() {
   else
     variant="$MATRIX_MODE"
   fi
-  printf "%s%s%s\n" "$variant" "$(split_alpha_suffix)" "$(epoch_aggregation_suffix)"
+  printf "%s%s%s%s\n" "$variant" "$(split_alpha_suffix)" \
+    "$(split_selection_suffix)" "$(epoch_aggregation_suffix)"
 }
 
 split_alpha_suffix() {
   printf '%s\n' "-split-a$(format_number "$SPLIT_ALPHA")"
+}
+
+split_selection_suffix() {
+  if [[ "$SPLIT_SELECTION" != "heat" ]]; then
+    printf '%s\n' "-split-$SPLIT_SELECTION"
+  fi
 }
 
 matrix_variant_suffix() {
@@ -752,7 +775,7 @@ matrix_variant_suffix() {
   elif [[ "$MATRIX_MODE" == "demand_fitted" ]]; then
     suffix="-m$(format_number "$UNIFORM_MIX")-d$(format_number "$DESTINATION_UNIFORM_MIX")"
   fi
-  printf '%s%s\n' "$suffix" "$(split_alpha_suffix)"
+  printf '%s%s%s\n' "$suffix" "$(split_alpha_suffix)" "$(split_selection_suffix)"
 }
 
 epoch_aggregation_suffix() {
@@ -986,6 +1009,7 @@ host_node_id_regex=$host_node_id_regex
 prefix_isolated_port_count=$prefix_isolated_port_count
 target_port_count=$PORT_COUNT
 split_alpha=$SPLIT_ALPHA
+split_selection=$SPLIT_SELECTION
 split_method=$SPLIT_METHOD
 port_rate_gbps=$PORT_RATE_GBPS
 epoch_duration_us=$EPOCH_DURATION_US
@@ -1186,6 +1210,7 @@ run_case() {
     echo "aggregate_epoch_count=$AGGREGATE_EPOCH_COUNT"
     echo "aggregate_method=sum_raw_demands_then_scale"
     echo "split_alpha=$SPLIT_ALPHA"
+    echo "split_selection=$SPLIT_SELECTION"
     echo "split_method=$SPLIT_METHOD"
     echo "rng_seed=$RNG_SEED"
     echo "rng_run=$RNG_RUN"
@@ -1620,6 +1645,7 @@ prepare_matrix_files() {
     --prefix-isolated-port-count "$(prefix_isolated_port_count_for_kind "$kind")" \
     --target-port-count "$PORT_COUNT" \
     --split-alpha "$SPLIT_ALPHA" \
+    --split-selection "$SPLIT_SELECTION" \
     --output-dir "$work_dir" \
     --epochs-per-output "$EPOCHS_PER_OUTPUT" \
     --mode "$MATRIX_MODE" \
@@ -2224,6 +2250,7 @@ write_scenario_epoch_manifests() {
     echo "aggregate_epoch_count=$AGGREGATE_EPOCH_COUNT"
     echo "aggregate_method=sum_raw_demands_then_scale"
     echo "split_alpha=$SPLIT_ALPHA"
+    echo "split_selection=$SPLIT_SELECTION"
     echo "split_method=$SPLIT_METHOD"
     echo "rng_seed=$RNG_SEED"
     echo "rng_run=$RNG_RUN"
@@ -2586,6 +2613,7 @@ write_run_configuration() {
     echo "epoch_selection_strategies=$EPOCH_SELECTION_STRATEGIES"
     echo "zipf_alpha=$ZIPF_ALPHA"
     echo "split_alpha=$SPLIT_ALPHA"
+    echo "split_selection=$SPLIT_SELECTION"
     echo "split_method=$SPLIT_METHOD"
     echo "uniform_mix=$UNIFORM_MIX"
     echo "destination_uniform_mix=$DESTINATION_UNIFORM_MIX"
