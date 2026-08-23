@@ -257,6 +257,57 @@ class RunPcapTracePipelineTest(unittest.TestCase):
         self.assertIn("--FlowStartMode=zero", cmd)
         self.assertIn("--FlowStartMeanUs=50", cmd)
 
+    def test_load_aware_flow_start_uses_idle_time_as_total_budget(self):
+        module = load_script_module()
+        with tempfile.TemporaryDirectory() as tmpdir:
+            args = make_args(
+                module,
+                Path(tmpdir),
+                flow_start_mode="load-aware",
+                segment_us=400,
+                segments_per_trace=1,
+            )
+            target = module.LoadTarget(load_percent=80.0, target_gbps=80.0)
+
+            self.assertEqual(module.load_aware_total_idle_us(args, target), 80.0)
+            cmd = module.build_sim_command(args, target, "dt")
+
+        self.assertIn("--FlowStartMode=load-aware", cmd)
+        self.assertIn("--FlowStartMeanUs=80", cmd)
+
+    def test_load_aware_flow_start_uses_total_trace_duration(self):
+        module = load_script_module()
+        args = make_args(
+            module,
+            Path("/tmp"),
+            flow_start_mode="load-aware",
+            segment_us=400,
+            segments_per_trace=2,
+        )
+        target = module.LoadTarget(load_percent=80.0, target_gbps=80.0)
+
+        self.assertEqual(module.load_aware_total_idle_us(args, target), 160.0)
+
+    def test_load_aware_flow_start_rejects_explicit_mean_and_full_load(self):
+        module = load_script_module()
+        explicit_mean_args = make_args(
+            module,
+            Path("/tmp"),
+            flow_start_mode="load-aware",
+            flow_start_mean_us=50.0,
+        )
+        with self.assertRaisesRegex(ValueError, "must be auto in load-aware mode"):
+            module.validate_args(explicit_mean_args)
+
+        full_load_args = make_args(
+            module,
+            Path("/tmp"),
+            flow_start_mode="load-aware",
+            end_load_percent=100.0,
+        )
+        with self.assertRaisesRegex(ValueError, "load percentages below 100"):
+            module.validate_args(full_load_args)
+
     def test_flow_start_mean_parser_rejects_non_positive_and_non_finite_values(self):
         module = load_script_module()
         for value in ("0", "-1", "nan", "inf", "bad"):

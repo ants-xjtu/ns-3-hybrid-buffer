@@ -71,7 +71,7 @@ BuildRandomizedUdpMatrixFlowPlans(const TrafficMatrixScenario& scenario,
                                   double senderLinkRateGbps,
                                   Time flowStartTime,
                                   Time flowStopTime,
-                                  bool randomizeStartTimes,
+                                  MatrixFlowStartMode flowStartMode,
                                   Time flowStartMean)
 {
     NS_ABORT_MSG_IF(matrixRateScale <= 0.0, "matrixRateScale must be positive");
@@ -136,7 +136,7 @@ BuildRandomizedUdpMatrixFlowPlans(const TrafficMatrixScenario& scenario,
         }
     }
 
-    if (!randomizeStartTimes)
+    if (flowStartMode == MatrixFlowStartMode::ZERO)
     {
         return plans;
     }
@@ -146,29 +146,99 @@ BuildRandomizedUdpMatrixFlowPlans(const TrafficMatrixScenario& scenario,
     NS_ABORT_MSG_IF(flowStartWindowStop <= flowStartWindowStart,
                     "Traffic-matrix time window must overlap the simulation window");
 
+    if (flowStartMode == MatrixFlowStartMode::LOAD_AWARE)
+    {
+        NS_ABORT_MSG_IF(flowStartMean <= TimeStep(0),
+                        "load-aware flow start mean must be positive");
+    }
+
     if (plans.empty())
     {
         return plans;
     }
 
-    const double flowStartMeanSeconds =
-        flowStartMean > TimeStep(0)
-            ? flowStartMean.GetSeconds()
-            : matrixDuration.GetSeconds() / static_cast<double>(plans.size());
+    double flowStartMeanSeconds = matrixDuration.GetSeconds() / static_cast<double>(plans.size());
+    if (flowStartMode == MatrixFlowStartMode::LOAD_AWARE || flowStartMean > TimeStep(0))
+    {
+        flowStartMeanSeconds = flowStartMean.GetSeconds();
+    }
     NS_ABORT_MSG_IF(flowStartMeanSeconds <= 0.0, "flow start mean must be positive");
 
-    for (auto& plan : plans)
+    const Time flowStartWindowDuration = flowStartWindowStop - flowStartWindowStart;
+    std::vector<Time> maximumStartOffsets(plans.size(), TimeStep(0));
+    for (std::size_t index = 0; index < plans.size(); ++index)
     {
+        auto& plan = plans[index];
         const long double flowDurationSeconds = static_cast<long double>(plan.targetWireBytes) *
                                                 8.0L /
                                                 static_cast<long double>(senderOnRate.GetBitRate());
         const Time flowDuration = Seconds(static_cast<double>(flowDurationSeconds));
-        NS_ABORT_MSG_IF(flowDuration > flowStartWindowStop - flowStartWindowStart,
+        NS_ABORT_MSG_IF(flowDuration > flowStartWindowDuration,
                         "Traffic-matrix time window is too short for flow " << plan.srcId << "->"
                                                                             << plan.dstId);
-        const Time latestStartTime = flowStartWindowStop - flowDuration;
-        const Time maximumStartOffset = latestStartTime - flowStartWindowStart;
+        maximumStartOffsets[index] = flowStartWindowDuration - flowDuration;
         plan.startTime = flowStartWindowStart;
+    }
+
+    if (flowStartMode == MatrixFlowStartMode::LOAD_AWARE)
+    {
+        std::vector<std::vector<std::size_t>> planIndicesByDestination(scenario.numPorts);
+        for (std::size_t index = 0; index < plans.size(); ++index)
+        {
+            planIndicesByDestination[plans[index].dstId].push_back(index);
+        }
+
+        for (uint32_t dst = 0; dst < scenario.numPorts; ++dst)
+        {
+            const auto& planIndices = planIndicesByDestination[dst];
+            if (planIndices.empty())
+            {
+                continue;
+            }
+
+            const double gapMeanSeconds =
+                flowStartMeanSeconds / static_cast<double>(planIndices.size());
+            NS_ABORT_MSG_IF(gapMeanSeconds <= 0.0,
+                            "load-aware destination flow start gap mean must be positive");
+
+            Ptr<ExponentialRandomVariable> startTimeRv = CreateObject<ExponentialRandomVariable>();
+            startTimeRv->SetAttribute("Mean", DoubleValue(gapMeanSeconds));
+            startTimeRv->SetStream(static_cast<int64_t>(dst));
+
+            std::vector<Time> suffixMinimumOffsets(planIndices.size(), TimeStep(0));
+            for (std::size_t reverse = planIndices.size(); reverse-- > 0;)
+            {
+                const Time maximumStartOffset = maximumStartOffsets[planIndices[reverse]];
+                suffixMinimumOffsets[reverse] =
+                    reverse + 1 < planIndices.size()
+                        ? std::min(maximumStartOffset, suffixMinimumOffsets[reverse + 1])
+                        : maximumStartOffset;
+            }
+
+            Time cumulativeOffset = TimeStep(0);
+            for (std::size_t index = 0; index < planIndices.size(); ++index)
+            {
+                const Time maximumCumulativeOffset = suffixMinimumOffsets[index];
+                const Time remainingOffset = maximumCumulativeOffset - cumulativeOffset;
+                NS_ABORT_MSG_IF(remainingOffset < TimeStep(0),
+                                "load-aware flow starts exhausted the destination time window");
+                if (remainingOffset > TimeStep(0))
+                {
+                    startTimeRv->SetAttribute("Bound", DoubleValue(remainingOffset.GetSeconds()));
+                    cumulativeOffset += Seconds(startTimeRv->GetValue());
+                    NS_ABORT_MSG_IF(cumulativeOffset > maximumCumulativeOffset,
+                                    "load-aware flow start exceeded the destination suffix bound");
+                }
+                plans[planIndices[index]].startTime = flowStartWindowStart + cumulativeOffset;
+            }
+        }
+        return plans;
+    }
+
+    for (std::size_t index = 0; index < plans.size(); ++index)
+    {
+        auto& plan = plans[index];
+        const Time maximumStartOffset = maximumStartOffsets[index];
         if (maximumStartOffset > TimeStep(0))
         {
             Ptr<ExponentialRandomVariable> startTimeRv = CreateObject<ExponentialRandomVariable>();
@@ -181,6 +251,27 @@ BuildRandomizedUdpMatrixFlowPlans(const TrafficMatrixScenario& scenario,
     }
 
     return plans;
+}
+
+std::vector<MatrixRandomizedUdpFlowPlan>
+BuildRandomizedUdpMatrixFlowPlans(const TrafficMatrixScenario& scenario,
+                                  uint32_t pktSize,
+                                  double matrixRateScale,
+                                  double senderLinkRateGbps,
+                                  Time flowStartTime,
+                                  Time flowStopTime,
+                                  bool randomizeStartTimes,
+                                  Time flowStartMean)
+{
+    return BuildRandomizedUdpMatrixFlowPlans(scenario,
+                                             pktSize,
+                                             matrixRateScale,
+                                             senderLinkRateGbps,
+                                             flowStartTime,
+                                             flowStopTime,
+                                             randomizeStartTimes ? MatrixFlowStartMode::RANDOM
+                                                                 : MatrixFlowStartMode::ZERO,
+                                             flowStartMean);
 }
 
 void

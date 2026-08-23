@@ -17,7 +17,7 @@ MatrixStarSimHelper::MatrixStarSimHelper(std::string simName, Time start, Time s
       m_hasScenario(false),
       m_pktSize(0),
       m_matrixRateScale(1.0),
-      m_randomizeFlowStartTimes(true),
+      m_flowStartMode(MatrixFlowStartMode::RANDOM),
       m_flowStartMean(TimeStep(0))
 {
 }
@@ -53,7 +53,13 @@ MatrixStarSimHelper::SetMatrixRateScale(double scale)
 void
 MatrixStarSimHelper::SetRandomizeFlowStartTimes(bool enabled)
 {
-    m_randomizeFlowStartTimes = enabled;
+    m_flowStartMode = enabled ? MatrixFlowStartMode::RANDOM : MatrixFlowStartMode::ZERO;
+}
+
+void
+MatrixStarSimHelper::SetFlowStartMode(MatrixFlowStartMode mode)
+{
+    m_flowStartMode = mode;
 }
 
 void
@@ -76,7 +82,7 @@ MatrixStarSimHelper::CreateTraffic()
                                           m_routerRecvLinkCapacity.GetBitRate() / 1e9,
                                           m_startTime,
                                           m_stopTime,
-                                          m_randomizeFlowStartTimes,
+                                          m_flowStartMode,
                                           m_flowStartMean);
     for (const auto& plan : plans)
     {

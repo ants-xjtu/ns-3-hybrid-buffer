@@ -102,8 +102,9 @@ Options:
   --epoch-xml PATH          Add one XML epoch directly. Repeatable; relative paths resolve from the script invocation directory. With --aggregate-epochs, each PATH is a contiguous-window start. Cannot be combined with --epoch-selection-file or --kind all.
   --rng-seed N              ns-3 global RNG seed. Default: $RNG_SEED
   --rng-run N               ns-3 global RNG run/substream. Default: $RNG_RUN
-  --flow-start-mean-us US   Exponential mean per flow in microseconds, or auto. Default: $FLOW_START_MEAN_US
-  --flow-start-mode MODE    Flow start mode: random or zero. Default: $FLOW_START_MODE
+  --flow-start-mean-us US   Random-mode exponential mean or load-aware total idle budget in microseconds, or auto. Default: $FLOW_START_MEAN_US
+  --flow-start-mode MODE    Flow start mode: random, load-aware, or zero. load-aware uses
+                            sampled matrix duration times the idle fraction as the total idle budget. Default: $FLOW_START_MODE
   --matrix-mode MODE        feasible, oversubscribed_dst, balanced_incast, demand_weighted, demand_fitted, or zipf_incast. Default: $MATRIX_MODE
   --zipf-alpha A           Zipf alpha for zipf_incast. Default: $ZIPF_ALPHA
   --split-alpha A          Top row/column share for each recursive split; the bottom pair receives the remainder. Must be in [0.5, 1]. Default: $SPLIT_ALPHA
@@ -574,9 +575,9 @@ if ! [[ "$RNG_RUN" =~ ^[0-9]+$ ]]; then
 fi
 
 case "$FLOW_START_MODE" in
-  random|zero) ;;
+  random|load-aware|zero) ;;
   *)
-    echo "--flow-start-mode must be random or zero" >&2
+    echo "--flow-start-mode must be random, load-aware, or zero" >&2
     exit 1
     ;;
 esac
@@ -589,6 +590,11 @@ if [[ "$FLOW_START_MEAN_US" != "auto" ]]; then
     exit 1
   fi
   FLOW_START_MEAN_US_VALUE="$FLOW_START_MEAN_US"
+fi
+
+if [[ "$FLOW_START_MODE" == "load-aware" && "$FLOW_START_MEAN_US" != "auto" ]]; then
+  echo "--flow-start-mean-us must be auto in load-aware mode" >&2
+  exit 1
 fi
 
 if [[ -z "$EPOCH_SELECTION_STRATEGIES" ]]; then
@@ -655,6 +661,11 @@ for load in $LOADS; do
     echo "--loads values must be percentages in (0, 100]: $load" >&2
     exit 1
   fi
+  if [[ "$FLOW_START_MODE" == "load-aware" ]] &&
+     ! awk -v percent="$load" 'BEGIN { exit !(percent < 100) }'; then
+    echo "--flow-start-mode load-aware requires load percentages below 100: $load" >&2
+    exit 1
+  fi
   load_key=$(awk -v percent="$load" 'BEGIN { printf "%.12g", percent }')
   if [[ -n "${seen_loads[$load_key]+x}" ]]; then
     echo "--loads must not contain duplicate percentages: $load" >&2
@@ -712,7 +723,7 @@ print_terminal_stage() {
 }
 
 print_experiment_info() {
-  printf '[info] experiment=traffic-matrix run_mode=%s kinds=%s comparison_bms=%s ablation_bms=%s loads=%s port_rate_gbps=%s port_count=%s reduction_method=%s matrix_mode=%s split_alpha=%s split_selection=%s epoch_duration_us=%s epochs_per_output=%s aggregate_epochs=%s aggregate_epoch_count=%s epoch_sample_count=%s epoch_selection_strategies=%s rng_seed=%s rng_run=%s flow_start_mode=%s flow_start_mean_us=%s tracing=%s prepare_only=%s auto_summary=%s ablation_groups=%s auto_flow_size_cdf=%s auto_heatmap=%s parallel=%s matrix_prepare_parallel=%s\n' \
+  printf '[info] experiment=traffic-matrix run_mode=%s kinds=%s comparison_bms=%s ablation_bms=%s loads=%s port_rate_gbps=%s port_count=%s reduction_method=%s matrix_mode=%s split_alpha=%s split_selection=%s epoch_duration_us=%s epochs_per_output=%s aggregate_epochs=%s aggregate_epoch_count=%s epoch_sample_count=%s epoch_selection_strategies=%s rng_seed=%s rng_run=%s flow_start_mode=%s flow_start_value_us=%s tracing=%s prepare_only=%s auto_summary=%s ablation_groups=%s auto_flow_size_cdf=%s auto_heatmap=%s parallel=%s matrix_prepare_parallel=%s\n' \
     "$RUN_MODE" \
     "$(join_csv "${kinds_to_run[@]}")" \
     "$(join_csv "${comparison_bms[@]}")" \
@@ -752,6 +763,62 @@ load_target_gbps() {
   awk -v rate="$PORT_RATE_GBPS" -v percent="$1" 'BEGIN { printf "%.12g", rate * percent / 100.0 }'
 }
 
+matrix_duration_us_for_file() {
+  local matrix_file="$1"
+  local duration_us
+
+  if ! duration_us=$(awk '
+    $1 == "num_epochs" { num_epochs = $2 }
+    $1 == "epoch_duration_us" { epoch_duration_us = $2 }
+    END {
+      if (!(num_epochs > 0 && epoch_duration_us > 0)) exit 1
+      printf "%.12g", num_epochs * epoch_duration_us
+    }
+  ' "$matrix_file"); then
+    echo "cannot derive a positive matrix duration from $matrix_file" >&2
+    return 1
+  fi
+  printf '%s\n' "$duration_us"
+}
+
+RESOLVED_FLOW_START_MODE=""
+RESOLVED_FLOW_START_VALUE_US=""
+RESOLVED_MATRIX_DURATION_US=""
+
+resolve_flow_start_parameters() {
+  local matrix_file="$1"
+  local load_percent="$2"
+
+  RESOLVED_MATRIX_DURATION_US=$(matrix_duration_us_for_file "$matrix_file")
+  RESOLVED_FLOW_START_MODE="$FLOW_START_MODE"
+  RESOLVED_FLOW_START_VALUE_US="$FLOW_START_MEAN_US_VALUE"
+  if [[ "$FLOW_START_MODE" != "load-aware" ]]; then
+    return 0
+  fi
+
+  RESOLVED_FLOW_START_MODE="load-aware"
+  if ! RESOLVED_FLOW_START_VALUE_US=$(
+    awk -v duration="$RESOLVED_MATRIX_DURATION_US" -v percent="$load_percent" '
+      BEGIN {
+        total_idle = duration * (100.0 - percent) / 100.0
+        if (!(total_idle > 0)) exit 1
+        printf "%.12g", total_idle
+      }
+    '
+  ); then
+    echo "cannot derive a positive load-aware flow start value for load $load_percent%" >&2
+    return 1
+  fi
+}
+
+flow_start_value_label() {
+  if [[ "$1" == "load-aware" ]]; then
+    printf "total_idle_us"
+  else
+    printf "mean_us"
+  fi
+}
+
 rate_load_dir_name() {
   printf '%sG-%s%%\n' "$(format_number "$PORT_RATE_GBPS")" "$(format_number "$1")"
 }
@@ -760,19 +827,72 @@ reduction_method_suffix() {
   printf '%s\n' "-reduce-$REDUCTION_METHOD"
 }
 
-matrix_variant_dir_name() {
-  local variant
-  if [[ "$MATRIX_MODE" == "zipf_incast" ]]; then
-    variant="zipf-a$(format_number "$ZIPF_ALPHA")"
-  elif [[ "$MATRIX_MODE" == "demand_weighted" ]]; then
-    variant="demand-weighted-m$(format_number "$UNIFORM_MIX")"
-  elif [[ "$MATRIX_MODE" == "demand_fitted" ]]; then
-    variant="demand-fitted-m$(format_number "$UNIFORM_MIX")-d$(format_number "$DESTINATION_UNIFORM_MIX")"
-  else
-    variant="$MATRIX_MODE"
+matrix_month_dir_name() {
+  local input_file_list="$1"
+  local xml_path
+  local xml_name
+  local joined
+  local months=()
+  declare -A seen_months=()
+
+  if [[ ! -s "$input_file_list" ]]; then
+    echo "cannot derive matrix month from empty XML file list: $input_file_list" >&2
+    return 1
   fi
-  printf "%s%s%s%s%s\n" "$variant" "$(reduction_method_suffix)" \
-    "$(split_alpha_suffix)" "$(split_selection_suffix)" "$(epoch_aggregation_suffix)"
+  while IFS= read -r xml_path; do
+    [[ -z "$xml_path" ]] && continue
+    xml_name=${xml_path##*/}
+    if [[ "$xml_name" =~ ([0-9]{6})[0-9]{2}-[0-9]{4} ]]; then
+      seen_months["${BASH_REMATCH[1]}"]=1
+    else
+      echo "cannot derive a YYYYMM month from XML path: $xml_path" >&2
+      return 1
+    fi
+  done < "$input_file_list"
+  mapfile -t months < <(printf '%s\n' "${!seen_months[@]}" | LC_ALL=C sort)
+  if [[ "${#months[@]}" -eq 0 ]]; then
+    echo "cannot derive matrix month from XML file list: $input_file_list" >&2
+    return 1
+  fi
+  if [[ "${#months[@]}" -eq 1 ]]; then
+    printf 'month-%s\n' "${months[0]}"
+    return 0
+  fi
+  joined=$(IFS=-; printf '%s' "${months[*]}")
+  printf 'months-%s\n' "$joined"
+}
+
+
+matrix_transform_dir_name() {
+  local kind="$1"
+  local original_port_count
+  local target_port_count="$PORT_COUNT"
+  local transform
+
+  original_port_count=$(original_port_count_for_kind "$kind")
+  if [[ "$target_port_count" == "0" ]]; then
+    target_port_count="$original_port_count"
+  fi
+  transform="ports-$target_port_count"
+  if (( target_port_count < original_port_count )); then
+    transform+="-reduce-$REDUCTION_METHOD"
+  elif (( target_port_count > original_port_count )); then
+    transform+="-split-a$(format_number "$SPLIT_ALPHA")"
+    if [[ "$SPLIT_SELECTION" != "heat" ]]; then
+      transform+="-split-$SPLIT_SELECTION"
+    fi
+  fi
+  transform+="$(epoch_aggregation_suffix)"
+  printf '%s\n' "$transform"
+}
+
+matrix_variant_dir_name() {
+  local kind="$1"
+  local input_file_list="$2"
+
+  printf '%s/%s\n' \
+    "$(matrix_month_dir_name "$input_file_list")" \
+    "$(matrix_transform_dir_name "$kind")"
 }
 
 split_alpha_suffix() {
@@ -1018,6 +1138,7 @@ matrix_cache_config_text() {
 input_dir=$input_dir
 input_file_list=$input_file_list
 input_file_list_sha256=$input_file_list_hash
+matrix_month_feature=$(matrix_month_dir_name "$input_file_list")
 epoch_seed=$EPOCH_SEED
 epoch_sample_count=$EPOCH_SAMPLE_COUNT
 aggregate_epochs=$AGGREGATE_EPOCHS
@@ -1212,8 +1333,15 @@ run_case() {
   fi
   local bm_profile="${BM_PROFILE[$bm]}"
   local default_traffic_class
+  local resolved_flow_start_mode
+  local resolved_flow_start_value_us
+  local resolved_matrix_duration_us
 
   default_traffic_class=$(traffic_class_for_bm_profile "$bm_profile")
+  resolve_flow_start_parameters "$matrix_file" "$load_percent"
+  resolved_flow_start_mode="$RESOLVED_FLOW_START_MODE"
+  resolved_flow_start_value_us="$RESOLVED_FLOW_START_VALUE_US"
+  resolved_matrix_duration_us="$RESOLVED_MATRIX_DURATION_US"
 
   mkdir -p "$target_dir"
   echo "RUNNING" > "$target_dir/case.status"
@@ -1230,6 +1358,9 @@ run_case() {
     echo "epoch_selection_file=${EPOCH_SELECTION_FILE:-<none>}"
     echo "flow_start_mean_us=$FLOW_START_MEAN_US"
     echo "flow_start_mode=$FLOW_START_MODE"
+    echo "resolved_flow_start_value_us=$resolved_flow_start_value_us"
+    echo "resolved_flow_start_mode=$resolved_flow_start_mode"
+    echo "matrix_duration_us=$resolved_matrix_duration_us"
     echo "epoch_xml_paths=${EPOCH_XML_PATHS[*]:-<none>}"
     echo "epoch_sample_count=$EPOCH_SAMPLE_COUNT"
     echo "aggregate_epochs=$AGGREGATE_EPOCHS"
@@ -1251,9 +1382,9 @@ run_case() {
     "--SimName=$sim_name"
     "--OutputDir=$target_dir"
     "--MatrixFile=$matrix_file"
-    "--FlowStartMeanUs=$FLOW_START_MEAN_US_VALUE"
+    "--FlowStartMeanUs=$resolved_flow_start_value_us"
     "--MatrixKind=$matrix_kind"
-    "--FlowStartMode=$FLOW_START_MODE"
+    "--FlowStartMode=$resolved_flow_start_mode"
     "--bm=${bm,,}"
     "--TopologyYaml=$topology_yaml"
     "--PortRateGbps=$PORT_RATE_GBPS"
@@ -1279,6 +1410,9 @@ run_case() {
     printf '[run] group=%s scenario=%s kind=%s strategy=%s bm=%s load=%s%% target=%sGbps output=%s\n' \
       "$ACTIVE_RUN_GROUP" "$kind" "$kind" "$selection_strategy" "$bm" "$load_percent" \
       "$(load_target_gbps "$load_percent")" "$target_dir"
+    printf '[flow-start] requested_mode=%s resolved_mode=%s load=%s%% matrix_duration_us=%s %s=%s\n' \
+      "$FLOW_START_MODE" "$resolved_flow_start_mode" "$load_percent" \
+      "$resolved_matrix_duration_us" "$(flow_start_value_label "$resolved_flow_start_mode")" "$resolved_flow_start_value_us"
     printf '  %q' "${cmd[@]}"
     printf '\n'
     printf '[stage:simulation-run] group=%s scenario=%s status=start kind=%s strategy=%s bm=%s load=%s%% output=%s\n' \
@@ -1634,8 +1768,9 @@ declare -A SHARED_XML_SELECTION_SOURCES
 matrix_dir_for_kind_load() {
   local kind="$1"
   local load="$2"
+  local input_file_list="$3"
 
-  echo "$MATRIX_BASE/$kind/$(matrix_variant_dir_name)/$(rate_load_dir_name "$load")"
+  echo "$MATRIX_BASE/$kind/$(matrix_variant_dir_name "$kind" "$input_file_list")/$(rate_load_dir_name "$load")"
 }
 
 prepare_matrix_files() {
@@ -1646,7 +1781,7 @@ prepare_matrix_files() {
   local input_file_list="$4"
   target_load=$(load_ratio "$load")
   local matrix_dir
-  matrix_dir=$(matrix_dir_for_kind_load "$kind" "$load")
+  matrix_dir=$(matrix_dir_for_kind_load "$kind" "$load" "$input_file_list")
   local work_dir="$matrix_dir/convert-work.${BASHPID:-$$}"
   local generated_parts=()
 
@@ -1915,7 +2050,7 @@ prepare_shared_epoch_selection() {
     return 1
   fi
 
-  reference_matrix_dir=$(matrix_dir_for_kind_load "$kind" "$reference_load")
+  reference_matrix_dir=$(matrix_dir_for_kind_load "$kind" "$reference_load" "$input_file_list")
   reference_selection_file="$reference_matrix_dir/sampled-parts-${selection_strategy}.txt"
   if [[ ! -s "$reference_selection_file" || ! -s "$reference_matrix_dir/sampled-matrix.txt" ]]; then
     echo "reference load matrix preparation is incomplete: $reference_matrix_dir" >&2
@@ -1923,7 +2058,7 @@ prepare_shared_epoch_selection() {
   fi
 
   for load in $LOADS; do
-    matrix_dir=$(matrix_dir_for_kind_load "$kind" "$load")
+    matrix_dir=$(matrix_dir_for_kind_load "$kind" "$load" "$input_file_list")
     selection_file="$matrix_dir/sampled-parts-${selection_strategy}.txt"
     if [[ ! -s "$matrix_dir/sampled-matrix.txt" ]] ||
        ! cmp -s "$reference_selection_file" "$selection_file"; then
@@ -1966,7 +2101,7 @@ plot_scenario_traffic_matrix_heatmaps() {
 
   if {
     for load in $LOADS; do
-      matrix_dir="$MATRIX_BASE/$kind/$(matrix_variant_dir_name)/$(rate_load_dir_name "$load")"
+      matrix_dir=$(matrix_dir_for_kind_load "$kind" "$load" "$input_file_list")
       output_dir="$heatmap_root/$(rate_load_dir_name "$load")"
       heatmap_cmd=(
         python3
@@ -2204,6 +2339,10 @@ run_kind_load_group() {
   fi
   if [[ "$PREPARE_ONLY" == "1" ]]; then
     use_shared_epoch_selection "$matrix_dir" "$selection_strategy" "$shared_selection_file"
+    resolve_flow_start_parameters "$matrix_dir/sampled-matrix.txt" "$load"
+    printf '[flow-start] requested_mode=%s resolved_mode=%s load=%s%% matrix_duration_us=%s %s=%s\n' \
+      "$FLOW_START_MODE" "$RESOLVED_FLOW_START_MODE" "$load" \
+      "$RESOLVED_MATRIX_DURATION_US" "$(flow_start_value_label "$RESOLVED_FLOW_START_MODE")" "$RESOLVED_FLOW_START_VALUE_US"
     printf '[stage:simulation-load] group=%s scenario=%s status=done kind=%s strategy=%s load=%s%% target=%sGbps prepared=1 output=%s\n' \
       "$ACTIVE_RUN_GROUP" "$kind" "$kind" "$selection_strategy" "$load" "$(load_target_gbps "$load")" "$matrix_dir"
     return 0
@@ -2311,7 +2450,7 @@ write_scenario_epoch_manifests() {
         printf "%s\t%s\t%s\n" \
           "$load" \
           "$part_name" \
-          "$MATRIX_BASE/$kind/$(matrix_variant_dir_name)/$(rate_load_dir_name "$load")/$part_name"
+          "$(matrix_dir_for_kind_load "$kind" "$load" "$shared_xml_selection_file")/$part_name"
       done < "$shared_selection_file"
     done
   } > "$scenario_root/selected-epochs-by-load.tsv"

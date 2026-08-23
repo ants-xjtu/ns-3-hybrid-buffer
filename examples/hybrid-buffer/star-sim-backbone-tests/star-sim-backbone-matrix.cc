@@ -195,7 +195,7 @@ PrintGeneratedTrafficPlans(const ns3::hb::TrafficMatrixScenario& scenario,
                            double senderLinkRateGbps,
                            Time flowStartTime,
                            Time flowStopTime,
-                           bool randomizeStartTimes,
+                           ns3::hb::MatrixFlowStartMode flowStartMode,
                            Time flowStartMean,
                            const std::string& outputDir)
 {
@@ -205,7 +205,7 @@ PrintGeneratedTrafficPlans(const ns3::hb::TrafficMatrixScenario& scenario,
                                                                   senderLinkRateGbps,
                                                                   flowStartTime,
                                                                   flowStopTime,
-                                                                  randomizeStartTimes,
+                                                                  flowStartMode,
                                                                   flowStartMean);
 
     std::ofstream flowCsv;
@@ -364,9 +364,10 @@ main(int argc, char* argv[])
     cmd.AddValue("DrainGuardUs",
                  "Extra drain guard time after the last traffic epoch in microseconds.",
                  drainGuardUs);
-    cmd.AddValue("FlowStartMode", "Flow start mode: random or zero.", flowStartMode);
+    cmd.AddValue("FlowStartMode", "Flow start mode: random, load-aware, or zero.", flowStartMode);
     cmd.AddValue("FlowStartMeanUs",
-                 "Mean flow start offset in microseconds; 0 selects the automatic mean.",
+                 "Mean flow start offset in microseconds; 0 selects the automatic random mean, "
+                 "while load-aware requires a positive total idle budget.",
                  flowStartMeanUs);
     cmd.AddValue("EnableTracing", "Enable the normal star-sim tracing path.", enableTracing);
     cmd.Parse(argc, argv);
@@ -378,11 +379,29 @@ main(int argc, char* argv[])
 
     NS_ABORT_MSG_IF(matrixFile.empty(), "MatrixFile is required");
     NS_ABORT_MSG_IF(portRateGbps <= 0.0, "PortRateGbps must be positive");
-    NS_ABORT_MSG_IF(flowStartMode != "random" && flowStartMode != "zero",
-                    "FlowStartMode must be random or zero");
+    NS_ABORT_MSG_IF(flowStartMode != "random" && flowStartMode != "load-aware" &&
+                        flowStartMode != "zero",
+                    "FlowStartMode must be random, load-aware, or zero");
     NS_ABORT_MSG_IF(!std::isfinite(flowStartMeanUs) || flowStartMeanUs < 0.0,
                     "FlowStartMeanUs must be finite and non-negative");
-    const bool randomizeFlowStartTimes = flowStartMode == "random";
+    if (flowStartMode == "load-aware")
+    {
+        NS_ABORT_MSG_IF(flowStartMeanUs <= 0.0,
+                        "FlowStartMeanUs must be positive in load-aware mode");
+    }
+    ns3::hb::MatrixFlowStartMode parsedFlowStartMode;
+    if (flowStartMode == "random")
+    {
+        parsedFlowStartMode = ns3::hb::MatrixFlowStartMode::RANDOM;
+    }
+    else if (flowStartMode == "load-aware")
+    {
+        parsedFlowStartMode = ns3::hb::MatrixFlowStartMode::LOAD_AWARE;
+    }
+    else
+    {
+        parsedFlowStartMode = ns3::hb::MatrixFlowStartMode::ZERO;
+    }
     const Time flowStartMean = Seconds(flowStartMeanUs / 1e6);
 
     const auto originalScenario = ns3::hb::LoadTrafficMatrixScenario(matrixFile);
@@ -438,7 +457,7 @@ main(int argc, char* argv[])
         simHelper.SetOutputDir(outputDir);
     }
     simHelper.SetMatrixRateScale(matrixRateScale);
-    simHelper.SetRandomizeFlowStartTimes(randomizeFlowStartTimes);
+    simHelper.SetFlowStartMode(parsedFlowStartMode);
     simHelper.SetFlowStartMean(flowStartMean);
     PrintGeneratedTrafficPlans(scenario,
                                pktSize,
@@ -447,7 +466,7 @@ main(int argc, char* argv[])
                                effectivePortRateGbps,
                                simStart,
                                simStop,
-                               randomizeFlowStartTimes,
+                               parsedFlowStartMode,
                                flowStartMean,
                                outputDir);
     ConfigBufferManagement(simHelper, bm, !topologyYaml.empty());

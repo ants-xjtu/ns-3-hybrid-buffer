@@ -94,8 +94,10 @@ Options:
   --scale-window-us N       Scaling window in microseconds. Default: $SCALE_WINDOW_US
   --min-total-bytes N       Minimum bytes per sampled segment. Default: $MIN_TOTAL_BYTES
   --seed N                  Sampling seed. Default: $SEED
-  --flow-start-mode MODE    Flow start offset mode: random or zero. Default: $FLOW_START_MODE
-  --flow-start-mean-us US   Exponential offset mean in microseconds, or auto. Default: $FLOW_START_MEAN_US
+  --flow-start-mode MODE    Flow start offset mode: random, load-aware, or zero.
+                            load-aware passes total trace duration times the idle fraction as the total idle budget.
+                            Default: $FLOW_START_MODE
+  --flow-start-mean-us US   Random-mode exponential offset mean or load-aware total idle budget in microseconds, or auto. Default: $FLOW_START_MEAN_US
   --parallel N              Maximum concurrent runs in comparison/ablation mode. In all mode,
                             every BM x load task is started concurrently. Default: $PARALLEL
   --summary-parallel N      Workers for summary data and for each concurrent plot substage.
@@ -402,9 +404,9 @@ if ! [[ "$HASH_TIME_SLICE_US" =~ ^[0-9]+$ ]]; then
 fi
 
 case "$FLOW_START_MODE" in
-  random|zero) ;;
+  random|load-aware|zero) ;;
   *)
-    echo "--flow-start-mode must be random or zero" >&2
+    echo "--flow-start-mode must be random, load-aware, or zero" >&2
     exit 1
     ;;
 esac
@@ -518,6 +520,17 @@ done
 if [[ "$END_LOAD_PERCENT" -lt "$START_LOAD_PERCENT" ]]; then
   echo "--end-load-percent must be >= --start-load-percent" >&2
   exit 1
+fi
+
+if [[ "$FLOW_START_MODE" == "load-aware" ]]; then
+  if [[ "$FLOW_START_MEAN_US" != "auto" ]]; then
+    echo "--flow-start-mean-us must be auto in load-aware mode" >&2
+    exit 1
+  fi
+  if [[ "$END_LOAD_PERCENT" -ge 100 ]]; then
+    echo "--flow-start-mode load-aware requires load percentages below 100" >&2
+    exit 1
+  fi
 fi
 
 if [[ "$SKIP_GENERATE" == "0" ]]; then

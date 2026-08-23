@@ -1260,7 +1260,7 @@ class ConvertSndlibXmlToBackboneMatrixTest(unittest.TestCase):
         self.assertIn("0,107,105,2", summary)
         self.assertIn("internal_traffic_gbps", internal)
 
-    def test_drops_coldest_nodes_using_heat_across_all_epochs(self):
+    def test_drops_coldest_nodes_using_heat_across_all_epochs_and_preserves_source_order(self):
         spec = importlib.util.spec_from_file_location(
             "convert_sndlib_xml_to_backbone_matrix", SCRIPT
         )
@@ -1270,26 +1270,26 @@ class ConvertSndlibXmlToBackboneMatrixTest(unittest.TestCase):
 
         node_ids = ["a", "b", "c", "d"]
         first = [
-            [0.0, 10.0, 0.0, 0.0],
+            [0.0, 0.0, 20.0, 0.0],
             [0.0, 0.0, 0.0, 0.0],
-            [0.0, 0.0, 0.0, 2.0],
+            [0.0, 0.0, 0.0, 0.0],
             [0.0, 0.0, 0.0, 0.0],
         ]
         second = [
             [0.0, 0.0, 0.0, 0.0],
             [0.0, 0.0, 0.0, 0.0],
-            [0.0, 0.0, 0.0, 20.0],
+            [0.0, 0.0, 0.0, 5.0],
             [0.0, 0.0, 0.0, 0.0],
         ]
         mapping, reduced, dropped, heat = module.drop_coldest_traffic_nodes(
             node_ids, [first, second], 2
         )
 
-        self.assertEqual(mapping, [-1, -1, 0, 1])
-        self.assertEqual(heat, [10.0, 10.0, 22.0, 22.0])
-        self.assertEqual(reduced[0], [[0.0, 2.0], [0.0, 0.0]])
-        self.assertEqual(reduced[1], [[0.0, 20.0], [0.0, 0.0]])
-        self.assertEqual(dropped, [10.0, 0.0])
+        self.assertEqual(mapping, [0, -1, 1, -1])
+        self.assertEqual(heat, [20.0, 0.0, 25.0, 5.0])
+        self.assertEqual(reduced[0], [[0.0, 20.0], [0.0, 0.0]])
+        self.assertEqual(reduced[1], [[0.0, 0.0], [0.0, 0.0]])
+        self.assertEqual(dropped, [0.0, 5.0])
 
     def test_target_port_count_defaults_to_dropping_coldest_nodes(self):
         node_ids = ["a", "b", "c", "d"]

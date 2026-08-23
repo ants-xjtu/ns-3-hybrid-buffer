@@ -64,12 +64,13 @@ class TrafficMatrixHotspotDistributionTest(unittest.TestCase):
             ) as handle:
                 rows = list(csv.DictReader(handle))
             self.assertTrue((output_dir / "hotspot-share-distribution.png").is_file())
-            self.assertEqual(rows[0]["port_index"], "1")
-            self.assertEqual(rows[0]["average_ingress_gbps"], "100")
+            self.assertEqual([row["port_index"] for row in rows], ["0", "1"])
+            self.assertEqual([row["rank"] for row in rows], ["2", "1"])
+            self.assertEqual(rows[0]["average_ingress_gbps"], "30")
             self.assertEqual(rows[0]["port_egress_rate_gbps"], "100")
-            self.assertEqual(rows[0]["egress_load_percent"], "100")
-            self.assertEqual(rows[1]["port_index"], "0")
-            self.assertEqual(rows[1]["egress_load_percent"], "30")
+            self.assertEqual(rows[0]["egress_load_percent"], "30")
+            self.assertEqual(rows[1]["average_ingress_gbps"], "100")
+            self.assertEqual(rows[1]["egress_load_percent"], "100")
 
 
 if __name__ == "__main__":

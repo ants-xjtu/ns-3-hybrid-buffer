@@ -337,9 +337,11 @@ main(int argc, char* argv[])
                  "Extra drain guard time after the last traffic event in microseconds.",
                  drainGuardUs);
     cmd.AddValue("Enable8Qos", "Map UDP destination ports across 8 traffic classes.", enable8Qos);
-    cmd.AddValue("FlowStartMode", "Flow start offset mode: random or zero.", flowStartMode);
+    cmd.AddValue("FlowStartMode",
+                 "Flow start offset mode: random, load-aware, or zero.",
+                 flowStartMode);
     cmd.AddValue("FlowStartMeanUs",
-                 "Exponential flow start offset mean in microseconds; 0 selects auto.",
+                 "Flow start mean or load-aware total idle budget in microseconds; 0 selects auto.",
                  flowStartMeanUs);
     cmd.AddValue("DefaultTrafficClass",
                  "Traffic class used when Enable8Qos is false.",
@@ -361,10 +363,13 @@ main(int argc, char* argv[])
     NS_ABORT_MSG_IF(portRateGbps <= 0.0, "PortRateGbps must be positive");
 
     ns3::hb::TopologyYamlConfig topologyConfig;
-    NS_ABORT_MSG_IF(flowStartMode != "random" && flowStartMode != "zero",
-                    "FlowStartMode must be random or zero");
+    NS_ABORT_MSG_IF(flowStartMode != "random" && flowStartMode != "load-aware" &&
+                        flowStartMode != "zero",
+                    "FlowStartMode must be random, load-aware, or zero");
     NS_ABORT_MSG_IF(!std::isfinite(flowStartMeanUs) || flowStartMeanUs < 0.0,
                     "FlowStartMeanUs must be finite and non-negative");
+    NS_ABORT_MSG_IF(flowStartMode == "load-aware" && flowStartMeanUs <= 0.0,
+                    "FlowStartMeanUs must be positive in load-aware mode");
     const bool randomizeFlowStartTimes = flowStartMode == "random";
     bool hasTopologyYaml = false;
     if (!topologyYaml.empty())
@@ -415,6 +420,7 @@ main(int argc, char* argv[])
     simHelper.SetPktSize(pktSize);
     simHelper.SetAggregateFlows(aggregate);
     simHelper.SetRandomizeFlowStartTimes(randomizeFlowStartTimes);
+    simHelper.SetLoadAwareFlowStartTimes(flowStartMode == "load-aware");
     simHelper.SetFlowStartMean(MicroSeconds(flowStartMeanUs));
     simHelper.SetTrafficClassPolicy(enable8Qos, defaultTrafficClass);
     if (!outputDir.empty())

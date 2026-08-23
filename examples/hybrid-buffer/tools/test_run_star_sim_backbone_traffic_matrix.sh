@@ -17,6 +17,14 @@ if [[ -z "$XML_PATH" ]]; then
   exit 1
 fi
 
+XML_NAME=${XML_PATH##*/}
+if [[ "$XML_NAME" =~ ([0-9]{6})[0-9]{2}-[0-9]{4} ]]; then
+  EXPECTED_MONTH=${BASH_REMATCH[1]}
+else
+  echo "cannot derive fixture month from $XML_NAME" >&2
+  exit 1
+fi
+
 assert_compact_terminal_output() {
   local output_log="$1"
   local label="$2"
@@ -91,8 +99,8 @@ run_group_test() {
     split_args=(--split-alpha 0.6 --split-selection receive)
     split_selection="receive"
     split_alpha="0.6"
-    flow_start_args=(--flow-start-mode zero)
-    flow_start_mode="zero"
+    flow_start_args=(--flow-start-mode load-aware)
+    flow_start_mode="load-aware"
   else
     other_group=comparison
     flow_start_mean_args=(--flow-start-mean-us 50)
@@ -126,7 +134,7 @@ run_group_test() {
   grep -Fq "split_alpha=$split_alpha" "$stdout_log"
   grep -Fq "split_selection=$split_selection" "$stdout_log"
   grep -Fq "flow_start_mode=$flow_start_mode" "$stdout_log"
-  grep -Fq "flow_start_mean_us=$flow_start_mean_us" "$stdout_log"
+  grep -Fq "flow_start_value_us=$flow_start_mean_us" "$stdout_log"
   grep -Fq "reduction_method=drop-coldest" "$stdout_log"
   grep -Fqx "[stage:all-pipelines] group=$group status=done" "$stdout_log"
   if grep -q "group=$other_group" "$stdout_log"; then
@@ -146,6 +154,12 @@ run_group_test() {
   grep -Eq "^\[stage:simulation\] group=$group scenario=germany17 status=done " "$pipeline_log"
   grep -Eq "^\[stage:simulation-load\] group=$group scenario=germany17 status=start " "$pipeline_log"
   grep -Eq "^\[stage:simulation-load\] group=$group scenario=germany17 status=done " "$pipeline_log"
+  if [[ "$flow_start_mode" == "load-aware" ]]; then
+    grep -Fq '[flow-start] requested_mode=load-aware resolved_mode=load-aware load=30% matrix_duration_us=1000 total_idle_us=700' \
+      "$pipeline_log"
+    grep -Fq '[flow-start] requested_mode=load-aware resolved_mode=load-aware load=40% matrix_duration_us=1000 total_idle_us=600' \
+      "$pipeline_log"
+  fi
 
   preparation_log=$(find "$group_root/results" -type f -name matrix-preparation.log -print -quit)
   if [[ -z "$preparation_log" || ! -s "$preparation_log" ]]; then
@@ -169,6 +183,19 @@ run_group_test() {
   grep -Fq "split_selection=$split_selection" "$cache_config"
   grep -Fq "split_method=recursive-row-column-v1" "$cache_config"
   grep -Fq "reduction_method=drop-coldest" "$cache_config"
+  grep -Fqx "matrix_month_feature=month-$EXPECTED_MONTH" "$cache_config"
+  if [[ "$cache_config" != *"/month-$EXPECTED_MONTH/ports-18-split-a$split_alpha"* ]]; then
+    echo "expanded matrix cache path is missing port count or split parameters" >&2
+    exit 1
+  fi
+  if [[ "$cache_config" == *"reduce-"* ]]; then
+    echo "expanded matrix cache path unexpectedly contains reduce" >&2
+    exit 1
+  fi
+  if [[ "$cache_config" == *"oversubscribed_dst"* ]]; then
+    echo "matrix cache path still contains the matrix mode" >&2
+    exit 1
+  fi
   grep -Fq "split_method=recursive-row-column-v1" "$preparation_log"
   grep -Fq "reduction_method=drop-coldest" "$preparation_log"
   recursive_map="$(dirname "$cache_config")/expanded-port-map.csv"
@@ -182,10 +209,6 @@ run_group_test() {
   fi
   if [[ "$split_selection" == "heat" && "$cache_config" == *"split-receive"* ]]; then
     echo "default heat split selection unexpectedly changed matrix cache path" >&2
-    exit 1
-  fi
-  if [[ "$cache_config" != *"reduce-drop-coldest"* ]]; then
-    echo "default reduction method is missing from matrix cache path" >&2
     exit 1
   fi
   if [[ "$cache_config" != *"split-a$split_alpha"* ]]; then
@@ -307,6 +330,12 @@ run_reduction_test() {
   cache_config=$(find "$test_dir/matrix" -type f -name cache-config.txt -print -quit)
   matrix_dir=$(dirname "$cache_config")
   grep -Fq "reduction_method=drop-coldest" "$cache_config"
+  grep -Fqx "matrix_month_feature=month-$EXPECTED_MONTH" "$cache_config"
+  if [[ "$cache_config" != *"/month-$EXPECTED_MONTH/ports-15-reduce-drop-coldest/"* ||
+        "$cache_config" == *"split-"* || "$cache_config" == *"oversubscribed_dst"* ]]; then
+    echo "reduction cache path must contain ports/reduce but no split or matrix mode" >&2
+    exit 1
+  fi
   grep -Fqx "num_ports 15" "$matrix_dir/matrix.txt"
   grep -Fqx "logical_port,host_index,host_id,retained,node_heat_gbps" \
     < <(head -1 "$matrix_dir/reduced-port-map.csv")
@@ -360,7 +389,27 @@ run_invalid_flow_start_mode_test() {
     echo "expected invalid flow start mode to fail" >&2
     exit 1
   fi
-  grep -Fq -- "--flow-start-mode must be random or zero" "$stderr_log"
+  grep -Fq -- "--flow-start-mode must be random, load-aware, or zero" "$stderr_log"
+}
+
+run_invalid_load_aware_flow_start_test() {
+  local stdout_log="$TEST_ROOT/invalid-load-aware-flow-start.stdout.log"
+  local stderr_log="$TEST_ROOT/invalid-load-aware-flow-start.stderr.log"
+
+  if bash "$RUNNER" --flow-start-mode load-aware --flow-start-mean-us 50 \
+      >"$stdout_log" 2>"$stderr_log"; then
+    echo "expected load-aware mode with an explicit mean to fail" >&2
+    exit 1
+  fi
+  grep -Fq -- "--flow-start-mean-us must be auto in load-aware mode" "$stderr_log"
+
+  if bash "$RUNNER" --flow-start-mode load-aware --loads 100 \
+      >"$stdout_log" 2>"$stderr_log"; then
+    echo "expected load-aware mode with 100 percent load to fail" >&2
+    exit 1
+  fi
+  grep -Fq -- "--flow-start-mode load-aware requires load percentages below 100: 100" \
+    "$stderr_log"
 }
 
 run_invalid_flow_start_mean_test() {
@@ -393,6 +442,7 @@ run_invalid_reduction_method_test
 run_invalid_split_alpha_test
 run_invalid_split_selection_test
 run_invalid_flow_start_mode_test
+run_invalid_load_aware_flow_start_test
 run_invalid_flow_start_mean_test
 run_reduction_test
 run_group_test comparison

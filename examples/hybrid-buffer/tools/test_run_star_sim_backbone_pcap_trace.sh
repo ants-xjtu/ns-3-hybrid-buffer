@@ -27,8 +27,8 @@ bash "$RUNNER" \
   --destination-key prefix-ecmp \
   --ecmp-width 8 \
   --hash-time-slice-us 100 \
-  --flow-start-mode zero \
-  --flow-start-mean-us 50 \
+  --flow-start-mode load-aware \
+  --flow-start-mean-us auto \
   --summary-parallel 3 \
   --auto-summary \
   --ablation-groups \
@@ -66,7 +66,7 @@ fi
 
 grep -Eq '^\[info\] experiment=pcap-trace run_mode=all .*comparison_bms=dt,themis-portwise ablation_bms=dt-spill ' \
   "$TEST_ROOT/stdout.log"
-grep -Fq 'flow_start_mode=zero flow_start_mean_us=50' "$TEST_ROOT/stdout.log"
+grep -Fq 'flow_start_mode=load-aware flow_start_mean_us=auto' "$TEST_ROOT/stdout.log"
 grep -Fq 'summary_parallel=3' "$TEST_ROOT/stdout.log"
 grep -Eq '^\[stage:all-pipelines\] group=all status=done elapsed_s=[0-9]+[.][0-9][0-9][0-9]$' \
   "$TEST_ROOT/stdout.log"
@@ -112,8 +112,8 @@ for log_file in "$comparison_log" "$ablation_log"; do
   grep -Eq -- '--destination-key +prefix-ecmp' "$log_file"
   grep -Eq -- '--ecmp-width +8' "$log_file"
   grep -Eq -- '--hash-time-slice-us +100' "$log_file"
-  grep -Eq -- '--flow-start-mode +zero' "$log_file"
-  grep -Eq -- '--flow-start-mean-us +50' "$log_file"
+  grep -Eq -- '--flow-start-mode +load-aware' "$log_file"
+  grep -Eq -- '--flow-start-mean-us +auto' "$log_file"
   grep -Eq -- '--summary-parallel +3' "$log_file"
   grep -Fq '[planned]' "$log_file"
 done
@@ -156,7 +156,23 @@ if bash "$RUNNER" --flow-start-mode delayed >"$TEST_ROOT/invalid-mode.stdout" 2>
   echo "invalid flow start mode was accepted" >&2
   exit 1
 fi
-grep -Fq -- '--flow-start-mode must be random or zero' "$TEST_ROOT/invalid-mode.stderr"
+grep -Fq -- '--flow-start-mode must be random, load-aware, or zero' "$TEST_ROOT/invalid-mode.stderr"
+
+if bash "$RUNNER" --flow-start-mode load-aware --flow-start-mean-us 50 \
+    >"$TEST_ROOT/load-aware-mean.stdout" 2>"$TEST_ROOT/load-aware-mean.stderr"; then
+  echo "load-aware mode accepted an explicit flow start mean" >&2
+  exit 1
+fi
+grep -Fq -- '--flow-start-mean-us must be auto in load-aware mode' \
+  "$TEST_ROOT/load-aware-mean.stderr"
+
+if bash "$RUNNER" --flow-start-mode load-aware --end-load-percent 100 \
+    >"$TEST_ROOT/load-aware-full-load.stdout" 2>"$TEST_ROOT/load-aware-full-load.stderr"; then
+  echo "load-aware mode accepted a 100 percent load" >&2
+  exit 1
+fi
+grep -Fq -- '--flow-start-mode load-aware requires load percentages below 100' \
+  "$TEST_ROOT/load-aware-full-load.stderr"
 
 for value in 0 -1 nan inf bad; do
   if bash "$RUNNER" --flow-start-mean-us "$value" \

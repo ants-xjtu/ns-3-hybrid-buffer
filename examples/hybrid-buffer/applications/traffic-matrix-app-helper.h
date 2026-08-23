@@ -37,8 +37,25 @@ struct MatrixRandomizedUdpFlowPlan
     uint64_t targetWireBytes;
 };
 
+enum class MatrixFlowStartMode
+{
+    RANDOM,
+    ZERO,
+    LOAD_AWARE,
+};
+
 std::vector<MatrixUdpFlowPlan> BuildUdpMatrixFlowPlans(const TrafficMatrixScenario& scenario,
                                                        uint32_t pktSize);
+
+std::vector<MatrixRandomizedUdpFlowPlan> BuildRandomizedUdpMatrixFlowPlans(
+    const TrafficMatrixScenario& scenario,
+    uint32_t pktSize,
+    double matrixRateScale,
+    double senderLinkRateGbps,
+    Time flowStartTime,
+    Time flowStopTime,
+    MatrixFlowStartMode flowStartMode,
+    Time flowStartMean);
 
 std::vector<MatrixRandomizedUdpFlowPlan> BuildRandomizedUdpMatrixFlowPlans(
     const TrafficMatrixScenario& scenario,

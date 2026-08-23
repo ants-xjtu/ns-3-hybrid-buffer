@@ -274,6 +274,28 @@ RunMatrixDestinationStartSelfTest()
         NS_ABORT_MSG_IF(plan.startTime != Seconds(0),
                         "expected every flow to start at simulation time zero");
     }
+
+    auto loadAwareScenario = scenario;
+    loadAwareScenario.epochs[0].rateGbps[0][2] = 10.0;
+    loadAwareScenario.epochs[0].rateGbps[1][2] = 90.0;
+    const auto loadAwarePlans =
+        ns3::hb::BuildRandomizedUdpMatrixFlowPlans(loadAwareScenario,
+                                                   1000,
+                                                   1.0,
+                                                   100.0,
+                                                   Seconds(0),
+                                                   MicroSeconds(200),
+                                                   ns3::hb::MatrixFlowStartMode::LOAD_AWARE,
+                                                   MicroSeconds(40));
+    NS_ABORT_MSG_IF(loadAwarePlans.size() != 2,
+                    "expected two destination-grouped load-aware plans");
+    NS_ABORT_MSG_IF(loadAwarePlans[0].dstId != 2 || loadAwarePlans[1].dstId != 2,
+                    "expected load-aware plans to share one output link");
+    NS_ABORT_MSG_IF(loadAwarePlans[1].startTime < loadAwarePlans[0].startTime,
+                    "expected load-aware starts to accumulate in destination order");
+    NS_ABORT_MSG_IF(loadAwarePlans[0].startTime > MicroSeconds(10) ||
+                        loadAwarePlans[1].startTime > MicroSeconds(10),
+                    "expected suffix minimum bound to constrain every destination start");
 }
 
 } // namespace

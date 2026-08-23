@@ -897,9 +897,10 @@ def drop_coldest_traffic_nodes(
                 heat[src] += demand
                 heat[dst] += demand
 
-    kept_indices = sorted(
+    hottest_indices = sorted(
         range(source_count), key=lambda index: (-heat[index], node_ids[index])
     )[:target_port_count]
+    kept_indices = sorted(hottest_indices)
     mapping = [-1 for _ in node_ids]
     for logical_port, node_index in enumerate(kept_indices):
         mapping[node_index] = logical_port

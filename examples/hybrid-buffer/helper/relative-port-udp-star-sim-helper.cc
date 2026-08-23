@@ -7,6 +7,7 @@
 #include <iostream>
 #include <map>
 #include <sstream>
+#include <tuple>
 
 #include "ns3/double.h"
 #include "ns3/random-variable-stream.h"
@@ -38,6 +39,14 @@ FormatFlowSize(uint64_t bytes)
     return stream.str();
 }
 
+struct LoadAwareFlow
+{
+    uint32_t src;
+    uint32_t eventIndex;
+    Time baseTime;
+    uint64_t bytes;
+};
+
 } // namespace
 
 RelativePortUdpStarSimHelper::RelativePortUdpStarSimHelper(std::string simName, Time start, Time stop)
@@ -45,6 +54,7 @@ RelativePortUdpStarSimHelper::RelativePortUdpStarSimHelper(std::string simName, 
       m_hasScenario(false),
       m_aggregateFlows(false),
       m_randomizeFlowStartTimes(true),
+      m_loadAwareFlowStartTimes(false),
       m_flowStartMean(TimeStep(0)),
       m_pktSize(0)
 {
@@ -75,6 +85,12 @@ void
 RelativePortUdpStarSimHelper::SetRandomizeFlowStartTimes(bool randomize)
 {
     m_randomizeFlowStartTimes = randomize;
+}
+
+void
+RelativePortUdpStarSimHelper::SetLoadAwareFlowStartTimes(bool loadAware)
+{
+    m_loadAwareFlowStartTimes = loadAware;
 }
 
 void
@@ -154,6 +170,59 @@ RelativePortUdpStarSimHelper::CreateTraffic()
                     "Relative-port traffic time window must be positive");
 
     const Time trafficDuration = trafficStopTime - trafficStartTime;
+    std::vector<std::vector<LoadAwareFlow>> loadAwareFlowsByDestination;
+    std::vector<std::vector<Time>> loadAwareAggregateOffsets;
+    std::map<std::tuple<uint32_t, uint32_t, uint32_t>, Time> loadAwareEventOffsets;
+    if (m_loadAwareFlowStartTimes)
+    {
+        loadAwareFlowsByDestination.resize(m_scenario.numPorts);
+        loadAwareAggregateOffsets.assign(m_scenario.numPorts,
+                                         std::vector<Time>(m_scenario.numPorts, TimeStep(0)));
+        for (uint32_t dst = 0; dst < m_scenario.numPorts; ++dst)
+        {
+            auto& flows = loadAwareFlowsByDestination[dst];
+            for (uint32_t src = 0; src < m_scenario.numPorts; ++src)
+            {
+                if (src == dst)
+                {
+                    continue;
+                }
+                if (m_aggregateFlows)
+                {
+                    const uint64_t bytes = aggregateFlowBytes[src][dst];
+                    if (bytes > 0)
+                    {
+                        flows.push_back({src, 0, trafficStartTime, bytes});
+                    }
+                }
+                else
+                {
+                    const auto& events = m_scenario.flows[src][dst].events;
+                    for (uint32_t eventIndex = 0; eventIndex < events.size(); ++eventIndex)
+                    {
+                        flows.push_back(
+                            {src, eventIndex, events[eventIndex].time, events[eventIndex].bytes});
+                    }
+                }
+            }
+            if (!m_aggregateFlows)
+            {
+                std::sort(flows.begin(),
+                          flows.end(),
+                          [](const LoadAwareFlow& left, const LoadAwareFlow& right) {
+                              if (left.baseTime != right.baseTime)
+                              {
+                                  return left.baseTime < right.baseTime;
+                              }
+                              if (left.src != right.src)
+                              {
+                                  return left.src < right.src;
+                              }
+                              return left.eventIndex < right.eventIndex;
+                          });
+            }
+        }
+    }
     long double totalDestinationBits = 0.0L;
     uint32_t activeDestinationCount = 0;
     for (const long double targetBits : targetBitsByDestination)
@@ -199,6 +268,70 @@ RelativePortUdpStarSimHelper::CreateTraffic()
         }
     }
 
+    if (m_loadAwareFlowStartTimes)
+    {
+        NS_ABORT_MSG_IF(m_flowStartMean <= TimeStep(0),
+                        "Load-aware flow start idle budget must be positive");
+        for (uint32_t dst = 0; dst < m_scenario.numPorts; ++dst)
+        {
+            const auto& flows = loadAwareFlowsByDestination[dst];
+            if (flows.empty())
+            {
+                continue;
+            }
+
+            const double gapMeanSeconds =
+                m_flowStartMean.GetSeconds() / static_cast<double>(flows.size());
+            Ptr<ExponentialRandomVariable> flowGapRv;
+            if (gapMeanSeconds > 0.0)
+            {
+                flowGapRv = CreateObject<ExponentialRandomVariable>();
+                flowGapRv->SetAttribute("Mean", DoubleValue(gapMeanSeconds));
+                flowGapRv->SetStream(dst);
+            }
+
+            std::vector<Time> suffixMinOffsets(flows.size());
+            for (std::size_t index = flows.size(); index-- > 0;)
+            {
+                const auto& flow = flows[index];
+                const Time flowDuration = Seconds(static_cast<double>(flow.bytes) * 8.0 /
+                                                  static_cast<double>(onRate.GetBitRate()));
+                const Time maximumStartOffset = m_stopTime - flow.baseTime - flowDuration;
+                NS_ABORT_MSG_IF(maximumStartOffset < TimeStep(0),
+                                "Load-aware flow cannot finish before simulation stop for dst "
+                                    << dst << " src " << flow.src);
+                suffixMinOffsets[index] =
+                    index + 1 < flows.size()
+                        ? std::min(maximumStartOffset, suffixMinOffsets[index + 1])
+                        : maximumStartOffset;
+            }
+
+            Time cumulativeOffset = TimeStep(0);
+            for (std::size_t index = 0; index < flows.size(); ++index)
+            {
+                const Time maximumGap = suffixMinOffsets[index] - cumulativeOffset;
+                NS_ABORT_MSG_IF(maximumGap < TimeStep(0),
+                                "Load-aware flow offset exceeds a later flow's stop bound for dst "
+                                    << dst);
+                if (flowGapRv && maximumGap > TimeStep(0))
+                {
+                    flowGapRv->SetAttribute("Bound", DoubleValue(maximumGap.GetSeconds()));
+                    cumulativeOffset += Seconds(flowGapRv->GetValue());
+                }
+                if (m_aggregateFlows)
+                {
+                    loadAwareAggregateOffsets[flows[index].src][dst] = cumulativeOffset;
+                }
+                else
+                {
+                    loadAwareEventOffsets[std::make_tuple(flows[index].src,
+                                                          dst,
+                                                          flows[index].eventIndex)] =
+                        cumulativeOffset;
+                }
+            }
+        }
+    }
     std::ofstream flowCsv;
     if (!m_outputDir.empty())
     {
@@ -266,15 +399,28 @@ RelativePortUdpStarSimHelper::CreateTraffic()
                     }
                     aggregateStartInitialized[dst] = true;
                 }
-                installFlow(src, dst, trafficStartTime + aggregateStartOffsets[dst], bytes);
+                const Time startOffset = m_loadAwareFlowStartTimes
+                                             ? loadAwareAggregateOffsets[src][dst]
+                                             : aggregateStartOffsets[dst];
+                installFlow(src, dst, trafficStartTime + startOffset, bytes);
                 continue;
             }
 
             // Preserve the trace time series: each nonzero CSV bin is a
-            // separate finite flow. All sources targeting one destination in
-            // the same bin share a sampled offset; different bins resample it.
-            for (const auto& event : m_scenario.flows[src][dst].events)
+            // separate finite flow. Legacy randomized mode shares an offset
+            // for sources targeting one destination in the same bin.
+            const auto& events = m_scenario.flows[src][dst].events;
+            for (uint32_t eventIndex = 0; eventIndex < events.size(); ++eventIndex)
             {
+                const auto& event = events[eventIndex];
+                if (m_loadAwareFlowStartTimes)
+                {
+                    const Time startOffset =
+                        loadAwareEventOffsets.at(std::make_tuple(src, dst, eventIndex));
+                    installFlow(src, dst, event.time + startOffset, event.bytes);
+                    continue;
+                }
+
                 const int64_t binTime = event.time.GetTimeStep();
                 auto [offsetIt, inserted] = binStartOffsets[dst].try_emplace(binTime, TimeStep(0));
                 if (inserted)

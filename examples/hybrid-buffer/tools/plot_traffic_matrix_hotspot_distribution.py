@@ -91,7 +91,9 @@ def write_csv(
     average_ingress, egress_load_percent = destination_port_load(
         destination_totals, epoch_count, port_rate_gbps
     )
-    order = np.argsort(-egress_load_percent, kind="stable")
+    hotspot_order = np.argsort(-egress_load_percent, kind="stable")
+    rank_by_port = np.empty(len(hotspot_order), dtype=int)
+    rank_by_port[hotspot_order] = np.arange(1, len(hotspot_order) + 1)
     with output_path.open("w", newline="", encoding="ascii") as handle:
         writer = csv.DictWriter(
             handle,
@@ -104,10 +106,10 @@ def write_csv(
             ),
         )
         writer.writeheader()
-        for rank, port_index in enumerate(order, start=1):
+        for port_index in range(len(egress_load_percent)):
             writer.writerow(
                 {
-                    "rank": rank,
+                    "rank": int(rank_by_port[port_index]),
                     "port_index": int(port_index),
                     "average_ingress_gbps": f"{average_ingress[port_index]:.12g}",
                     "port_egress_rate_gbps": f"{port_rate_gbps:.12g}",

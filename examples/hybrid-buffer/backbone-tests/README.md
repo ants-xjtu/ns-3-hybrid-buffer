@@ -248,13 +248,30 @@ column shares `q_j`, it uses `q'_j = (1 - lambda) * q_j + lambda / num_ports`.
 It defaults to `0`; use `0.5` to blend each original destination share equally with a uniform
 share. This reduces destination hotspots while preserving every source port's offered load.
 
+The traffic-matrix runner also accepts `--flow-start-mode load-aware`. For each
+load, it reads the generated sampled matrix and computes the total idle budget as
+`num_epochs * epoch_duration_us * (1 - load_percent / 100)`, then passes that
+numeric value with `FlowStartMode=load-aware`. For each destination/output link,
+the C++ helper counts its flows as `N_dst`, uses `mean_gap = total_idle / N_dst`, includes
+the first gap, and accumulates each generated gap into the flow start offset.
+For example, `--epoch-duration-us 400 --epoch-sample-count 1 --loads 80`
+produces an `80us` total idle budget, not a per-flow mean. This mode requires
+`--flow-start-mean-us auto` and loads below `100%`; `auto` is resolved by the
+wrapper before passing numeric arguments to C++. `random` and `zero` retain their
+existing behavior.
+
+```bash
+./run-star-sim-backbone-traffic-matrix.sh --loads 80 \
+  --epoch-duration-us 400 --epoch-sample-count 1 --flow-start-mode load-aware
+```
+
 Pass `--auto-summary` to make the backbone traffic-matrix runner write plots below
 `<results-root>/<kind>/<feature>/traffic-matrix-heat-map/<rate-load>/`, where `feature` identifies
 the epoch-selection strategy, matrix mode, port rate, and any logical-port override. This directory contains a matched
 raw-versus-converted heatmap for each selected epoch (`part-XXX-raw-vs-fitted.png`) and an
-all-port destination-hotspot distribution (`hotspot-share-distribution.png`). The latter ranks
-all destination ports by their average ingress share across the selected epochs; its matching CSV
-contains the rank, port index, average ingress, and share. Both heatmap panels use percentage of
+all-port destination-hotspot distribution (`hotspot-share-distribution.png`). The latter keeps
+destination ports in logical-port order; its matching CSV uses the same row order and contains the
+hotspot rank, port index, average ingress, and share. Both heatmap panels use percentage of
 total OD demand with a shared color scale, so their distributions remain comparable despite
 different absolute bandwidth scales.
 
@@ -278,6 +295,19 @@ Example outputs:
 
 The PCAP workflow is launched with `run-star-sim-backbone-pcap-trace.sh`. Its
 `--auto-*` flags retain independent meanings:
+
+Flow start offsets are selected with `--flow-start-mode`:
+
+- `random` samples an exponential offset using `--flow-start-mean-us` (`auto`
+  retains the simulator's existing automatic mean).
+- `load-aware` computes the total idle budget separately for each load as
+  `segment-us * segments-per-trace * (1 - load-percent / 100)`, then passes it
+  with `FlowStartMode=load-aware`. For each destination/output link, C++ counts
+  its flows as `N_dst`, uses `mean_gap = total_idle / N_dst`, includes the first gap, and accumulates
+  the generated gaps into the start offset. Keep `--flow-start-mean-us auto`; for
+  one `400us` segment at `80%`, the total idle budget is `80us`, not a per-flow
+  mean. `auto` is resolved by the wrapper; `random` and `zero` are unchanged.
+- `zero` disables randomized start offsets.
 
 - `--auto-summary` enables the PCAP summary data and plots.
 - `--auto-flow-size-cdf` enables flow-size CDF data and plots.

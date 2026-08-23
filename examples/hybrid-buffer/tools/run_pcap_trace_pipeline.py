@@ -40,6 +40,7 @@ DESTINATION_KEY_CHOICES = ("ip", "prefix", "pure-ecmp", "prefix-ecmp")
 DEFAULT_ECMP_WIDTH = 8
 DEFAULT_HASH_TIME_SLICE_US = 0
 DEFAULT_SUMMARY_PARALLEL = 2
+FLOW_START_MODE_CHOICES = ("random", "load-aware", "zero")
 
 
 class LoadTarget(NamedTuple):
@@ -53,6 +54,26 @@ def format_number(value: float) -> str:
 
 def trace_duration_us(args: argparse.Namespace) -> int:
     return args.segment_us * args.segments_per_trace
+
+
+def load_aware_total_idle_us(
+    args: argparse.Namespace, target: LoadTarget
+) -> float:
+    idle_percent = 100.0 - target.load_percent
+    total_idle_us = trace_duration_us(args) * idle_percent / 100.0
+    if not math.isfinite(total_idle_us) or total_idle_us <= 0.0:
+        raise ValueError(
+            "load-aware flow start mode requires load percentages below 100"
+        )
+    return total_idle_us
+
+
+def flow_start_parameters_for(
+    args: argparse.Namespace, target: LoadTarget
+) -> tuple[str, float]:
+    if args.flow_start_mode == "load-aware":
+        return "load-aware", load_aware_total_idle_us(args, target)
+    return args.flow_start_mode, args.flow_start_mean_us
 
 
 def format_duration_us(duration_us: int) -> str:
@@ -387,16 +408,22 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--pkt-size", type=int, default=972, help="UDP payload size in bytes")
     parser.add_argument(
         "--flow-start-mode",
-        choices=("random", "zero"),
+        choices=FLOW_START_MODE_CHOICES,
         default="random",
-        help="Flow start offset mode. Default: random",
+        help=(
+            "Flow start offset mode: random, load-aware, or zero. Load-aware uses "
+            "trace duration times the idle fraction as the total idle budget. Default: random"
+        ),
     )
     parser.add_argument(
         "--flow-start-mean-us",
         type=parse_flow_start_mean_us,
         default="auto",
         metavar="US",
-        help="Exponential flow start offset mean in microseconds, or auto. Default: auto",
+        help=(
+            "Random-mode exponential mean or load-aware total idle budget in microseconds, "
+            "or auto. Default: auto"
+        ),
     )
     parser.add_argument(
         "--aggregate",
@@ -486,10 +513,17 @@ def validate_args(args: argparse.Namespace) -> None:
         raise ValueError("parallel must be positive")
     if args.summary_parallel <= 0:
         raise ValueError("summary-parallel must be positive")
-    if args.flow_start_mode not in ("random", "zero"):
-        raise ValueError("flow-start-mode must be random or zero")
+    if args.flow_start_mode not in FLOW_START_MODE_CHOICES:
+        raise ValueError("flow-start-mode must be random, load-aware, or zero")
     if not math.isfinite(args.flow_start_mean_us) or args.flow_start_mean_us < 0.0:
         raise ValueError("flow-start-mean-us must be auto or a positive number")
+    if args.flow_start_mode == "load-aware":
+        if args.flow_start_mean_us != 0.0:
+            raise ValueError("flow-start-mean-us must be auto in load-aware mode")
+        if any(target.load_percent >= 100.0 for target in iter_targets(args)):
+            raise ValueError(
+                "load-aware flow start mode requires load percentages below 100"
+            )
     if destination_key_for(args) not in DESTINATION_KEY_CHOICES:
         raise ValueError(
             f"destination-key must be one of {', '.join(DESTINATION_KEY_CHOICES)}"
@@ -620,6 +654,7 @@ def build_run_grid(args: argparse.Namespace) -> list[tuple[str, LoadTarget]]:
 def build_sim_command(args: argparse.Namespace, target: LoadTarget, bm: str) -> list[str]:
     default_traffic_class = args.bm_default_traffic_class.get(bm, args.default_traffic_class)
     test_name = infer_test_name(args.binary)
+    flow_start_mode, flow_start_value_us = flow_start_parameters_for(args, target)
     cmd = [
         str(args.binary),
         f"--CsvDir={trace_output_dir_for_args(args, target)}",
@@ -634,8 +669,8 @@ def build_sim_command(args: argparse.Namespace, target: LoadTarget, bm: str) -> 
         f"--DrainGuardUs={args.drain_guard_us}",
         f"--Enable8Qos={1 if args.enable_8qos else 0}",
         f"--DefaultTrafficClass={default_traffic_class}",
-        f"--FlowStartMode={args.flow_start_mode}",
-        f"--FlowStartMeanUs={format_number(args.flow_start_mean_us)}",
+        f"--FlowStartMode={flow_start_mode}",
+        f"--FlowStartMeanUs={format_number(flow_start_value_us)}",
         f"--Aggregate={1 if args.aggregate else 0}",
         f"--bm={bm}",
         f"--EnableTracing={1 if args.enable_tracing else 0}",
