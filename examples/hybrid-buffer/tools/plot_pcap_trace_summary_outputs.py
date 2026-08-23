@@ -545,12 +545,12 @@ def _read_demand_matrix(path: Path) -> list[list[float]]:
 
 
 def _plot_hotspot_rows(plt: Any, rows: Sequence[Mapping[str, Any]], path: Path, title: str) -> None:
+    # The CSV is ordered by hotspot rank, but this chart's x-axis is the
+    # destination port. Connect points in port order so the line does not
+    # zigzag back and forth across the plot.
     ordered = sorted(
         rows,
-        key=lambda row: (
-            float(row.get("rank", "inf")),
-            float(row.get("port_index", "inf")),
-        ),
+        key=lambda row: float(row.get("port_index", "inf")),
     )
     ports = [int(float(row["port_index"])) for row in ordered]
     loads = [float(row["egress_load_percent"]) for row in ordered]

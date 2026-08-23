@@ -140,6 +140,22 @@ class SummaryPlotOutputsTest(unittest.TestCase):
             result = summary.main(argv)
         return result, output.getvalue()
 
+    def test_hotspot_line_connects_ports_in_numeric_order(self) -> None:
+        pyplot = mock.Mock()
+        figure = mock.Mock()
+        axis = mock.Mock()
+        pyplot.subplots.return_value = (figure, axis)
+        rows = [
+            {"rank": "1", "port_index": "2", "egress_load_percent": "30"},
+            {"rank": "2", "port_index": "0", "egress_load_percent": "20"},
+            {"rank": "3", "port_index": "1", "egress_load_percent": "10"},
+        ]
+
+        summary._plot_hotspot_rows(pyplot, rows, Path("hotspot.png"), "test")
+
+        self.assertEqual(axis.bar.call_args.args[:2], ([0, 1, 2], [20.0, 10.0, 30.0]))
+        self.assertEqual(axis.plot.call_args.args[:2], ([0, 1, 2], [20.0, 10.0, 30.0]))
+
     def test_per_load_layout_logs_and_no_csv_outputs(self) -> None:
         with TemporaryDirectory() as temporary:
             root = Path(temporary)
