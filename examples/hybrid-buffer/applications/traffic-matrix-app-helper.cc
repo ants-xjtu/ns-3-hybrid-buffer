@@ -190,10 +190,19 @@ BuildRandomizedUdpMatrixFlowPlans(const TrafficMatrixScenario& scenario,
 
         for (uint32_t dst = 0; dst < scenario.numPorts; ++dst)
         {
-            const auto& planIndices = planIndicesByDestination[dst];
+            auto& planIndices = planIndicesByDestination[dst];
             if (planIndices.empty())
             {
                 continue;
+            }
+
+            Ptr<UniformRandomVariable> orderRv = CreateObject<UniformRandomVariable>();
+            orderRv->SetStream(static_cast<int64_t>(scenario.numPorts) + static_cast<int64_t>(dst));
+            for (std::size_t index = planIndices.size(); index > 1; --index)
+            {
+                const auto swapIndex = static_cast<std::size_t>(
+                    orderRv->GetInteger(0, static_cast<uint32_t>(index - 1)));
+                std::swap(planIndices[index - 1], planIndices[swapIndex]);
             }
 
             const double gapMeanSeconds =

@@ -225,6 +225,28 @@ other destinations.
 `--uniform-mix` defaults to `0`, which preserves the raw demand proportions. Use
 `--uniform-mix 0.5` for an equal blend of raw demand proportions and uniform traffic.
 
+For a prefix-aware synthetic star matrix, use `group_weighted`. It aggregates the raw OD matrix
+by the alphabetic node-name prefix, assigns independent logical ports to each prefix group, and
+hashes original OD pairs onto the destination group's logical ports:
+
+```bash
+./run-star-sim-backbone-traffic-matrix.sh --kind brain --port-count 128 \
+  --matrix-mode group_weighted --group-hash-seed 1
+```
+
+Group-to-group and group-internal totals are preserved, every source port remains at or below its
+line rate, the diagonal remains zero, and destination ports are deliberately not capacity-capped.
+The generated `group-port-map.csv` records `logical_port,prefix,group_port_index`. Groups with
+positive internal traffic receive at least two ports; generation fails instead of silently dropping
+traffic when the requested port count cannot satisfy a group's source capacity. Heatmaps compare
+raw and converted matrices after both are aggregated to the same prefix groups, while the hotspot
+plot continues to show the converted logical ports.
+
+By default, `--group-hash-mode direct` hashes each original non-zero OD pair directly onto one
+logical port in its destination prefix group. This preserves large OD flows and hash-collision
+hotspots without virtual buckets. Use `--group-hash-mode buckets --group-hash-buckets N` for the
+optional smoothing mode; `N` is the exact bucket count for each source-port/destination-group flow.
+
 `demand_fitted` uses iterative proportional fitting (IPF/RAS). It fixes every source port's
 outgoing traffic at `target_switch_load * port_rate_gbps`, preserves the original demand's
 global destination shares, and fits the KL-closest OD matrix to that prior. This retains the
@@ -253,7 +275,9 @@ load, it reads the generated sampled matrix and computes the total idle budget a
 `num_epochs * epoch_duration_us * (1 - load_percent / 100)`, then passes that
 numeric value with `FlowStartMode=load-aware`. For each destination/output link,
 the C++ helper counts its flows as `N_dst`, uses `mean_gap = total_idle / N_dst`, includes
-the first gap, and accumulates each generated gap into the flow start offset.
+the first gap, randomly permutes those flows, and accumulates each generated gap in that
+random order. The permutation is reproducible through ns-3 `RngSeed`/`RngRun`; it is not
+derived from source-port order.
 For example, `--epoch-duration-us 400 --epoch-sample-count 1 --loads 80`
 produces an `80us` total idle budget, not a per-flow mean. This mode requires
 `--flow-start-mean-us auto` and loads below `100%`; `auto` is resolved by the
@@ -304,7 +328,9 @@ Flow start offsets are selected with `--flow-start-mode`:
   `segment-us * segments-per-trace * (1 - load-percent / 100)`, then passes it
   with `FlowStartMode=load-aware`. For each destination/output link, C++ counts
   its flows as `N_dst`, uses `mean_gap = total_idle / N_dst`, includes the first gap, and accumulates
-  the generated gaps into the start offset. Keep `--flow-start-mean-us auto`; for
+  the generated gaps in a seed-controlled random flow order. Aggregate flows are shuffled
+  across sources; non-aggregate traces preserve trace-time order while shuffling flows from
+  different sources within the same timestamp. Keep `--flow-start-mean-us auto`; for
   one `400us` segment at `80%`, the total idle budget is `80us`, not a per-flow
   mean. `auto` is resolved by the wrapper; `random` and `zero` are unchanged.
 - `zero` disables randomized start offsets.

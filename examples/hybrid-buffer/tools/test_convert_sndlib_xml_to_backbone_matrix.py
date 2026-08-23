@@ -76,6 +76,16 @@ def build_xml(node_ids: list[str], matrix: list[list[float]]) -> str:
     )
 
 
+def load_converter_module():
+    spec = importlib.util.spec_from_file_location(
+        "convert_sndlib_xml_to_backbone_matrix", SCRIPT
+    )
+    module = importlib.util.module_from_spec(spec)
+    assert spec.loader is not None
+    spec.loader.exec_module(module)
+    return module
+
+
 class ConvertSndlibXmlToBackboneMatrixTest(unittest.TestCase):
     def test_parses_hour_granularity(self):
         spec = importlib.util.spec_from_file_location("convert_sndlib_xml_to_backbone_matrix", SCRIPT)
@@ -1386,6 +1396,249 @@ class ConvertSndlibXmlToBackboneMatrixTest(unittest.TestCase):
         self.assertAlmostEqual(float(aggregated.sum()), 105.0)
         self.assertEqual(aggregated[0, 0], 0.0)
         self.assertEqual(aggregated[1, 1], 0.0)
+
+    def test_group_weighted_is_deterministic_and_preserves_group_blocks(self):
+        module = load_converter_module()
+        node_ids = ["aa1", "aa2", "bb1", "bb2", "cc1"]
+        raw = [
+            [0.0, 20.0, 30.0, 0.0, 0.0],
+            [0.0, 0.0, 0.0, 0.0, 0.0],
+            [0.0, 0.0, 0.0, 10.0, 0.0],
+            [10.0, 0.0, 0.0, 0.0, 0.0],
+            [5.0, 0.0, 0.0, 0.0, 0.0],
+        ]
+
+        first_map, first = module.convert_group_weighted_matrices(
+            node_ids, [raw], 5, 100.0, 0.5, 7, 17
+        )
+        second_map, second = module.convert_group_weighted_matrices(
+            node_ids, [raw], 5, 100.0, 0.5, 7, 17
+        )
+        output = first[0]
+        self.assertEqual(first_map, second_map)
+        self.assertEqual(first, second)
+        self.assertEqual(
+            [(entry["prefix"], entry["group_port_index"]) for entry in first_map],
+            [("aa", 0), ("aa", 1), ("bb", 0), ("bb", 1), ("cc", 0)],
+        )
+        self.assertAlmostEqual(sum(map(sum, output)), 250.0, places=8)
+        for source, row in enumerate(output):
+            self.assertAlmostEqual(row[source], 0.0, places=12)
+            self.assertLessEqual(sum(row), 100.0 + 1e-8)
+
+        prefixes = [str(entry["prefix"]) for entry in first_map]
+        raw_prefixes, raw_group = module.aggregate_prefix_matrix(node_ids, raw)
+        scale = 250.0 / sum(map(sum, raw_group))
+        for source_prefix in raw_prefixes:
+            for destination_prefix in raw_prefixes:
+                block = sum(
+                    output[source][destination]
+                    for source, source_group in enumerate(prefixes)
+                    if source_group == source_prefix
+                    for destination, destination_group in enumerate(prefixes)
+                    if destination_group == destination_prefix
+                )
+                expected = raw_group[raw_prefixes.index(source_prefix)][
+                    raw_prefixes.index(destination_prefix)
+                ] * scale
+                self.assertAlmostEqual(block, expected, places=8)
+
+        # Both groups have positive intra-group traffic, so each source port's
+        # intra-group flow must hash to the other port rather than its diagonal.
+        aa_ports = [index for index, prefix in enumerate(prefixes) if prefix == "aa"]
+        bb_ports = [index for index, prefix in enumerate(prefixes) if prefix == "bb"]
+        self.assertGreater(output[aa_ports[0]][aa_ports[1]], 0.0)
+        self.assertGreater(output[aa_ports[1]][aa_ports[0]], 0.0)
+        self.assertGreater(output[bb_ports[0]][bb_ports[1]], 0.0)
+        self.assertGreater(output[bb_ports[1]][bb_ports[0]], 0.0)
+
+    def test_group_weighted_keeps_zero_sending_group_rows_zero(self):
+        module = load_converter_module()
+        node_ids = ["aa1", "aa2", "bb1", "zz1"]
+        raw = [
+            [0.0, 10.0, 10.0, 5.0],
+            [0.0, 0.0, 0.0, 0.0],
+            [0.0, 0.0, 0.0, 0.0],
+            [0.0, 0.0, 0.0, 0.0],
+        ]
+        port_map, matrices = module.convert_group_weighted_matrices(
+            node_ids, [raw], 4, 100.0, 0.5, 8, 3
+        )
+        output = matrices[0]
+        zz_ports = [
+            int(entry["logical_port"])
+            for entry in port_map
+            if entry["prefix"] == "zz"
+        ]
+        self.assertEqual(len(zz_ports), 1)
+        self.assertEqual(sum(output[zz_ports[0]]), 0.0)
+        self.assertAlmostEqual(sum(map(sum, output)), 200.0, places=8)
+
+    def test_group_weighted_cross_group_only_uses_one_port_per_group(self):
+        module = load_converter_module()
+        node_ids = ["aa1", "bb1", "cc1"]
+        raw = [
+            [0.0, 10.0, 0.0],
+            [5.0, 0.0, 0.0],
+            [0.0, 0.0, 0.0],
+        ]
+        port_map, matrices = module.convert_group_weighted_matrices(
+            node_ids, [raw], 3, 100.0, 0.5, 2, 1
+        )
+        self.assertEqual([entry["group_port_index"] for entry in port_map], [0, 0, 0])
+        self.assertAlmostEqual(sum(map(sum, matrices[0])), 150.0, places=8)
+
+    def test_group_weighted_uses_exact_bucket_count_to_retain_hotspots(self):
+        module = load_converter_module()
+        node_ids = ["aa1", "bb1"]
+        raw = [[0.0, 10.0], [0.0, 0.0]]
+        port_map = [
+            {"logical_port": 0, "prefix": "aa", "group_port_index": 0},
+            *[
+                {"logical_port": port, "prefix": "bb", "group_port_index": port - 1}
+                for port in range(1, 6)
+            ],
+        ]
+
+        output = module.generate_group_weighted_matrix(
+            node_ids,
+            raw,
+            port_map,
+            100.0,
+            0.1,
+            group_hash_buckets=2,
+            group_hash_seed=1,
+            group_hash_mode="buckets",
+        )
+        active_destinations = [value for value in output[0][1:] if value > 0.0]
+
+        self.assertGreaterEqual(len(active_destinations), 1)
+        self.assertLessEqual(len(active_destinations), 2)
+        self.assertAlmostEqual(sum(active_destinations), 60.0, places=8)
+        self.assertGreaterEqual(max(active_destinations), 30.0)
+
+    def test_group_weighted_direct_is_default_and_reuses_one_destination_for_raw_od(self):
+        module = load_converter_module()
+        node_ids = ["aa1", "bb1"]
+        raw = [[0.0, 10.0], [0.0, 0.0]]
+        port_map = [
+            {"logical_port": 0, "prefix": "aa", "group_port_index": 0},
+            {"logical_port": 1, "prefix": "aa", "group_port_index": 1},
+            {"logical_port": 2, "prefix": "aa", "group_port_index": 2},
+            {"logical_port": 3, "prefix": "bb", "group_port_index": 0},
+            {"logical_port": 4, "prefix": "bb", "group_port_index": 1},
+        ]
+
+        default_output = module.generate_group_weighted_matrix(
+            node_ids, raw, port_map, 100.0, 0.1, group_hash_buckets=2, group_hash_seed=1
+        )
+        direct_output = module.generate_group_weighted_matrix(
+            node_ids,
+            raw,
+            port_map,
+            100.0,
+            0.1,
+            group_hash_buckets=2,
+            group_hash_seed=1,
+            group_hash_mode="direct",
+        )
+        self.assertEqual(default_output, direct_output)
+        source_destinations = [
+            {
+                destination
+                for destination, demand in enumerate(default_output[source])
+                if demand > 0.0
+            }
+            for source in range(3)
+        ]
+        self.assertTrue(all(destinations == source_destinations[0] for destinations in source_destinations))
+        self.assertEqual(len(source_destinations[0]), 1)
+        hot_destination = next(iter(source_destinations[0]))
+        self.assertAlmostEqual(
+            sum(default_output[source][hot_destination] for source in range(3)),
+            50.0,
+            places=8,
+        )
+        self.assertGreaterEqual(max(default_output[source][hot_destination] for source in range(3)), 16.0)
+
+    def test_group_weighted_rejects_infeasible_hard_port_quota(self):
+        module = load_converter_module()
+        node_ids = ["aa1", "aa2", "bb1", "bb2", "cc1", "cc2"]
+        raw = [[0.0 for _ in node_ids] for _ in node_ids]
+        raw[0][1] = 1.0
+        raw[2][3] = 1.0
+        raw[4][5] = 1.0
+        with self.assertRaisesRegex(SystemExit, "hard group-port lower bounds"):
+            module.build_group_port_map(node_ids, [raw], 5, 100.0, 0.5)
+
+    def test_group_weighted_cli_aggregates_before_mapping_and_writes_only_group_map(self):
+        node_ids = ["aa1", "aa2", "bb1", "bb2", "cc1"]
+        first = [
+            [0.0, 20.0, 30.0, 0.0, 0.0],
+            [0.0, 0.0, 0.0, 0.0, 0.0],
+            [0.0, 0.0, 0.0, 10.0, 0.0],
+            [10.0, 0.0, 0.0, 0.0, 0.0],
+            [5.0, 0.0, 0.0, 0.0, 0.0],
+        ]
+        second = [[2.0 * value for value in row] for row in first]
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            input_dir = root / "input"
+            output_dir = root / "output"
+            input_dir.mkdir()
+            (input_dir / "epoch-000.xml").write_text(
+                build_xml(node_ids, first), encoding="utf-8"
+            )
+            (input_dir / "epoch-001.xml").write_text(
+                build_xml(node_ids, second), encoding="utf-8"
+            )
+            result = subprocess.run(
+                [
+                    "python3", str(SCRIPT),
+                    "--input-dir", str(input_dir),
+                    "--output-dir", str(output_dir),
+                    "--epochs-per-output", "1",
+                    "--aggregate-epochs", "--aggregate-epoch-count", "2",
+                    "--mode", "group_weighted",
+                    "--port-rate-gbps", "100",
+                    "--target-switch-load", "0.5",
+                    "--target-port-count", "5",
+                    "--group-hash-buckets", "3",
+                    "--group-hash-seed", "19",
+                ],
+                capture_output=True, text=True, check=True,
+            )
+            output_path = only_output_matrix(output_dir)
+            output = read_first_epoch_matrix(output_path)
+            map_path = output_dir / "group-port-map.csv"
+            map_lines = map_path.read_text(encoding="ascii").splitlines()
+            reduced_map_exists = (output_dir / "reduced-port-map.csv").exists()
+            expanded_map_exists = (output_dir / "expanded-port-map.csv").exists()
+
+        self.assertIn("mode=group_weighted", result.stdout)
+        self.assertIn("group_hash_buckets=3", result.stdout)
+        self.assertIn("group_hash_seed=19", result.stdout)
+        self.assertIn("group_hash_mode=direct", result.stdout)
+        self.assertEqual(len(output), 5)
+        self.assertAlmostEqual(sum(map(sum, output)), 250.0, places=8)
+        self.assertEqual(map_lines[0], "logical_port,prefix,group_port_index")
+        self.assertEqual(len(map_lines), 6)
+        self.assertFalse(reduced_map_exists)
+        self.assertFalse(expanded_map_exists)
+
+    def test_group_weighted_rejects_prefix_isolated_port_count(self):
+        result = subprocess.run(
+            [
+                "python3", str(SCRIPT),
+                "--input-dir", str(REPO_ROOT),
+                "--mode", "group_weighted",
+                "--target-switch-load", "0.5",
+                "--prefix-isolated-port-count", "2",
+            ],
+            capture_output=True, text=True, check=False,
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("cannot be used with --mode group_weighted", result.stderr)
 
 
 if __name__ == "__main__":

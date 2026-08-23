@@ -40,6 +40,18 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--output-dir", type=Path, required=True)
     parser.add_argument("--mode", default="converted")
     parser.add_argument("--epochs-per-output", type=int, default=1)
+    parser.add_argument(
+        "--aggregate-epoch-count",
+        type=int,
+        default=1,
+        help="Number of consecutive raw XML epochs summed for each selected matrix.",
+    )
+    parser.add_argument(
+        "--entity",
+        choices=["port", "group"],
+        default="port",
+        help="Heatmap entity labels; group is selected automatically for group-port maps.",
+    )
     return parser.parse_args()
 
 
@@ -80,6 +92,13 @@ def node_id_sort_key(node_id: str) -> list[tuple[int, int | str]]:
         (0, int(part)) if part.isdigit() else (1, part)
         for part in re.split(r"(\d+)", node_id)
     ]
+
+
+def prefix_from_host_id(node_id: str) -> str:
+    match = re.fullmatch(r"(.+?)[0-9]+", node_id)
+    if match is None:
+        raise ValueError(f"host node ID must end in digits: {node_id!r}")
+    return match.group(1)
 
 
 def read_expanded_port_map(path: Path) -> dict[str, list[tuple[int, float]]]:
@@ -139,6 +158,108 @@ def read_reduced_port_map(path: Path) -> dict[str, int]:
     ):
         raise ValueError(f"reduced port map has non-contiguous logical ports: {path}")
     return mapping
+
+
+def read_group_port_map(path: Path) -> list[tuple[int, str, int]]:
+    """Read and strictly validate a prefix-group logical-port map."""
+    with path.open(newline="", encoding="ascii") as handle:
+        reader = csv.DictReader(handle)
+        expected_fields = ["logical_port", "prefix", "group_port_index"]
+        if reader.fieldnames != expected_fields:
+            raise ValueError(
+                f"invalid group port map {path}: expected columns "
+                f"{','.join(expected_fields)}"
+            )
+        entries: list[tuple[int, str, int]] = []
+        seen_logical_ports: set[int] = set()
+        seen_group_ports: set[tuple[str, int]] = set()
+        group_indices: dict[str, list[int]] = {}
+        for row in reader:
+            try:
+                logical_port = int(row["logical_port"])
+                prefix = row["prefix"].strip()
+                group_port_index = int(row["group_port_index"])
+            except (AttributeError, TypeError, ValueError) as error:
+                raise ValueError(f"invalid group port map entry in {path}") from error
+            if (
+                logical_port < 0
+                or not prefix
+                or group_port_index < 0
+                or logical_port in seen_logical_ports
+                or (prefix, group_port_index) in seen_group_ports
+            ):
+                raise ValueError(f"invalid group port map entry in {path}")
+            seen_logical_ports.add(logical_port)
+            seen_group_ports.add((prefix, group_port_index))
+            group_indices.setdefault(prefix, []).append(group_port_index)
+            entries.append((logical_port, prefix, group_port_index))
+
+    if not entries:
+        raise ValueError(f"group port map is empty: {path}")
+    logical_ports = sorted(entry[0] for entry in entries)
+    if logical_ports != list(range(len(entries))):
+        raise ValueError(f"group port map has non-contiguous logical ports: {path}")
+    for prefix, indices in group_indices.items():
+        if sorted(indices) != list(range(len(indices))):
+            raise ValueError(f"group port map has non-contiguous indices for {prefix}: {path}")
+    return sorted(entries)
+
+
+def group_prefixes_from_port_map(port_map: list[tuple[int, str, int]]) -> list[str]:
+    """Return prefixes in stable logical-port-map order."""
+    prefixes: list[str] = []
+    for _, prefix, _ in sorted(port_map):
+        if prefix not in prefixes:
+            prefixes.append(prefix)
+    return prefixes
+
+
+def aggregate_raw_matrix_by_group(
+    node_ids: list[str], matrix: np.ndarray, group_prefixes: list[str]
+) -> np.ndarray:
+    """Aggregate a raw node matrix by numeric-suffix prefix, retaining group diagonals."""
+    if matrix.shape != (len(node_ids), len(node_ids)):
+        raise ValueError("raw matrix dimensions do not match node IDs")
+    if not group_prefixes or len(set(group_prefixes)) != len(group_prefixes):
+        raise ValueError("group prefixes must be non-empty and unique")
+    group_index = {prefix: index for index, prefix in enumerate(group_prefixes)}
+    node_prefixes = [prefix_from_host_id(node_id) for node_id in node_ids]
+    unknown = sorted(set(node_prefixes) - set(group_index))
+    missing = sorted(set(group_index) - set(node_prefixes))
+    if unknown or missing:
+        raise ValueError(f"raw node/group prefix mismatch: missing={missing}, extra={unknown}")
+    aggregated = np.zeros((len(group_prefixes), len(group_prefixes)), dtype=float)
+    for source, source_prefix in enumerate(node_prefixes):
+        for destination, demand in enumerate(matrix[source]):
+            aggregated[group_index[source_prefix], group_index[node_prefixes[destination]]] += demand
+    return aggregated
+
+
+def aggregate_converted_matrix_by_group(
+    matrix: np.ndarray, port_map: list[tuple[int, str, int]], group_prefixes: list[str] | None = None
+) -> np.ndarray:
+    """Aggregate a converted logical-port matrix using group-port assignments."""
+    ordered_map = sorted(port_map)
+    if matrix.shape != (len(ordered_map), len(ordered_map)):
+        raise ValueError("converted matrix dimensions do not match group port map")
+    prefixes = group_prefixes if group_prefixes is not None else group_prefixes_from_port_map(ordered_map)
+    if not prefixes or len(set(prefixes)) != len(prefixes):
+        raise ValueError("group prefixes must be non-empty and unique")
+    prefix_index = {prefix: index for index, prefix in enumerate(prefixes)}
+    map_prefixes = {prefix for _, prefix, _ in ordered_map}
+    if map_prefixes != set(prefixes):
+        raise ValueError("group prefix list does not match group port map")
+    port_groups = [prefix_index[prefix] for _, prefix, _ in ordered_map]
+    aggregated = np.zeros((len(prefixes), len(prefixes)), dtype=float)
+    for source, source_group in enumerate(port_groups):
+        for destination, demand in enumerate(matrix[source]):
+            aggregated[source_group, port_groups[destination]] += demand
+    return aggregated
+
+
+# Short aliases make the two aggregation directions easy to discover for callers.
+aggregate_group_raw_matrix = aggregate_raw_matrix_by_group
+aggregate_group_converted_matrix = aggregate_converted_matrix_by_group
 
 
 def reduce_raw_matrix(
@@ -238,7 +359,17 @@ def plot_pair(
     title: str,
     converted_label: str,
     raw_label: str = "Raw SNDlib demand",
+    entity: str = "port",
+    prefixes: list[str] | None = None,
 ) -> None:
+    if entity not in {"port", "group"}:
+        raise ValueError(f"unsupported heatmap entity: {entity}")
+    if entity == "group":
+        if prefixes is None or len(prefixes) != raw.shape[0] or converted.shape != raw.shape:
+            raise ValueError("group heatmap requires matching prefix ticks")
+        ticks = np.arange(len(prefixes))
+    else:
+        ticks = None
     raw_share = matrix_share_percent(raw)
     converted_share = matrix_share_percent(converted)
     positive_values = np.concatenate([raw_share[raw_share > 0.0], converted_share[converted_share > 0.0]])
@@ -255,8 +386,11 @@ def plot_pair(
         image = axis.imshow(matrix, cmap="Reds", norm=norm, aspect="auto")
         images.append(image)
         axis.set_title(label)
-        axis.set_xlabel("Destination port")
-        axis.set_ylabel("Source port")
+        axis.set_xlabel("Destination group" if entity == "group" else "Destination port")
+        axis.set_ylabel("Source group" if entity == "group" else "Source port")
+        if ticks is not None:
+            axis.set_xticks(ticks, labels=prefixes, rotation=45, ha="right")
+            axis.set_yticks(ticks, labels=prefixes)
     figure.colorbar(
         images[-1],
         ax=axes,
@@ -271,6 +405,8 @@ def main() -> int:
     args = parse_args()
     if args.epochs_per_output != 1:
         raise SystemExit("heatmap plotting requires --epochs-per-output 1")
+    if args.aggregate_epoch_count <= 0:
+        raise SystemExit("--aggregate-epoch-count must be positive")
     if args.input_file_list is None:
         xml_files = sorted(args.input_dir.glob("*.xml"))
     else:
@@ -301,6 +437,23 @@ def main() -> int:
         re.compile(args.host_node_id_regex) if args.host_node_id_regex is not None else None
     )
 
+    group_port_map_path = args.matrix_dir / "group-port-map.csv"
+    legacy_map_paths = [
+        args.matrix_dir / "expanded-port-map.csv",
+        args.matrix_dir / "reduced-port-map.csv",
+        args.matrix_dir / "aggregated-port-map.csv",
+    ]
+    if group_port_map_path.is_file() and any(path.is_file() for path in legacy_map_paths):
+        raise SystemExit(
+            "group-port-map.csv cannot coexist with expanded/reduced/aggregated port maps"
+        )
+    group_port_map = (
+        read_group_port_map(group_port_map_path) if group_port_map_path.is_file() else None
+    )
+    group_prefixes = (
+        group_prefixes_from_port_map(group_port_map) if group_port_map is not None else None
+    )
+
     expanded_port_map_path = args.matrix_dir / "expanded-port-map.csv"
     expanded_port_map = (
         read_expanded_port_map(expanded_port_map_path)
@@ -325,32 +478,72 @@ def main() -> int:
         match = EPOCH_RE.fullmatch(part_name)
         if match is None:
             raise SystemExit(f"invalid epoch matrix name in selection file: {part_name}")
-        epoch_index = int(match.group(1))
-        if epoch_index >= len(xml_files):
-            raise SystemExit(f"epoch matrix {part_name} has no matching XML epoch")
-        if xml_files[epoch_index].stem != match.group(2):
-            raise SystemExit(f"epoch matrix {part_name} does not match its source XML manifest entry")
-        raw_node_ids, raw_matrix = read_raw_matrix(xml_files[epoch_index], host_node_id_pattern)
+        source_stem = match.group(2)
+        source_indices = [index for index, path in enumerate(xml_files) if path.stem == source_stem]
+        if len(source_indices) != 1:
+            raise SystemExit(
+                f"epoch matrix {part_name} does not identify exactly one source XML stem"
+            )
+        source_index = source_indices[0]
+        source_end = source_index + args.aggregate_epoch_count
+        if source_end > len(xml_files):
+            raise SystemExit(
+                f"epoch matrix {part_name} has fewer than {args.aggregate_epoch_count} "
+                "consecutive source XML epochs"
+            )
+        raw_node_ids = None
+        raw_matrix = None
+        for raw_index in range(source_index, source_end):
+            epoch_node_ids, epoch_matrix = read_raw_matrix(
+                xml_files[raw_index], host_node_id_pattern
+            )
+            if raw_node_ids is None:
+                raw_node_ids = epoch_node_ids
+                raw_matrix = epoch_matrix
+            else:
+                if epoch_node_ids != raw_node_ids:
+                    raise SystemExit(
+                        f"source XML node set mismatch while aggregating {part_name}"
+                    )
+                raw_matrix += epoch_matrix
+        assert raw_node_ids is not None and raw_matrix is not None
         raw_label = "Raw SNDlib demand"
-        if expanded_port_map is not None:
+        converted_matrix = read_converted_matrix(args.matrix_dir / part_name)
+        if group_port_map is not None:
+            assert group_prefixes is not None
+            raw_matrix = aggregate_raw_matrix_by_group(raw_node_ids, raw_matrix, group_prefixes)
+            converted_matrix = aggregate_converted_matrix_by_group(
+                converted_matrix, group_port_map, group_prefixes
+            )
+            raw_label = "Raw SNDlib demand (prefix groups)"
+            plot_entity = "group"
+        elif expanded_port_map is not None:
             raw_matrix = expand_raw_matrix(raw_node_ids, raw_matrix, expanded_port_map)
             raw_label = "Raw SNDlib demand (expanded)"
+            plot_entity = args.entity
         elif reduced_port_map is not None:
             raw_matrix = reduce_raw_matrix(raw_node_ids, raw_matrix, reduced_port_map)
             raw_label = "Raw SNDlib demand (cold nodes dropped)"
+            plot_entity = args.entity
         elif aggregated_port_map is not None:
             raw_matrix = aggregate_raw_matrix(raw_node_ids, raw_matrix, aggregated_port_map)
             raw_label = "Raw SNDlib demand (aggregated)"
-        converted_matrix = read_converted_matrix(args.matrix_dir / part_name)
+            plot_entity = args.entity
+        else:
+            plot_entity = args.entity
+        if group_port_map is None and plot_entity == "group":
+            raise SystemExit("--entity group requires group-port-map.csv")
         if raw_matrix.shape != converted_matrix.shape:
             raise SystemExit(f"matrix-size mismatch for {part_name}")
         plot_pair(
             raw_matrix,
             converted_matrix,
             args.output_dir / f"{Path(part_name).stem}-raw-vs-fitted.png",
-            f"{args.mode}: {part_name} ({xml_files[epoch_index].name})",
+            f"{args.mode}: {part_name} ({xml_files[source_index].name})",
             f"{args.mode} traffic matrix",
             raw_label,
+            plot_entity,
+            group_prefixes if plot_entity == "group" else None,
         )
     return 0
 

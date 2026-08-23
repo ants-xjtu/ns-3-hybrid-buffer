@@ -39,6 +39,9 @@ FLOW_START_MODE="random"
 FLOW_START_MEAN_US="auto"
 MATRIX_MODE="oversubscribed_dst"
 ZIPF_ALPHA="0.8"
+GROUP_HASH_MODE="direct"
+GROUP_HASH_BUCKETS="256"
+GROUP_HASH_SEED="1"
 SPLIT_ALPHA="0.8"
 SPLIT_SELECTION="heat"
 SPLIT_METHOD="recursive-row-column-v1"
@@ -105,8 +108,12 @@ Options:
   --flow-start-mean-us US   Random-mode exponential mean or load-aware total idle budget in microseconds, or auto. Default: $FLOW_START_MEAN_US
   --flow-start-mode MODE    Flow start mode: random, load-aware, or zero. load-aware uses
                             sampled matrix duration times the idle fraction as the total idle budget. Default: $FLOW_START_MODE
-  --matrix-mode MODE        feasible, oversubscribed_dst, balanced_incast, demand_weighted, demand_fitted, or zipf_incast. Default: $MATRIX_MODE
+  --matrix-mode MODE        feasible, oversubscribed_dst, balanced_incast, demand_weighted,
+                            demand_fitted, zipf_incast, or group_weighted. Default: $MATRIX_MODE
   --zipf-alpha A           Zipf alpha for zipf_incast. Default: $ZIPF_ALPHA
+  --group-hash-mode MODE    direct hashes original OD pairs; buckets uses virtual buckets. Default: $GROUP_HASH_MODE
+  --group-hash-buckets N   Exact virtual bucket count per source-port/destination-group flow. Default: $GROUP_HASH_BUCKETS
+  --group-hash-seed N      Non-negative hash seed for group_weighted. Default: $GROUP_HASH_SEED
   --split-alpha A          Top row/column share for each recursive split; the bottom pair receives the remainder. Must be in [0.5, 1]. Default: $SPLIT_ALPHA
   --split-selection MODE   Node ranking within the shallowest split level: heat uses send+receive traffic; receive uses receive traffic only. Default: $SPLIT_SELECTION
   --uniform-mix R          Uniform prior weight for demand_weighted and demand_fitted in [0, 1]. Default: $UNIFORM_MIX
@@ -254,6 +261,18 @@ while [[ $# -gt 0 ]]; do
       ;;
     --zipf-alpha)
       ZIPF_ALPHA="$2"
+      shift 2
+      ;;
+    --group-hash-mode)
+      GROUP_HASH_MODE="$2"
+      shift 2
+      ;;
+    --group-hash-buckets)
+      GROUP_HASH_BUCKETS="$2"
+      shift 2
+      ;;
+    --group-hash-seed)
+      GROUP_HASH_SEED="$2"
       shift 2
       ;;
     --split-alpha)
@@ -627,6 +646,34 @@ if ! [[ "$PORT_COUNT" =~ ^[0-9]+$ ]]; then
   exit 1
 fi
 
+case "$MATRIX_MODE" in
+  feasible|oversubscribed_dst|balanced_incast|demand_weighted|demand_fitted|zipf_incast|group_weighted)
+    ;;
+  *)
+    echo "--matrix-mode must be feasible, oversubscribed_dst, balanced_incast, demand_weighted, demand_fitted, zipf_incast, or group_weighted" >&2
+    exit 1
+    ;;
+esac
+
+case "$GROUP_HASH_MODE" in
+  direct|buckets)
+    ;;
+  *)
+    echo "--group-hash-mode must be direct or buckets" >&2
+    exit 1
+    ;;
+esac
+
+if ! [[ "$GROUP_HASH_BUCKETS" =~ ^[0-9]+$ ]] || [[ "$GROUP_HASH_BUCKETS" -lt 1 ]]; then
+  echo "--group-hash-buckets must be a positive integer" >&2
+  exit 1
+fi
+
+if ! [[ "$GROUP_HASH_SEED" =~ ^[0-9]+$ ]]; then
+  echo "--group-hash-seed must be a non-negative integer" >&2
+  exit 1
+fi
+
 case "$REDUCTION_METHOD" in
   drop-coldest|aggregate)
     ;;
@@ -723,7 +770,7 @@ print_terminal_stage() {
 }
 
 print_experiment_info() {
-  printf '[info] experiment=traffic-matrix run_mode=%s kinds=%s comparison_bms=%s ablation_bms=%s loads=%s port_rate_gbps=%s port_count=%s reduction_method=%s matrix_mode=%s split_alpha=%s split_selection=%s epoch_duration_us=%s epochs_per_output=%s aggregate_epochs=%s aggregate_epoch_count=%s epoch_sample_count=%s epoch_selection_strategies=%s rng_seed=%s rng_run=%s flow_start_mode=%s flow_start_value_us=%s tracing=%s prepare_only=%s auto_summary=%s ablation_groups=%s auto_flow_size_cdf=%s auto_heatmap=%s parallel=%s matrix_prepare_parallel=%s\n' \
+  printf '[info] experiment=traffic-matrix run_mode=%s kinds=%s comparison_bms=%s ablation_bms=%s loads=%s port_rate_gbps=%s port_count=%s reduction_method=%s matrix_mode=%s group_hash_mode=%s group_hash_buckets=%s group_hash_seed=%s split_alpha=%s split_selection=%s epoch_duration_us=%s epochs_per_output=%s aggregate_epochs=%s aggregate_epoch_count=%s epoch_sample_count=%s epoch_selection_strategies=%s rng_seed=%s rng_run=%s flow_start_mode=%s flow_start_value_us=%s tracing=%s prepare_only=%s auto_summary=%s ablation_groups=%s auto_flow_size_cdf=%s auto_heatmap=%s parallel=%s matrix_prepare_parallel=%s\n' \
     "$RUN_MODE" \
     "$(join_csv "${kinds_to_run[@]}")" \
     "$(join_csv "${comparison_bms[@]}")" \
@@ -733,6 +780,9 @@ print_experiment_info() {
     "$PORT_COUNT" \
     "$REDUCTION_METHOD" \
     "$MATRIX_MODE" \
+    "$GROUP_HASH_MODE" \
+    "$GROUP_HASH_BUCKETS" \
+    "$GROUP_HASH_SEED" \
     "$SPLIT_ALPHA" \
     "$SPLIT_SELECTION" \
     "$EPOCH_DURATION_US" \
@@ -874,7 +924,9 @@ matrix_transform_dir_name() {
     target_port_count="$original_port_count"
   fi
   transform="ports-$target_port_count"
-  if (( target_port_count < original_port_count )); then
+  if [[ "$MATRIX_MODE" == "group_weighted" ]]; then
+    transform+="-grouped"
+  elif (( target_port_count < original_port_count )); then
     transform+="-reduce-$REDUCTION_METHOD"
   elif (( target_port_count > original_port_count )); then
     transform+="-split-a$(format_number "$SPLIT_ALPHA")"
@@ -907,6 +959,10 @@ split_selection_suffix() {
 
 matrix_variant_suffix() {
   local suffix=""
+  if [[ "$MATRIX_MODE" == "group_weighted" ]]; then
+    printf '%s\n' "-grouped"
+    return
+  fi
   if [[ "$MATRIX_MODE" == "zipf_incast" ]]; then
     suffix="-zipf-a$(format_number "$ZIPF_ALPHA")"
   elif [[ "$MATRIX_MODE" == "demand_weighted" ]]; then
@@ -1022,6 +1078,15 @@ original_port_count_for_kind() {
       ;;
   esac
 }
+
+if [[ "$MATRIX_MODE" == "group_weighted" ]]; then
+  for kind in "${kinds_to_run[@]}"; do
+    if (( $(prefix_isolated_port_count_for_kind "$kind") > 0 )); then
+      echo "--matrix-mode group_weighted is incompatible with prefix-isolated ports for kind $kind" >&2
+      exit 1
+    fi
+  done
+fi
 
 matrix_kind_arg_for_kind() {
   local kind="$1"
@@ -1157,6 +1222,9 @@ port_rate_gbps=$PORT_RATE_GBPS
 epoch_duration_us=$EPOCH_DURATION_US
 epochs_per_output=$EPOCHS_PER_OUTPUT
 matrix_mode=$MATRIX_MODE
+group_hash_mode=$GROUP_HASH_MODE
+group_hash_buckets=$GROUP_HASH_BUCKETS
+group_hash_seed=$GROUP_HASH_SEED
 zipf_alpha=$ZIPF_ALPHA
 uniform_mix=$UNIFORM_MIX
 destination_uniform_mix=$DESTINATION_UNIFORM_MIX
@@ -1182,9 +1250,12 @@ matrix_cache_matches_config() {
   if (( $(prefix_isolated_port_count_for_kind "$kind") > 0 )); then
     [[ -f "$matrix_dir/prefix-isolated-port-map.csv" ]] || return 1
   fi
+  if [[ "$MATRIX_MODE" == "group_weighted" ]]; then
+    [[ -f "$matrix_dir/group-port-map.csv" ]] || return 1
+  fi
   local original_port_count
   original_port_count=$(original_port_count_for_kind "$kind")
-  if [[ "$PORT_COUNT" != "0" && "$PORT_COUNT" -lt "$original_port_count" ]]; then
+  if [[ "$MATRIX_MODE" != "group_weighted" && "$PORT_COUNT" != "0" && "$PORT_COUNT" -lt "$original_port_count" ]]; then
     if [[ "$REDUCTION_METHOD" == "drop-coldest" ]]; then
       [[ -f "$matrix_dir/reduced-port-map.csv" ]] || return 1
       [[ -f "$matrix_dir/reduction-summary.csv" ]] || return 1
@@ -1193,7 +1264,7 @@ matrix_cache_matches_config() {
       [[ -f "$matrix_dir/aggregation-summary.csv" ]] || return 1
       [[ -f "$matrix_dir/aggregation-internal-traffic.csv" ]] || return 1
     fi
-  elif [[ "$PORT_COUNT" -gt "$original_port_count" ]]; then
+  elif [[ "$MATRIX_MODE" != "group_weighted" && "$PORT_COUNT" -gt "$original_port_count" ]]; then
     [[ -f "$matrix_dir/expanded-port-map.csv" ]] || return 1
   fi
   [[ "$(< "$config_file")" == "$(matrix_cache_config_text "$input_dir" "$load" "$kind" "$input_file_list")" ]]
@@ -1366,6 +1437,10 @@ run_case() {
     echo "aggregate_epochs=$AGGREGATE_EPOCHS"
     echo "aggregate_epoch_count=$AGGREGATE_EPOCH_COUNT"
     echo "aggregate_method=sum_raw_demands_then_scale"
+    echo "matrix_mode=$MATRIX_MODE"
+    echo "group_hash_mode=$GROUP_HASH_MODE"
+    echo "group_hash_buckets=$GROUP_HASH_BUCKETS"
+    echo "group_hash_seed=$GROUP_HASH_SEED"
     echo "reduction_method=$REDUCTION_METHOD"
     echo "split_alpha=$SPLIT_ALPHA"
     echo "split_selection=$SPLIT_SELECTION"
@@ -1800,6 +1875,11 @@ prepare_matrix_files() {
     aggregation_args=(--aggregate-epochs --aggregate-epoch-count "$AGGREGATE_EPOCH_COUNT")
   fi
 
+  local group_hash_args=()
+  if [[ "$MATRIX_MODE" == "group_weighted" ]]; then
+    group_hash_args=(--group-hash-mode "$GROUP_HASH_MODE" --group-hash-buckets "$GROUP_HASH_BUCKETS" --group-hash-seed "$GROUP_HASH_SEED")
+  fi
+
   python3 "$REPO_ROOT/examples/hybrid-buffer/tools/convert-sndlib-xml-to-backbone-matrix.py" \
     --input-dir "$input_dir" \
     --input-file-list "$input_file_list" \
@@ -1812,6 +1892,7 @@ prepare_matrix_files() {
     --output-dir "$work_dir" \
     --epochs-per-output "$EPOCHS_PER_OUTPUT" \
     --mode "$MATRIX_MODE" \
+    "${group_hash_args[@]}" \
     --zipf-alpha "$ZIPF_ALPHA" \
     --uniform-mix "$UNIFORM_MIX" \
     --destination-uniform-mix "$DESTINATION_UNIFORM_MIX" \
@@ -1842,6 +1923,7 @@ prepare_matrix_files() {
         "$matrix_dir/aggregated-port-map.csv" \
         "$matrix_dir/aggregation-summary.csv" \
         "$matrix_dir/aggregation-internal-traffic.csv" \
+        "$matrix_dir/group-port-map.csv" \
         "$matrix_dir/cache-config.txt"
   mv "$work_dir"/epoch-*.txt "$matrix_dir"/
   mv "$work_dir/incast-eval.log" "$matrix_dir/incast-eval.log"
@@ -1850,6 +1932,9 @@ prepare_matrix_files() {
   fi
   if [[ -f "$work_dir/expanded-port-map.csv" ]]; then
     mv "$work_dir/expanded-port-map.csv" "$matrix_dir/expanded-port-map.csv"
+  fi
+  if [[ -f "$work_dir/group-port-map.csv" ]]; then
+    mv "$work_dir/group-port-map.csv" "$matrix_dir/group-port-map.csv"
   fi
   for reduction_file in reduced-port-map.csv reduction-summary.csv; do
     if [[ -f "$work_dir/$reduction_file" ]]; then
@@ -2114,6 +2199,7 @@ plot_scenario_traffic_matrix_heatmaps() {
         --output-dir "$output_dir"
         --mode "$MATRIX_MODE"
         --epochs-per-output "$EPOCHS_PER_OUTPUT"
+        --aggregate-epoch-count "$AGGREGATE_EPOCH_COUNT"
       )
       printf '[run] group=%s scenario=%s stage=traffic-matrix-heat-map load=%s%%\n' \
         "$ACTIVE_RUN_GROUP" "$kind" "$load"
@@ -2430,6 +2516,9 @@ write_scenario_epoch_manifests() {
     echo "rng_seed=$RNG_SEED"
     echo "rng_run=$RNG_RUN"
     echo "matrix_mode=$MATRIX_MODE"
+    echo "group_hash_mode=$GROUP_HASH_MODE"
+    echo "group_hash_buckets=$GROUP_HASH_BUCKETS"
+    echo "group_hash_seed=$GROUP_HASH_SEED"
     echo "zipf_alpha=$ZIPF_ALPHA"
     echo "uniform_mix=$UNIFORM_MIX"
     echo "destination_uniform_mix=$DESTINATION_UNIFORM_MIX"
@@ -2786,6 +2875,10 @@ write_run_configuration() {
     echo "shared_epoch_reference_load=$(first_configured_load)"
     echo "shared_epoch_selection_strategy=$(first_configured_epoch_selection_strategy)"
     echo "epoch_selection_strategies=$EPOCH_SELECTION_STRATEGIES"
+    echo "matrix_mode=$MATRIX_MODE"
+    echo "group_hash_mode=$GROUP_HASH_MODE"
+    echo "group_hash_buckets=$GROUP_HASH_BUCKETS"
+    echo "group_hash_seed=$GROUP_HASH_SEED"
     echo "zipf_alpha=$ZIPF_ALPHA"
     echo "reduction_method=$REDUCTION_METHOD"
     echo "split_alpha=$SPLIT_ALPHA"

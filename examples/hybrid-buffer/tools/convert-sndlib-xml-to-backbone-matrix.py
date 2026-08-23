@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 
 import argparse
+import hashlib
 import math
 import re
 import sys
@@ -127,6 +128,7 @@ def parse_args() -> argparse.Namespace:
             "demand_weighted",
             "demand_fitted",
             "zipf_incast",
+            "group_weighted",
         ],
         default="oversubscribed_dst",
         help="Output backbone matrix mode. Default: oversubscribed_dst",
@@ -171,6 +173,30 @@ def parse_args() -> argparse.Namespace:
         help=(
             "Destination-share smoothing weight for demand_fitted in [0, 1]. "
             "Default: 0.0"
+        ),
+    )
+    parser.add_argument(
+        "--group-hash-buckets",
+        type=int,
+        default=256,
+        help=(
+            "Exact number of virtual buckets per source-port/destination-group flow in "
+            "group_weighted mode. Default: 256"
+        ),
+    )
+    parser.add_argument(
+        "--group-hash-seed",
+        type=int,
+        default=1,
+        help="Stable integer seed for group_weighted destination hashing. Default: 1",
+    )
+    parser.add_argument(
+        "--group-hash-mode",
+        choices=["direct", "buckets"],
+        default="direct",
+        help=(
+            "group_weighted destination mapping: direct hashes each raw OD pair "
+            "to one group port; buckets uses virtual bucket hashing. Default: direct"
         ),
     )
     parser.add_argument(
@@ -262,12 +288,28 @@ def validate_args(args: argparse.Namespace) -> None:
         require(args.epoch_duration_us > 0, "--epoch-duration-us must be positive")
     if args.target_switch_load is not None:
         require(0.0 < args.target_switch_load <= 1.0, "--target-switch-load must be in (0, 1]")
-    if args.mode in {"balanced_incast", "demand_weighted", "demand_fitted", "zipf_incast"}:
+    if args.mode in {
+        "balanced_incast",
+        "demand_weighted",
+        "demand_fitted",
+        "zipf_incast",
+        "group_weighted",
+    }:
         require(
             args.target_switch_load is not None,
             f"--mode {args.mode} requires --target-switch-load",
         )
+    if args.mode == "group_weighted":
+        require(
+            args.prefix_isolated_port_count == 0,
+            "--prefix-isolated-port-count cannot be used with --mode group_weighted",
+        )
     require(args.zipf_alpha >= 0.0, "--zipf-alpha must be non-negative")
+    require(args.group_hash_buckets > 0, "--group-hash-buckets must be positive")
+    require(
+        args.group_hash_mode in {"direct", "buckets"},
+        "--group-hash-mode must be direct or buckets",
+    )
     require(0.0 <= args.uniform_mix <= 1.0, "--uniform-mix must be in [0, 1]")
     require(
         0.0 <= args.destination_uniform_mix <= 1.0,
@@ -713,6 +755,388 @@ def prefix_from_host_id(node_id: str) -> str:
     match = re.fullmatch(r"(.+?)[0-9]+", node_id)
     require(match is not None, f"host node ID must end in digits: {node_id!r}")
     return match.group(1)
+
+
+def prefix_groups(node_ids: list[str]) -> tuple[list[str], dict[str, list[int]], list[str]]:
+    """Return stable prefix order, node indices per prefix, and each node's prefix."""
+    prefixes = [prefix_from_host_id(node_id) for node_id in node_ids]
+    groups: dict[str, list[int]] = {}
+    for node_index, prefix in enumerate(prefixes):
+        groups.setdefault(prefix, []).append(node_index)
+    ordered_prefixes = sorted(groups)
+    return ordered_prefixes, groups, prefixes
+
+
+def aggregate_prefix_matrix(
+    node_ids: list[str], matrix: list[list[float]]
+) -> tuple[list[str], list[list[float]]]:
+    """Aggregate a node-level OD matrix into a stable prefix-level matrix."""
+    require(len(matrix) == len(node_ids), "prefix aggregation has inconsistent row count")
+    require(
+        all(len(row) == len(node_ids) for row in matrix),
+        "prefix aggregation has inconsistent column count",
+    )
+    ordered_prefixes, groups, prefixes = prefix_groups(node_ids)
+    prefix_index = {prefix: index for index, prefix in enumerate(ordered_prefixes)}
+    group_matrix = [[0.0 for _ in ordered_prefixes] for _ in ordered_prefixes]
+    for source, row in enumerate(matrix):
+        source_group = prefix_index[prefixes[source]]
+        for destination, demand in enumerate(row):
+            if demand == 0.0:
+                continue
+            destination_group = prefix_index[prefixes[destination]]
+            group_matrix[source_group][destination_group] += demand
+    return ordered_prefixes, group_matrix
+
+
+def _group_target_sends(
+    node_ids: list[str],
+    epoch_matrices: list[list[list[float]]],
+    target_total_gbps: float,
+) -> tuple[list[str], dict[str, list[int]], list[list[float]], list[bool]]:
+    """Calculate per-epoch target sends used by stable group-port allocation."""
+    require(epoch_matrices, "group_weighted requires at least one output epoch")
+    ordered_prefixes, groups, _ = prefix_groups(node_ids)
+    target_sends = [[0.0 for _ in ordered_prefixes] for _ in epoch_matrices]
+    has_internal_traffic = [False for _ in ordered_prefixes]
+    for epoch_index, matrix in enumerate(epoch_matrices):
+        _, group_matrix = aggregate_prefix_matrix(node_ids, zero_diagonal(matrix))
+        raw_total = matrix_total(group_matrix)
+        if raw_total == 0.0:
+            continue
+        for group_index in range(len(ordered_prefixes)):
+            raw_send = sum(group_matrix[group_index])
+            target_sends[epoch_index][group_index] = target_total_gbps * raw_send / raw_total
+            if group_matrix[group_index][group_index] > 0.0:
+                has_internal_traffic[group_index] = True
+    return ordered_prefixes, groups, target_sends, has_internal_traffic
+
+
+def allocate_group_port_quotas(
+    node_ids: list[str],
+    epoch_matrices: list[list[list[float]]],
+    target_port_count: int,
+    port_rate_gbps: float,
+    target_switch_load: float,
+    tolerance: float = 1e-9,
+) -> tuple[list[str], dict[str, list[int]], list[int]]:
+    """Allocate stable logical ports to prefix groups.
+
+    The hard lower bound is derived from the maximum scaled source demand seen by
+    each group across all output epochs. Remaining ports use the original node
+    counts and a deterministic largest-remainder allocation.
+    """
+    require(target_port_count >= 0, "group_weighted target port count must be non-negative")
+    require(node_ids, "group_weighted requires at least one source node")
+    require(port_rate_gbps > 0.0, "group_weighted port rate must be positive")
+    require(0.0 < target_switch_load <= 1.0, "group_weighted target load must be in (0, 1]")
+    require(tolerance >= 0.0, "group_weighted tolerance must be non-negative")
+    if target_port_count == 0:
+        target_port_count = len(node_ids)
+    require(target_port_count > 0, "group_weighted requires at least one logical port")
+
+    target_total_gbps = target_switch_load * target_port_count * port_rate_gbps
+    ordered_prefixes, groups, target_sends, has_internal_traffic = _group_target_sends(
+        node_ids, epoch_matrices, target_total_gbps
+    )
+    group_count = len(ordered_prefixes)
+    require(
+        target_port_count >= group_count,
+        "group_weighted target port count is smaller than the number of prefix groups",
+    )
+
+    lower_bounds: list[int] = []
+    for group_index, _ in enumerate(ordered_prefixes):
+        max_target_send = max(
+            (target_send[group_index] for target_send in target_sends), default=0.0
+        )
+        hard_lower_bound = math.ceil(max_target_send / port_rate_gbps - tolerance)
+        lower_bounds.append(
+            max(1, 2 if has_internal_traffic[group_index] else 1, hard_lower_bound)
+        )
+
+    lower_bound_total = sum(lower_bounds)
+    require(
+        lower_bound_total <= target_port_count,
+        "group_weighted target port count is infeasible: "
+        f"hard group-port lower bounds require {lower_bound_total}, "
+        f"but target is {target_port_count}",
+    )
+
+    remaining = target_port_count - lower_bound_total
+    node_count_total = len(node_ids)
+    exact_extra = [remaining * len(groups[prefix]) / node_count_total for prefix in ordered_prefixes]
+    extra = [math.floor(value) for value in exact_extra]
+    leftover = remaining - sum(extra)
+    remainder_order = sorted(
+        range(group_count),
+        key=lambda index: (-(exact_extra[index] - extra[index]), index),
+    )
+    for index in remainder_order[:leftover]:
+        extra[index] += 1
+
+    quotas = [lower + additional for lower, additional in zip(lower_bounds, extra)]
+    require(sum(quotas) == target_port_count, "group_weighted port allocation did not conserve ports")
+    return ordered_prefixes, groups, quotas
+
+
+def build_group_port_map(
+    node_ids: list[str],
+    epoch_matrices: list[list[list[float]]],
+    target_port_count: int,
+    port_rate_gbps: float,
+    target_switch_load: float,
+) -> list[dict[str, int | str]]:
+    """Build a stable logical-port map without heat-based node ordering."""
+    ordered_prefixes, _, quotas = allocate_group_port_quotas(
+        node_ids,
+        epoch_matrices,
+        target_port_count,
+        port_rate_gbps,
+        target_switch_load,
+    )
+    port_map: list[dict[str, int | str]] = []
+    logical_port = 0
+    for prefix, quota in zip(ordered_prefixes, quotas):
+        for group_port_index in range(quota):
+            port_map.append(
+                {
+                    "logical_port": logical_port,
+                    "prefix": prefix,
+                    "group_port_index": group_port_index,
+                }
+            )
+            logical_port += 1
+    return port_map
+
+
+def write_group_port_map(output_path: Path, port_map: list[dict[str, int | str]]) -> None:
+    with output_path.open("w", encoding="ascii") as handle:
+        handle.write("logical_port,prefix,group_port_index\n")
+        for entry in port_map:
+            handle.write(
+                f"{entry['logical_port']},{entry['prefix']},{entry['group_port_index']}\n"
+            )
+
+
+def group_hash_destination_port(
+    seed: int,
+    source_port: int,
+    destination_prefix: str,
+    bucket: int,
+    candidate_ports: list[int],
+) -> int:
+    """Map one virtual bucket to a candidate destination using stable SHA-256."""
+    require(candidate_ports, "group_weighted hash has no destination candidate ports")
+    key = f"{seed}|{source_port}|{destination_prefix}|{bucket}".encode("utf-8")
+    digest = hashlib.sha256(key).digest()
+    hash_value = int.from_bytes(digest[:8], byteorder="big", signed=False)
+    return candidate_ports[hash_value % len(candidate_ports)]
+
+
+def direct_hash_destination_port(
+    seed: int,
+    source_node_id: str,
+    destination_node_id: str,
+    candidate_ports: list[int],
+) -> int:
+    """Map one raw OD pair to one stable logical destination port."""
+    require(candidate_ports, "group_weighted direct hash has no destination candidates")
+    key = f"{seed}|{source_node_id}|{destination_node_id}".encode("utf-8")
+    digest = hashlib.sha256(key).digest()
+    hash_value = int.from_bytes(digest[:8], byteorder="big", signed=False)
+    return candidate_ports[hash_value % len(candidate_ports)]
+
+
+def generate_group_weighted_matrix(
+    node_ids: list[str],
+    matrix: list[list[float]],
+    port_map: list[dict[str, int | str]],
+    port_rate_gbps: float,
+    target_switch_load: float,
+    group_hash_buckets: int = 256,
+    group_hash_seed: int = 1,
+    group_hash_mode: str = "direct",
+) -> list[list[float]]:
+    """Scale node OD to target load, then hash each group flow across group ports."""
+    require(group_hash_buckets > 0, "--group-hash-buckets must be positive")
+    require(
+        group_hash_mode in {"direct", "buckets"},
+        "--group-hash-mode must be direct or buckets",
+    )
+    require(port_rate_gbps > 0.0, "group_weighted port rate must be positive")
+    require(0.0 < target_switch_load <= 1.0, "group_weighted target load must be in (0, 1]")
+    require(len(port_map) > 0, "group_weighted requires at least one logical port")
+    require(len(matrix) == len(node_ids), "group_weighted has inconsistent node row count")
+    require(
+        all(len(row) == len(node_ids) for row in matrix),
+        "group_weighted has inconsistent node column count",
+    )
+
+    ordered_prefixes = []
+    group_ports: dict[str, list[int]] = {}
+    for entry in port_map:
+        prefix = str(entry["prefix"])
+        if prefix not in group_ports:
+            ordered_prefixes.append(prefix)
+            group_ports[prefix] = []
+        group_ports[prefix].append(int(entry["logical_port"]))
+    require(ordered_prefixes, "group_weighted port map has no prefix groups")
+    node_prefixes = [prefix_from_host_id(node_id) for node_id in node_ids]
+    require(
+        set(node_prefixes) == set(ordered_prefixes),
+        "group_weighted port map does not cover all node prefix groups",
+    )
+    group_index = {prefix: index for index, prefix in enumerate(ordered_prefixes)}
+    _, raw_group_matrix = aggregate_prefix_matrix(node_ids, zero_diagonal(matrix))
+    raw_total = matrix_total(raw_group_matrix)
+    output = [[0.0 for _ in port_map] for _ in port_map]
+    if raw_total == 0.0:
+        return output
+
+    target_total_gbps = target_switch_load * len(port_map) * port_rate_gbps
+    scale = target_total_gbps / raw_total
+    scaled_group_matrix = [
+        [value * scale for value in row] for row in raw_group_matrix
+    ]
+
+    if group_hash_mode == "direct":
+        # Preserve each original non-zero OD pair as a stable hash flow. Its
+        # demand is split across logical source ports only to retain source
+        # capacity, while all cross-group source ports share one destination.
+        for source_index, row in enumerate(zero_diagonal(matrix)):
+            source_prefix = node_prefixes[source_index]
+            source_ports = group_ports[source_prefix]
+            for destination_index, demand in enumerate(row):
+                if demand == 0.0:
+                    continue
+                destination_prefix = node_prefixes[destination_index]
+                candidates = group_ports[destination_prefix]
+                for source_port in source_ports:
+                    source_candidates = candidates
+                    if destination_prefix == source_prefix:
+                        source_candidates = [
+                            port for port in candidates if port != source_port
+                        ]
+                    require(
+                        source_candidates,
+                        "group_weighted cannot hash positive intra-group traffic with "
+                        "only one destination port",
+                    )
+                    destination_port = direct_hash_destination_port(
+                        group_hash_seed,
+                        node_ids[source_index],
+                        node_ids[destination_index],
+                        source_candidates,
+                    )
+                    output[source_port][destination_port] += (
+                        demand * scale / len(source_ports)
+                    )
+    else:
+        for source_prefix in ordered_prefixes:
+            source_ports = group_ports[source_prefix]
+            source_group_index = group_index[source_prefix]
+            for destination_prefix in ordered_prefixes:
+                destination_group_index = group_index[destination_prefix]
+                group_flow = scaled_group_matrix[source_group_index][destination_group_index]
+                if group_flow == 0.0:
+                    continue
+                flow_per_source_port = group_flow / len(source_ports)
+                for source_port in source_ports:
+                    candidates = group_ports[destination_prefix]
+                    if destination_prefix == source_prefix:
+                        candidates = [port for port in candidates if port != source_port]
+                    require(
+                        candidates,
+                        "group_weighted cannot hash positive intra-group traffic with "
+                        "only one destination port",
+                    )
+                    bucket_count = group_hash_buckets
+                    bucket_value = flow_per_source_port / bucket_count
+                    assigned = 0.0
+                    for bucket in range(bucket_count):
+                        destination_port = group_hash_destination_port(
+                            group_hash_seed,
+                            source_port,
+                            destination_prefix,
+                            bucket,
+                            candidates,
+                        )
+                        value = (
+                            flow_per_source_port - assigned
+                            if bucket == bucket_count - 1
+                            else bucket_value
+                        )
+                        output[source_port][destination_port] += value
+                        assigned += value
+
+    tolerance = max(1e-8, target_total_gbps * 1e-12)
+    for source_prefix in ordered_prefixes:
+        source_group_index = group_index[source_prefix]
+        for destination_prefix in ordered_prefixes:
+            destination_group_index = group_index[destination_prefix]
+            block_total = sum(
+                output[source_port][destination_port]
+                for source_port in group_ports[source_prefix]
+                for destination_port in group_ports[destination_prefix]
+            )
+            require(
+                math.isclose(
+                    block_total,
+                    scaled_group_matrix[source_group_index][destination_group_index],
+                    rel_tol=1e-10,
+                    abs_tol=tolerance,
+                ),
+                "group_weighted did not conserve a prefix traffic block",
+            )
+    for source_port, row in enumerate(output):
+        require(
+            row[source_port] == 0.0,
+            f"group_weighted produced diagonal traffic at logical port {source_port}",
+        )
+        require(
+            sum(row) <= port_rate_gbps + tolerance,
+            f"group_weighted source port {source_port} exceeds capacity",
+        )
+    require(
+        math.isclose(matrix_total(output), target_total_gbps, rel_tol=1e-10, abs_tol=tolerance),
+        "group_weighted did not conserve target total traffic",
+    )
+    return output
+
+
+def convert_group_weighted_matrices(
+    node_ids: list[str],
+    epoch_matrices: list[list[list[float]]],
+    target_port_count: int,
+    port_rate_gbps: float,
+    target_switch_load: float,
+    group_hash_buckets: int = 256,
+    group_hash_seed: int = 1,
+    group_hash_mode: str = "direct",
+) -> tuple[list[dict[str, int | str]], list[list[list[float]]]]:
+    """Build one stable group-port map and convert every grouped output epoch."""
+    port_map = build_group_port_map(
+        node_ids,
+        epoch_matrices,
+        target_port_count,
+        port_rate_gbps,
+        target_switch_load,
+    )
+    matrices = [
+        generate_group_weighted_matrix(
+            node_ids,
+            matrix,
+            port_map,
+            port_rate_gbps,
+            target_switch_load,
+            group_hash_buckets,
+            group_hash_seed,
+            group_hash_mode,
+        )
+        for matrix in epoch_matrices
+    ]
+    return port_map, matrices
 
 
 def reduce_prefix_isolated_ports(
@@ -1221,70 +1645,99 @@ def main() -> int:
     reduction_raw_matrices = None
     reduction_dropped_by_epoch = None
     reduction_heat: list[float] = []
-    target_port_count = args.target_port_count or num_ports
-    if args.prefix_isolated_port_count:
-        require(
-            args.target_port_count in (0, args.prefix_isolated_port_count),
-            "--target-port-count must be 0 or match --prefix-isolated-port-count",
-        )
-        prefix_mapping, port_prefixes, raw_matrices = reduce_prefix_isolated_ports(
-            first_nodes,
-            raw_matrices,
-            args.prefix_isolated_port_count,
-        )
-        num_ports = args.prefix_isolated_port_count
-    elif target_port_count > num_ports:
-        expanded_port_map, raw_matrices = expand_nodes_by_recursive_splitting(
-            first_nodes,
-            raw_matrices,
-            target_port_count,
-            args.split_alpha,
-            args.split_selection,
-        )
-        num_ports = target_port_count
-    elif target_port_count < num_ports:
-        if args.reduction_method == "drop-coldest":
-            reduction_original_matrices = raw_matrices
-            (
-                reduced_port_mapping,
-                raw_matrices,
-                reduction_dropped_by_epoch,
-                reduction_heat,
-            ) = drop_coldest_traffic_nodes(
-                first_nodes, raw_matrices, target_port_count
+    group_port_mapping = None
+    if args.mode == "group_weighted":
+        # Group raw node matrices before any target-port reduction/splitting. The
+        # resulting epoch groups are also the data used for stable port quotas.
+        target_port_count = args.target_port_count or len(first_nodes)
+        raw_epoch_groups: list[list[list[list[float]]]] = []
+        input_epoch_groups: list[list[int]] = []
+        group_size = args.aggregate_epoch_count if args.aggregate_epochs else 1
+        for start in range(0, len(raw_matrices), group_size):
+            raw_epoch_groups.append(raw_matrices[start : start + group_size])
+            input_epoch_groups.append(
+                list(range(start, min(start + group_size, len(raw_matrices))))
             )
-            reduction_raw_matrices = raw_matrices
-        else:
-            aggregation_original_matrices = raw_matrices
-            (
-                aggregated_port_mapping,
-                raw_matrices,
-                aggregation_internal_by_epoch,
-                aggregation_heat,
-            ) = aggregate_traffic_nodes(first_nodes, raw_matrices, target_port_count)
-            aggregation_raw_matrices = raw_matrices
-        num_ports = target_port_count
-    raw_epoch_groups: list[list[list[list[float]]]] = []
-    input_epoch_groups: list[list[int]] = []
-    group_size = args.aggregate_epoch_count if args.aggregate_epochs else 1
-    for start in range(0, len(raw_matrices), group_size):
-        raw_epoch_groups.append(raw_matrices[start : start + group_size])
-        input_epoch_groups.append(
-            list(range(start, min(start + group_size, len(raw_matrices))))
-        )
-
-    matrices = [
-        scale_epoch_matrix(
-            sum_epoch_matrices(group) if args.aggregate_epochs else group[0],
+        grouped_raw_matrices = [
+            sum_epoch_matrices(group) if args.aggregate_epochs else group[0]
+            for group in raw_epoch_groups
+        ]
+        group_port_mapping, matrices = convert_group_weighted_matrices(
+            first_nodes,
+            grouped_raw_matrices,
+            target_port_count,
             args.port_rate_gbps,
             args.target_switch_load,
-            args.mode,
-            args.zipf_alpha,
-            args.uniform_mix,
-            args.destination_uniform_mix,
+            args.group_hash_buckets,
+            args.group_hash_seed,
+            args.group_hash_mode,
         )
-        for group in raw_epoch_groups
-    ]
+        num_ports = len(group_port_mapping)
+    else:
+        target_port_count = args.target_port_count or num_ports
+        if args.prefix_isolated_port_count:
+            require(
+                args.target_port_count in (0, args.prefix_isolated_port_count),
+                "--target-port-count must be 0 or match --prefix-isolated-port-count",
+            )
+            prefix_mapping, port_prefixes, raw_matrices = reduce_prefix_isolated_ports(
+                first_nodes,
+                raw_matrices,
+                args.prefix_isolated_port_count,
+            )
+            num_ports = args.prefix_isolated_port_count
+        elif target_port_count > num_ports:
+            expanded_port_map, raw_matrices = expand_nodes_by_recursive_splitting(
+                first_nodes,
+                raw_matrices,
+                target_port_count,
+                args.split_alpha,
+                args.split_selection,
+            )
+            num_ports = target_port_count
+        elif target_port_count < num_ports:
+            if args.reduction_method == "drop-coldest":
+                reduction_original_matrices = raw_matrices
+                (
+                    reduced_port_mapping,
+                    raw_matrices,
+                    reduction_dropped_by_epoch,
+                    reduction_heat,
+                ) = drop_coldest_traffic_nodes(
+                    first_nodes, raw_matrices, target_port_count
+                )
+                reduction_raw_matrices = raw_matrices
+            else:
+                aggregation_original_matrices = raw_matrices
+                (
+                    aggregated_port_mapping,
+                    raw_matrices,
+                    aggregation_internal_by_epoch,
+                    aggregation_heat,
+                ) = aggregate_traffic_nodes(first_nodes, raw_matrices, target_port_count)
+                aggregation_raw_matrices = raw_matrices
+            num_ports = target_port_count
+        raw_epoch_groups = []
+        input_epoch_groups = []
+        group_size = args.aggregate_epoch_count if args.aggregate_epochs else 1
+        for start in range(0, len(raw_matrices), group_size):
+            raw_epoch_groups.append(raw_matrices[start : start + group_size])
+            input_epoch_groups.append(
+                list(range(start, min(start + group_size, len(raw_matrices))))
+            )
+
+        matrices = [
+            scale_epoch_matrix(
+                sum_epoch_matrices(group) if args.aggregate_epochs else group[0],
+                args.port_rate_gbps,
+                args.target_switch_load,
+                args.mode,
+                args.zipf_alpha,
+                args.uniform_mix,
+                args.destination_uniform_mix,
+            )
+            for group in raw_epoch_groups
+        ]
     epoch_summaries = [
         summarize_receivers(matrix, args.port_rate_gbps, topk_requirement) for matrix in matrices
     ]
@@ -1302,6 +1755,8 @@ def main() -> int:
 
     zero_matrix = [[0.0 for _ in range(num_ports)] for _ in range(num_ports)]
     output_dir.mkdir(parents=True, exist_ok=True)
+    if group_port_mapping is not None:
+        write_group_port_map(output_dir / "group-port-map.csv", group_port_mapping)
     if prefix_mapping is not None:
         write_prefix_port_map(
             output_dir / "prefix-isolated-port-map.csv", first_nodes, prefix_mapping, port_prefixes
@@ -1345,6 +1800,9 @@ def main() -> int:
     )
     print("zipf_alpha=" + format_float(args.zipf_alpha))
     print("destination_uniform_mix=" + format_float(args.destination_uniform_mix))
+    print(f"group_hash_buckets={args.group_hash_buckets}")
+    print(f"group_hash_seed={args.group_hash_seed}")
+    print(f"group_hash_mode={args.group_hash_mode}")
     print(f"mode={args.mode}")
     print(f"reduction_method={args.reduction_method}")
     print(f"aggregate_epochs={int(args.aggregate_epochs)}")

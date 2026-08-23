@@ -275,6 +275,11 @@ RunMatrixDestinationStartSelfTest()
                         "expected every flow to start at simulation time zero");
     }
 
+    const uint32_t originalSeed = ns3::RngSeedManager::GetSeed();
+    const uint64_t originalRun = ns3::RngSeedManager::GetRun();
+    ns3::RngSeedManager::SetSeed(1);
+    ns3::RngSeedManager::SetRun(1);
+
     auto loadAwareScenario = scenario;
     loadAwareScenario.epochs[0].rateGbps[0][2] = 10.0;
     loadAwareScenario.epochs[0].rateGbps[1][2] = 90.0;
@@ -287,15 +292,53 @@ RunMatrixDestinationStartSelfTest()
                                                    MicroSeconds(200),
                                                    ns3::hb::MatrixFlowStartMode::LOAD_AWARE,
                                                    MicroSeconds(40));
+    const auto repeatedLoadAwarePlans =
+        ns3::hb::BuildRandomizedUdpMatrixFlowPlans(loadAwareScenario,
+                                                   1000,
+                                                   1.0,
+                                                   100.0,
+                                                   Seconds(0),
+                                                   MicroSeconds(200),
+                                                   ns3::hb::MatrixFlowStartMode::LOAD_AWARE,
+                                                   MicroSeconds(40));
     NS_ABORT_MSG_IF(loadAwarePlans.size() != 2,
                     "expected two destination-grouped load-aware plans");
     NS_ABORT_MSG_IF(loadAwarePlans[0].dstId != 2 || loadAwarePlans[1].dstId != 2,
                     "expected load-aware plans to share one output link");
-    NS_ABORT_MSG_IF(loadAwarePlans[1].startTime < loadAwarePlans[0].startTime,
-                    "expected load-aware starts to accumulate in destination order");
-    NS_ABORT_MSG_IF(loadAwarePlans[0].startTime > MicroSeconds(10) ||
-                        loadAwarePlans[1].startTime > MicroSeconds(10),
+    NS_ABORT_MSG_IF(loadAwarePlans[0].srcId != 0 || loadAwarePlans[1].srcId != 1,
+                    "expected load-aware plans to retain their source identities");
+    for (std::size_t index = 0; index < loadAwarePlans.size(); ++index)
+    {
+        NS_ABORT_MSG_IF(
+            loadAwarePlans[index].startTime != repeatedLoadAwarePlans[index].startTime,
+            "expected load-aware order and gaps to be deterministic for a fixed seed/run");
+    }
+
+    bool observedNonSourceOrder = loadAwarePlans[0].startTime > loadAwarePlans[1].startTime;
+    for (uint64_t run = 2; run <= 32 && !observedNonSourceOrder; ++run)
+    {
+        ns3::RngSeedManager::SetRun(run);
+        const auto plansForRun =
+            ns3::hb::BuildRandomizedUdpMatrixFlowPlans(loadAwareScenario,
+                                                       1000,
+                                                       1.0,
+                                                       100.0,
+                                                       Seconds(0),
+                                                       MicroSeconds(200),
+                                                       ns3::hb::MatrixFlowStartMode::LOAD_AWARE,
+                                                       MicroSeconds(40));
+        observedNonSourceOrder = plansForRun[0].startTime > plansForRun[1].startTime;
+    }
+    NS_ABORT_MSG_IF(!observedNonSourceOrder,
+                    "expected load-aware ordering to differ from fixed source order");
+    NS_ABORT_MSG_IF(loadAwarePlans[0].startTime < Seconds(0) ||
+                        loadAwarePlans[0].startTime > MicroSeconds(190) ||
+                        loadAwarePlans[1].startTime < Seconds(0) ||
+                        loadAwarePlans[1].startTime > MicroSeconds(110),
                     "expected suffix minimum bound to constrain every destination start");
+
+    ns3::RngSeedManager::SetSeed(originalSeed);
+    ns3::RngSeedManager::SetRun(originalRun);
 }
 
 } // namespace

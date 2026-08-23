@@ -47,6 +47,17 @@ struct LoadAwareFlow
     uint64_t bytes;
 };
 
+template <typename T>
+void
+ShuffleWithRng(std::vector<T>& values, Ptr<UniformRandomVariable> randomVariable)
+{
+    for (std::size_t index = values.size(); index > 1; --index)
+    {
+        const uint32_t swapIndex = randomVariable->GetInteger(0, static_cast<uint32_t>(index - 1));
+        std::swap(values[index - 1], values[swapIndex]);
+    }
+}
+
 } // namespace
 
 RelativePortUdpStarSimHelper::RelativePortUdpStarSimHelper(std::string simName, Time start, Time stop)
@@ -207,19 +218,11 @@ RelativePortUdpStarSimHelper::CreateTraffic()
             }
             if (!m_aggregateFlows)
             {
-                std::sort(flows.begin(),
-                          flows.end(),
-                          [](const LoadAwareFlow& left, const LoadAwareFlow& right) {
-                              if (left.baseTime != right.baseTime)
-                              {
-                                  return left.baseTime < right.baseTime;
-                              }
-                              if (left.src != right.src)
-                              {
-                                  return left.src < right.src;
-                              }
-                              return left.eventIndex < right.eventIndex;
-                          });
+                std::stable_sort(flows.begin(),
+                                 flows.end(),
+                                 [](const LoadAwareFlow& left, const LoadAwareFlow& right) {
+                                     return left.baseTime < right.baseTime;
+                                 });
             }
         }
     }
@@ -274,10 +277,40 @@ RelativePortUdpStarSimHelper::CreateTraffic()
                         "Load-aware flow start idle budget must be positive");
         for (uint32_t dst = 0; dst < m_scenario.numPorts; ++dst)
         {
-            const auto& flows = loadAwareFlowsByDestination[dst];
+            auto& flows = loadAwareFlowsByDestination[dst];
             if (flows.empty())
             {
                 continue;
+            }
+
+            Ptr<UniformRandomVariable> orderingRv = CreateObject<UniformRandomVariable>();
+            orderingRv->SetStream(static_cast<int64_t>(m_scenario.numPorts) + dst);
+            if (m_aggregateFlows)
+            {
+                ShuffleWithRng(flows, orderingRv);
+            }
+            else
+            {
+                for (std::size_t groupStart = 0; groupStart < flows.size();)
+                {
+                    std::size_t groupEnd = groupStart + 1;
+                    while (groupEnd < flows.size() &&
+                           flows[groupEnd].baseTime == flows[groupStart].baseTime)
+                    {
+                        ++groupEnd;
+                    }
+                    if (groupEnd - groupStart > 1)
+                    {
+                        for (std::size_t index = groupEnd; index > groupStart + 1; --index)
+                        {
+                            const uint32_t swapIndex =
+                                orderingRv->GetInteger(static_cast<uint32_t>(groupStart),
+                                                       static_cast<uint32_t>(index - 1));
+                            std::swap(flows[index - 1], flows[swapIndex]);
+                        }
+                    }
+                    groupStart = groupEnd;
+                }
             }
 
             const double gapMeanSeconds =

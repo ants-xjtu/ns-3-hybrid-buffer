@@ -17,6 +17,21 @@ if [[ -z "$XML_PATH" ]]; then
   exit 1
 fi
 
+GROUP_XML_PATH=$(find "$REPO_ROOT/examples/hybrid-buffer/sndlib/directed-brain-1hour-over-375day" \
+  -maxdepth 1 -type f -name '*.xml' -print -quit)
+if [[ -z "$GROUP_XML_PATH" ]]; then
+  echo "no brain XML fixture found for group_weighted" >&2
+  exit 1
+fi
+
+GROUP_XML_NAME=${GROUP_XML_PATH##*/}
+if [[ "$GROUP_XML_NAME" =~ ([0-9]{6})[0-9]{2}-[0-9]{4} ]]; then
+  GROUP_EXPECTED_MONTH=${BASH_REMATCH[1]}
+else
+  echo "cannot derive group fixture month from $GROUP_XML_NAME" >&2
+  exit 1
+fi
+
 XML_NAME=${XML_PATH##*/}
 if [[ "$XML_NAME" =~ ([0-9]{6})[0-9]{2}-[0-9]{4} ]]; then
   EXPECTED_MONTH=${BASH_REMATCH[1]}
@@ -250,6 +265,7 @@ run_group_test() {
       echo "missing traffic matrix heatmap log" >&2
       exit 1
     fi
+    grep -Fq -- '--aggregate-epoch-count' "$heatmap_log"
     grep -Eq "^\[stage:traffic-matrix-heat-map\] group=$group scenario=germany17 status=start " "$pipeline_log"
     grep -Eq "^\[stage:traffic-matrix-heat-map\] group=$group scenario=germany17 status=done " "$pipeline_log"
   else
@@ -347,6 +363,107 @@ run_reduction_test() {
   [[ ! -e "$matrix_dir/aggregated-port-map.csv" ]]
 }
 
+run_group_weighted_prepare_test() {
+  local test_dir="$TEST_ROOT/group-weighted"
+  local stdout_log="$test_dir/stdout.log"
+  local stderr_log="$test_dir/stderr.log"
+  local cache_config
+  local matrix_dir
+  local matrix_file
+  local preparation_log
+  local heatmap_log
+  local pipeline_log
+  local expected_total="3840"
+
+  mkdir -p "$test_dir"
+  bash "$RUNNER" \
+    --kind brain \
+    --run-mode comparison \
+    --comparison-bm dt \
+    --loads 30 \
+    --epoch-sample-count 1 \
+    --epoch-xml "$GROUP_XML_PATH" \
+    --run-root "$test_dir/results" \
+    --matrix-base "$test_dir/matrix" \
+    --port-count 128 \
+    --matrix-mode group_weighted \
+    --group-hash-seed 7 \
+    --prepare-only 1 \
+    --auto-heatmap \
+    >"$stdout_log" \
+    2>"$stderr_log"
+
+  if [[ -s "$stderr_log" ]]; then
+    cat "$stderr_log" >&2
+    exit 1
+  fi
+  cache_config=$(find "$test_dir/matrix" -type f -name cache-config.txt -print -quit)
+  if [[ -z "$cache_config" ]]; then
+    echo "missing group_weighted cache config" >&2
+    exit 1
+  fi
+  matrix_dir=$(dirname "$cache_config")
+  matrix_file="$matrix_dir/matrix.txt"
+  preparation_log=$(find "$test_dir/results" -type f -name matrix-preparation.log -print -quit)
+  grep -Fq "matrix_mode=group_weighted" "$cache_config"
+  grep -Fq "group_hash_mode=direct" "$cache_config"
+  grep -Fq "group_hash_buckets=256" "$cache_config"
+  grep -Fq "group_hash_seed=7" "$cache_config"
+  grep -Fq "matrix_mode=group_weighted" "$preparation_log"
+  grep -Fq "group_hash_mode=direct" "$preparation_log"
+  grep -Fq "group_hash_buckets=256" "$preparation_log"
+  grep -Fq "group_hash_seed=7" "$preparation_log"
+  if [[ "$cache_config" != *"/month-$GROUP_EXPECTED_MONTH/ports-128-grouped/"* ||
+        "$cache_config" == *"reduce-"* || "$cache_config" == *"split-"* ]]; then
+    echo "group_weighted cache path must use ports-128-grouped without reduce/split" >&2
+    exit 1
+  fi
+  grep -Fqx "num_ports 128" "$matrix_file"
+  grep -Fqx "mode group_weighted" "$matrix_file"
+  grep -Fqx "logical_port,prefix,group_port_index" \
+    < <(head -1 "$matrix_dir/group-port-map.csv")
+  [[ "$(wc -l < "$matrix_dir/group-port-map.csv")" -eq 129 ]]
+  awk -v expected="$expected_total" '
+    BEGIN { bad = 0 }
+    $1 == "num_ports" { n = $2 }
+    $1 == "port_rate_gbps" { rate = $2 }
+    $1 == "mode" { mode = $2 }
+    $1 == "epoch" && $2 == 0 { in_epoch = 1; next }
+    in_epoch && row < n {
+      if (NF != n) { bad = 20; exit }
+      row_sum = 0
+      for (column = 1; column <= n; column++) {
+        value = $(column) + 0
+        if (row == column - 1 && value != 0) { bad = 21; exit }
+        if (value < 0) { bad = 22; exit }
+        row_sum += value
+      }
+      if (row_sum > rate + 1e-6) { bad = 23; exit }
+      total += row_sum
+      row++
+    }
+    END {
+      if (bad) exit bad
+      if (mode != "group_weighted" || n != 128 || row != n) exit 24
+      if ((total - expected) ^ 2 > 1e-4) exit 25
+    }
+  ' "$matrix_file"
+  heatmap_log=$(find "$test_dir/results" -type f -name traffic-matrix-heat-map.log -print -quit)
+  if [[ -z "$heatmap_log" || ! -s "$heatmap_log" ]]; then
+    echo "missing group_weighted heatmap log" >&2
+    exit 1
+  fi
+  grep -Fq -- "--aggregate-epoch-count" "$heatmap_log"
+  if grep -Fq "skipped=" "$heatmap_log"; then
+    echo "group_weighted heatmap was unexpectedly skipped" >&2
+    exit 1
+  fi
+  if ! find "$test_dir/results" -type f -name '*-raw-vs-fitted.png' -size +0c -print -quit | grep -q .; then
+    echo "missing group_weighted raw-versus-group heatmap" >&2
+    exit 1
+  fi
+}
+
 run_invalid_reduction_method_test() {
   local stdout_log="$TEST_ROOT/invalid-reduction.stdout.log"
   local stderr_log="$TEST_ROOT/invalid-reduction.stderr.log"
@@ -438,6 +555,9 @@ grep -Fq -- '--flow-start-mode' <<< "$help_output"
 grep -Fq -- '--flow-start-mean-us' <<< "$help_output"
 grep -Fq -- '--matrix-prepare-parallel' <<< "$help_output"
 
+grep -Fq -- '--group-hash-mode' <<< "$help_output"
+grep -Fq -- '--group-hash-buckets' <<< "$help_output"
+grep -Fq -- '--group-hash-seed' <<< "$help_output"
 run_invalid_reduction_method_test
 run_invalid_split_alpha_test
 run_invalid_split_selection_test
@@ -445,6 +565,7 @@ run_invalid_flow_start_mode_test
 run_invalid_load_aware_flow_start_test
 run_invalid_flow_start_mean_test
 run_reduction_test
+run_group_weighted_prepare_test
 run_group_test comparison
 run_group_test ablation
 run_build_log_location_test
