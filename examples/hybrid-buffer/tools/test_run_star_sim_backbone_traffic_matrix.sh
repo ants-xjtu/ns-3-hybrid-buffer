@@ -52,11 +52,14 @@ assert_compact_terminal_output() {
       next
     }
     $1 == "[stage:build]" {
-      if (NF != 2 || $2 !~ /^status=[^[:space:]]+$/) exit 1
+      if ((NF != 2 && NF != 3) || $2 !~ /^status=[^[:space:]]+$/) exit 1
+      if (NF == 3 && $3 !~ /^elapsed_s=[0-9]+([.][0-9]+)?$/) exit 1
       next
     }
     $1 ~ /^\[stage:/ {
-      if (NF != 3 || $2 !~ /^group=[^[:space:]]+$/ || $3 !~ /^status=[^[:space:]]+$/) exit 1
+      if ((NF != 3 && NF != 4) || $2 !~ /^group=[^[:space:]]+$/ ||
+          $3 !~ /^status=[^[:space:]]+$/) exit 1
+      if (NF == 4 && $4 !~ /^elapsed_s=[0-9]+([.][0-9]+)?$/) exit 1
       next
     }
     { exit 1 }
@@ -81,8 +84,8 @@ assert_compact_terminal_output() {
     echo "per-load matrix preparation stage leaked to the terminal for $label" >&2
     exit 1
   fi
-  [[ "$(grep -Fxc '[stage:matrix-preparation] group=shared status=start' "$output_log")" -eq 1 ]]
-  [[ "$(grep -Fxc '[stage:matrix-preparation] group=shared status=done' "$output_log")" -eq 1 ]]
+  [[ "$(grep -Ec '^\[stage:matrix-preparation\] group=shared status=start( elapsed_s=[0-9]+([.][0-9]+)?)?$' "$output_log")" -eq 1 ]]
+  [[ "$(grep -Ec '^\[stage:matrix-preparation\] group=shared status=done( elapsed_s=[0-9]+([.][0-9]+)?)?$' "$output_log")" -eq 1 ]]
 
 }
 
@@ -151,7 +154,8 @@ run_group_test() {
   grep -Fq "flow_start_mode=$flow_start_mode" "$stdout_log"
   grep -Fq "flow_start_value_us=$flow_start_mean_us" "$stdout_log"
   grep -Fq "reduction_method=drop-coldest" "$stdout_log"
-  grep -Fqx "[stage:all-pipelines] group=$group status=done" "$stdout_log"
+  grep -Eq "^\[stage:all-pipelines\] group=$group status=done elapsed_s=[0-9]+([.][0-9]+)?$" \
+    "$stdout_log"
   if grep -q "group=$other_group" "$stdout_log"; then
     echo "unexpected cross-group stage in $group output" >&2
     exit 1
@@ -194,6 +198,8 @@ run_group_test() {
     exit 1
   fi
   grep -Fq "matrix_prepare_parallel=2" "$preparation_log"
+  grep -Fq "summary_parallel=2" "$preparation_log"
+  grep -Fq "summary_stage_parallel=2" "$preparation_log"
   grep -Fq "split_alpha=$split_alpha" "$cache_config"
   grep -Fq "split_selection=$split_selection" "$cache_config"
   grep -Fq "split_method=recursive-row-column-v1" "$cache_config"
@@ -310,7 +316,8 @@ run_build_log_location_test() {
     echo "missing build.log in the concrete scenario directory" >&2
     exit 1
   fi
-  if [[ "$(grep -v '^[[:space:]]*$' "$stderr_log" || true)" != "[stage:build] status=failed" ]]; then
+  if ! grep -Eq '^\[stage:build\] status=failed elapsed_s=[0-9]+([.][0-9]+)?$' \
+    "$stderr_log"; then
     echo "build failure stderr was not a compact build stage" >&2
     cat "$stderr_log" >&2
     exit 1
@@ -543,6 +550,23 @@ run_invalid_flow_start_mean_test() {
   done
 }
 
+run_invalid_summary_parallel_test() {
+  local stdout_log="$TEST_ROOT/invalid-summary-parallel.stdout.log"
+  local stderr_log="$TEST_ROOT/invalid-summary-parallel.stderr.log"
+
+  if bash "$RUNNER" --summary-parallel 0 >"$stdout_log" 2>"$stderr_log"; then
+    echo "expected invalid summary parallelism to fail" >&2
+    exit 1
+  fi
+  grep -Fq -- "--summary-parallel must be a positive integer" "$stderr_log"
+
+  if bash "$RUNNER" --summary-stage-parallel 0 >"$stdout_log" 2>"$stderr_log"; then
+    echo "expected invalid summary stage parallelism to fail" >&2
+    exit 1
+  fi
+  grep -Fq -- "--summary-stage-parallel must be a positive integer" "$stderr_log"
+}
+
 help_output=$(bash "$RUNNER" --help)
 grep -Fq -- '--auto-summary' <<< "$help_output"
 grep -Fq -- '--ablation-groups' <<< "$help_output"
@@ -554,6 +578,8 @@ grep -Fq -- '--split-selection' <<< "$help_output"
 grep -Fq -- '--flow-start-mode' <<< "$help_output"
 grep -Fq -- '--flow-start-mean-us' <<< "$help_output"
 grep -Fq -- '--matrix-prepare-parallel' <<< "$help_output"
+grep -Fq -- '--summary-parallel' <<< "$help_output"
+grep -Fq -- '--summary-stage-parallel' <<< "$help_output"
 
 grep -Fq -- '--group-hash-mode' <<< "$help_output"
 grep -Fq -- '--group-hash-buckets' <<< "$help_output"
@@ -564,6 +590,7 @@ run_invalid_split_selection_test
 run_invalid_flow_start_mode_test
 run_invalid_load_aware_flow_start_test
 run_invalid_flow_start_mean_test
+run_invalid_summary_parallel_test
 run_reduction_test
 run_group_weighted_prepare_test
 run_group_test comparison

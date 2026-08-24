@@ -48,9 +48,9 @@ SPLIT_METHOD="recursive-row-column-v1"
 REDUCTION_METHOD="drop-coldest"
 UNIFORM_MIX="0.0"
 DESTINATION_UNIFORM_MIX="0.0"
-MTU="1000"
+MTU="1024"
 OVERRIDE_MTU="0"
-PKT_SIZE="972"
+PKT_SIZE="996"
 LINK_DELAY_US="1"
 OVERRIDE_LINK_DELAY="0"
 MEASURE_WINDOW_US="1"
@@ -63,6 +63,8 @@ AUTO_FLOW_SIZE_CDF="0"
 AUTO_HEATMAP="0"
 PARALLEL="2"
 MATRIX_PREPARE_PARALLEL="2"
+SUMMARY_PARALLEL="2"
+SUMMARY_STAGE_PARALLEL="2"
 HOST_QUEUE_MB="64"
 OVERRIDE_HOST_QUEUE="0"
 DRAIN_GUARD_US="10000"
@@ -138,10 +140,13 @@ Options:
   --ablation-groups         Add controlled 2^3 ablation-group plots to summary output.
   --auto-flow-size-cdf      Generate flow-size CDF plots after successful runs.
   --auto-heatmap            Generate scenario traffic-matrix heatmaps and hotspot plots.
-  --parallel N              Concurrent scenario pipelines per run group. In all mode both groups
-                            use this limit concurrently. Default: $PARALLEL
+  --parallel N              Maximum concurrent ns-3 cases for the current kind across loads,
+                            BMs, strategies, and run groups. Default: $PARALLEL
   --matrix-prepare-parallel N
                             Concurrent load conversions during matrix preparation. Default: $MATRIX_PREPARE_PARALLEL
+  --summary-parallel N      Workers used inside summary data and plot tools. Default: $SUMMARY_PARALLEL
+  --summary-stage-parallel N
+                            Concurrent summary plot stages for the current kind. Default: $SUMMARY_STAGE_PARALLEL
   --host-queue-mb MB        Sender host queue size in MiB. Default: $HOST_QUEUE_MB
   --drain-guard-us US       Extra drain time after the last traffic epoch. Default: $DRAIN_GUARD_US
   -h, --help                Show this help.
@@ -361,6 +366,14 @@ while [[ $# -gt 0 ]]; do
       MATRIX_PREPARE_PARALLEL="$2"
       shift 2
       ;;
+    --summary-parallel)
+      SUMMARY_PARALLEL="$2"
+      shift 2
+      ;;
+    --summary-stage-parallel)
+      SUMMARY_STAGE_PARALLEL="$2"
+      shift 2
+      ;;
     --host-queue-mb)
       HOST_QUEUE_MB="$2"
       OVERRIDE_HOST_QUEUE="1"
@@ -537,6 +550,16 @@ fi
 if ! [[ "$MATRIX_PREPARE_PARALLEL" =~ ^[0-9]+$ ]] ||
    [[ "$MATRIX_PREPARE_PARALLEL" -lt 1 ]]; then
   echo "--matrix-prepare-parallel must be a positive integer" >&2
+  exit 1
+fi
+
+if ! [[ "$SUMMARY_PARALLEL" =~ ^[0-9]+$ ]] || [[ "$SUMMARY_PARALLEL" -lt 1 ]]; then
+  echo "--summary-parallel must be a positive integer" >&2
+  exit 1
+fi
+
+if ! [[ "$SUMMARY_STAGE_PARALLEL" =~ ^[0-9]+$ ]] || [[ "$SUMMARY_STAGE_PARALLEL" -lt 1 ]]; then
+  echo "--summary-stage-parallel must be a positive integer" >&2
   exit 1
 fi
 
@@ -747,6 +770,12 @@ format_number() {
   awk -v value="$1" 'BEGIN { printf "%g", value }'
 }
 
+stage_elapsed_s() {
+  local started_at="$1"
+  awk -v started_at="$started_at" -v finished_at="$EPOCHREALTIME" \
+    'BEGIN { printf "%.3f", finished_at - started_at }'
+}
+
 join_csv() {
   local first=1
   local item
@@ -765,12 +794,17 @@ print_terminal_stage() {
   local stage="$1"
   local group="$2"
   local status="$3"
+  local elapsed="${4:-}"
 
-  printf '[stage:%s] group=%s status=%s\n' "$stage" "$group" "$status"
+  if [[ -n "$elapsed" ]]; then
+    printf '[stage:%s] group=%s status=%s elapsed_s=%s\n' "$stage" "$group" "$status" "$elapsed"
+  else
+    printf '[stage:%s] group=%s status=%s\n' "$stage" "$group" "$status"
+  fi
 }
 
 print_experiment_info() {
-  printf '[info] experiment=traffic-matrix run_mode=%s kinds=%s comparison_bms=%s ablation_bms=%s loads=%s port_rate_gbps=%s port_count=%s reduction_method=%s matrix_mode=%s group_hash_mode=%s group_hash_buckets=%s group_hash_seed=%s split_alpha=%s split_selection=%s epoch_duration_us=%s epochs_per_output=%s aggregate_epochs=%s aggregate_epoch_count=%s epoch_sample_count=%s epoch_selection_strategies=%s rng_seed=%s rng_run=%s flow_start_mode=%s flow_start_value_us=%s tracing=%s prepare_only=%s auto_summary=%s ablation_groups=%s auto_flow_size_cdf=%s auto_heatmap=%s parallel=%s matrix_prepare_parallel=%s\n' \
+  printf '[info] experiment=traffic-matrix run_mode=%s kinds=%s comparison_bms=%s ablation_bms=%s loads=%s port_rate_gbps=%s port_count=%s reduction_method=%s matrix_mode=%s group_hash_mode=%s group_hash_buckets=%s group_hash_seed=%s split_alpha=%s split_selection=%s epoch_duration_us=%s epochs_per_output=%s aggregate_epochs=%s aggregate_epoch_count=%s epoch_sample_count=%s epoch_selection_strategies=%s rng_seed=%s rng_run=%s flow_start_mode=%s flow_start_value_us=%s tracing=%s prepare_only=%s auto_summary=%s ablation_groups=%s auto_flow_size_cdf=%s auto_heatmap=%s parallel=%s matrix_prepare_parallel=%s summary_parallel=%s summary_stage_parallel=%s\n' \
     "$RUN_MODE" \
     "$(join_csv "${kinds_to_run[@]}")" \
     "$(join_csv "${comparison_bms[@]}")" \
@@ -802,7 +836,9 @@ print_experiment_info() {
     "$AUTO_FLOW_SIZE_CDF" \
     "$AUTO_HEATMAP" \
     "$PARALLEL" \
-    "$MATRIX_PREPARE_PARALLEL"
+    "$MATRIX_PREPARE_PARALLEL" \
+    "$SUMMARY_PARALLEL" \
+    "$SUMMARY_STAGE_PARALLEL"
 }
 
 load_ratio() {
@@ -1381,8 +1417,9 @@ scenario_results_root() {
 strategy_results_root() {
   local kind="$1"
   local selection_strategy="$2"
+  local run_group="${3:-$ACTIVE_RUN_GROUP}"
 
-  echo "$(scenario_results_root "$kind" "$selection_strategy")/$ACTIVE_RUN_GROUP"
+  echo "$(scenario_results_root "$kind" "$selection_strategy")/$run_group"
 }
 
 run_case() {
@@ -2308,91 +2345,56 @@ load_prebuilt_sampled_matrix() {
   SAMPLED_MATRIX_FILE="$matrix_dir/sampled-matrix.txt"
 }
 
-target_root_dir() {
+target_root_dir_for_group() {
   local kind="$1"
   local bm="$2"
   local load="$3"
   local selection_strategy="$4"
+  local run_group="$5"
 
   if [[ -n "$OUTPUT_DIR" ]]; then
     echo "$OUTPUT_DIR"
   else
-    echo "$(strategy_results_root "$kind" "$selection_strategy")/${bm,,}/$(rate_load_dir_name "$load")"
+    echo "$(strategy_results_root "$kind" "$selection_strategy" "$run_group")/${bm,,}/$(rate_load_dir_name "$load")"
   fi
 }
 
-prepare_group_output_dirs() {
+selected_bms_for_group() {
+  case "$1" in
+    comparison)
+      printf '%s\n' "${comparison_bms[@]}"
+      ;;
+    ablation)
+      printf '%s\n' "${ablation_bms[@]}"
+      ;;
+    *)
+      echo "unsupported run group: $1" >&2
+      return 1
+      ;;
+  esac
+}
+
+prepare_case_output_dirs_for_group() {
   local kind="$1"
   local load="$2"
   local selection_file="$3"
   local selection_strategy="$4"
-  local target_root
+  local run_group="$5"
   local bm
+  local target_root
 
-
-  for bm in $TEST_BMS; do
-    target_root=$(target_root_dir "$kind" "$bm" "$load" "$selection_strategy")
+  while IFS= read -r bm; do
+    [[ -n "$bm" ]] || continue
+    target_root=$(target_root_dir_for_group "$kind" "$bm" "$load" "$selection_strategy" "$run_group")
     rm -rf "$target_root"
     mkdir -p "$target_root"
     cp "$selection_file" "$target_root/selected-epochs.txt"
     cp "$selection_file" "$target_root/selected-epochs-${selection_strategy}.txt"
-    printf "%s\n" "$selection_strategy" > "$target_root/epoch-selection-strategy.txt"
-  done
+    printf '%s\n' "$selection_strategy" > "$target_root/epoch-selection-strategy.txt"
+  done < <(selected_bms_for_group "$run_group")
 }
 
-
-run_sampled_matrix_for_group() {
-  local kind="$1"
-  local load="$2"
-  local test_name="$3"
-  local matrix_kind="$4"
-  local trace_port_count="$5"
-  local matrix_file="$6"
-  local selection_file="$7"
-  local selection_strategy="$8"
-  local topology_yaml="$9"
-  local target_dir
-  local bm
-  local pids=()
-  local pids_bm=()
-  local pids_target=()
-  local failed=0
-  local index
-  local sim_name
-  local epoch_count="${#SAMPLED_MATRIX_FILES[@]}"
-
-  for bm in $TEST_BMS; do
-    target_dir=$(target_root_dir "$kind" "$bm" "$load" "$selection_strategy")
-    sim_name="${test_name}-${selection_strategy}-${kind}-$(format_number "$PORT_RATE_GBPS")G-$(format_number "$load")pct-${bm,,}"
-    mkdir -p "$target_dir"
-    printf '[run] group=%s scenario=%s kind=%s strategy=%s bm=%s load=%s%% target=%sGbps epochs=%s output=%s log=%s\n' \
-      "$ACTIVE_RUN_GROUP" "$kind" "$kind" "$selection_strategy" "$bm" "$load" \
-      "$(load_target_gbps "$load")" "$epoch_count" "$target_dir" "$target_dir/run.log"
-    (
-      run_case "$BINARY_PATH" "$sim_name" "$target_dir" "$matrix_file" "$matrix_kind" "$bm" "$trace_port_count" "$selection_file" "$selection_strategy" "$topology_yaml" "$kind" "$load"
-    ) > "$target_dir/run.log" 2>&1 &
-    pids+=("$!")
-    pids_bm+=("$bm")
-    pids_target+=("$target_dir")
-  done
-
-  for index in "${!pids[@]}"; do
-    if wait "${pids[$index]}"; then
-      printf '[stage:simulation-run] group=%s scenario=%s status=done kind=%s strategy=%s bm=%s load=%s%% output=%s log=%s\n' \
-        "$ACTIVE_RUN_GROUP" "$kind" "$kind" "$selection_strategy" "${pids_bm[$index]}" "$load" \
-        "${pids_target[$index]}" "${pids_target[$index]}/run.log"
-    else
-      printf '[stage:simulation-run] group=%s scenario=%s status=failed kind=%s strategy=%s bm=%s load=%s%% output=%s log=%s\n' \
-        "$ACTIVE_RUN_GROUP" "$kind" "$kind" "$selection_strategy" "${pids_bm[$index]}" "$load" \
-        "${pids_target[$index]}" "${pids_target[$index]}/run.log" >&2
-      failed=1
-    fi
-  done
-
-  return "$failed"
-}
-
-run_kind_load_group() {
+run_one_case() {
   local kind="$1"
   local load="$2"
   local input_dir="$3"
@@ -2401,84 +2403,36 @@ run_kind_load_group() {
   local trace_port_count="$6"
   local selection_strategy="$7"
   local topology_yaml="$8"
+  local run_group="$9"
+  local bm="${10}"
+  local shared_selection_key
+  local shared_xml_selection_file
   local matrix_dir
   local selection_file
   local matrix_file
-  local shared_selection_file
-  local shared_selection_key
-  local shared_xml_selection_file
+  local target_dir
+  local sim_name
 
-  printf '[stage:simulation-load] group=%s scenario=%s status=start kind=%s strategy=%s load=%s%% target=%sGbps\n' \
-    "$ACTIVE_RUN_GROUP" "$kind" "$kind" "$selection_strategy" "$load" "$(load_target_gbps "$load")"
+  ACTIVE_RUN_GROUP="$run_group"
   shared_selection_key=$(shared_epoch_selection_key "$kind" "$selection_strategy")
   shared_xml_selection_file="${SHARED_XML_SELECTION_FILES[$shared_selection_key]-}"
   if [[ -z "$shared_xml_selection_file" ]]; then
     echo "missing prepared shared XML selection for $kind $selection_strategy" >&2
-    exit 1
-  fi
-  prepare_matrix_files "$kind" "$load" "$input_dir" "$shared_xml_selection_file"
-  matrix_dir="$PREPARED_MATRIX_DIR"
-  shared_selection_file="${SHARED_EPOCH_SELECTION_FILES[$shared_selection_key]-}"
-  if [[ -z "$shared_selection_file" ]]; then
-    echo "missing prepared shared epoch selection for $kind $selection_strategy" >&2
-    exit 1
-  fi
-  if [[ "$PREPARE_ONLY" == "1" ]]; then
-    use_shared_epoch_selection "$matrix_dir" "$selection_strategy" "$shared_selection_file"
-    resolve_flow_start_parameters "$matrix_dir/sampled-matrix.txt" "$load"
-    printf '[flow-start] requested_mode=%s resolved_mode=%s load=%s%% matrix_duration_us=%s %s=%s\n' \
-      "$FLOW_START_MODE" "$RESOLVED_FLOW_START_MODE" "$load" \
-      "$RESOLVED_MATRIX_DURATION_US" "$(flow_start_value_label "$RESOLVED_FLOW_START_MODE")" "$RESOLVED_FLOW_START_VALUE_US"
-    printf '[stage:simulation-load] group=%s scenario=%s status=done kind=%s strategy=%s load=%s%% target=%sGbps prepared=1 output=%s\n' \
-      "$ACTIVE_RUN_GROUP" "$kind" "$kind" "$selection_strategy" "$load" "$(load_target_gbps "$load")" "$matrix_dir"
-    return 0
-  fi
-
-  load_prebuilt_sampled_matrix "$matrix_dir" "$selection_strategy"
-
-  selection_file="$SAMPLED_PARTS_FILE"
-  matrix_file=$(cd "$(dirname "$SAMPLED_MATRIX_FILE")" && pwd)/$(basename "$SAMPLED_MATRIX_FILE")
-  prepare_group_output_dirs "$kind" "$load" "$selection_file" "$selection_strategy"
-
-  echo "------------------------------------------"
-  printf '[run] group=%s scenario=%s stage=simulation-load kind=%s strategy=%s load=%s%% target=%sGbps epochs=%s\n' \
-    "$ACTIVE_RUN_GROUP" "$kind" "$kind" "$selection_strategy" "$load" \
-    "$(load_target_gbps "$load")" "${#SAMPLED_MATRIX_FILES[@]}"
-  echo "  algorithms: $TEST_BMS"
-  echo "  matrix file: $matrix_file"
-  echo "  selected epochs: $(tr '\n' ' ' < "$selection_file" | sed 's/[[:space:]]*$//')"
-  echo "------------------------------------------"
-
-  if ! run_sampled_matrix_for_group \
-    "$kind" \
-    "$load" \
-    "$test_name" \
-    "$matrix_kind" \
-    "$trace_port_count" \
-    "$matrix_file" \
-    "$selection_file" \
-    "$selection_strategy" \
-    "$topology_yaml"; then
-    printf '[stage:simulation-load] group=%s scenario=%s status=failed kind=%s strategy=%s load=%s%% target=%sGbps output=%s\n' \
-      "$ACTIVE_RUN_GROUP" "$kind" "$kind" "$selection_strategy" "$load" "$(load_target_gbps "$load")" "$matrix_dir" >&2
     return 1
   fi
-  printf '[stage:simulation-load] group=%s scenario=%s status=done kind=%s strategy=%s load=%s%% target=%sGbps output=%s\n' \
-    "$ACTIVE_RUN_GROUP" "$kind" "$kind" "$selection_strategy" "$load" "$(load_target_gbps "$load")" "$matrix_dir"
+  matrix_dir=$(matrix_dir_for_kind_load "$kind" "$load" "$shared_xml_selection_file")
+  load_prebuilt_sampled_matrix "$matrix_dir" "$selection_strategy"
+  selection_file="$SAMPLED_PARTS_FILE"
+  matrix_file=$(cd "$(dirname "$SAMPLED_MATRIX_FILE")" && pwd)/$(basename "$SAMPLED_MATRIX_FILE")
+  target_dir=$(target_root_dir_for_group "$kind" "$bm" "$load" "$selection_strategy" "$run_group")
+  sim_name="${test_name}-${selection_strategy}-${kind}-$(format_number "$PORT_RATE_GBPS")G-$(format_number "$load")pct-${bm,,}"
+  mkdir -p "$target_dir"
+  printf '[run] group=%s scenario=%s kind=%s strategy=%s bm=%s load=%s%% target=%sGbps epochs=%s output=%s log=%s\n' \
+    "$run_group" "$kind" "$kind" "$selection_strategy" "$bm" "$load" \
+    "$(load_target_gbps "$load")" "${#SAMPLED_MATRIX_FILES[@]}" "$target_dir" "$target_dir/run.log"
+  run_case "$BINARY_PATH" "$sim_name" "$target_dir" "$matrix_file" "$matrix_kind" "$bm" \
+    "$trace_port_count" "$selection_file" "$selection_strategy" "$topology_yaml" "$kind" "$load"
 }
-
-declare -A PID_TO_SCENARIO=()
-declare -A PID_TO_GROUP=()
-declare -A PID_TO_LOG=()
-
-drain_running_jobs() {
-  local pid=""
-  for pid in "${!PID_TO_SCENARIO[@]}"; do
-    kill "$pid" 2>/dev/null || true
-  done
-}
-
-trap 'drain_running_jobs' INT TERM
 
 write_scenario_epoch_manifests() {
   local scenario_root="$1"
@@ -2545,53 +2499,73 @@ write_scenario_epoch_manifests() {
   } > "$scenario_root/selected-epochs-by-load.tsv"
 }
 
-run_strategy_pipeline() {
-  local scenario="$1"
-  local kind="$2"
-  local input_dir="$3"
-  local test_name="$4"
-  local matrix_kind="$5"
-  local trace_port_count="$6"
-  local selection_strategy="$7"
-  local topology_yaml="$8"
-  local sim_output_root="$9"
-  local load
+declare -A PID_TO_CASE_LOG=()
+declare -A PID_TO_CASE_PIPELINE_LOG=()
+declare -A PID_TO_CASE_LABEL=()
+
+drain_running_jobs() {
+  local pid=""
+  for pid in "${!PID_TO_CASE_LABEL[@]}"; do
+    kill "$pid" 2>/dev/null || true
+  done
+}
+
+trap 'drain_running_jobs' INT TERM
+
+bm_csv_for_group() {
+  local run_group="$1"
+  local -a selected_bms=()
+  case "$run_group" in
+    comparison)
+      selected_bms=("${comparison_bms[@]}")
+      ;;
+    ablation)
+      selected_bms=("${ablation_bms[@]}")
+      ;;
+    *)
+      echo "unsupported run group: $run_group" >&2
+      return 1
+      ;;
+  esac
+  local joined="${selected_bms[*]}"
+  echo "${joined// /,}"
+}
+
+initialize_strategy_pipeline() {
+  local kind="$1"
+  local scenario="$2"
+  local selection_strategy="$3"
+  local run_group="$4"
+  local sim_output_root="$5"
   local shared_selection_key
   local shared_selection_file
   local shared_xml_selection_file
   local shared_xml_selection_source
-  local pids=()
-  local pids_load=()
-  local failed=0
-  local index
-  local run_group="$ACTIVE_RUN_GROUP"
-  local requested_runs=$(( $(wc -w <<< "$LOADS") * $(wc -w <<< "$TEST_BMS") ))
+  local pipeline_log="$sim_output_root/pipeline.log"
 
-  echo "------------------------------------------"
-  echo "scenario: $scenario"
-  echo "kind: $kind"
-  echo "selection strategy: $selection_strategy"
-  echo "matrix mode: $MATRIX_MODE"
-  echo "port rate gbps: $PORT_RATE_GBPS"
-  echo "load percentages: $LOADS"
-  echo "bms: $TEST_BMS"
-  echo "output root: $sim_output_root"
-  echo "load parallelism: all configured loads"
-  echo "------------------------------------------"
-
-  mkdir -p "$sim_output_root"
+  ACTIVE_RUN_GROUP="$run_group"
+  case "$run_group" in
+    comparison)
+      TEST_BMS="${comparison_bms[*]}"
+      ;;
+    ablation)
+      TEST_BMS="${ablation_bms[*]}"
+      ;;
+  esac
   shared_selection_key=$(shared_epoch_selection_key "$kind" "$selection_strategy")
   shared_selection_file="${SHARED_EPOCH_SELECTION_FILES[$shared_selection_key]-}"
   shared_xml_selection_file="${SHARED_XML_SELECTION_FILES[$shared_selection_key]-}"
   shared_xml_selection_source="${SHARED_XML_SELECTION_SOURCES[$shared_selection_key]-}"
   if [[ -z "$shared_xml_selection_file" || -z "$shared_xml_selection_source" ]]; then
     echo "missing prepared shared XML selection for $kind $selection_strategy" >&2
-    exit 1
+    return 1
   fi
   if [[ -z "$shared_selection_file" ]]; then
     echo "missing prepared shared epoch selection for $kind $selection_strategy" >&2
-    exit 1
+    return 1
   fi
+
+  mkdir -p "$sim_output_root"
   write_scenario_epoch_manifests \
     "$sim_output_root" \
     "$scenario" \
@@ -2600,47 +2574,22 @@ run_strategy_pipeline() {
     "$shared_selection_file" \
     "$shared_xml_selection_file" \
     "$shared_xml_selection_source"
-  if [[ "$AUTO_HEATMAP" == "1" ]]; then
-    plot_scenario_traffic_matrix_heatmaps "$input_dir" "$kind" "$sim_output_root" "$shared_selection_file" "$shared_xml_selection_file"
-  fi
-
-  printf '[stage:simulation] group=%s scenario=%s status=start runs=%s parallel=all output=%s\n' \
-    "$run_group" "$scenario" "$requested_runs" "$sim_output_root"
-  for load in $LOADS; do
-    (
-      run_kind_load_group "$kind" "$load" "$input_dir" "$test_name" "$matrix_kind" "$trace_port_count" "$selection_strategy" "$topology_yaml" "$kind"
-    ) &
-    pids+=("$!")
-    pids_load+=("$load")
-    printf '[run] group=%s scenario=%s stage=simulation-load kind=%s strategy=%s load=%s%% target=%sGbps pid=%s\n' \
-      "$run_group" "$scenario" "$kind" "$selection_strategy" "$load" \
-      "$(load_target_gbps "$load")" "$!"
-  done
-
-  for index in "${!pids[@]}"; do
-    if wait "${pids[$index]}"; then
-      printf '[done] group=%s scenario=%s stage=simulation-load kind=%s strategy=%s load=%s%%\n' \
-        "$run_group" "$scenario" "$kind" "$selection_strategy" "${pids_load[$index]}"
-    else
-      printf '[fail] group=%s scenario=%s stage=simulation-load kind=%s strategy=%s load=%s%%\n' \
-        "$run_group" "$scenario" "$kind" "$selection_strategy" "${pids_load[$index]}" >&2
-      failed=1
-    fi
-  done
-
-  if [[ "$failed" -ne 0 ]]; then
-    printf '[stage:simulation] group=%s scenario=%s status=failed runs=%s output=%s\n' \
-      "$run_group" "$scenario" "$requested_runs" "$sim_output_root" >&2
-    return 1
-  fi
-  printf '[stage:simulation] group=%s scenario=%s status=done runs=%s output=%s\n' \
-    "$run_group" "$scenario" "$requested_runs" "$sim_output_root"
-  return 0
+  {
+    printf '[run] group=%s scenario=%s\n' "$run_group" "$scenario"
+    printf '  function=run_one_case kind=%s strategy=%s\n' "$kind" "$selection_strategy"
+    printf '  output=%s\n' "$sim_output_root"
+    printf '  parallel=%s\n' "$PARALLEL"
+    printf '[stage:scenario-pipeline] group=%s scenario=%s status=start log=%s\n' \
+      "$run_group" "$scenario" "$pipeline_log"
+  } > "$pipeline_log"
+  printf '[stage:simulation] group=%s scenario=%s status=start runs=%s parallel=%s output=%s\n' \
+    "$run_group" "$scenario" \
+    "$(( $(wc -w <<< "$LOADS") * $(wc -w <<< "$TEST_BMS") ))" "$PARALLEL" "$sim_output_root" >> "$pipeline_log"
 }
 
-run_pipeline() {
-  local scenario="$1"
-  local kind="$2"
+launch_case_job() {
+  local kind="$1"
+  local load="$2"
   local input_dir="$3"
   local test_name="$4"
   local matrix_kind="$5"
@@ -2648,193 +2597,414 @@ run_pipeline() {
   local selection_strategy="$7"
   local topology_yaml="$8"
   local run_group="$9"
-  local log_file="${10}"
-  local sim_output_root="${11}"
+  local bm="${10}"
+  local target_dir
+  local case_log
+  local label
+  local pipeline_log
 
-  mkdir -p "$(dirname "$log_file")" "$sim_output_root"
-  {
-    printf '[run] group=%s scenario=%s\n' "$run_group" "$scenario"
-    printf '  function=run_strategy_pipeline kind=%s strategy=%s\n' "$kind" "$selection_strategy"
-    printf '  output=%s\n' "$sim_output_root"
-    printf '  log=%s\n' "$log_file"
-    printf '[stage:scenario-pipeline] group=%s scenario=%s status=start log=%s\n' \
-      "$run_group" "$scenario" "$log_file"
-  } >"$log_file"
-
+  target_dir=$(target_root_dir_for_group "$kind" "$bm" "$load" "$selection_strategy" "$run_group")
+  case_log="$target_dir/run.log"
+  label="$run_group/$kind/$selection_strategy/$bm/$(format_number "$load")pct"
+  pipeline_log="$(strategy_results_root "$kind" "$selection_strategy" "$run_group")/pipeline.log"
+  printf '[run] group=%s kind=%s strategy=%s bm=%s load=%s%% target=%sGbps output=%s log=%s\n' \
+    "$run_group" "$kind" "$selection_strategy" "$bm" "$load" \
+    "$(load_target_gbps "$load")" "$target_dir" "$case_log" >> "$pipeline_log"
   (
     set -euo pipefail
-    if (
-      run_strategy_pipeline "$scenario" "$kind" "$input_dir" "$test_name" "$matrix_kind" "$trace_port_count" "$selection_strategy" "$topology_yaml" "$sim_output_root" 2>&1 |
-        tee -a "$log_file" |
-        awk '/^\[stage:/ && $1 != "[stage:simulation-load]" && $1 != "[stage:simulation-run]" { print $1, $2, $4; fflush(); }'
-    ); then
-      printf '[done] group=%s scenario=%s\n' "$run_group" "$scenario" >>"$log_file"
-      printf '[stage:scenario-pipeline] group=%s scenario=%s status=done log=%s\n' \
-        "$run_group" "$scenario" "$log_file" >>"$log_file"
-      exit 0
-    fi
-
-    printf '[fail] group=%s scenario=%s\n' "$run_group" "$scenario" >>"$log_file"
-    printf '[stage:scenario-pipeline] group=%s scenario=%s status=failed log=%s\n' \
-      "$run_group" "$scenario" "$log_file" >>"$log_file"
-    exit 1
-  ) &
-
+    run_one_case "$kind" "$load" "$input_dir" "$test_name" "$matrix_kind" "$trace_port_count" \
+      "$selection_strategy" "$topology_yaml" "$run_group" "$bm"
+  ) > "$case_log" 2>&1 &
   local pid=$!
-  PID_TO_SCENARIO["$pid"]="$scenario"
-  PID_TO_GROUP["$pid"]="$run_group"
-  PID_TO_LOG["$pid"]="$log_file"
-  return 0
+  PID_TO_CASE_LOG["$pid"]="$case_log"
+  PID_TO_CASE_PIPELINE_LOG["$pid"]="$pipeline_log"
+  PID_TO_CASE_LABEL["$pid"]="$label"
 }
 
-wait_for_one() {
+wait_for_one_case() {
   local pid=""
   local status=0
-
   while true; do
     if wait -n -p pid; then
       status=0
     else
       status=$?
     fi
-
     if [[ -z "$pid" ]]; then
-      echo "wait returned without a child pid" >&2
+      echo "wait returned without a case child pid" >&2
       return "$status"
     fi
-
-    if [[ -z "${PID_TO_SCENARIO[$pid]+x}" ]]; then
+    if [[ -z "${PID_TO_CASE_LABEL[$pid]+x}" ]]; then
       continue
     fi
-
     break
   done
 
-  local scenario="${PID_TO_SCENARIO[$pid]}"
-  local run_group="${PID_TO_GROUP[$pid]}"
-  local log_file="${PID_TO_LOG[$pid]}"
-  unset "PID_TO_SCENARIO[$pid]"
-  unset "PID_TO_GROUP[$pid]"
-  unset "PID_TO_LOG[$pid]"
+  local case_log="${PID_TO_CASE_LOG[$pid]}"
+  local pipeline_log="${PID_TO_CASE_PIPELINE_LOG[$pid]}"
+  local label="${PID_TO_CASE_LABEL[$pid]}"
+  unset "PID_TO_CASE_LOG[$pid]"
+  unset "PID_TO_CASE_PIPELINE_LOG[$pid]"
+  unset "PID_TO_CASE_LABEL[$pid]"
+  if [[ -f "$case_log" ]]; then
+    cat "$case_log" >> "$pipeline_log"
+  fi
+  if [[ "$status" -ne 0 ]]; then
+    printf '[fail] case=%s log=%s\n' "$label" "$case_log" >> "$pipeline_log"
+    return "$status"
+  fi
+  printf '[done] case=%s log=%s\n' "$label" "$case_log" >> "$pipeline_log"
+  return 0
+}
 
-  if [[ "$status" -eq 0 ]]; then
+run_kind_simulation() {
+  local kind="$1"
+  local input_dir="$2"
+  local test_name="$3"
+  local matrix_kind="$4"
+  local trace_port_count="$5"
+  local topology_yaml="$6"
+  local scenario
+  local selection_strategy
+  local run_group
+  local load
+  local bm
+  local sim_output_root
+  local shared_selection_key
+  local shared_selection_file
+  local failed=0
+  local pipeline_log
+  local pid
+
+  for selection_strategy in $EPOCH_SELECTION_STRATEGIES; do
+    for run_group in "${run_groups[@]}"; do
+      scenario=$(scenario_name_for_kind "$kind")
+      sim_output_root=$(strategy_results_root "$kind" "$selection_strategy" "$run_group")
+      initialize_strategy_pipeline "$kind" "$scenario" "$selection_strategy" "$run_group" "$sim_output_root"
+      pipeline_log="$sim_output_root/pipeline.log"
+      shared_selection_key=$(shared_epoch_selection_key "$kind" "$selection_strategy")
+      shared_selection_file="${SHARED_EPOCH_SELECTION_FILES[$shared_selection_key]-}"
+      if [[ -z "$shared_selection_file" ]]; then
+        echo "missing prepared shared epoch selection for $kind $selection_strategy" >&2
+        return 1
+      fi
+
+      for load in $LOADS; do
+        prepare_case_output_dirs_for_group "$kind" "$load" "$shared_selection_file" "$selection_strategy" "$run_group"
+        printf '[stage:simulation-load] group=%s scenario=%s status=start kind=%s strategy=%s load=%s%% parallel=%s\n' \
+          "$run_group" "$scenario" "$kind" "$selection_strategy" "$load" "$PARALLEL" >> "$pipeline_log"
+        while IFS= read -r bm; do
+          [[ -n "$bm" ]] || continue
+          launch_case_job "$kind" "$load" "$input_dir" "$test_name" "$matrix_kind" "$trace_port_count" \
+            "$selection_strategy" "$topology_yaml" "$run_group" "$bm"
+          while [[ "${#PID_TO_CASE_LABEL[@]}" -ge "$PARALLEL" ]]; do
+            if ! wait_for_one_case; then
+              failed=1
+              break 3
+            fi
+          done
+        done < <(selected_bms_for_group "$run_group")
+        [[ "$failed" -eq 0 ]] || break 2
+      done
+      [[ "$failed" -eq 0 ]] || break 2
+    done
+    [[ "$failed" -eq 0 ]] || break
+  done
+
+  while [[ "${#PID_TO_CASE_LABEL[@]}" -gt 0 ]]; do
+    if ! wait_for_one_case; then
+      failed=1
+      drain_running_jobs
+    fi
+  done
+  if [[ "$failed" -ne 0 ]]; then
+    return 1
+  fi
+
+  for selection_strategy in $EPOCH_SELECTION_STRATEGIES; do
+    for run_group in "${run_groups[@]}"; do
+      sim_output_root=$(strategy_results_root "$kind" "$selection_strategy" "$run_group")
+      pipeline_log="$sim_output_root/pipeline.log"
+      printf '[stage:simulation] group=%s scenario=%s status=done runs=%s output=%s\n' \
+        "$run_group" "$scenario" \
+        "$(( $(wc -w <<< "$LOADS") * $(wc -w <<< "$(selected_bms_for_group "$run_group")") ))" \
+        "$sim_output_root" >> "$pipeline_log"
+      printf '[stage:scenario-pipeline] group=%s scenario=%s status=done log=%s\n' \
+        "$run_group" "$scenario" "$pipeline_log" >> "$pipeline_log"
+    done
+  done
+}
+
+run_data_stage() {
+  local kind="$1"
+  local selection_strategy="$2"
+  local run_group="$3"
+  local results_root
+  local data_root
+  local log_dir
+  local log_file
+  local started_at
+  local bm_csv
+  local -a cmd
+
+  results_root=$(strategy_results_root "$kind" "$selection_strategy" "$run_group")
+  data_root="$results_root/per-load-summary-data"
+  log_dir="$results_root/summary-stage-logs"
+  log_file="$log_dir/data-processing.log"
+  bm_csv=$(bm_csv_for_group "$run_group")
+  # This directory is owned by the data stage. Recreate it so a rerun with a
+  # smaller load set cannot leak stale CSVs into the plotting stage.
+  rm -rf -- "$data_root" "$log_dir"
+  mkdir -p "$log_dir" "$data_root"
+  cmd=(
+    python3 "$REPO_ROOT/examples/hybrid-buffer/tools/process_traffic_matrix_summary_data.py"
+    --results-root "$results_root"
+    --output-dir "$data_root"
+    --bm "$bm_csv"
+    --parallel "$SUMMARY_PARALLEL"
+  )
+  started_at="$EPOCHREALTIME"
+  {
+    printf '[stage:summary-data] group=%s scenario=%s status=start output=%s workers=%s\n' \
+      "$run_group" "$kind" "$data_root" "$SUMMARY_PARALLEL"
+    printf '  %q' "${cmd[@]}"
+    printf '\n'
+  } > "$log_file"
+  print_terminal_stage "summary-data" "$run_group" "start"
+  if ! "${cmd[@]}" >> "$log_file" 2>&1; then
+    printf '[stage:summary-data] group=%s scenario=%s status=failed elapsed_s=%s output=%s log=%s\n' \
+      "$run_group" "$kind" "$(stage_elapsed_s "$started_at")" "$data_root" "$log_file" >> "$log_file"
+    print_terminal_stage "summary-data" "$run_group" "failed" "$(stage_elapsed_s "$started_at")" >&2
+    return 1
+  fi
+  printf '[stage:summary-data] group=%s scenario=%s status=done elapsed_s=%s output=%s log=%s\n' \
+    "$run_group" "$kind" "$(stage_elapsed_s "$started_at")" "$data_root" "$log_file" >> "$log_file"
+  print_terminal_stage "summary-data" "$run_group" "done" "$(stage_elapsed_s "$started_at")"
+}
+
+run_plot_stage() {
+  local stage="$1"
+  local kind="$2"
+  local selection_strategy="$3"
+  local run_group="$4"
+  local results_root="$5"
+  local data_root="$6"
+  local per_load_output_dir="$7"
+  local across_load_output_dir="$8"
+  local log_file="$9"
+  local started_at
+  local -a cmd
+
+  mkdir -p "$(dirname "$log_file")" "$per_load_output_dir" "$across_load_output_dir"
+  cmd=(
+    python3 "$REPO_ROOT/examples/hybrid-buffer/tools/plot_traffic_matrix_summary_outputs.py"
+    --stage "$stage"
+    --data-root "$data_root"
+    --per-load-output-dir "$per_load_output_dir"
+    --across-load-output-dir "$across_load_output_dir"
+    --parallel "$SUMMARY_PARALLEL"
+  )
+  started_at="$EPOCHREALTIME"
+  {
+    printf '[stage:summary-plot] group=%s scenario=%s kind=%s strategy=%s stage=%s status=start workers=%s\n' \
+      "$run_group" "$kind" "$kind" "$selection_strategy" "$stage" "$SUMMARY_PARALLEL"
+    printf '  %q' "${cmd[@]}"
+    printf '\n'
+  } > "$log_file"
+  print_terminal_stage "$stage" "$run_group" "start"
+  if "${cmd[@]}" >> "$log_file" 2>&1; then
+    printf '[stage:summary-plot] group=%s scenario=%s kind=%s strategy=%s stage=%s status=done elapsed_s=%s log=%s\n' \
+      "$run_group" "$kind" "$kind" "$selection_strategy" "$stage" \
+      "$(stage_elapsed_s "$started_at")" "$log_file" >> "$log_file"
+    print_terminal_stage "$stage" "$run_group" "done" "$(stage_elapsed_s "$started_at")"
+    return 0
+  fi
+  printf '[stage:summary-plot] group=%s scenario=%s kind=%s strategy=%s stage=%s status=failed elapsed_s=%s log=%s\n' \
+    "$run_group" "$kind" "$kind" "$selection_strategy" "$stage" \
+    "$(stage_elapsed_s "$started_at")" "$log_file" >> "$log_file"
+  print_terminal_stage "$stage" "$run_group" "failed" "$(stage_elapsed_s "$started_at")" >&2
+  return 1
+}
+
+run_prepare_only_heatmaps() {
+  local kind="$1"
+  local input_dir="$2"
+  local selection_strategy
+  local run_group
+  local key
+  local shared_selection_file
+  local shared_xml_selection_file
+  local scenario_root
+
+  [[ "$AUTO_HEATMAP" == "1" ]] || return 0
+  for selection_strategy in $EPOCH_SELECTION_STRATEGIES; do
+    for run_group in "${run_groups[@]}"; do
+      key=$(shared_epoch_selection_key "$kind" "$selection_strategy")
+      shared_selection_file="${SHARED_EPOCH_SELECTION_FILES[$key]-}"
+      shared_xml_selection_file="${SHARED_XML_SELECTION_FILES[$key]-}"
+      scenario_root=$(strategy_results_root "$kind" "$selection_strategy" "$run_group")
+      ACTIVE_RUN_GROUP="$run_group"
+      plot_scenario_traffic_matrix_heatmaps "$input_dir" "$kind" "$scenario_root" \
+        "$shared_selection_file" "$shared_xml_selection_file" \
+        >> "$scenario_root/pipeline.log" 2>&1
+    done
+  done
+}
+
+run_kind_data_and_plots() {
+  local kind="$1"
+  local selection_strategy
+  local run_group
+  local results_root
+  local data_root
+  local per_load_output_dir
+  local across_load_output_dir
+  local log_dir
+  local stage
+  local -a plot_stages=()
+  local -a plot_kinds=()
+  local -a plot_strategies=()
+  local -a plot_groups=()
+  local -a plot_roots=()
+  local -a plot_data_roots=()
+  local -a plot_per_load=()
+  local -a plot_across_load=()
+  local -a plot_logs=()
+  local -a plot_pids=()
+  local failed=0
+  local index
+
+  if [[ "$PREPARE_ONLY" == "1" ]]; then
+    return 0
+  fi
+  if [[ "$AUTO_SUMMARY" != "1" && "$AUTO_FLOW_SIZE_CDF" != "1" && "$AUTO_HEATMAP" != "1" ]]; then
     return 0
   fi
 
-  printf '[stage:scenario-pipeline] group=%s scenario=%s status=failed log=%s\n' \
-    "$run_group" "$scenario" "$log_file" >>"$log_file"
-  drain_running_jobs
-  return "$status"
-}
-
-append_logged_command() {
-  local label="$1"
-  local log_file="$2"
-  shift 2
-
-  {
-    printf '[run] group=%s stage=%s\n' "$ACTIVE_RUN_GROUP" "$label"
-    printf '  %q' "$@"
-    printf '\n'
-  } >> "$log_file"
-  "$@" >> "$log_file" 2>&1
-}
-
-run_summary() {
-  local kind
-  local selection_strategy
-  local results_root
-  local summary_dir
-  local summary_log
-  local -a summary_args
-  local flow_size_cdf_dir
-  local flow_size_cdf_log
-  local bm_csv="${TEST_BMS// /,}"
-  local seen_run_roots=()
-  local already_seen
+  for selection_strategy in $EPOCH_SELECTION_STRATEGIES; do
+    for run_group in "${run_groups[@]}"; do
+      run_data_stage "$kind" "$selection_strategy" "$run_group" || return 1
+    done
+  done
 
   for selection_strategy in $EPOCH_SELECTION_STRATEGIES; do
-    for kind in "${kinds_to_run[@]}"; do
-      results_root="$(strategy_results_root "$kind" "$selection_strategy")"
-      already_seen=0
-      for seen_root in "${seen_run_roots[@]}"; do
-        if [[ "$seen_root" == "$results_root" ]]; then
-          already_seen=1
-          break
-        fi
-      done
-      if [[ "$already_seen" -eq 1 ]]; then
-        continue
-      fi
-      seen_run_roots+=("$results_root")
-      summary_dir="$results_root/summary"
-      summary_log="$summary_dir/summary.log"
-      flow_size_cdf_dir="$results_root/flow-size-cdf"
-      flow_size_cdf_log="$flow_size_cdf_dir/flow-size-cdf.log"
-
-      if [[ "$AUTO_SUMMARY" == "1" ]]; then
-        mkdir -p "$summary_dir"
-        {
-          printf '[summary] group=%s scenario=%s\n' "$ACTIVE_RUN_GROUP" "$kind"
-          printf '  results_root=%s\n' "$results_root"
-          printf '  summary_dir=%s\n' "$summary_dir"
-        } > "$summary_log"
-        printf '[stage:summary] group=%s scenario=%s status=start output=%s log=%s\n' \
-          "$ACTIVE_RUN_GROUP" "$kind" "$summary_dir" "$summary_log" >> "$summary_log"
-        print_terminal_stage "summary" "$ACTIVE_RUN_GROUP" "start"
-
-        summary_args=(
-          python3 "$REPO_ROOT/examples/hybrid-buffer/tools/plot_traffic_matrix_summary.py"
-          --results-root "$results_root"
-          --output-dir "$summary_dir"
-          --bm "$bm_csv"
-          --log-level INFO
-        )
-        if [[ "$ABLATION_GROUPS" == "1" && "$ACTIVE_RUN_GROUP" == "ablation" ]]; then
-          summary_args+=(--ablation-groups)
-        fi
-
-        if ! append_logged_command \
-          "main-summary" \
-          "$summary_log" \
-          "${summary_args[@]}"; then
-          printf '[stage:summary] group=%s scenario=%s status=failed output=%s log=%s\n' \
-            "$ACTIVE_RUN_GROUP" "$kind" "$summary_dir" "$summary_log" >> "$summary_log"
-          print_terminal_stage "summary" "$ACTIVE_RUN_GROUP" "failed" >&2
-          return 1
-        fi
-        printf '[stage:summary] group=%s scenario=%s status=done output=%s log=%s\n' \
-          "$ACTIVE_RUN_GROUP" "$kind" "$summary_dir" "$summary_log" >> "$summary_log"
-        print_terminal_stage "summary" "$ACTIVE_RUN_GROUP" "done"
-      fi
-
+    for run_group in "${run_groups[@]}"; do
+      results_root=$(strategy_results_root "$kind" "$selection_strategy" "$run_group")
+      data_root="$results_root/per-load-summary-data"
+      per_load_output_dir="$results_root/per-load-summary-plot"
+      across_load_output_dir="$results_root/across-load-summary-plot"
+      log_dir="$results_root/summary-stage-logs"
+      # Plot outputs are stage-owned as well; remove obsolete load/metric
+      # files before concurrent plot workers create the current run's set.
+      rm -rf -- "$per_load_output_dir" "$across_load_output_dir"
+      mkdir -p "$per_load_output_dir" "$across_load_output_dir"
       if [[ "$AUTO_FLOW_SIZE_CDF" == "1" ]]; then
-        mkdir -p "$flow_size_cdf_dir"
-        {
-          printf '[flow-size-cdf] group=%s scenario=%s\n' "$ACTIVE_RUN_GROUP" "$kind"
-          printf '  results_root=%s\n' "$results_root"
-          printf '  flow_size_cdf_dir=%s\n' "$flow_size_cdf_dir"
-        } > "$flow_size_cdf_log"
-        printf '[stage:flow-size-cdf] group=%s scenario=%s status=start output=%s log=%s\n' \
-          "$ACTIVE_RUN_GROUP" "$kind" "$flow_size_cdf_dir" "$flow_size_cdf_log" >> "$flow_size_cdf_log"
-        print_terminal_stage "flow-size-cdf" "$ACTIVE_RUN_GROUP" "start"
-
-        if ! append_logged_command \
-          "flow-size-cdf" \
-          "$flow_size_cdf_log" \
-          python3 "$REPO_ROOT/examples/hybrid-buffer/tools/plot_traffic_matrix_flow_size_cdf.py" \
-            --results-root "$results_root" \
-            --output-dir "$flow_size_cdf_dir" \
-            --log-level INFO; then
-          printf '[stage:flow-size-cdf] group=%s scenario=%s status=failed output=%s log=%s\n' \
-            "$ACTIVE_RUN_GROUP" "$kind" "$flow_size_cdf_dir" "$flow_size_cdf_log" >> "$flow_size_cdf_log"
-          print_terminal_stage "flow-size-cdf" "$ACTIVE_RUN_GROUP" "failed" >&2
-          return 1
-        fi
-        printf '[stage:flow-size-cdf] group=%s scenario=%s status=done output=%s log=%s\n' \
-          "$ACTIVE_RUN_GROUP" "$kind" "$flow_size_cdf_dir" "$flow_size_cdf_log" >> "$flow_size_cdf_log"
-        print_terminal_stage "flow-size-cdf" "$ACTIVE_RUN_GROUP" "done"
+        plot_stages+=(flow-size-cdf)
+        plot_kinds+=("$kind")
+        plot_strategies+=("$selection_strategy")
+        plot_groups+=("$run_group")
+        plot_roots+=("$results_root")
+        plot_data_roots+=("$data_root")
+        plot_per_load+=("$per_load_output_dir")
+        plot_across_load+=("$across_load_output_dir")
+        plot_logs+=("$log_dir/plot-flow-size-cdf.log")
       fi
+      if [[ "$AUTO_HEATMAP" == "1" ]]; then
+        plot_stages+=(heatmap)
+        plot_kinds+=("$kind")
+        plot_strategies+=("$selection_strategy")
+        plot_groups+=("$run_group")
+        plot_roots+=("$results_root")
+        plot_data_roots+=("$data_root")
+        plot_per_load+=("$per_load_output_dir")
+        plot_across_load+=("$across_load_output_dir")
+        plot_logs+=("$log_dir/plot-heatmap.log")
+      fi
+      if [[ "$AUTO_SUMMARY" == "1" ]]; then
+        plot_stages+=(across-load)
+        plot_kinds+=("$kind")
+        plot_strategies+=("$selection_strategy")
+        plot_groups+=("$run_group")
+        plot_roots+=("$results_root")
+        plot_data_roots+=("$data_root")
+        plot_per_load+=("$per_load_output_dir")
+        plot_across_load+=("$across_load_output_dir")
+        plot_logs+=("$log_dir/plot-across-load.log")
+      fi
+      if [[ "$ABLATION_GROUPS" == "1" && "$run_group" == "ablation" ]]; then
+        plot_stages+=(ablation)
+        plot_kinds+=("$kind")
+        plot_strategies+=("$selection_strategy")
+        plot_groups+=("$run_group")
+        plot_roots+=("$results_root")
+        plot_data_roots+=("$data_root")
+        plot_per_load+=("$per_load_output_dir")
+        plot_across_load+=("$across_load_output_dir")
+        plot_logs+=("$log_dir/plot-ablation.log")
+      fi
+    done
+  done
+
+  for index in "${!plot_stages[@]}"; do
+    stage="${plot_stages[$index]}"
+    (
+      run_plot_stage "$stage" "${plot_kinds[$index]}" "${plot_strategies[$index]}" \
+        "${plot_groups[$index]}" "${plot_roots[$index]}" "${plot_data_roots[$index]}" \
+        "${plot_per_load[$index]}" "${plot_across_load[$index]}" "${plot_logs[$index]}"
+    ) &
+    plot_pids+=("$!")
+    while [[ "${#plot_pids[@]}" -ge "$SUMMARY_STAGE_PARALLEL" ]]; do
+      if ! wait "${plot_pids[0]}"; then
+        failed=1
+      fi
+      plot_pids=("${plot_pids[@]:1}")
+    done
+  done
+  for index in "${!plot_pids[@]}"; do
+    if ! wait "${plot_pids[$index]}"; then
+      failed=1
+    fi
+  done
+  [[ "$failed" -eq 0 ]]
+}
+
+record_prepare_only_simulation() {
+  local kind="$1"
+  local scenario
+  local selection_strategy
+  local run_group
+  local load
+  local sim_output_root
+  local pipeline_log
+  local key
+  local shared_xml_selection_file
+  local matrix_dir
+
+  for selection_strategy in $EPOCH_SELECTION_STRATEGIES; do
+    for run_group in "${run_groups[@]}"; do
+      scenario=$(scenario_name_for_kind "$kind")
+      sim_output_root=$(strategy_results_root "$kind" "$selection_strategy" "$run_group")
+      initialize_strategy_pipeline "$kind" "$scenario" "$selection_strategy" "$run_group" "$sim_output_root"
+      pipeline_log="$sim_output_root/pipeline.log"
+      key=$(shared_epoch_selection_key "$kind" "$selection_strategy")
+      shared_xml_selection_file="${SHARED_XML_SELECTION_FILES[$key]-}"
+      for load in $LOADS; do
+        matrix_dir=$(matrix_dir_for_kind_load "$kind" "$load" "$shared_xml_selection_file")
+        load_prebuilt_sampled_matrix "$matrix_dir" "$selection_strategy" >> "$pipeline_log" 2>&1
+        resolve_flow_start_parameters "$matrix_dir/sampled-matrix.txt" "$load"
+        printf '[flow-start] requested_mode=%s resolved_mode=%s load=%s%% matrix_duration_us=%s %s=%s\n' \
+          "$FLOW_START_MODE" "$RESOLVED_FLOW_START_MODE" "$load" \
+          "$RESOLVED_MATRIX_DURATION_US" "$(flow_start_value_label "$RESOLVED_FLOW_START_MODE")" \
+          "$RESOLVED_FLOW_START_VALUE_US" >> "$pipeline_log"
+        printf '[stage:simulation-load] group=%s scenario=%s status=start kind=%s strategy=%s load=%s%% prepared=1\n' \
+          "$run_group" "$scenario" "$kind" "$selection_strategy" "$load" >> "$pipeline_log"
+        printf '[stage:simulation-load] group=%s scenario=%s status=done kind=%s strategy=%s load=%s%% prepared=1\n' \
+          "$run_group" "$scenario" "$kind" "$selection_strategy" "$load" >> "$pipeline_log"
+      done
+      printf '[stage:simulation] group=%s scenario=%s status=done runs=0 prepared=1 output=%s\n' \
+        "$run_group" "$scenario" "$sim_output_root" >> "$pipeline_log"
+      printf '[stage:scenario-pipeline] group=%s scenario=%s status=done log=%s\n' \
+        "$run_group" "$scenario" "$pipeline_log" >> "$pipeline_log"
     done
   done
 }
@@ -2896,6 +3066,8 @@ write_run_configuration() {
     echo "auto_heatmap=$AUTO_HEATMAP"
     echo "parallel_scenario_pipelines=$PARALLEL"
     echo "matrix_prepare_parallel=$MATRIX_PREPARE_PARALLEL"
+    echo "summary_parallel=$SUMMARY_PARALLEL"
+    echo "summary_stage_parallel=$SUMMARY_STAGE_PARALLEL"
   } > "$log_file"
 }
 
@@ -2919,6 +3091,7 @@ report_unfinished_foreground_stage() {
 
 trap report_unfinished_foreground_stage EXIT
 
+pipeline_started_at="$EPOCHREALTIME"
 print_experiment_info
 
 declare -a scenario_roots=()
@@ -2943,6 +3116,7 @@ if [[ "$PREPARE_ONLY" == "0" ]]; then
   done
 
   build_log="${build_log_paths[0]}"
+  build_started_at="$EPOCHREALTIME"
   printf '[stage:build] status=start\n'
   if (cd "$REPO_ROOT" && ./ns3 build "$TEST_NAME") >"$build_log" 2>&1; then
     build_status=done
@@ -2958,10 +3132,12 @@ if [[ "$PREPARE_ONLY" == "0" ]]; then
   done
 
   if [[ "$build_status" == "failed" ]]; then
-    printf '[stage:build] status=failed\n' >&2
+    printf '[stage:build] status=failed elapsed_s=%s\n' \
+      "$(stage_elapsed_s "$build_started_at")" >&2
     exit 1
   fi
-  printf '[stage:build] status=done\n'
+  printf '[stage:build] status=done elapsed_s=%s\n' \
+    "$(stage_elapsed_s "$build_started_at")"
   BINARY_PATH="$(resolve_binary "$TEST_NAME")"
 fi
 
@@ -3007,8 +3183,11 @@ for kind in "${kinds_to_run[@]}"; do
     exit 1
   fi
 
+  # The kind loop is the top-level barrier: no work for the next kind starts
+  # until this kind has completed preparation, simulation, data, and plotting.
   printf '[stage:matrix-preparation] group=shared scenario=%s status=start log=%s\n' \
     "$scenario_label" "$preparation_log" >> "$preparation_log"
+  kind_preparation_started_at="$EPOCHREALTIME"
   print_terminal_stage "matrix-preparation" "shared" "start"
   ACTIVE_FOREGROUND_STAGE="matrix-preparation"
   ACTIVE_FOREGROUND_GROUP="shared"
@@ -3020,133 +3199,43 @@ for kind in "${kinds_to_run[@]}"; do
   ACTIVE_FOREGROUND_GROUP=""
   ACTIVE_FOREGROUND_SCENARIO=""
   ACTIVE_FOREGROUND_LOG=""
-  printf '[stage:matrix-preparation] group=shared scenario=%s status=done log=%s\n' \
-    "$scenario_label" "$preparation_log" >> "$preparation_log"
-  print_terminal_stage "matrix-preparation" "shared" "done"
-done
+  kind_preparation_elapsed=$(stage_elapsed_s "$kind_preparation_started_at")
+  printf '[stage:matrix-preparation] group=shared scenario=%s status=done elapsed_s=%s log=%s\n' \
+    "$scenario_label" "$kind_preparation_elapsed" "$preparation_log" >> "$preparation_log"
+  print_terminal_stage "matrix-preparation" "shared" "done" "$kind_preparation_elapsed"
 
-scenario_count_per_group=$(( ${#kinds_to_run[@]} * $(wc -w <<< "$EPOCH_SELECTION_STRATEGIES") ))
-case_count_per_bm=$(( scenario_count_per_group * $(wc -w <<< "$LOADS") ))
-total_scenario_count=$(( scenario_count_per_group * ${#run_groups[@]} ))
-total_run_count=0
-for selected_group in "${run_groups[@]}"; do
-  case "$selected_group" in
-    comparison)
-      selected_bm_count=${#comparison_bms[@]}
-      ;;
-    ablation)
-      selected_bm_count=${#ablation_bms[@]}
-      ;;
-  esac
-  total_run_count=$((total_run_count + case_count_per_bm * selected_bm_count))
-done
-
-run_mode_group() {
-  local run_group="$1"
-  local failed=0
-  local scenario_count=0
-  local run_count
-
-  ACTIVE_RUN_GROUP="$run_group"
-  case "$run_group" in
-    comparison)
-      TEST_BMS="${comparison_bms[*]}"
-      ;;
-    ablation)
-      TEST_BMS="${ablation_bms[*]}"
-      ;;
-  esac
-
-  run_count=$(( ${#kinds_to_run[@]} * $(wc -w <<< "$EPOCH_SELECTION_STRATEGIES") ))
-  run_count=$(( run_count * $(wc -w <<< "$LOADS") ))
-  run_count=$(( run_count * $(wc -w <<< "$TEST_BMS") ))
-
-
-  for selection_strategy in $EPOCH_SELECTION_STRATEGIES; do
-    for kind in "${kinds_to_run[@]}"; do
-      input_dir=$(input_dir_for_kind "$kind")
-      test_name=$(test_name_for_kind "$kind")
-      matrix_kind=$(matrix_kind_arg_for_kind "$kind")
-      trace_port_count=$(trace_port_count_for_kind "$kind")
-      topology_yaml=$(topology_yaml_for_kind "$kind")
-      scenario=$(scenario_name_for_kind "$kind")
-      sim_output_root=$(strategy_results_root "$kind" "$selection_strategy")
-      log_file="$sim_output_root/pipeline.log"
-
-      if [[ -z "$EPOCH_SELECTION_FILE" && ! -d "$input_dir" ]]; then
-        echo "missing SNDlib input dir for $kind: $input_dir" >&2
-        return 1
-      fi
-      if [[ ! -f "$topology_yaml" ]]; then
-        echo "missing topology YAML for $kind: $topology_yaml" >&2
-        return 1
-      fi
-
-      run_pipeline "$scenario" "$kind" "$input_dir" "$test_name" "$matrix_kind" "$trace_port_count" "$selection_strategy" "$topology_yaml" "$ACTIVE_RUN_GROUP" "$log_file" "$sim_output_root"
-      scenario_count=$((scenario_count + 1))
-
-      while [[ ${#PID_TO_SCENARIO[@]} -ge $PARALLEL ]]; do
-        if ! wait_for_one; then
-          failed=1
-          break 2
-        fi
-      done
-    done
-  done
-
-  while [[ ${#PID_TO_SCENARIO[@]} -gt 0 ]]; do
-    if ! wait_for_one; then
-      failed=1
-    fi
-  done
-
-  if [[ "$failed" -ne 0 ]]; then
-    return 1
-  fi
-
+  input_test_name=$(test_name_for_kind "$kind")
+  input_matrix_kind=$(matrix_kind_arg_for_kind "$kind")
+  input_trace_port_count=$(trace_port_count_for_kind "$kind")
   if [[ "$PREPARE_ONLY" == "1" ]]; then
-    return 0
-  fi
-
-  if [[ "$AUTO_SUMMARY" == "1" || "$AUTO_FLOW_SIZE_CDF" == "1" ]]; then
-    if ! run_summary; then
-      return 1
+    record_prepare_only_simulation "$kind"
+    run_prepare_only_heatmaps "$kind" "$input_dir"
+  else
+    kind_simulation_started_at="$EPOCHREALTIME"
+    print_terminal_stage "simulation" "$kind" "start"
+    if ! run_kind_simulation "$kind" "$input_dir" "$input_test_name" "$input_matrix_kind" \
+      "$input_trace_port_count" "$topology_yaml"; then
+      print_terminal_stage "simulation" "$kind" "failed" "$(stage_elapsed_s "$kind_simulation_started_at")" >&2
+      print_terminal_stage "all-pipelines" "$RUN_MODE" "failed" \
+        "$(stage_elapsed_s "$pipeline_started_at")" >&2
+      exit 1
+    fi
+    print_terminal_stage "simulation" "$kind" "done" "$(stage_elapsed_s "$kind_simulation_started_at")"
+    if [[ "$AUTO_SUMMARY" == "1" || "$AUTO_FLOW_SIZE_CDF" == "1" || "$AUTO_HEATMAP" == "1" ]]; then
+      kind_summary_started_at="$EPOCHREALTIME"
+      print_terminal_stage "summary" "$kind" "start"
+      if ! run_kind_data_and_plots "$kind"; then
+        print_terminal_stage "summary" "$kind" "failed" \
+          "$(stage_elapsed_s "$kind_summary_started_at")" >&2
+        print_terminal_stage "all-pipelines" "$RUN_MODE" "failed" \
+          "$(stage_elapsed_s "$pipeline_started_at")" >&2
+        exit 1
+      fi
+      print_terminal_stage "summary" "$kind" "done" \
+        "$(stage_elapsed_s "$kind_summary_started_at")"
     fi
   fi
-}
+done
 
-if [[ "$RUN_MODE" == "all" && "$PREPARE_ONLY" == "0" ]]; then
-
-  group_pids=()
-  for run_group in "${run_groups[@]}"; do
-    (
-      run_mode_group "$run_group"
-    ) &
-    group_pids+=("$!")
-  done
-
-  group_failed=0
-  for index in "${!group_pids[@]}"; do
-    if ! wait "${group_pids[$index]}"; then
-      group_failed=1
-    fi
-  done
-  if [[ "$group_failed" -ne 0 ]]; then
-    print_terminal_stage "all-pipelines" "$RUN_MODE" "failed" >&2
-    exit 1
-  fi
-else
-  group_failed=0
-  for run_group in "${run_groups[@]}"; do
-    if ! run_mode_group "$run_group"; then
-      group_failed=1
-      break
-    fi
-  done
-  if [[ "$group_failed" -ne 0 ]]; then
-    print_terminal_stage "all-pipelines" "$RUN_MODE" "failed" >&2
-    exit 1
-  fi
-fi
-
-print_terminal_stage "all-pipelines" "$RUN_MODE" "done"
+print_terminal_stage "all-pipelines" "$RUN_MODE" "done" \
+  "$(stage_elapsed_s "$pipeline_started_at")"

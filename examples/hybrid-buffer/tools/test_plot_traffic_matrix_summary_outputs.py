@@ -1,0 +1,208 @@
+#!/usr/bin/env python3
+
+from __future__ import annotations
+
+import csv
+import io
+import importlib.util
+import sys
+import unittest
+from contextlib import redirect_stdout
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest import mock
+
+
+REPO_ROOT = Path(__file__).resolve().parents[3]
+SCRIPT = REPO_ROOT / "examples/hybrid-buffer/tools/plot_traffic_matrix_summary_outputs.py"
+
+
+def load_module():
+    spec = importlib.util.spec_from_file_location("plot_traffic_matrix_summary_outputs", SCRIPT)
+    module = importlib.util.module_from_spec(spec)
+    assert spec.loader is not None
+    spec.loader.exec_module(module)
+    return module
+
+
+def write_csv(path: Path, fields: tuple[str, ...], rows: list[dict[str, object]]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("w", newline="", encoding="ascii") as handle:
+        writer = csv.DictWriter(handle, fieldnames=fields)
+        writer.writeheader()
+        writer.writerows(rows)
+
+
+def write_load(data_root: Path, load: str, bms: tuple[str, ...] = ("dt", "bbm")) -> None:
+    load_dir = data_root / load
+    metric_names = tuple(str(spec["metric"]) for spec in load_module().SUMMARY_PLOTS)
+    fields = ("bm", "load_percent", *metric_names)
+    write_csv(
+        load_dir / "bm-summary.csv",
+        fields,
+        [
+            {
+                "bm": bm,
+                "load_percent": load.rstrip("%"),
+                **{
+                    str(spec["metric"]): index + 1
+                    for spec in load_module().SUMMARY_PLOTS
+                },
+            }
+            for index, bm in enumerate(bms)
+        ],
+    )
+
+
+class TrafficMatrixSummaryOutputsTest(unittest.TestCase):
+    def test_parse_cli_contract_accepts_data_root_and_stage(self):
+        module = load_module()
+        with TemporaryDirectory() as temporary:
+            args = module.parse_args(
+                ["--data-root", temporary, "--stage", "across-load", "--parallel", "3"]
+            )
+        self.assertEqual(args.data_dir, Path(temporary))
+        self.assertEqual(args.stages, ["across-load"])
+        self.assertEqual(args.parallel, 3)
+
+    def test_flow_and_heatmap_outputs_are_png_pdf_only_with_deterministic_paths(self):
+        module = load_module()
+        with TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            data_root = root / "per-load-summary-data"
+            per_output = root / "per-load-summary-plot"
+            across_output = root / "across-load-summary-plot"
+            write_load(data_root, "100G-20%")
+            load_dir = data_root / "100G-20%"
+            write_csv(
+                load_dir / "flow-size-cdf.csv",
+                ("flow_size_bytes", "cdf_percent"),
+                [
+                    {"flow_size_bytes": 100, "cdf_percent": 50},
+                    {"flow_size_bytes": 200, "cdf_percent": 100},
+                ],
+            )
+            write_csv(
+                load_dir / "traffic-demand-matrix.csv",
+                ("epoch", "variant", "src", "dst", "demand"),
+                [
+                    {"epoch": 0, "variant": "converted", "src": 0, "dst": 1, "demand": 4},
+                    {"epoch": 0, "variant": "converted", "src": 1, "dst": 0, "demand": 1},
+                    {"epoch": 1, "variant": "converted", "src": 0, "dst": 1, "demand": 2},
+                    {"epoch": 1, "variant": "converted", "src": 1, "dst": 0, "demand": 3},
+                ],
+            )
+
+            argv = [
+                "--data-root",
+                str(data_root),
+                "--per-load-output-dir",
+                str(per_output),
+                "--across-load-output-dir",
+                str(across_output),
+                "--parallel",
+                "2",
+                "--stage",
+                "flow-size-cdf",
+            ]
+            self.assertEqual(module.main(argv), 0)
+            argv[argv.index("flow-size-cdf")] = "heatmap"
+            self.assertEqual(module.main(argv), 0)
+
+            expected = {
+                "flow-size-cdf.png",
+                "flow-size-cdf.pdf",
+                "traffic-demand-heatmap-epoch-0.png",
+                "traffic-demand-heatmap-epoch-0.pdf",
+                "hotspot-share-distribution-epoch-0.png",
+                "hotspot-share-distribution-epoch-0.pdf",
+                "traffic-demand-heatmap-epoch-1.png",
+                "traffic-demand-heatmap-epoch-1.pdf",
+                "hotspot-share-distribution-epoch-1.png",
+                "hotspot-share-distribution-epoch-1.pdf",
+            }
+            self.assertEqual(
+                {path.name for path in (per_output / "100G-20%").iterdir()}, expected
+            )
+            self.assertFalse(list(per_output.rglob("*.csv")))
+            self.assertFalse(list(across_output.rglob("*.csv")))
+            first_paths = sorted(
+                str(path.relative_to(per_output)) for path in per_output.rglob("*")
+            )
+            self.assertEqual(module.main(argv), 0)
+            second_paths = sorted(
+                str(path.relative_to(per_output)) for path in per_output.rglob("*")
+            )
+            self.assertEqual(first_paths, second_paths)
+
+    def test_across_load_writes_metric_png_pdf_without_csv(self):
+        module = load_module()
+        with TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            data_root = root / "data"
+            per_output = root / "per"
+            across_output = root / "across"
+            write_load(data_root, "100G-20%")
+            write_load(data_root, "100G-40%")
+            result = module.main(
+                [
+                    "--data-root",
+                    str(data_root),
+                    "--per-load-output-dir",
+                    str(per_output),
+                    "--across-load-output-dir",
+                    str(across_output),
+                    "--bm",
+                    "dt,bbm",
+                    "--stage",
+                    "across-load",
+                ]
+            )
+            self.assertEqual(result, 0)
+            for spec in module.SUMMARY_PLOTS:
+                if spec["metric"] in {"total_dropped_pkts", "drop_rate"}:
+                    self.assertTrue((across_output / spec["output_png"]).is_file())
+                    self.assertTrue(
+                        (across_output / spec["output_png"])
+                        .with_suffix(".pdf")
+                        .is_file()
+                    )
+            self.assertFalse(list(across_output.rglob("*.csv")))
+
+    def test_ablation_validates_cube_and_builds_independent_tasks(self):
+        module = load_module()
+        rows = [
+            {
+                "bm": bm,
+                "load": 20,
+                "load_value": 20,
+                **{str(spec["metric"]): 1 for spec in module.SUMMARY_PLOTS},
+            }
+            for bm in module.ablation_plot_groups.BM_FACTOR
+        ]
+        with TemporaryDirectory() as temporary:
+            captured: list[dict[str, object]] = []
+
+            def fake_run(tasks, worker, parallel):
+                del worker
+                captured.extend(tasks)
+                self.assertEqual(parallel, 3)
+                return []
+
+            with mock.patch.object(module, "_run_process_tasks", side_effect=fake_run):
+                module.run_ablation_stage(rows, Path(temporary), parallel=3)
+            self.assertEqual(len(captured), 3 * 4 * len(module.SUMMARY_PLOTS))
+            self.assertTrue(
+                all(
+                    Path(str(task["output"])).is_absolute()
+                    and "ablation-groups" in Path(str(task["output"])).parts
+                    for task in captured
+                )
+            )
+            missing = [row for row in rows if row["bm"] != "bbm"]
+            with self.assertRaisesRegex(ValueError, r"complete 2\^3"):
+                module.run_ablation_stage(missing, Path(temporary), parallel=3)
+
+
+if __name__ == "__main__":
+    unittest.main()
