@@ -94,10 +94,13 @@ Options:
   --scale-window-us N       Scaling window in microseconds. Default: $SCALE_WINDOW_US
   --min-total-bytes N       Minimum bytes per sampled segment. Default: $MIN_TOTAL_BYTES
   --seed N                  Sampling seed. Default: $SEED
-  --flow-start-mode MODE    Flow start offset mode: random, load-aware, or zero.
-                            load-aware passes total trace duration times the idle fraction as the total idle budget.
+  --flow-start-mode MODE    Flow start offset mode: random, load-aware, load-aware-incast, or zero.
+                            load-aware passes total trace duration times the idle fraction as the
+                            total idle budget; load-aware-incast samples one bounded exponential
+                            offset per destination in the safe completion window using a fixed
+                            95% completion target and gives every flow to one dst the same start.
                             Default: $FLOW_START_MODE
-  --flow-start-mean-us US   Random-mode exponential offset mean or load-aware total idle budget in microseconds, or auto. Default: $FLOW_START_MEAN_US
+  --flow-start-mean-us US   Random-mode exponential offset mean or load-aware total idle budget in microseconds, or auto. In load-aware-incast the simulator computes the bounded safe-window mean and receives 0. Default: $FLOW_START_MEAN_US
   --parallel N              Maximum concurrent runs in comparison/ablation mode. In all mode,
                             every BM x load task is started concurrently. Default: $PARALLEL
   --summary-parallel N      Workers for summary data and for each concurrent plot substage.
@@ -404,9 +407,9 @@ if ! [[ "$HASH_TIME_SLICE_US" =~ ^[0-9]+$ ]]; then
 fi
 
 case "$FLOW_START_MODE" in
-  random|load-aware|zero) ;;
+  random|load-aware|load-aware-incast|zero) ;;
   *)
-    echo "--flow-start-mode must be random, load-aware, or zero" >&2
+    echo "--flow-start-mode must be random, load-aware, load-aware-incast, or zero" >&2
     exit 1
     ;;
 esac
@@ -522,13 +525,17 @@ if [[ "$END_LOAD_PERCENT" -lt "$START_LOAD_PERCENT" ]]; then
   exit 1
 fi
 
-if [[ "$FLOW_START_MODE" == "load-aware" ]]; then
+if [[ "$FLOW_START_MODE" == "load-aware" || "$FLOW_START_MODE" == "load-aware-incast" ]]; then
   if [[ "$FLOW_START_MEAN_US" != "auto" ]]; then
-    echo "--flow-start-mean-us must be auto in load-aware mode" >&2
+    echo "--flow-start-mean-us must be auto in load-aware modes" >&2
     exit 1
   fi
-  if [[ "$END_LOAD_PERCENT" -ge 100 ]]; then
+  if [[ "$FLOW_START_MODE" == "load-aware" && "$END_LOAD_PERCENT" -ge 100 ]]; then
     echo "--flow-start-mode load-aware requires load percentages below 100" >&2
+    exit 1
+  fi
+  if [[ "$FLOW_START_MODE" == "load-aware-incast" && "$END_LOAD_PERCENT" -gt 100 ]]; then
+    echo "--flow-start-mode load-aware-incast requires load percentages at most 100" >&2
     exit 1
   fi
 fi

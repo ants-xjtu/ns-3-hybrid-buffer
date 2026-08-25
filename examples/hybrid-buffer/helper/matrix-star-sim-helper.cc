@@ -83,7 +83,8 @@ MatrixStarSimHelper::CreateTraffic()
                                           m_startTime,
                                           m_stopTime,
                                           m_flowStartMode,
-                                          m_flowStartMean);
+                                          m_flowStartMean,
+                                          m_routerSendLinkCapacity.GetBitRate() / 1e9);
     for (const auto& plan : plans)
     {
         const std::string onTime = "ns3::ConstantRandomVariable[Constant=" +

@@ -41,7 +41,7 @@ MATRIX_MODE="oversubscribed_dst"
 ZIPF_ALPHA="0.8"
 GROUP_HASH_MODE="direct"
 GROUP_HASH_BUCKETS="256"
-GROUP_HASH_SEED="1"
+GROUP_WEIGHTED_MAPPING_VERSION="raw-od-source-prefix-destination-hash-group-soft-cap-v5"
 SPLIT_ALPHA="0.8"
 SPLIT_SELECTION="heat"
 SPLIT_METHOD="recursive-row-column-v1"
@@ -64,7 +64,6 @@ AUTO_HEATMAP="0"
 PARALLEL="2"
 MATRIX_PREPARE_PARALLEL="2"
 SUMMARY_PARALLEL="2"
-SUMMARY_STAGE_PARALLEL="2"
 HOST_QUEUE_MB="64"
 OVERRIDE_HOST_QUEUE="0"
 DRAIN_GUARD_US="10000"
@@ -107,15 +106,22 @@ Options:
   --epoch-xml PATH          Add one XML epoch directly. Repeatable; relative paths resolve from the script invocation directory. With --aggregate-epochs, each PATH is a contiguous-window start. Cannot be combined with --epoch-selection-file or --kind all.
   --rng-seed N              ns-3 global RNG seed. Default: $RNG_SEED
   --rng-run N               ns-3 global RNG run/substream. Default: $RNG_RUN
-  --flow-start-mean-us US   Random-mode exponential mean or load-aware total idle budget in microseconds, or auto. Default: $FLOW_START_MEAN_US
-  --flow-start-mode MODE    Flow start mode: random, load-aware, or zero. load-aware uses
-                            sampled matrix duration times the idle fraction as the total idle budget. Default: $FLOW_START_MODE
+  --flow-start-mean-us US   Random-mode exponential mean or load-aware total idle budget in microseconds, or auto. Incast requires auto and passes 0 internally. Default: $FLOW_START_MEAN_US
+  --flow-start-mode MODE    Flow start mode: random, load-aware, load-aware-incast, or zero.
+                            load-aware uses sampled matrix duration times the idle fraction as the
+                            total idle budget; load-aware-incast derives a safe-window mean, gives
+                            every flow to one dst the same start time, and sets FlowStartMeanUs to
+                            0 internally. Default: $FLOW_START_MODE
   --matrix-mode MODE        feasible, oversubscribed_dst, balanced_incast, demand_weighted,
                             demand_fitted, zipf_incast, or group_weighted. Default: $MATRIX_MODE
   --zipf-alpha A           Zipf alpha for zipf_incast. Default: $ZIPF_ALPHA
-  --group-hash-mode MODE    direct hashes original OD pairs; buckets uses virtual buckets. Default: $GROUP_HASH_MODE
+  --group-hash-mode MODE    direct processes each epoch's raw ODs from small to large. For each source
+                            prefix group it uses the per-epoch soft cap T_g=group outgoing demand /
+                            assigned group ports: a hashed preferred port keeps an OD whole when its
+                            remaining T_g budget can hold it; otherwise traffic spills only within the
+                            same group in deterministic hash order. buckets uses virtual buckets.
+                            Default: $GROUP_HASH_MODE
   --group-hash-buckets N   Exact virtual bucket count per source-port/destination-group flow. Default: $GROUP_HASH_BUCKETS
-  --group-hash-seed N      Non-negative hash seed for group_weighted. Default: $GROUP_HASH_SEED
   --split-alpha A          Top row/column share for each recursive split; the bottom pair receives the remainder. Must be in [0.5, 1]. Default: $SPLIT_ALPHA
   --split-selection MODE   Node ranking within the shallowest split level: heat uses send+receive traffic; receive uses receive traffic only. Default: $SPLIT_SELECTION
   --uniform-mix R          Uniform prior weight for demand_weighted and demand_fitted in [0, 1]. Default: $UNIFORM_MIX
@@ -145,8 +151,6 @@ Options:
   --matrix-prepare-parallel N
                             Concurrent load conversions during matrix preparation. Default: $MATRIX_PREPARE_PARALLEL
   --summary-parallel N      Workers used inside summary data and plot tools. Default: $SUMMARY_PARALLEL
-  --summary-stage-parallel N
-                            Concurrent summary plot stages for the current kind. Default: $SUMMARY_STAGE_PARALLEL
   --host-queue-mb MB        Sender host queue size in MiB. Default: $HOST_QUEUE_MB
   --drain-guard-us US       Extra drain time after the last traffic epoch. Default: $DRAIN_GUARD_US
   -h, --help                Show this help.
@@ -276,10 +280,6 @@ while [[ $# -gt 0 ]]; do
       GROUP_HASH_BUCKETS="$2"
       shift 2
       ;;
-    --group-hash-seed)
-      GROUP_HASH_SEED="$2"
-      shift 2
-      ;;
     --split-alpha)
       SPLIT_ALPHA="$2"
       shift 2
@@ -368,10 +368,6 @@ while [[ $# -gt 0 ]]; do
       ;;
     --summary-parallel)
       SUMMARY_PARALLEL="$2"
-      shift 2
-      ;;
-    --summary-stage-parallel)
-      SUMMARY_STAGE_PARALLEL="$2"
       shift 2
       ;;
     --host-queue-mb)
@@ -558,11 +554,6 @@ if ! [[ "$SUMMARY_PARALLEL" =~ ^[0-9]+$ ]] || [[ "$SUMMARY_PARALLEL" -lt 1 ]]; t
   exit 1
 fi
 
-if ! [[ "$SUMMARY_STAGE_PARALLEL" =~ ^[0-9]+$ ]] || [[ "$SUMMARY_STAGE_PARALLEL" -lt 1 ]]; then
-  echo "--summary-stage-parallel must be a positive integer" >&2
-  exit 1
-fi
-
 if ! [[ "$DRAIN_GUARD_US" =~ ^[0-9]+$ ]]; then
   echo "--drain-guard-us must be a non-negative integer" >&2
   exit 1
@@ -617,9 +608,9 @@ if ! [[ "$RNG_RUN" =~ ^[0-9]+$ ]]; then
 fi
 
 case "$FLOW_START_MODE" in
-  random|load-aware|zero) ;;
+  random|load-aware|load-aware-incast|zero) ;;
   *)
-    echo "--flow-start-mode must be random, load-aware, or zero" >&2
+    echo "--flow-start-mode must be random, load-aware, load-aware-incast, or zero" >&2
     exit 1
     ;;
 esac
@@ -634,8 +625,9 @@ if [[ "$FLOW_START_MEAN_US" != "auto" ]]; then
   FLOW_START_MEAN_US_VALUE="$FLOW_START_MEAN_US"
 fi
 
-if [[ "$FLOW_START_MODE" == "load-aware" && "$FLOW_START_MEAN_US" != "auto" ]]; then
-  echo "--flow-start-mean-us must be auto in load-aware mode" >&2
+if [[ "$FLOW_START_MODE" == "load-aware" || "$FLOW_START_MODE" == "load-aware-incast" ]] &&
+   [[ "$FLOW_START_MEAN_US" != "auto" ]]; then
+  echo "--flow-start-mean-us must be auto in load-aware modes" >&2
   exit 1
 fi
 
@@ -692,11 +684,6 @@ if ! [[ "$GROUP_HASH_BUCKETS" =~ ^[0-9]+$ ]] || [[ "$GROUP_HASH_BUCKETS" -lt 1 ]
   exit 1
 fi
 
-if ! [[ "$GROUP_HASH_SEED" =~ ^[0-9]+$ ]]; then
-  echo "--group-hash-seed must be a non-negative integer" >&2
-  exit 1
-fi
-
 case "$REDUCTION_METHOD" in
   drop-coldest|aggregate)
     ;;
@@ -733,7 +720,7 @@ for load in $LOADS; do
   fi
   if [[ "$FLOW_START_MODE" == "load-aware" ]] &&
      ! awk -v percent="$load" 'BEGIN { exit !(percent < 100) }'; then
-    echo "--flow-start-mode load-aware requires load percentages below 100: $load" >&2
+    echo "--flow-start-mode $FLOW_START_MODE requires load percentages below 100: $load" >&2
     exit 1
   fi
   load_key=$(awk -v percent="$load" 'BEGIN { printf "%.12g", percent }')
@@ -804,7 +791,7 @@ print_terminal_stage() {
 }
 
 print_experiment_info() {
-  printf '[info] experiment=traffic-matrix run_mode=%s kinds=%s comparison_bms=%s ablation_bms=%s loads=%s port_rate_gbps=%s port_count=%s reduction_method=%s matrix_mode=%s group_hash_mode=%s group_hash_buckets=%s group_hash_seed=%s split_alpha=%s split_selection=%s epoch_duration_us=%s epochs_per_output=%s aggregate_epochs=%s aggregate_epoch_count=%s epoch_sample_count=%s epoch_selection_strategies=%s rng_seed=%s rng_run=%s flow_start_mode=%s flow_start_value_us=%s tracing=%s prepare_only=%s auto_summary=%s ablation_groups=%s auto_flow_size_cdf=%s auto_heatmap=%s parallel=%s matrix_prepare_parallel=%s summary_parallel=%s summary_stage_parallel=%s\n' \
+  printf '[info] experiment=traffic-matrix run_mode=%s kinds=%s comparison_bms=%s ablation_bms=%s loads=%s port_rate_gbps=%s port_count=%s reduction_method=%s matrix_mode=%s group_hash_mode=%s group_hash_buckets=%s split_alpha=%s split_selection=%s epoch_duration_us=%s epochs_per_output=%s aggregate_epochs=%s aggregate_epoch_count=%s epoch_sample_count=%s epoch_selection_strategies=%s rng_seed=%s rng_run=%s flow_start_mode=%s flow_start_value_us=%s tracing=%s prepare_only=%s auto_summary=%s ablation_groups=%s auto_flow_size_cdf=%s auto_heatmap=%s parallel=%s matrix_prepare_parallel=%s summary_parallel=%s\n' \
     "$RUN_MODE" \
     "$(join_csv "${kinds_to_run[@]}")" \
     "$(join_csv "${comparison_bms[@]}")" \
@@ -816,7 +803,6 @@ print_experiment_info() {
     "$MATRIX_MODE" \
     "$GROUP_HASH_MODE" \
     "$GROUP_HASH_BUCKETS" \
-    "$GROUP_HASH_SEED" \
     "$SPLIT_ALPHA" \
     "$SPLIT_SELECTION" \
     "$EPOCH_DURATION_US" \
@@ -837,8 +823,7 @@ print_experiment_info() {
     "$AUTO_HEATMAP" \
     "$PARALLEL" \
     "$MATRIX_PREPARE_PARALLEL" \
-    "$SUMMARY_PARALLEL" \
-    "$SUMMARY_STAGE_PARALLEL"
+    "$SUMMARY_PARALLEL"
 }
 
 load_ratio() {
@@ -878,11 +863,15 @@ resolve_flow_start_parameters() {
   RESOLVED_MATRIX_DURATION_US=$(matrix_duration_us_for_file "$matrix_file")
   RESOLVED_FLOW_START_MODE="$FLOW_START_MODE"
   RESOLVED_FLOW_START_VALUE_US="$FLOW_START_MEAN_US_VALUE"
-  if [[ "$FLOW_START_MODE" != "load-aware" ]]; then
+  if [[ "$FLOW_START_MODE" != "load-aware" && "$FLOW_START_MODE" != "load-aware-incast" ]]; then
     return 0
   fi
 
-  RESOLVED_FLOW_START_MODE="load-aware"
+  RESOLVED_FLOW_START_MODE="$FLOW_START_MODE"
+  if [[ "$FLOW_START_MODE" == "load-aware-incast" ]]; then
+    RESOLVED_FLOW_START_VALUE_US="0"
+    return 0
+  fi
   if ! RESOLVED_FLOW_START_VALUE_US=$(
     awk -v duration="$RESOLVED_MATRIX_DURATION_US" -v percent="$load_percent" '
       BEGIN {
@@ -1260,7 +1249,11 @@ epochs_per_output=$EPOCHS_PER_OUTPUT
 matrix_mode=$MATRIX_MODE
 group_hash_mode=$GROUP_HASH_MODE
 group_hash_buckets=$GROUP_HASH_BUCKETS
-group_hash_seed=$GROUP_HASH_SEED
+EOF
+  if [[ "$MATRIX_MODE" == "group_weighted" ]]; then
+    echo "group_mapping_version=$GROUP_WEIGHTED_MAPPING_VERSION"
+  fi
+  cat <<EOF
 zipf_alpha=$ZIPF_ALPHA
 uniform_mix=$UNIFORM_MIX
 destination_uniform_mix=$DESTINATION_UNIFORM_MIX
@@ -1477,7 +1470,6 @@ run_case() {
     echo "matrix_mode=$MATRIX_MODE"
     echo "group_hash_mode=$GROUP_HASH_MODE"
     echo "group_hash_buckets=$GROUP_HASH_BUCKETS"
-    echo "group_hash_seed=$GROUP_HASH_SEED"
     echo "reduction_method=$REDUCTION_METHOD"
     echo "split_alpha=$SPLIT_ALPHA"
     echo "split_selection=$SPLIT_SELECTION"
@@ -1524,7 +1516,8 @@ run_case() {
       "$(load_target_gbps "$load_percent")" "$target_dir"
     printf '[flow-start] requested_mode=%s resolved_mode=%s load=%s%% matrix_duration_us=%s %s=%s\n' \
       "$FLOW_START_MODE" "$resolved_flow_start_mode" "$load_percent" \
-      "$resolved_matrix_duration_us" "$(flow_start_value_label "$resolved_flow_start_mode")" "$resolved_flow_start_value_us"
+      "$resolved_matrix_duration_us" "$(flow_start_value_label "$resolved_flow_start_mode")" \
+      "$resolved_flow_start_value_us"
     printf '  %q' "${cmd[@]}"
     printf '\n'
     printf '[stage:simulation-run] group=%s scenario=%s status=start kind=%s strategy=%s bm=%s load=%s%% output=%s\n' \
@@ -1914,7 +1907,7 @@ prepare_matrix_files() {
 
   local group_hash_args=()
   if [[ "$MATRIX_MODE" == "group_weighted" ]]; then
-    group_hash_args=(--group-hash-mode "$GROUP_HASH_MODE" --group-hash-buckets "$GROUP_HASH_BUCKETS" --group-hash-seed "$GROUP_HASH_SEED")
+    group_hash_args=(--group-hash-mode "$GROUP_HASH_MODE" --group-hash-buckets "$GROUP_HASH_BUCKETS")
   fi
 
   python3 "$REPO_ROOT/examples/hybrid-buffer/tools/convert-sndlib-xml-to-backbone-matrix.py" \
@@ -2472,7 +2465,6 @@ write_scenario_epoch_manifests() {
     echo "matrix_mode=$MATRIX_MODE"
     echo "group_hash_mode=$GROUP_HASH_MODE"
     echo "group_hash_buckets=$GROUP_HASH_BUCKETS"
-    echo "group_hash_seed=$GROUP_HASH_SEED"
     echo "zipf_alpha=$ZIPF_ALPHA"
     echo "uniform_mix=$UNIFORM_MIX"
     echo "destination_uniform_mix=$DESTINATION_UNIFORM_MIX"
@@ -2945,6 +2937,7 @@ run_kind_data_and_plots() {
     done
   done
 
+  # Launch every selected plot substage before waiting so stage-level execution is unbounded.
   for index in "${!plot_stages[@]}"; do
     stage="${plot_stages[$index]}"
     (
@@ -2953,12 +2946,6 @@ run_kind_data_and_plots() {
         "${plot_per_load[$index]}" "${plot_across_load[$index]}" "${plot_logs[$index]}"
     ) &
     plot_pids+=("$!")
-    while [[ "${#plot_pids[@]}" -ge "$SUMMARY_STAGE_PARALLEL" ]]; do
-      if ! wait "${plot_pids[0]}"; then
-        failed=1
-      fi
-      plot_pids=("${plot_pids[@]:1}")
-    done
   done
   for index in "${!plot_pids[@]}"; do
     if ! wait "${plot_pids[$index]}"; then
@@ -3048,7 +3035,6 @@ write_run_configuration() {
     echo "matrix_mode=$MATRIX_MODE"
     echo "group_hash_mode=$GROUP_HASH_MODE"
     echo "group_hash_buckets=$GROUP_HASH_BUCKETS"
-    echo "group_hash_seed=$GROUP_HASH_SEED"
     echo "zipf_alpha=$ZIPF_ALPHA"
     echo "reduction_method=$REDUCTION_METHOD"
     echo "split_alpha=$SPLIT_ALPHA"
@@ -3067,7 +3053,6 @@ write_run_configuration() {
     echo "parallel_scenario_pipelines=$PARALLEL"
     echo "matrix_prepare_parallel=$MATRIX_PREPARE_PARALLEL"
     echo "summary_parallel=$SUMMARY_PARALLEL"
-    echo "summary_stage_parallel=$SUMMARY_STAGE_PARALLEL"
   } > "$log_file"
 }
 

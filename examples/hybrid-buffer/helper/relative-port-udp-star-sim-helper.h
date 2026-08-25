@@ -23,6 +23,7 @@ class RelativePortUdpStarSimHelper : public StarSimHelper
     void SetAggregateFlows(bool aggregate);
     void SetRandomizeFlowStartTimes(bool randomize);
     void SetLoadAwareFlowStartTimes(bool loadAware);
+    void SetLoadAwareIncastFlowStartTimes(bool loadAwareIncast);
     void SetFlowStartMean(Time mean);
     void CreateTraffic() override;
 
@@ -34,6 +35,7 @@ class RelativePortUdpStarSimHelper : public StarSimHelper
     bool m_aggregateFlows;
     bool m_randomizeFlowStartTimes;
     bool m_loadAwareFlowStartTimes;
+    bool m_loadAwareIncastFlowStartTimes;
     Time m_flowStartMean;
     uint32_t m_pktSize;
 };

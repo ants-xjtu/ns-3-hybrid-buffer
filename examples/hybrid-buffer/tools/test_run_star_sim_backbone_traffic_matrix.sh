@@ -199,7 +199,10 @@ run_group_test() {
   fi
   grep -Fq "matrix_prepare_parallel=2" "$preparation_log"
   grep -Fq "summary_parallel=2" "$preparation_log"
-  grep -Fq "summary_stage_parallel=2" "$preparation_log"
+  if grep -Fq "summary_stage_parallel=" "$preparation_log"; then
+    echo "removed summary stage parallelism is still recorded" >&2
+    exit 1
+  fi
   grep -Fq "split_alpha=$split_alpha" "$cache_config"
   grep -Fq "split_selection=$split_selection" "$cache_config"
   grep -Fq "split_method=recursive-row-column-v1" "$cache_config"
@@ -378,6 +381,7 @@ run_group_weighted_prepare_test() {
   local matrix_dir
   local matrix_file
   local preparation_log
+  local incast_log
   local heatmap_log
   local pipeline_log
   local expected_total="3840"
@@ -394,7 +398,6 @@ run_group_weighted_prepare_test() {
     --matrix-base "$test_dir/matrix" \
     --port-count 128 \
     --matrix-mode group_weighted \
-    --group-hash-seed 7 \
     --prepare-only 1 \
     --auto-heatmap \
     >"$stdout_log" \
@@ -412,14 +415,19 @@ run_group_weighted_prepare_test() {
   matrix_dir=$(dirname "$cache_config")
   matrix_file="$matrix_dir/matrix.txt"
   preparation_log=$(find "$test_dir/results" -type f -name matrix-preparation.log -print -quit)
+  incast_log="$matrix_dir/incast-eval.log"
   grep -Fq "matrix_mode=group_weighted" "$cache_config"
   grep -Fq "group_hash_mode=direct" "$cache_config"
   grep -Fq "group_hash_buckets=256" "$cache_config"
-  grep -Fq "group_hash_seed=7" "$cache_config"
+  grep -Fq "group_mapping_version=raw-od-source-prefix-destination-hash-group-soft-cap-v5" "$cache_config"
   grep -Fq "matrix_mode=group_weighted" "$preparation_log"
   grep -Fq "group_hash_mode=direct" "$preparation_log"
   grep -Fq "group_hash_buckets=256" "$preparation_log"
-  grep -Fq "group_hash_seed=7" "$preparation_log"
+  grep -Fq "group_mapping_version=raw-od-source-prefix-destination-hash-group-soft-cap-v5" "$incast_log"
+  if grep -R -Fq -- "group_hash_seed=" "$test_dir"; then
+    echo "removed group hash seed is still recorded" >&2
+    exit 1
+  fi
   if [[ "$cache_config" != *"/month-$GROUP_EXPECTED_MONTH/ports-128-grouped/"* ||
         "$cache_config" == *"reduce-"* || "$cache_config" == *"split-"* ]]; then
     echo "group_weighted cache path must use ports-128-grouped without reduce/split" >&2
@@ -513,7 +521,7 @@ run_invalid_flow_start_mode_test() {
     echo "expected invalid flow start mode to fail" >&2
     exit 1
   fi
-  grep -Fq -- "--flow-start-mode must be random, load-aware, or zero" "$stderr_log"
+  grep -Fq -- "--flow-start-mode must be random, load-aware, load-aware-incast, or zero" "$stderr_log"
 }
 
 run_invalid_load_aware_flow_start_test() {
@@ -525,7 +533,14 @@ run_invalid_load_aware_flow_start_test() {
     echo "expected load-aware mode with an explicit mean to fail" >&2
     exit 1
   fi
-  grep -Fq -- "--flow-start-mean-us must be auto in load-aware mode" "$stderr_log"
+  grep -Fq -- "--flow-start-mean-us must be auto in load-aware modes" "$stderr_log"
+
+  if bash "$RUNNER" --flow-start-mode load-aware-incast --flow-start-mean-us 50 \
+      >"$stdout_log" 2>"$stderr_log"; then
+    echo "expected load-aware-incast mode with an explicit mean to fail" >&2
+    exit 1
+  fi
+  grep -Fq -- "--flow-start-mean-us must be auto in load-aware modes" "$stderr_log"
 
   if bash "$RUNNER" --flow-start-mode load-aware --loads 100 \
       >"$stdout_log" 2>"$stderr_log"; then
@@ -534,6 +549,13 @@ run_invalid_load_aware_flow_start_test() {
   fi
   grep -Fq -- "--flow-start-mode load-aware requires load percentages below 100: 100" \
     "$stderr_log"
+
+  if bash "$RUNNER" --flow-start-mode load-aware-incast --loads 101 \
+      >"$stdout_log" 2>"$stderr_log"; then
+    echo "expected load-aware-incast mode with an invalid load to fail" >&2
+    exit 1
+  fi
+  grep -Fq -- "--loads values must be percentages in (0, 100]: 101" "$stderr_log"
 }
 
 run_invalid_flow_start_mean_test() {
@@ -559,12 +581,28 @@ run_invalid_summary_parallel_test() {
     exit 1
   fi
   grep -Fq -- "--summary-parallel must be a positive integer" "$stderr_log"
+}
 
-  if bash "$RUNNER" --summary-stage-parallel 0 >"$stdout_log" 2>"$stderr_log"; then
-    echo "expected invalid summary stage parallelism to fail" >&2
+run_removed_summary_stage_parallel_test() {
+  local stdout_log="$TEST_ROOT/removed-summary-stage-parallel.stdout.log"
+  local stderr_log="$TEST_ROOT/removed-summary-stage-parallel.stderr.log"
+
+  if bash "$RUNNER" --summary-stage-parallel 2 >"$stdout_log" 2>"$stderr_log"; then
+    echo "expected removed summary stage parallel option to fail" >&2
     exit 1
   fi
-  grep -Fq -- "--summary-stage-parallel must be a positive integer" "$stderr_log"
+  grep -Fq -- "unknown parameter: --summary-stage-parallel" "$stderr_log"
+}
+
+run_removed_group_hash_seed_test() {
+  local stdout_log="$TEST_ROOT/removed-group-hash-seed.stdout.log"
+  local stderr_log="$TEST_ROOT/removed-group-hash-seed.stderr.log"
+
+  if bash "$RUNNER" --group-hash-seed 7 >"$stdout_log" 2>"$stderr_log"; then
+    echo "expected removed group hash seed option to fail" >&2
+    exit 1
+  fi
+  grep -Fq -- "unknown parameter: --group-hash-seed" "$stderr_log"
 }
 
 help_output=$(bash "$RUNNER" --help)
@@ -579,11 +617,19 @@ grep -Fq -- '--flow-start-mode' <<< "$help_output"
 grep -Fq -- '--flow-start-mean-us' <<< "$help_output"
 grep -Fq -- '--matrix-prepare-parallel' <<< "$help_output"
 grep -Fq -- '--summary-parallel' <<< "$help_output"
-grep -Fq -- '--summary-stage-parallel' <<< "$help_output"
+if grep -Fq -- '--summary-stage-parallel' <<< "$help_output"; then
+  echo "removed --summary-stage-parallel option is still documented" >&2
+  exit 1
+fi
 
 grep -Fq -- '--group-hash-mode' <<< "$help_output"
 grep -Fq -- '--group-hash-buckets' <<< "$help_output"
-grep -Fq -- '--group-hash-seed' <<< "$help_output"
+grep -Fq -- 'per-epoch soft cap' <<< "$help_output"
+grep -Fq -- 'same group' <<< "$help_output"
+if grep -Fq -- '--group-hash-seed' <<< "$help_output"; then
+  echo "removed --group-hash-seed option is still documented" >&2
+  exit 1
+fi
 run_invalid_reduction_method_test
 run_invalid_split_alpha_test
 run_invalid_split_selection_test
@@ -591,6 +637,8 @@ run_invalid_flow_start_mode_test
 run_invalid_load_aware_flow_start_test
 run_invalid_flow_start_mean_test
 run_invalid_summary_parallel_test
+run_removed_summary_stage_parallel_test
+run_removed_group_hash_seed_test
 run_reduction_test
 run_group_weighted_prepare_test
 run_group_test comparison

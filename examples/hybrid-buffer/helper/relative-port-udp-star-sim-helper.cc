@@ -1,6 +1,7 @@
 #include "relative-port-udp-star-sim-helper.h"
 
 #include <algorithm>
+#include <cmath>
 #include <filesystem>
 #include <fstream>
 #include <iomanip>
@@ -66,6 +67,7 @@ RelativePortUdpStarSimHelper::RelativePortUdpStarSimHelper(std::string simName, 
       m_aggregateFlows(false),
       m_randomizeFlowStartTimes(true),
       m_loadAwareFlowStartTimes(false),
+      m_loadAwareIncastFlowStartTimes(false),
       m_flowStartMean(TimeStep(0)),
       m_pktSize(0)
 {
@@ -102,6 +104,20 @@ void
 RelativePortUdpStarSimHelper::SetLoadAwareFlowStartTimes(bool loadAware)
 {
     m_loadAwareFlowStartTimes = loadAware;
+    if (loadAware)
+    {
+        m_loadAwareIncastFlowStartTimes = false;
+    }
+}
+
+void
+RelativePortUdpStarSimHelper::SetLoadAwareIncastFlowStartTimes(bool loadAwareIncast)
+{
+    m_loadAwareIncastFlowStartTimes = loadAwareIncast;
+    if (loadAwareIncast)
+    {
+        m_loadAwareFlowStartTimes = false;
+    }
 }
 
 void
@@ -226,6 +242,7 @@ RelativePortUdpStarSimHelper::CreateTraffic()
             }
         }
     }
+    std::vector<Time> loadAwareIncastStartOffsets(m_scenario.numPorts, TimeStep(0));
     long double totalDestinationBits = 0.0L;
     uint32_t activeDestinationCount = 0;
     for (const long double targetBits : targetBitsByDestination)
@@ -241,7 +258,8 @@ RelativePortUdpStarSimHelper::CreateTraffic()
     std::vector<std::map<int64_t, Time>> binStartOffsets(m_scenario.numPorts);
     std::vector<Time> aggregateStartOffsets(m_scenario.numPorts, TimeStep(0));
     std::vector<bool> aggregateStartInitialized(m_scenario.numPorts, false);
-    if (m_randomizeFlowStartTimes && activeDestinationCount > 0)
+    if (m_randomizeFlowStartTimes && !m_loadAwareIncastFlowStartTimes &&
+        activeDestinationCount > 0)
     {
         // Keep the traffic-matrix arrival model: the average destination
         // demand divided by aggregate offered bit rate defines the exponential
@@ -275,6 +293,89 @@ RelativePortUdpStarSimHelper::CreateTraffic()
     {
         NS_ABORT_MSG_IF(m_flowStartMean <= TimeStep(0),
                         "Load-aware flow start idle budget must be positive");
+    }
+
+    if (m_loadAwareIncastFlowStartTimes)
+    {
+        const uint64_t outputBitRate = m_routerSendLinkCapacity.GetBitRate();
+        NS_ABORT_MSG_IF(outputBitRate == 0,
+                        "Load-aware incast requires a positive destination output rate");
+        const Time availableWindow = trafficStopTime - trafficStartTime;
+
+        for (uint32_t dst = 0; dst < m_scenario.numPorts; ++dst)
+        {
+            if (targetBitsByDestination[dst] == 0.0L)
+            {
+                continue;
+            }
+
+            uint64_t maximumFlowBytes = 0;
+            uint32_t destinationFlowCount = 0;
+            for (uint32_t src = 0; src < m_scenario.numPorts; ++src)
+            {
+                if (src == dst)
+                {
+                    continue;
+                }
+                if (m_aggregateFlows)
+                {
+                    if (aggregateFlowBytes[src][dst] > 0)
+                    {
+                        ++destinationFlowCount;
+                    }
+                    maximumFlowBytes =
+                        std::max(maximumFlowBytes, aggregateFlowBytes[src][dst]);
+                }
+                else
+                {
+                    for (const auto& event : m_scenario.flows[src][dst].events)
+                    {
+                        if (event.bytes > 0)
+                        {
+                            ++destinationFlowCount;
+                        }
+                        maximumFlowBytes = std::max(maximumFlowBytes, event.bytes);
+                    }
+                }
+            }
+
+            const Time maximumSingleFlowDuration =
+                Seconds(static_cast<double>(maximumFlowBytes) * 8.0 /
+                        static_cast<double>(onRate.GetBitRate()));
+            NS_ABORT_MSG_IF(destinationFlowCount == 0,
+                            "Load-aware incast destination must contain at least one flow");
+            const Time batchDrainDuration =
+                Seconds(static_cast<double>(targetBitsByDestination[dst]) /
+                        static_cast<double>(outputBitRate));
+            const Time reservedDuration =
+                std::max(maximumSingleFlowDuration, batchDrainDuration);
+            const Time maximumStartOffset =
+                availableWindow - reservedDuration;
+            NS_ABORT_MSG_IF(maximumStartOffset < TimeStep(0),
+                            "Load-aware incast batch cannot drain within the trace traffic "
+                            "window for dst "
+                                << dst);
+
+            if (maximumStartOffset > TimeStep(0))
+            {
+                constexpr double kIncastCompletionProbability = 0.95;
+                auto offsetRv = CreateObject<ExponentialRandomVariable>();
+                const double safeWindowSeconds = maximumStartOffset.GetSeconds();
+                const double meanSeconds =
+                    safeWindowSeconds /
+                    (-std::log1p(-kIncastCompletionProbability));
+                NS_ABORT_MSG_IF(!std::isfinite(meanSeconds) || meanSeconds <= 0.0,
+                                "Load-aware incast flow start mean must be finite and positive");
+                offsetRv->SetAttribute("Mean", DoubleValue(meanSeconds));
+                offsetRv->SetAttribute("Bound", DoubleValue(maximumStartOffset.GetSeconds()));
+                offsetRv->SetStream(dst);
+                loadAwareIncastStartOffsets[dst] = Seconds(offsetRv->GetValue());
+            }
+        }
+    }
+
+    if (m_loadAwareFlowStartTimes)
+    {
         for (uint32_t dst = 0; dst < m_scenario.numPorts; ++dst)
         {
             auto& flows = loadAwareFlowsByDestination[dst];
@@ -424,7 +525,8 @@ RelativePortUdpStarSimHelper::CreateTraffic()
                         Seconds(static_cast<double>(aggregateMaxBytesByDestination[dst] * 8) /
                                 static_cast<double>(onRate.GetBitRate()));
                     const Time maximumStartOffset = m_stopTime - trafficStartTime - flowDuration;
-                    if (m_randomizeFlowStartTimes && maximumStartOffset > TimeStep(0))
+                    if (m_randomizeFlowStartTimes && !m_loadAwareIncastFlowStartTimes &&
+                        maximumStartOffset > TimeStep(0))
                     {
                         destinationStartRvs[dst]->SetAttribute(
                             "Bound", DoubleValue(maximumStartOffset.GetSeconds()));
@@ -432,9 +534,11 @@ RelativePortUdpStarSimHelper::CreateTraffic()
                     }
                     aggregateStartInitialized[dst] = true;
                 }
-                const Time startOffset = m_loadAwareFlowStartTimes
-                                             ? loadAwareAggregateOffsets[src][dst]
-                                             : aggregateStartOffsets[dst];
+                const Time startOffset =
+                    m_loadAwareIncastFlowStartTimes
+                        ? loadAwareIncastStartOffsets[dst]
+                        : m_loadAwareFlowStartTimes ? loadAwareAggregateOffsets[src][dst]
+                                                    : aggregateStartOffsets[dst];
                 installFlow(src, dst, trafficStartTime + startOffset, bytes);
                 continue;
             }
@@ -446,6 +550,14 @@ RelativePortUdpStarSimHelper::CreateTraffic()
             for (uint32_t eventIndex = 0; eventIndex < events.size(); ++eventIndex)
             {
                 const auto& event = events[eventIndex];
+                if (m_loadAwareIncastFlowStartTimes)
+                {
+                    installFlow(src,
+                                dst,
+                                trafficStartTime + loadAwareIncastStartOffsets[dst],
+                                event.bytes);
+                    continue;
+                }
                 if (m_loadAwareFlowStartTimes)
                 {
                     const Time startOffset =
@@ -462,7 +574,8 @@ RelativePortUdpStarSimHelper::CreateTraffic()
                         Seconds(static_cast<double>(binMaxBytesByDestination[dst].at(binTime) * 8) /
                                 static_cast<double>(onRate.GetBitRate()));
                     const Time maximumStartOffset = m_stopTime - event.time - flowDuration;
-                    if (m_randomizeFlowStartTimes && maximumStartOffset > TimeStep(0))
+                    if (m_randomizeFlowStartTimes && !m_loadAwareIncastFlowStartTimes &&
+                        maximumStartOffset > TimeStep(0))
                     {
                         destinationStartRvs[dst]->SetAttribute(
                             "Bound", DoubleValue(maximumStartOffset.GetSeconds()));

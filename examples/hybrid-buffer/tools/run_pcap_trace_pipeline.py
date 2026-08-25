@@ -40,7 +40,9 @@ DESTINATION_KEY_CHOICES = ("ip", "prefix", "pure-ecmp", "prefix-ecmp")
 DEFAULT_ECMP_WIDTH = 8
 DEFAULT_HASH_TIME_SLICE_US = 0
 DEFAULT_SUMMARY_PARALLEL = 2
-FLOW_START_MODE_CHOICES = ("random", "load-aware", "zero")
+FLOW_START_MODE_CHOICES = ("random", "load-aware", "load-aware-incast", "zero")
+LOAD_AWARE_FLOW_START_MODES = ("load-aware", "load-aware-incast")
+LOAD_AWARE_IDLE_BUDGET_MODES = ("load-aware",)
 
 
 class LoadTarget(NamedTuple):
@@ -71,8 +73,10 @@ def load_aware_total_idle_us(
 def flow_start_parameters_for(
     args: argparse.Namespace, target: LoadTarget
 ) -> tuple[str, float]:
-    if args.flow_start_mode == "load-aware":
-        return "load-aware", load_aware_total_idle_us(args, target)
+    if args.flow_start_mode in LOAD_AWARE_IDLE_BUDGET_MODES:
+        return args.flow_start_mode, load_aware_total_idle_us(args, target)
+    if args.flow_start_mode == "load-aware-incast":
+        return args.flow_start_mode, 0.0
     return args.flow_start_mode, args.flow_start_mean_us
 
 
@@ -411,8 +415,12 @@ def parse_args() -> argparse.Namespace:
         choices=FLOW_START_MODE_CHOICES,
         default="random",
         help=(
-            "Flow start offset mode: random, load-aware, or zero. Load-aware uses "
-            "trace duration times the idle fraction as the total idle budget. Default: random"
+            "Flow start offset mode: random, load-aware, load-aware-incast, or zero. "
+            "load-aware uses trace duration times the idle fraction as the total idle budget; "
+            "load-aware-incast samples one bounded exponential offset per destination in the "
+            "safe completion window using a fixed 95% completion target and gives every flow "
+            "to one destination a shared start. "
+            "Default: random"
         ),
     )
     parser.add_argument(
@@ -421,7 +429,8 @@ def parse_args() -> argparse.Namespace:
         default="auto",
         metavar="US",
         help=(
-            "Random-mode exponential mean or load-aware total idle budget in microseconds, "
+            "Random-mode exponential mean or load-aware total idle budget in microseconds; "
+            "load-aware-incast passes 0 and computes its bounded safe-window mean internally; "
             "or auto. Default: auto"
         ),
     )
@@ -514,15 +523,23 @@ def validate_args(args: argparse.Namespace) -> None:
     if args.summary_parallel <= 0:
         raise ValueError("summary-parallel must be positive")
     if args.flow_start_mode not in FLOW_START_MODE_CHOICES:
-        raise ValueError("flow-start-mode must be random, load-aware, or zero")
+        raise ValueError(
+            "flow-start-mode must be random, load-aware, load-aware-incast, or zero"
+        )
     if not math.isfinite(args.flow_start_mean_us) or args.flow_start_mean_us < 0.0:
         raise ValueError("flow-start-mean-us must be auto or a positive number")
-    if args.flow_start_mode == "load-aware":
+    if args.flow_start_mode in LOAD_AWARE_FLOW_START_MODES:
         if args.flow_start_mean_us != 0.0:
-            raise ValueError("flow-start-mean-us must be auto in load-aware mode")
+            raise ValueError("flow-start-mean-us must be auto in load-aware modes")
+    if args.flow_start_mode in LOAD_AWARE_IDLE_BUDGET_MODES:
         if any(target.load_percent >= 100.0 for target in iter_targets(args)):
             raise ValueError(
                 "load-aware flow start mode requires load percentages below 100"
+            )
+    elif args.flow_start_mode == "load-aware-incast":
+        if any(target.load_percent > 100.0 for target in iter_targets(args)):
+            raise ValueError(
+                "load-aware-incast flow start mode requires load percentages at most 100"
             )
     if destination_key_for(args) not in DESTINATION_KEY_CHOICES:
         raise ValueError(

@@ -42,6 +42,7 @@ enum class MatrixFlowStartMode
     RANDOM,
     ZERO,
     LOAD_AWARE,
+    LOAD_AWARE_INCAST,
 };
 
 std::vector<MatrixUdpFlowPlan> BuildUdpMatrixFlowPlans(const TrafficMatrixScenario& scenario,
@@ -55,7 +56,8 @@ std::vector<MatrixRandomizedUdpFlowPlan> BuildRandomizedUdpMatrixFlowPlans(
     Time flowStartTime,
     Time flowStopTime,
     MatrixFlowStartMode flowStartMode,
-    Time flowStartMean);
+    Time flowStartMean,
+    double destinationEgressRateGbps = 0.0);
 
 std::vector<MatrixRandomizedUdpFlowPlan> BuildRandomizedUdpMatrixFlowPlans(
     const TrafficMatrixScenario& scenario,

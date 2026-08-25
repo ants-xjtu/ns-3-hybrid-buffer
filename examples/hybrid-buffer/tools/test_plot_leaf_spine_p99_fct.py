@@ -58,7 +58,7 @@ class PlotLeafSpineP99FctTest(unittest.TestCase):
                     }
                 )
 
-    def write_jct_csv(self, path: Path, values: list[int]) -> None:
+    def write_legacy_cct_csv(self, path: Path, values: list[int]) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
         with path.open("w", newline="", encoding="ascii") as handle:
             writer = csv.DictWriter(
@@ -73,14 +73,41 @@ class PlotLeafSpineP99FctTest(unittest.TestCase):
                 ],
             )
             writer.writeheader()
-            for index, jct_ns in enumerate(values):
+            for index, cct_ns in enumerate(values):
                 writer.writerow(
                     {
                         "round": "1",
                         "group_id": str(index),
                         "start_time_ns": "0",
-                        "completion_time_ns": str(jct_ns),
-                        "jct_ns": str(jct_ns),
+                        "completion_time_ns": str(cct_ns),
+                        "jct_ns": str(cct_ns),
+                        "workload_type": "AllToAllV",
+                    }
+                )
+
+    def write_cct_csv(self, path: Path, values: list[int]) -> None:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open("w", newline="", encoding="ascii") as handle:
+            writer = csv.DictWriter(
+                handle,
+                fieldnames=[
+                    "round",
+                    "group_id",
+                    "start_time_ns",
+                    "completion_time_ns",
+                    "cct_ns",
+                    "workload_type",
+                ],
+            )
+            writer.writeheader()
+            for index, cct_ns in enumerate(values):
+                writer.writerow(
+                    {
+                        "round": "1",
+                        "group_id": str(index),
+                        "start_time_ns": "0",
+                        "completion_time_ns": str(cct_ns),
+                        "cct_ns": str(cct_ns),
                         "workload_type": "AllToAllV",
                     }
                 )
@@ -92,13 +119,13 @@ class PlotLeafSpineP99FctTest(unittest.TestCase):
         rx_size_mb: int,
         bm: str,
         fct_values: list[int],
-        jct_values: list[int],
+        cct_values: list[int],
         prefix: Path | None = None,
     ) -> None:
         sim_name = f"{scenario}-rx{rx_size_mb}mb-{bm}"
         base_dir = root if prefix is None else root / prefix
         run_dir = base_dir / f"{scenario}-rx{rx_size_mb}mb" / bm
-        self.write_jct_csv(run_dir / f"ai-jct-{sim_name}.csv", jct_values)
+        self.write_legacy_cct_csv(run_dir / f"ai-jct-{sim_name}.csv", cct_values)
         self.write_fct_csv(run_dir / "rdma" / f"rdma-fct-{sim_name}.csv", fct_values)
 
     def test_discover_sweep_traces_filters_rx_range(self):
@@ -131,6 +158,24 @@ class PlotLeafSpineP99FctTest(unittest.TestCase):
             )
 
             self.assertEqual([trace.bm for trace in traces], ["dt-sram-dt-2", "bbm-dt-2"])
+
+    def test_canonical_cct_trace_takes_precedence_over_legacy_trace(self):
+        module = load_script_module()
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            scenario = "alltoallv-g8-skew08"
+            sim_name = f"{scenario}-rx8mb-bbm"
+            run_dir = root / f"{scenario}-rx8mb" / "bbm"
+            self.write_legacy_cct_csv(run_dir / f"ai-jct-{sim_name}.csv", [100])
+            self.write_cct_csv(run_dir / f"ai-cct-{sim_name}.csv", [200])
+            self.write_fct_csv(run_dir / "rdma" / f"rdma-fct-{sim_name}.csv", [10])
+
+            traces = module.discover_sweep_traces(root, min_rx_mb=2, max_rx_mb=64)
+            rows = module.summarize_sweep_traces(traces)
+
+            self.assertEqual(len(traces), 1)
+            self.assertEqual(traces[0].cct_path.name, f"ai-cct-{sim_name}.csv")
+            self.assertEqual(rows[0]["avg_cct_ns"], 200.0)
 
     def test_parse_args_accepts_repeated_and_comma_separated_bms(self):
         module = load_script_module()
@@ -191,8 +236,8 @@ class PlotLeafSpineP99FctTest(unittest.TestCase):
                         "job_count": 5,
                         "p99_fct_ns": 40,
                         "avg_fct_ns": 30.0,
-                        "p99_jct_ns": 400,
-                        "avg_jct_ns": 300.0,
+                        "p99_cct_ns": 400,
+                        "avg_cct_ns": 300.0,
                     }
                 ],
             )
@@ -245,8 +290,8 @@ class PlotLeafSpineP99FctTest(unittest.TestCase):
             self.assertTrue((output_dir / "leaf-spine-p99-fct-vs-msgsize.png").is_file())
             self.assertTrue((output_dir / "leaf-spine-p99-fct-vs-msgsize.pdf").is_file())
             self.assertTrue((output_dir / "leaf-spine-avg-fct-vs-msgsize.png").is_file())
-            self.assertTrue((output_dir / "leaf-spine-p99-jct-vs-msgsize.png").is_file())
-            self.assertTrue((output_dir / "leaf-spine-avg-jct-vs-msgsize.png").is_file())
+            self.assertTrue((output_dir / "leaf-spine-p99-cct-vs-msgsize.png").is_file())
+            self.assertTrue((output_dir / "leaf-spine-avg-cct-vs-msgsize.png").is_file())
             with summary_csv.open(newline="", encoding="ascii") as handle:
                 rows = list(csv.DictReader(handle))
 
@@ -263,8 +308,8 @@ class PlotLeafSpineP99FctTest(unittest.TestCase):
                         "job_count": "2",
                         "p99_fct_ns": "1000",
                         "avg_fct_ns": "1500.0",
-                        "p99_jct_ns": "10000",
-                        "avg_jct_ns": "15000.0",
+                        "p99_cct_ns": "10000",
+                        "avg_cct_ns": "15000.0",
                     },
                     {
                         "scenario": "alltoallv-g8-skew08",
@@ -276,8 +321,8 @@ class PlotLeafSpineP99FctTest(unittest.TestCase):
                         "job_count": "3",
                         "p99_fct_ns": "4000",
                         "avg_fct_ns": "4666.666666666667",
-                        "p99_jct_ns": "40000",
-                        "avg_jct_ns": "40000.0",
+                        "p99_cct_ns": "40000",
+                        "avg_cct_ns": "40000.0",
                     },
                 ],
             )

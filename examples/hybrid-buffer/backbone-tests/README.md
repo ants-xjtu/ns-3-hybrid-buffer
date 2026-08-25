@@ -227,11 +227,11 @@ other destinations.
 
 For a prefix-aware synthetic star matrix, use `group_weighted`. It aggregates the raw OD matrix
 by the alphabetic node-name prefix, assigns independent logical ports to each prefix group, and
-hashes original OD pairs onto the destination group's logical ports:
+hashes raw OD flows onto the source and destination groups' logical ports:
 
 ```bash
 ./run-star-sim-backbone-traffic-matrix.sh --kind brain --port-count 128 \
-  --matrix-mode group_weighted --group-hash-seed 1
+  --matrix-mode group_weighted
 ```
 
 Group-to-group and group-internal totals are preserved, every source port remains at or below its
@@ -242,10 +242,22 @@ traffic when the requested port count cannot satisfy a group's source capacity. 
 raw prefix-block demand to the group map's logical-port resolution and compare it with the unchanged
 converted matrix, while the hotspot plot continues to show the converted logical ports.
 
-By default, `--group-hash-mode direct` hashes each original non-zero OD pair directly onto one
-logical port in its destination prefix group. This preserves large OD flows and hash-collision
-hotspots without virtual buckets. Use `--group-hash-mode buckets --group-hash-buckets N` for the
-optional smoothing mode; `N` is the exact bucket count for each source-port/destination-group flow.
+By default, `--group-hash-mode direct` processes each epoch's non-zero raw ODs from small to large.
+For a source prefix group with scaled outgoing demand `S_g` and `K_g` assigned logical source ports,
+the converter uses the per-epoch soft cap `T_g = S_g / K_g`. It hashes each OD to a preferred
+logical port in that source group. If the preferred port has enough remaining `T_g` budget, the
+complete scaled OD is placed there. Otherwise, the OD is split only across ports in the same source
+group, using a deterministic hash-derived pseudo-random order until all of its traffic is assigned;
+an OD never spills to another source prefix group. Each resulting source-port/raw-OD fragment is
+then hashed to one logical port in the destination prefix group using the source group prefix and
+both original node IDs. Cross-group fragments of the same raw OD therefore share one destination
+port. Intra-group fragments still exclude their own logical source port from the destination
+candidates to keep the matrix diagonal zero. This makes source-port totals within each source group
+equal up to numeric rounding; it does not promise equal totals across different groups.
+Destination ports remain deliberately uncapped. Use `--group-hash-mode buckets
+--group-hash-buckets N` for the optional smoothing mode; `N` is the exact bucket count for each
+source-port/destination-group flow. Both modes are deterministic from their structural keys and do
+not use a configurable hash seed.
 
 `demand_fitted` uses iterative proportional fitting (IPF/RAS). It fixes every source port's
 outgoing traffic at `target_switch_load * port_rate_gbps`, preserves the original demand's
@@ -283,6 +295,25 @@ produces an `80us` total idle budget, not a per-flow mean. This mode requires
 `--flow-start-mean-us auto` and loads below `100%`; `auto` is resolved by the
 wrapper before passing numeric arguments to C++. `random` and `zero` retain their
 existing behavior.
+
+`--flow-start-mode load-aware-incast` is a single-batch, safe-window incast model. For each
+destination, let `B_dst` be the sum of the wire bytes of all flows targeting that destination.
+`B_dst` determines the source and destination-egress drain constraints. Define
+
+`reserved_dst = max(max_i(8 * B_i / C_source_app), 8 * B_dst / C_out)`
+
+where `B_i` is one source flow's wire bytes, `C_source_app` is its application sending rate, and
+`C_out` is the physical egress rate of the destination. Here `W_available` is the matrix traffic
+window (the matrix duration); the simulation drain guard is not part of the random start budget.
+The safe sampling window is `W_safe = W_available - reserved_dst`. The helper uses a
+fixed `p = 0.95`, sets the nominal exponential mean to
+`mean_dst = -W_safe / ln(1 - p)`, approximately `W_safe / 3`, and sets `Bound = W_safe`.
+It samples once per destination and assigns that exact start time to every flow in the batch;
+destination streams are independent and reproducible through ns-3 `RngSeed`/`RngRun`. If
+`W_safe == 0`, the batch starts immediately; if `W_safe < 0`, configuration fails. Because ns-3
+truncates exponential samples at `Bound`, the actual bounded mean is smaller than the nominal
+mean. This is a single-batch model; it does not generate the repeated batch arrivals of the full
+CDF symmetric helper.
 
 ```bash
 ./run-star-sim-backbone-traffic-matrix.sh --loads 80 \
@@ -333,6 +364,24 @@ Flow start offsets are selected with `--flow-start-mode`:
   different sources within the same timestamp. Keep `--flow-start-mean-us auto`; for
   one `400us` segment at `80%`, the total idle budget is `80us`, not a per-flow
   mean. `auto` is resolved by the wrapper; `random` and `zero` are unchanged.
+- `load-aware-incast` is the single-batch, safe-window variant. For destination `dst`, `B_dst` is
+  the sum of the wire bytes of every flow/event targeting `dst`; it determines both source and
+  destination-egress drain constraints. With `B_i` denoting one source flow's bytes,
+  `C_source_app` its application sending rate, and `C_out` the physical destination-egress rate,
+  the reserved time is
+  `reserved_dst = max(max_i(8 * B_i / C_source_app), 8 * B_dst / C_out)`. For a normal PCAP,
+  `W_available` is the original trace traffic window; the simulation drain guard is not part of
+  the random start budget. A single-timestamp trace instead falls back to the simulation/drain
+  window. Then `W_safe = W_available - reserved_dst`. The helper fixes `p = 0.95`,
+  uses nominal exponential mean `mean_dst = -W_safe / ln(1 - p)`, approximately `W_safe / 3`,
+  and sets `Bound = W_safe`. One offset is sampled per destination and shared by every flow in
+  that batch; different destinations use independent ns-3 random streams. `W_safe == 0` starts
+  the batch immediately, while `W_safe < 0` fails configuration. The bounded distribution's
+  actual mean is smaller than its nominal mean because ns-3 truncates samples at `Bound`.
+  Aggregate and non-aggregate PCAP modes have the same `B_dst`: aggregate mode combines events
+  per source/destination, while non-aggregate mode keeps one flow per event but intentionally
+  folds the original event `time_us` values into one shared destination start. This is a
+  single-batch model, not the repeated-batch CDF symmetric generator.
 - `zero` disables randomized start offsets.
 
 - `--auto-summary` enables the PCAP summary data and plots.

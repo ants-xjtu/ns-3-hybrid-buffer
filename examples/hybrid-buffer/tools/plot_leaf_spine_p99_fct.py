@@ -57,7 +57,7 @@ FALLBACK_COLORS = [
     "#bcbd22",
     "#17becf",
 ]
-JCT_TRACE_PATTERN = re.compile(r"^ai-jct-(?P<sim_name>.+)\.csv$")
+CCT_TRACE_PATTERN = re.compile(r"^ai-(?:cct|jct)-(?P<sim_name>.+)\.csv$")
 SCENARIO_SIZE_PATTERN = re.compile(r"^(?P<scenario>.+)-(?:rx|msg)(?P<message_size_mb>\d+)mb$", re.IGNORECASE)
 TIME_UNITS = {
     "ns": (1.0, "ns"),
@@ -79,16 +79,16 @@ METRIC_SPECS = [
         "output_stem": "leaf-spine-avg-fct-vs-msgsize",
     },
     {
-        "field": "p99_jct_ns",
-        "title": "Leaf-Spine p99 JCT vs Message Size",
-        "ylabel": "p99 JCT",
-        "output_stem": "leaf-spine-p99-jct-vs-msgsize",
+        "field": "p99_cct_ns",
+        "title": "Leaf-Spine p99 CCT vs Message Size",
+        "ylabel": "p99 CCT",
+        "output_stem": "leaf-spine-p99-cct-vs-msgsize",
     },
     {
-        "field": "avg_jct_ns",
-        "title": "Leaf-Spine Average JCT vs Message Size",
-        "ylabel": "Average JCT",
-        "output_stem": "leaf-spine-avg-jct-vs-msgsize",
+        "field": "avg_cct_ns",
+        "title": "Leaf-Spine Average CCT vs Message Size",
+        "ylabel": "Average CCT",
+        "output_stem": "leaf-spine-avg-cct-vs-msgsize",
     },
 ]
 
@@ -101,13 +101,13 @@ class SweepTrace:
     sim_name: str
     run_dir: Path
     fct_path: Path
-    jct_path: Path
+    cct_path: Path
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description=(
-            "Summarize leaf-spine message-size sweep results and plot p99/average FCT/JCT vs message size."
+            "Summarize leaf-spine message-size sweep results and plot p99/average FCT/CCT vs message size."
         )
     )
     parser.add_argument(
@@ -234,12 +234,25 @@ def discover_sweep_traces(
 ) -> list[SweepTrace]:
     traces: list[SweepTrace] = []
     bm_filter = set(bms or [])
-    for jct_path in sorted(results_dir.rglob("ai-jct-*.csv")):
-        match = JCT_TRACE_PATTERN.fullmatch(jct_path.name)
+    canonical_paths = list(results_dir.rglob("ai-cct-*.csv"))
+    canonical_runs = {
+        (path.parent, CCT_TRACE_PATTERN.fullmatch(path.name).group("sim_name"))
+        for path in canonical_paths
+        if CCT_TRACE_PATTERN.fullmatch(path.name) is not None
+    }
+    legacy_paths = [
+        path
+        for path in results_dir.rglob("ai-jct-*.csv")
+        if (path.parent, path.name.removeprefix("ai-jct-").removesuffix(".csv"))
+        not in canonical_runs
+    ]
+    cct_paths = canonical_paths + legacy_paths
+    for cct_path in sorted(cct_paths):
+        match = CCT_TRACE_PATTERN.fullmatch(cct_path.name)
         if match is None:
             continue
 
-        bm_dir = jct_path.parent
+        bm_dir = cct_path.parent
         if bm_filter and not bm_matches_filter(bm_dir.name, bm_filter):
             continue
 
@@ -269,7 +282,7 @@ def discover_sweep_traces(
                 sim_name=sim_name,
                 run_dir=bm_dir,
                 fct_path=fct_path,
-                jct_path=jct_path,
+                cct_path=cct_path,
             )
         )
 
@@ -297,6 +310,17 @@ def load_metric_values(csv_path: Path, column: str) -> list[int]:
     return values
 
 
+def load_cct_values(csv_path: Path) -> list[int]:
+    """Load canonical CCT data while accepting legacy JCT trace columns."""
+    with csv_path.open(newline="", encoding="ascii") as handle:
+        reader = csv.DictReader(handle)
+        if reader.fieldnames is None:
+            raise ValueError(f"{csv_path} is missing a CSV header")
+        column = "cct_ns" if "cct_ns" in reader.fieldnames else "jct_ns"
+        if column not in reader.fieldnames:
+            raise ValueError(f"{csv_path} does not contain column 'cct_ns'")
+        return [int(row[column]) for row in reader]
+
 
 def percentile_lower(values: list[int], fraction: float) -> int:
     if not values:
@@ -319,11 +343,11 @@ def summarize_sweep_traces(traces: list[SweepTrace]) -> list[dict[str, object]]:
         key=lambda item: (natural_sort_key(item[0]), item[1], bm_sort_key(item[2])),
     ):
         fct_values: list[int] = []
-        jct_values: list[int] = []
+        cct_values: list[int] = []
         for trace in grouped[(scenario, rx_size_mb, bm)]:
             fct_values.extend(load_metric_values(trace.fct_path, "fct_ns"))
-            jct_values.extend(load_metric_values(trace.jct_path, "jct_ns"))
-        if not fct_values or not jct_values:
+            cct_values.extend(load_cct_values(trace.cct_path))
+        if not fct_values or not cct_values:
             continue
         rows.append(
             {
@@ -333,11 +357,11 @@ def summarize_sweep_traces(traces: list[SweepTrace]) -> list[dict[str, object]]:
                 "bm": bm,
                 "trace_count": len(grouped[(scenario, rx_size_mb, bm)]),
                 "flow_count": len(fct_values),
-                "job_count": len(jct_values),
+                "job_count": len(cct_values),
                 "p99_fct_ns": percentile_lower(fct_values, 0.99),
                 "avg_fct_ns": sum(fct_values) / len(fct_values),
-                "p99_jct_ns": percentile_lower(jct_values, 0.99),
-                "avg_jct_ns": sum(jct_values) / len(jct_values),
+                "p99_cct_ns": percentile_lower(cct_values, 0.99),
+                "avg_cct_ns": sum(cct_values) / len(cct_values),
             }
         )
     return rows
@@ -358,8 +382,8 @@ def write_summary_csv(rows: list[dict[str, object]], output_csv: Path) -> None:
                 "job_count",
                 "p99_fct_ns",
                 "avg_fct_ns",
-                "p99_jct_ns",
-                "avg_jct_ns",
+                "p99_cct_ns",
+                "avg_cct_ns",
             ],
         )
         writer.writeheader()
@@ -453,13 +477,14 @@ def main(argv: list[str] | None = None) -> int:
     )
     if not traces:
         raise SystemExit(
-            "No leaf-spine message-size sweep traces found. Expected ai-jct-*.csv and matching "
+            "No leaf-spine message-size sweep traces found. Expected ai-cct-*.csv (or legacy "
+            "ai-jct-*.csv) and matching "
             "rdma/rdma-fct-*.csv files under <scenario>-msg<size>mb/<bm>/ or legacy <scenario>-rx<size>mb/<bm>/."
         )
 
     summary_rows = summarize_sweep_traces(traces)
     if not summary_rows:
-        raise SystemExit("No non-empty FCT/JCT traces found to summarize.")
+        raise SystemExit("No non-empty FCT/CCT traces found to summarize.")
 
     output_csv = output_dir / "leaf-spine-message-size-sweep-summary.csv"
     write_summary_csv(summary_rows, output_csv)

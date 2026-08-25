@@ -72,10 +72,14 @@ BuildRandomizedUdpMatrixFlowPlans(const TrafficMatrixScenario& scenario,
                                   Time flowStartTime,
                                   Time flowStopTime,
                                   MatrixFlowStartMode flowStartMode,
-                                  Time flowStartMean)
+                                  Time flowStartMean,
+                                  double destinationEgressRateGbps)
 {
     NS_ABORT_MSG_IF(matrixRateScale <= 0.0, "matrixRateScale must be positive");
     NS_ABORT_MSG_IF(senderLinkRateGbps <= 0.0, "senderLinkRateGbps must be positive");
+    NS_ABORT_MSG_IF(!std::isfinite(destinationEgressRateGbps) ||
+                        destinationEgressRateGbps < 0.0,
+                    "destinationEgressRateGbps must be finite and non-negative");
     NS_ABORT_MSG_IF(flowStopTime <= flowStartTime, "flow stop time must be after flow start time");
     NS_ABORT_MSG_IF(scenario.epochs.empty(), "traffic matrix scenario must contain an epoch");
 
@@ -85,6 +89,9 @@ BuildRandomizedUdpMatrixFlowPlans(const TrafficMatrixScenario& scenario,
     NS_ABORT_MSG_IF(matrixDuration <= TimeStep(0), "traffic matrix duration must be positive");
 
     const DataRate senderOnRate = ConvertGbpsToDataRate(senderLinkRateGbps);
+    const DataRate destinationEgressRate =
+        ConvertGbpsToDataRate(destinationEgressRateGbps > 0.0 ? destinationEgressRateGbps
+                                                              : senderLinkRateGbps);
 
     std::vector<MatrixRandomizedUdpFlowPlan> plans;
     plans.reserve(scenario.numPorts * scenario.numPorts);
@@ -151,14 +158,15 @@ BuildRandomizedUdpMatrixFlowPlans(const TrafficMatrixScenario& scenario,
         NS_ABORT_MSG_IF(flowStartMean <= TimeStep(0),
                         "load-aware flow start mean must be positive");
     }
-
     if (plans.empty())
     {
         return plans;
     }
 
     double flowStartMeanSeconds = matrixDuration.GetSeconds() / static_cast<double>(plans.size());
-    if (flowStartMode == MatrixFlowStartMode::LOAD_AWARE || flowStartMean > TimeStep(0))
+    if (flowStartMode == MatrixFlowStartMode::LOAD_AWARE ||
+        (flowStartMode != MatrixFlowStartMode::LOAD_AWARE_INCAST &&
+         flowStartMean > TimeStep(0)))
     {
         flowStartMeanSeconds = flowStartMean.GetSeconds();
     }
@@ -239,6 +247,70 @@ BuildRandomizedUdpMatrixFlowPlans(const TrafficMatrixScenario& scenario,
                                     "load-aware flow start exceeded the destination suffix bound");
                 }
                 plans[planIndices[index]].startTime = flowStartWindowStart + cumulativeOffset;
+            }
+        }
+        return plans;
+    }
+
+    if (flowStartMode == MatrixFlowStartMode::LOAD_AWARE_INCAST)
+    {
+        std::vector<std::vector<std::size_t>> planIndicesByDestination(scenario.numPorts);
+        for (std::size_t index = 0; index < plans.size(); ++index)
+        {
+            planIndicesByDestination[plans[index].dstId].push_back(index);
+        }
+
+        for (uint32_t dst = 0; dst < scenario.numPorts; ++dst)
+        {
+            const auto& planIndices = planIndicesByDestination[dst];
+            if (planIndices.empty())
+            {
+                continue;
+            }
+
+            long double batchBits = 0.0L;
+            Time maximumSingleFlowDuration = TimeStep(0);
+            for (const std::size_t planIndex : planIndices)
+            {
+                batchBits += static_cast<long double>(plans[planIndex].targetWireBytes) * 8.0L;
+                const long double flowDurationSeconds =
+                    static_cast<long double>(plans[planIndex].targetWireBytes) * 8.0L /
+                    static_cast<long double>(senderOnRate.GetBitRate());
+                maximumSingleFlowDuration =
+                    std::max(maximumSingleFlowDuration,
+                             Seconds(static_cast<double>(flowDurationSeconds)));
+            }
+
+            const Time batchDuration = Seconds(static_cast<double>(
+                batchBits / static_cast<long double>(destinationEgressRate.GetBitRate())));
+            const Time reservedDuration = std::max(maximumSingleFlowDuration, batchDuration);
+            NS_ABORT_MSG_IF(reservedDuration > flowStartWindowDuration,
+                            "Load-aware incast batch cannot finish within the matrix traffic "
+                            "window for dst "
+                                << dst);
+            const Time safeWindow = flowStartWindowDuration - reservedDuration;
+
+            Time startOffset = TimeStep(0);
+            if (safeWindow > TimeStep(0))
+            {
+                Ptr<ExponentialRandomVariable> startTimeRv =
+                    CreateObject<ExponentialRandomVariable>();
+                constexpr double kIncastCompletionProbability = 0.95;
+                const double incastMeanSeconds =
+                    safeWindow.GetSeconds() /
+                    (-std::log1p(-kIncastCompletionProbability));
+                NS_ABORT_MSG_IF(!std::isfinite(incastMeanSeconds) ||
+                                    incastMeanSeconds <= 0.0,
+                                "Load-aware incast flow start mean must be finite and positive");
+                startTimeRv->SetAttribute("Mean", DoubleValue(incastMeanSeconds));
+                startTimeRv->SetAttribute("Bound", DoubleValue(safeWindow.GetSeconds()));
+                startTimeRv->SetStream(static_cast<int64_t>(dst));
+                startOffset = Seconds(startTimeRv->GetValue());
+            }
+
+            for (const std::size_t planIndex : planIndices)
+            {
+                plans[planIndex].startTime = flowStartWindowStart + startOffset;
             }
         }
         return plans;

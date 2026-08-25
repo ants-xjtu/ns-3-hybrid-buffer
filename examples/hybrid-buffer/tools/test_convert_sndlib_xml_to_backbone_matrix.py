@@ -1409,10 +1409,10 @@ class ConvertSndlibXmlToBackboneMatrixTest(unittest.TestCase):
         ]
 
         first_map, first = module.convert_group_weighted_matrices(
-            node_ids, [raw], 5, 100.0, 0.5, 7, 17
+            node_ids, [raw], 5, 100.0, 0.5, 7
         )
         second_map, second = module.convert_group_weighted_matrices(
-            node_ids, [raw], 5, 100.0, 0.5, 7, 17
+            node_ids, [raw], 5, 100.0, 0.5, 7
         )
         output = first[0]
         self.assertEqual(first_map, second_map)
@@ -1443,14 +1443,19 @@ class ConvertSndlibXmlToBackboneMatrixTest(unittest.TestCase):
                 ] * scale
                 self.assertAlmostEqual(block, expected, places=8)
 
-        # Both groups have positive intra-group traffic, so each source port's
-        # intra-group flow must hash to the other port rather than its diagonal.
+        # Both groups have positive intra-group traffic. Direct mode keeps an
+        # OD on one source port when capacity permits, while avoiding diagonal
+        # destinations.
         aa_ports = [index for index, prefix in enumerate(prefixes) if prefix == "aa"]
         bb_ports = [index for index, prefix in enumerate(prefixes) if prefix == "bb"]
-        self.assertGreater(output[aa_ports[0]][aa_ports[1]], 0.0)
-        self.assertGreater(output[aa_ports[1]][aa_ports[0]], 0.0)
-        self.assertGreater(output[bb_ports[0]][bb_ports[1]], 0.0)
-        self.assertGreater(output[bb_ports[1]][bb_ports[0]], 0.0)
+        self.assertGreater(
+            sum(output[source][destination] for source in aa_ports for destination in aa_ports),
+            0.0,
+        )
+        self.assertGreater(
+            sum(output[source][destination] for source in bb_ports for destination in bb_ports),
+            0.0,
+        )
 
     def test_group_weighted_keeps_zero_sending_group_rows_zero(self):
         module = load_converter_module()
@@ -1462,7 +1467,7 @@ class ConvertSndlibXmlToBackboneMatrixTest(unittest.TestCase):
             [0.0, 0.0, 0.0, 0.0],
         ]
         port_map, matrices = module.convert_group_weighted_matrices(
-            node_ids, [raw], 4, 100.0, 0.5, 8, 3
+            node_ids, [raw], 4, 100.0, 0.5, 8
         )
         output = matrices[0]
         zz_ports = [
@@ -1483,7 +1488,7 @@ class ConvertSndlibXmlToBackboneMatrixTest(unittest.TestCase):
             [0.0, 0.0, 0.0],
         ]
         port_map, matrices = module.convert_group_weighted_matrices(
-            node_ids, [raw], 3, 100.0, 0.5, 2, 1
+            node_ids, [raw], 3, 100.0, 0.5, 2
         )
         self.assertEqual([entry["group_port_index"] for entry in port_map], [0, 0, 0])
         self.assertAlmostEqual(sum(map(sum, matrices[0])), 150.0, places=8)
@@ -1507,7 +1512,6 @@ class ConvertSndlibXmlToBackboneMatrixTest(unittest.TestCase):
             100.0,
             0.1,
             group_hash_buckets=2,
-            group_hash_seed=1,
             group_hash_mode="buckets",
         )
         active_destinations = [value for value in output[0][1:] if value > 0.0]
@@ -1517,7 +1521,7 @@ class ConvertSndlibXmlToBackboneMatrixTest(unittest.TestCase):
         self.assertAlmostEqual(sum(active_destinations), 60.0, places=8)
         self.assertGreaterEqual(max(active_destinations), 30.0)
 
-    def test_group_weighted_direct_is_default_and_reuses_one_destination_for_raw_od(self):
+    def test_group_weighted_direct_assigns_each_raw_od_to_one_source_port(self):
         module = load_converter_module()
         node_ids = ["aa1", "bb1"]
         raw = [[0.0, 10.0], [0.0, 0.0]]
@@ -1530,7 +1534,7 @@ class ConvertSndlibXmlToBackboneMatrixTest(unittest.TestCase):
         ]
 
         default_output = module.generate_group_weighted_matrix(
-            node_ids, raw, port_map, 100.0, 0.1, group_hash_buckets=2, group_hash_seed=1
+            node_ids, raw, port_map, 100.0, 0.1, group_hash_buckets=2
         )
         direct_output = module.generate_group_weighted_matrix(
             node_ids,
@@ -1539,27 +1543,289 @@ class ConvertSndlibXmlToBackboneMatrixTest(unittest.TestCase):
             100.0,
             0.1,
             group_hash_buckets=2,
-            group_hash_seed=1,
             group_hash_mode="direct",
         )
         self.assertEqual(default_output, direct_output)
-        source_destinations = [
-            {
-                destination
-                for destination, demand in enumerate(default_output[source])
-                if demand > 0.0
-            }
-            for source in range(3)
-        ]
-        self.assertTrue(all(destinations == source_destinations[0] for destinations in source_destinations))
-        self.assertEqual(len(source_destinations[0]), 1)
-        hot_destination = next(iter(source_destinations[0]))
-        self.assertAlmostEqual(
-            sum(default_output[source][hot_destination] for source in range(3)),
-            50.0,
-            places=8,
+        active_sources = [source for source in range(3) if sum(default_output[source]) > 0.0]
+        # The aa source group has 3 logical ports and 50 Gbps total demand, so
+        # its soft cap is 50/3 Gbps.  The OD is therefore spilled across the
+        # same source group instead of occupying one line-rate port.
+        self.assertEqual(active_sources, [0, 1, 2])
+        for source in active_sources:
+            self.assertAlmostEqual(sum(default_output[source]), 50.0 / 3.0, places=8)
+        self.assertAlmostEqual(sum(map(sum, default_output)), 50.0, places=8)
+        self.assertAlmostEqual(sum(default_output[0][3:]), 50.0 / 3.0, places=8)
+
+        # The one aa1 -> bb1 raw OD spills into three source fragments.  The
+        # destination hash is keyed by the source prefix, so all fragments
+        # retain one destination port even though their logical source ports
+        # differ.
+        active_destinations = {
+            destination
+            for source in active_sources
+            for destination in range(3, 5)
+            if default_output[source][destination] > 0.0
+        }
+        expected_destination = module.direct_hash_destination_port(
+            "aa", "aa1", "bb1", [3, 4]
         )
-        self.assertGreaterEqual(max(default_output[source][hot_destination] for source in range(3)), 16.0)
+        self.assertEqual(active_destinations, {expected_destination})
+
+    def test_group_weighted_direct_processes_raw_ods_from_small_to_large(self):
+        module = load_converter_module()
+        node_ids = ["aa1", "bb3", "bb7"]
+        raw = [
+            [0.0, 2.0, 4.0],
+            [0.0, 0.0, 0.0],
+            [0.0, 0.0, 0.0],
+        ]
+        port_map = [
+            {"logical_port": 0, "prefix": "aa", "group_port_index": 0},
+            {"logical_port": 1, "prefix": "aa", "group_port_index": 1},
+            {"logical_port": 2, "prefix": "bb", "group_port_index": 0},
+        ]
+
+        # The two ODs have the same preferred source port.  Their scaled
+        # demands are 40 and 80 Gbps, so ascending processing puts 40 Gbps on
+        # the preferred port first; the 80 Gbps OD then spills to the other
+        # port.  Descending processing would produce the opposite assignment.
+        output = module.generate_group_weighted_matrix(
+            node_ids, raw, port_map, 100.0, 0.4, group_hash_mode="direct"
+        )
+
+        # The aa source group has 120 Gbps total demand and two logical ports,
+        # so the per-port soft cap is 60 Gbps.  Ascending processing places the
+        # 40 Gbps OD on its preferred port, then spills the 80 Gbps OD so both
+        # logical source ports finish at the same soft cap.
+        self.assertAlmostEqual(sum(output[0]), 60.0, places=8)
+        self.assertAlmostEqual(sum(output[1]), 60.0, places=8)
+        self.assertAlmostEqual(sum(map(sum, output)), 120.0, places=8)
+
+    def test_group_weighted_direct_balances_each_group_to_its_own_soft_cap(self):
+        module = load_converter_module()
+        node_ids = ["aa1", "aa2", "bb1", "bb2"]
+        raw = [
+            [0.0, 0.0, 3.0, 0.0],
+            [0.0, 0.0, 0.0, 0.0],
+            [1.0, 0.0, 0.0, 0.0],
+            [0.0, 0.0, 0.0, 0.0],
+        ]
+        port_map = [
+            {"logical_port": 0, "prefix": "aa", "group_port_index": 0},
+            {"logical_port": 1, "prefix": "aa", "group_port_index": 1},
+            {"logical_port": 2, "prefix": "bb", "group_port_index": 0},
+            {"logical_port": 3, "prefix": "bb", "group_port_index": 1},
+        ]
+
+        output = module.generate_group_weighted_matrix(
+            node_ids, raw, port_map, 100.0, 0.5, group_hash_mode="direct"
+        )
+
+        # The 200 Gbps target is scaled by 50.  aa sends 150 Gbps and bb sends
+        # 50 Gbps, so their group-local soft caps are 75 and 25 Gbps.
+        self.assertEqual(
+            [sum(output[source]) for source in (0, 1, 2, 3)],
+            [75.0, 75.0, 25.0, 25.0],
+        )
+        self.assertAlmostEqual(sum(map(sum, output)), 200.0, places=8)
+        self.assertTrue(all(output[source][source] == 0.0 for source in range(4)))
+
+    def test_group_weighted_direct_prefers_hash_port_when_it_can_fit(self):
+        module = load_converter_module()
+        candidate_ports = [0, 1, 2]
+        preferred_port = module.direct_hash_source_port_order(
+            "aa1", "bb1", candidate_ports
+        )[0]
+        remaining_capacity = {0: 60.0, 1: 100.0, 2: 100.0}
+
+        chunks = module.allocate_direct_source_chunks(
+            "aa1",
+            "bb1",
+            50.0,
+            candidate_ports,
+            remaining_capacity,
+            module.SOURCE_CAPACITY_TOLERANCE_GBPS,
+        )
+
+        self.assertEqual(chunks, [(preferred_port, 50.0)])
+        self.assertEqual(remaining_capacity[preferred_port], 10.0)
+        self.assertEqual(
+            sum(
+                remaining_capacity[port]
+                for port in candidate_ports
+                if port != preferred_port
+            ),
+            200.0,
+        )
+
+    def test_group_weighted_direct_spills_when_preferred_port_cannot_carry_od(self):
+        module = load_converter_module()
+        node_ids = ["aa1", "bb1"]
+        raw = [[0.0, 10.0], [0.0, 0.0]]
+        port_map = [
+            {"logical_port": 0, "prefix": "aa", "group_port_index": 0},
+            {"logical_port": 1, "prefix": "aa", "group_port_index": 1},
+            {"logical_port": 2, "prefix": "aa", "group_port_index": 2},
+            {"logical_port": 3, "prefix": "bb", "group_port_index": 0},
+            {"logical_port": 4, "prefix": "bb", "group_port_index": 1},
+        ]
+
+        output = module.generate_group_weighted_matrix(
+            node_ids, raw, port_map, 100.0, 0.45, group_hash_mode="direct"
+        )
+
+        # aa1|bb1 hashes to source port 0, but its 225 Gbps demand cannot fit
+        # there.  The aa group soft cap is 75 Gbps, and the independent spill
+        # hash still determines which same-group ports receive the chunks.
+        self.assertEqual([sum(output[source]) for source in range(3)], [75.0, 75.0, 75.0])
+        self.assertAlmostEqual(sum(map(sum, output)), 225.0, places=8)
+
+    def test_group_weighted_direct_does_not_search_another_complete_port(self):
+        module = load_converter_module()
+        candidate_ports = [0, 1, 2]
+        remaining_capacity = {0: 40.0, 1: 100.0, 2: 20.0}
+
+        # The preferred port is 0.  Port 1 could carry the whole OD, but it
+        # must not be selected as a replacement complete placement.  Spill
+        # order [2, 1, 0] consumes port 2 first and then part of port 1.
+        chunks = module.allocate_direct_source_chunks(
+            "aa1",
+            "bb1",
+            50.0,
+            candidate_ports,
+            remaining_capacity,
+            module.SOURCE_CAPACITY_TOLERANCE_GBPS,
+        )
+
+        self.assertEqual(chunks, [(2, 20.0), (1, 30.0)])
+        self.assertEqual(remaining_capacity, {0: 40.0, 1: 70.0, 2: 0.0})
+
+    def test_group_weighted_source_quota_uses_gbps_capacity_tolerance(self):
+        module = load_converter_module()
+        node_ids = ["aa1", "bb1"]
+        raw = [[0.0, 1.0], [0.0, 0.0]]
+        port_rate_gbps = 100.0
+        capacity_tolerance = module.SOURCE_CAPACITY_TOLERANCE_GBPS
+
+        within_tolerance_load = (
+            port_rate_gbps + 0.5 * capacity_tolerance
+        ) / (2 * port_rate_gbps)
+        _, _, quotas = module.allocate_group_port_quotas(
+            node_ids,
+            [raw],
+            2,
+            port_rate_gbps,
+            within_tolerance_load,
+        )
+        self.assertEqual(quotas, [1, 1])
+
+        beyond_tolerance_load = (
+            port_rate_gbps + 1.5 * capacity_tolerance
+        ) / (2 * port_rate_gbps)
+        with self.assertRaisesRegex(SystemExit, "hard group-port lower bounds"):
+            module.allocate_group_port_quotas(
+                node_ids,
+                [raw],
+                2,
+                port_rate_gbps,
+                beyond_tolerance_load,
+            )
+
+    def test_group_weighted_capacity_tolerance_does_not_scale_with_target_total(self):
+        module = load_converter_module()
+        node_ids = ["aa1", "bb1"]
+        raw = [[0.0, 1.0], [0.0, 0.0]]
+        port_rate_gbps = 100_000.0
+        port_map = [
+            {"logical_port": 0, "prefix": "aa", "group_port_index": 0},
+            {"logical_port": 1, "prefix": "bb", "group_port_index": 0},
+            {"logical_port": 2, "prefix": "bb", "group_port_index": 1},
+        ]
+        target_total_gbps = (
+            port_rate_gbps + 1.5 * module.SOURCE_CAPACITY_TOLERANCE_GBPS
+        )
+        target_switch_load = target_total_gbps / (len(port_map) * port_rate_gbps)
+
+        # At this total, the old target_total-scaled tolerance was larger than
+        # the source-port tolerance and incorrectly accepted this overflow.
+        with self.assertRaisesRegex(SystemExit, "exceeds group source capacity"):
+            module.generate_group_weighted_matrix(
+                node_ids,
+                raw,
+                port_map,
+                port_rate_gbps,
+                target_switch_load,
+            )
+
+    def test_group_weighted_direct_destination_hash_uses_source_prefix_and_raw_od(self):
+        module = load_converter_module()
+        candidates = list(range(10, 20))
+
+        # Source fragments of one raw OD have different logical source ports,
+        # but share the source prefix in the destination hash key.
+        baseline = module.direct_hash_destination_port("aa", "aa1", "bb1", candidates)
+        self.assertEqual(baseline, 12)
+        self.assertEqual(
+            module.direct_hash_destination_port("aa", "aa1", "bb1", candidates), baseline
+        )
+
+        # Holding the raw OD and candidate set fixed, a different source
+        # prefix changes the hash input and can select a different destination.
+        self.assertEqual(
+            module.direct_hash_destination_port("cc", "aa1", "bb1", candidates),
+            18,
+        )
+        self.assertNotEqual(
+            module.direct_hash_destination_port("cc", "aa1", "bb1", candidates),
+            baseline,
+        )
+
+        # The raw OD identifiers remain part of the key as well.
+        self.assertNotEqual(
+            module.direct_hash_destination_port("aa", "aa2", "bb1", candidates),
+            baseline,
+        )
+        self.assertNotEqual(
+            module.direct_hash_destination_port("aa", "aa1", "bb2", candidates),
+            baseline,
+        )
+
+    def test_group_weighted_direct_source_hash_preserves_raw_od_identity(self):
+        module = load_converter_module()
+        candidates = list(range(10, 20))
+
+        baseline = module.direct_hash_source_port_order("aa1", "bb1", candidates)
+        self.assertEqual(baseline[0], 15)
+        self.assertEqual(
+            module.direct_hash_source_port_order("aa1", "bb1", candidates), baseline
+        )
+        self.assertEqual(module.direct_hash_source_port_order("aa2", "bb1", candidates)[0], 16)
+        self.assertEqual(module.direct_hash_source_port_order("aa1", "bb2", candidates)[0], 19)
+
+    def test_group_weighted_direct_spill_hash_is_stable_and_not_capacity_sorted(self):
+        module = load_converter_module()
+        candidates = [0, 1, 2]
+        spill_order = module.direct_hash_spill_port_order("aa1", "bb1", candidates)
+
+        self.assertEqual(spill_order, [2, 1, 0])
+        self.assertEqual(
+            module.direct_hash_spill_port_order("aa1", "bb1", candidates),
+            spill_order,
+        )
+
+        remaining_capacity = {0: 100.0, 1: 60.0, 2: 80.0}
+        chunks = module.allocate_direct_source_chunks(
+            "aa1",
+            "bb1",
+            130.0,
+            candidates,
+            remaining_capacity,
+            module.SOURCE_CAPACITY_TOLERANCE_GBPS,
+        )
+
+        # A remaining-capacity descending policy would start with port 0.  The
+        # structural spill hash starts with port 2 instead.
+        self.assertEqual(chunks, [(2, 80.0), (1, 50.0)])
 
     def test_group_weighted_rejects_infeasible_hard_port_quota(self):
         module = load_converter_module()
@@ -1604,7 +1870,6 @@ class ConvertSndlibXmlToBackboneMatrixTest(unittest.TestCase):
                     "--target-switch-load", "0.5",
                     "--target-port-count", "5",
                     "--group-hash-buckets", "3",
-                    "--group-hash-seed", "19",
                 ],
                 capture_output=True, text=True, check=True,
             )
@@ -1617,14 +1882,46 @@ class ConvertSndlibXmlToBackboneMatrixTest(unittest.TestCase):
 
         self.assertIn("mode=group_weighted", result.stdout)
         self.assertIn("group_hash_buckets=3", result.stdout)
-        self.assertIn("group_hash_seed=19", result.stdout)
+        self.assertNotIn("group_hash_seed=", result.stdout)
         self.assertIn("group_hash_mode=direct", result.stdout)
+        self.assertIn(
+            "group_mapping_version=raw-od-source-prefix-destination-hash-group-soft-cap-v5",
+            result.stdout,
+        )
         self.assertEqual(len(output), 5)
         self.assertAlmostEqual(sum(map(sum, output)), 250.0, places=8)
         self.assertEqual(map_lines[0], "logical_port,prefix,group_port_index")
         self.assertEqual(len(map_lines), 6)
         self.assertFalse(reduced_map_exists)
         self.assertFalse(expanded_map_exists)
+
+    def test_group_hash_seed_cli_option_is_removed(self):
+        help_result = subprocess.run(
+            ["python3", str(SCRIPT), "--help"],
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        self.assertNotIn("--group-hash-seed", help_result.stdout)
+
+        removed_option_result = subprocess.run(
+            [
+                "python3",
+                str(SCRIPT),
+                "--input-dir",
+                str(REPO_ROOT),
+                "--group-hash-seed",
+                "1",
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertNotEqual(removed_option_result.returncode, 0)
+        self.assertIn(
+            "unrecognized arguments: --group-hash-seed 1",
+            removed_option_result.stderr,
+        )
 
     def test_group_weighted_rejects_prefix_isolated_port_count(self):
         result = subprocess.run(

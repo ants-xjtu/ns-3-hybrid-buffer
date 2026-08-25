@@ -9,6 +9,15 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 
 NS = {"n": "http://sndlib.zib.de/network"}
+GROUP_WEIGHTED_MAPPING_VERSION = "raw-od-source-prefix-destination-hash-group-soft-cap-v5"
+
+# Keep this in Gbps to match the traffic-matrix validator in the C++
+# application. It is intentionally independent from the tolerances used to
+# compare aggregate traffic totals: a large target total must not make an
+# individual source port's capacity check more permissive.
+SOURCE_CAPACITY_TOLERANCE_GBPS = 1e-8
+GROUP_TRAFFIC_CONSERVATION_REL_TOLERANCE = 1e-10
+GROUP_TRAFFIC_CONSERVATION_ABS_TOLERANCE_SCALE = 1e-12
 
 
 def parse_args() -> argparse.Namespace:
@@ -185,18 +194,15 @@ def parse_args() -> argparse.Namespace:
         ),
     )
     parser.add_argument(
-        "--group-hash-seed",
-        type=int,
-        default=1,
-        help="Stable integer seed for group_weighted destination hashing. Default: 1",
-    )
-    parser.add_argument(
         "--group-hash-mode",
         choices=["direct", "buckets"],
         default="direct",
         help=(
-            "group_weighted destination mapping: direct hashes each raw OD pair "
-            "to one group port; buckets uses virtual bucket hashing. Default: direct"
+            "group_weighted mapping: direct processes raw ODs from small to large, keeps "
+            "an OD whole when its preferred source-group hash port can carry it, and "
+            "otherwise spills it in a deterministic hash-derived port order within the "
+            "source group; each source-group port has an equal per-epoch soft capacity; "
+            "buckets uses virtual bucket hashing. Default: direct"
         ),
     )
     parser.add_argument(
@@ -818,13 +824,14 @@ def allocate_group_port_quotas(
     target_port_count: int,
     port_rate_gbps: float,
     target_switch_load: float,
-    tolerance: float = 1e-9,
+    tolerance: float = SOURCE_CAPACITY_TOLERANCE_GBPS,
 ) -> tuple[list[str], dict[str, list[int]], list[int]]:
     """Allocate stable logical ports to prefix groups.
 
     The hard lower bound is derived from the maximum scaled source demand seen by
-    each group across all output epochs. Remaining ports use the original node
-    counts and a deterministic largest-remainder allocation.
+    each group across all output epochs. ``tolerance`` is a source-capacity
+    tolerance in Gbps. Remaining ports use the original node counts and a
+    deterministic largest-remainder allocation.
     """
     require(target_port_count >= 0, "group_weighted target port count must be non-negative")
     require(node_ids, "group_weighted requires at least one source node")
@@ -850,7 +857,9 @@ def allocate_group_port_quotas(
         max_target_send = max(
             (target_send[group_index] for target_send in target_sends), default=0.0
         )
-        hard_lower_bound = math.ceil(max_target_send / port_rate_gbps - tolerance)
+        hard_lower_bound = math.ceil(
+            max(0.0, max_target_send - tolerance) / port_rate_gbps
+        )
         lower_bounds.append(
             max(1, 2 if has_internal_traffic[group_index] else 1, hard_lower_bound)
         )
@@ -920,7 +929,6 @@ def write_group_port_map(output_path: Path, port_map: list[dict[str, int | str]]
 
 
 def group_hash_destination_port(
-    seed: int,
     source_port: int,
     destination_prefix: str,
     bucket: int,
@@ -928,24 +936,113 @@ def group_hash_destination_port(
 ) -> int:
     """Map one virtual bucket to a candidate destination using stable SHA-256."""
     require(candidate_ports, "group_weighted hash has no destination candidate ports")
-    key = f"{seed}|{source_port}|{destination_prefix}|{bucket}".encode("utf-8")
+    key = f"{source_port}|{destination_prefix}|{bucket}".encode("utf-8")
     digest = hashlib.sha256(key).digest()
     hash_value = int.from_bytes(digest[:8], byteorder="big", signed=False)
     return candidate_ports[hash_value % len(candidate_ports)]
 
 
 def direct_hash_destination_port(
-    seed: int,
+    source_prefix: str,
     source_node_id: str,
     destination_node_id: str,
     candidate_ports: list[int],
 ) -> int:
-    """Map one raw OD pair to one stable logical destination port."""
+    """Map one source-group/raw-OD flow to one stable destination port."""
     require(candidate_ports, "group_weighted direct hash has no destination candidates")
-    key = f"{seed}|{source_node_id}|{destination_node_id}".encode("utf-8")
+    key = f"{source_prefix}|{source_node_id}|{destination_node_id}".encode("utf-8")
     digest = hashlib.sha256(key).digest()
     hash_value = int.from_bytes(digest[:8], byteorder="big", signed=False)
     return candidate_ports[hash_value % len(candidate_ports)]
+
+
+def direct_hash_source_port_order(
+    source_node_id: str,
+    destination_node_id: str,
+    candidate_ports: list[int],
+) -> list[int]:
+    """Return a stable raw-OD-specific preference order for logical source ports."""
+    require(candidate_ports, "group_weighted direct hash has no source candidates")
+    key = f"{source_node_id}|{destination_node_id}".encode("utf-8")
+    digest = hashlib.sha256(key).digest()
+    hash_value = int.from_bytes(digest[:8], byteorder="big", signed=False)
+    start = hash_value % len(candidate_ports)
+    return candidate_ports[start:] + candidate_ports[:start]
+
+
+def direct_hash_spill_port_order(
+    source_node_id: str,
+    destination_node_id: str,
+    candidate_ports: list[int],
+) -> list[int]:
+    """Return a deterministic pseudo-random order for capacity spill ports.
+
+    The spill order is deliberately independent of the preferred-port hash.  It
+    is derived from the raw OD and each candidate logical port, so it remains
+    stable without exposing or depending on a configurable random seed.
+    """
+    require(candidate_ports, "group_weighted direct hash has no spill candidates")
+
+    def spill_key(source_port: int) -> bytes:
+        key = f"spill|{source_node_id}|{destination_node_id}|{source_port}".encode(
+            "utf-8"
+        )
+        return hashlib.sha256(key).digest()
+
+    return sorted(candidate_ports, key=spill_key)
+
+
+def allocate_direct_source_chunks(
+    source_node_id: str,
+    destination_node_id: str,
+    demand: float,
+    candidate_ports: list[int],
+    remaining_capacity: dict[int, float],
+    tolerance: float,
+) -> list[tuple[int, float]]:
+    """Assign one raw OD, preferring its hash port and spilling if it cannot fit."""
+    require(demand > 0.0, "group_weighted direct source assignment requires positive demand")
+    preferred_ports = direct_hash_source_port_order(
+        source_node_id,
+        destination_node_id,
+        candidate_ports,
+    )
+    preferred_port = preferred_ports[0]
+
+    # A complete placement is allowed only on the raw-OD hash preference.  In
+    # particular, do not search another candidate for a complete placement:
+    # once the preferred port cannot fit, enter the spill path below.
+    if remaining_capacity[preferred_port] + tolerance >= demand:
+        remaining_capacity[preferred_port] -= demand
+        return [(preferred_port, demand)]
+
+    spill_ports = direct_hash_spill_port_order(
+        source_node_id,
+        destination_node_id,
+        candidate_ports,
+    )
+    chunks: list[tuple[int, float]] = []
+    remaining_demand = demand
+    for source_port in spill_ports:
+        available = max(0.0, remaining_capacity[source_port])
+        if available == 0.0:
+            continue
+        assigned = min(remaining_demand, available)
+        chunks.append((source_port, assigned))
+        remaining_capacity[source_port] -= assigned
+        remaining_demand -= assigned
+        if remaining_demand <= 0.0:
+            break
+
+    require(
+        remaining_demand <= tolerance and chunks,
+        "group_weighted direct source assignment exceeds group source capacity",
+    )
+    if remaining_demand > 0.0:
+        source_port, assigned = chunks[-1]
+        chunks[-1] = (source_port, assigned + remaining_demand)
+        remaining_capacity[source_port] -= remaining_demand
+    return chunks
 
 
 def generate_group_weighted_matrix(
@@ -955,7 +1052,6 @@ def generate_group_weighted_matrix(
     port_rate_gbps: float,
     target_switch_load: float,
     group_hash_buckets: int = 256,
-    group_hash_seed: int = 1,
     group_hash_mode: str = "direct",
 ) -> list[list[float]]:
     """Scale node OD to target load, then hash each group flow across group ports."""
@@ -999,39 +1095,78 @@ def generate_group_weighted_matrix(
     scaled_group_matrix = [
         [value * scale for value in row] for row in raw_group_matrix
     ]
+    capacity_tolerance_gbps = SOURCE_CAPACITY_TOLERANCE_GBPS
+    traffic_conservation_abs_tolerance_gbps = max(
+        SOURCE_CAPACITY_TOLERANCE_GBPS,
+        target_total_gbps * GROUP_TRAFFIC_CONSERVATION_ABS_TOLERANCE_SCALE,
+    )
+
+    # A source group's scaled epoch send total is divided equally across the
+    # logical source ports assigned to that group.  This is the direct-mode
+    # placement budget (and also the expected row sum for buckets mode).  The
+    # group quota calculation should make every soft cap no larger than the
+    # physical line rate; retain the existing small Gbps tolerance for decimal
+    # rounding at the boundary.
+    group_soft_cap: dict[str, float] = {}
+    for source_prefix in ordered_prefixes:
+        source_group_index = group_index[source_prefix]
+        soft_cap = sum(scaled_group_matrix[source_group_index]) / len(
+            group_ports[source_prefix]
+        )
+        require(
+            soft_cap <= port_rate_gbps + capacity_tolerance_gbps,
+            "group_weighted source-group soft cap exceeds group source capacity "
+            "or line rate",
+        )
+        group_soft_cap[source_prefix] = soft_cap
 
     if group_hash_mode == "direct":
-        # Preserve each original non-zero OD pair as a stable hash flow. Its
-        # demand is split across logical source ports only to retain source
-        # capacity, while all cross-group source ports share one destination.
-        for source_index, row in enumerate(zero_diagonal(matrix)):
+        # Process smaller ODs first so they can populate the source-port hash
+        # preferences before larger ODs consume the remaining capacity.  Each
+        # OD still stays intact when its preferred hash port can carry it; only
+        # a preferred-port capacity miss enters the deterministic spill path.
+        remaining_capacity = {
+            source_port: group_soft_cap[source_prefix]
+            for source_prefix, source_ports in group_ports.items()
+            for source_port in source_ports
+        }
+        direct_flows = [
+            (demand * scale, source_index, destination_index)
+            for source_index, row in enumerate(zero_diagonal(matrix))
+            for destination_index, demand in enumerate(row)
+            if demand > 0.0
+        ]
+        direct_flows.sort(key=lambda flow: (flow[0], flow[1], flow[2]))
+        for scaled_demand, source_index, destination_index in direct_flows:
             source_prefix = node_prefixes[source_index]
-            source_ports = group_ports[source_prefix]
-            for destination_index, demand in enumerate(row):
-                if demand == 0.0:
-                    continue
-                destination_prefix = node_prefixes[destination_index]
-                candidates = group_ports[destination_prefix]
-                for source_port in source_ports:
-                    source_candidates = candidates
-                    if destination_prefix == source_prefix:
-                        source_candidates = [
-                            port for port in candidates if port != source_port
-                        ]
-                    require(
-                        source_candidates,
-                        "group_weighted cannot hash positive intra-group traffic with "
-                        "only one destination port",
-                    )
-                    destination_port = direct_hash_destination_port(
-                        group_hash_seed,
-                        node_ids[source_index],
-                        node_ids[destination_index],
-                        source_candidates,
-                    )
-                    output[source_port][destination_port] += (
-                        demand * scale / len(source_ports)
-                    )
+            source_chunks = allocate_direct_source_chunks(
+                node_ids[source_index],
+                node_ids[destination_index],
+                scaled_demand,
+                group_ports[source_prefix],
+                remaining_capacity,
+                capacity_tolerance_gbps,
+            )
+            destination_prefix = node_prefixes[destination_index]
+            candidates = group_ports[destination_prefix]
+            for source_port, source_demand in source_chunks:
+                source_candidates = candidates
+                if destination_prefix == source_prefix:
+                    source_candidates = [
+                        port for port in candidates if port != source_port
+                    ]
+                require(
+                    source_candidates,
+                    "group_weighted cannot hash positive intra-group traffic with "
+                    "only one destination port",
+                )
+                destination_port = direct_hash_destination_port(
+                    source_prefix,
+                    node_ids[source_index],
+                    node_ids[destination_index],
+                    source_candidates,
+                )
+                output[source_port][destination_port] += source_demand
     else:
         for source_prefix in ordered_prefixes:
             source_ports = group_ports[source_prefix]
@@ -1056,7 +1191,6 @@ def generate_group_weighted_matrix(
                     assigned = 0.0
                     for bucket in range(bucket_count):
                         destination_port = group_hash_destination_port(
-                            group_hash_seed,
                             source_port,
                             destination_prefix,
                             bucket,
@@ -1070,7 +1204,6 @@ def generate_group_weighted_matrix(
                         output[source_port][destination_port] += value
                         assigned += value
 
-    tolerance = max(1e-8, target_total_gbps * 1e-12)
     for source_prefix in ordered_prefixes:
         source_group_index = group_index[source_prefix]
         for destination_prefix in ordered_prefixes:
@@ -1084,8 +1217,8 @@ def generate_group_weighted_matrix(
                 math.isclose(
                     block_total,
                     scaled_group_matrix[source_group_index][destination_group_index],
-                    rel_tol=1e-10,
-                    abs_tol=tolerance,
+                    rel_tol=GROUP_TRAFFIC_CONSERVATION_REL_TOLERANCE,
+                    abs_tol=traffic_conservation_abs_tolerance_gbps,
                 ),
                 "group_weighted did not conserve a prefix traffic block",
             )
@@ -1095,11 +1228,27 @@ def generate_group_weighted_matrix(
             f"group_weighted produced diagonal traffic at logical port {source_port}",
         )
         require(
-            sum(row) <= port_rate_gbps + tolerance,
+            sum(row) <= port_rate_gbps + capacity_tolerance_gbps,
             f"group_weighted source port {source_port} exceeds capacity",
         )
+        source_prefix = str(port_map[source_port]["prefix"])
+        require(
+            math.isclose(
+                sum(row),
+                group_soft_cap[source_prefix],
+                rel_tol=GROUP_TRAFFIC_CONSERVATION_REL_TOLERANCE,
+                abs_tol=traffic_conservation_abs_tolerance_gbps,
+            ),
+            f"group_weighted source group {source_prefix} did not balance its "
+            "logical source-port sends",
+        )
     require(
-        math.isclose(matrix_total(output), target_total_gbps, rel_tol=1e-10, abs_tol=tolerance),
+        math.isclose(
+            matrix_total(output),
+            target_total_gbps,
+            rel_tol=GROUP_TRAFFIC_CONSERVATION_REL_TOLERANCE,
+            abs_tol=traffic_conservation_abs_tolerance_gbps,
+        ),
         "group_weighted did not conserve target total traffic",
     )
     return output
@@ -1112,7 +1261,6 @@ def convert_group_weighted_matrices(
     port_rate_gbps: float,
     target_switch_load: float,
     group_hash_buckets: int = 256,
-    group_hash_seed: int = 1,
     group_hash_mode: str = "direct",
 ) -> tuple[list[dict[str, int | str]], list[list[list[float]]]]:
     """Build one stable group-port map and convert every grouped output epoch."""
@@ -1131,7 +1279,6 @@ def convert_group_weighted_matrices(
             port_rate_gbps,
             target_switch_load,
             group_hash_buckets,
-            group_hash_seed,
             group_hash_mode,
         )
         for matrix in epoch_matrices
@@ -1669,7 +1816,6 @@ def main() -> int:
             args.port_rate_gbps,
             args.target_switch_load,
             args.group_hash_buckets,
-            args.group_hash_seed,
             args.group_hash_mode,
         )
         num_ports = len(group_port_mapping)
@@ -1801,8 +1947,9 @@ def main() -> int:
     print("zipf_alpha=" + format_float(args.zipf_alpha))
     print("destination_uniform_mix=" + format_float(args.destination_uniform_mix))
     print(f"group_hash_buckets={args.group_hash_buckets}")
-    print(f"group_hash_seed={args.group_hash_seed}")
     print(f"group_hash_mode={args.group_hash_mode}")
+    if args.mode == "group_weighted":
+        print(f"group_mapping_version={GROUP_WEIGHTED_MAPPING_VERSION}")
     print(f"mode={args.mode}")
     print(f"reduction_method={args.reduction_method}")
     print(f"aggregate_epochs={int(args.aggregate_epochs)}")

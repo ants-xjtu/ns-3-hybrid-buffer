@@ -288,25 +288,70 @@ class RunPcapTracePipelineTest(unittest.TestCase):
 
         self.assertEqual(module.load_aware_total_idle_us(args, target), 160.0)
 
-    def test_load_aware_flow_start_rejects_explicit_mean_and_full_load(self):
+    def test_load_aware_incast_passes_zero_mean_for_internal_safe_window(self):
         module = load_script_module()
-        explicit_mean_args = make_args(
-            module,
-            Path("/tmp"),
-            flow_start_mode="load-aware",
-            flow_start_mean_us=50.0,
-        )
-        with self.assertRaisesRegex(ValueError, "must be auto in load-aware mode"):
-            module.validate_args(explicit_mean_args)
+        with tempfile.TemporaryDirectory() as tmpdir:
+            args = make_args(
+                module,
+                Path(tmpdir),
+                flow_start_mode="load-aware-incast",
+                segment_us=400,
+                segments_per_trace=1,
+            )
+            target = module.LoadTarget(load_percent=80.0, target_gbps=80.0)
 
-        full_load_args = make_args(
+            cmd = module.build_sim_command(args, target, "dt")
+
+        self.assertIn("--FlowStartMode=load-aware-incast", cmd)
+        self.assertIn("--FlowStartMeanUs=0", cmd)
+        self.assertNotIn("--FlowStartTargetLoad=", cmd)
+
+    def test_load_aware_flow_start_rejects_explicit_mean(self):
+        module = load_script_module()
+        for mode in module.LOAD_AWARE_FLOW_START_MODES:
+            with self.subTest(mode=mode):
+                explicit_mean_args = make_args(
+                    module,
+                    Path("/tmp"),
+                    flow_start_mode=mode,
+                    flow_start_mean_us=50.0,
+                )
+                with self.assertRaisesRegex(ValueError, "must be auto in load-aware modes"):
+                    module.validate_args(explicit_mean_args)
+
+    def test_load_aware_rejects_full_load_but_incast_accepts_it(self):
+        module = load_script_module()
+        load_aware_args = make_args(
             module,
             Path("/tmp"),
             flow_start_mode="load-aware",
             end_load_percent=100.0,
         )
         with self.assertRaisesRegex(ValueError, "load percentages below 100"):
-            module.validate_args(full_load_args)
+            module.validate_args(load_aware_args)
+
+        incast_args = make_args(
+            module,
+            Path("/tmp"),
+            flow_start_mode="load-aware-incast",
+            start_load_percent=100.0,
+            end_load_percent=100.0,
+            dry_run=True,
+            skip_generate=True,
+        )
+        module.validate_args(incast_args)
+
+        overfull_incast_args = make_args(
+            module,
+            Path("/tmp"),
+            flow_start_mode="load-aware-incast",
+            start_load_percent=110.0,
+            end_load_percent=110.0,
+            dry_run=True,
+            skip_generate=True,
+        )
+        with self.assertRaisesRegex(ValueError, "load percentages at most 100"):
+            module.validate_args(overfull_incast_args)
 
     def test_flow_start_mean_parser_rejects_non_positive_and_non_finite_values(self):
         module = load_script_module()

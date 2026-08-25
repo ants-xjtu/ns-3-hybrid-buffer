@@ -134,7 +134,8 @@ ValidateMatrixEpoch(const TrafficMatrixScenario& scenario,
                     const TrafficMatrixEpoch& epoch,
                     const std::string& filePath)
 {
-    constexpr double kTolerance = 1e-9;
+    constexpr double kCapacityToleranceGbps = 1e-8;
+    constexpr double kDiagonalToleranceGbps = 1e-9;
 
     if (epoch.rateGbps.size() != scenario.numPorts)
     {
@@ -161,7 +162,7 @@ ValidateMatrixEpoch(const TrafficMatrixScenario& scenario,
                 NS_FATAL_ERROR(filePath << ": epoch " << epoch.epochIndex << " row " << row
                                         << " col " << col << " is negative");
             }
-            if (row == col && std::abs(value) > kTolerance)
+            if (row == col && std::abs(value) > kDiagonalToleranceGbps)
             {
                 NS_FATAL_ERROR(filePath << ": epoch " << epoch.epochIndex
                                         << " has non-zero diagonal entry at port " << row);
@@ -170,11 +171,10 @@ ValidateMatrixEpoch(const TrafficMatrixScenario& scenario,
             columnSums[col] += value;
         }
 
-        if (rowSum > scenario.portRateGbps + kTolerance)
+        if (rowSum > scenario.portRateGbps + kCapacityToleranceGbps)
         {
-            NS_FATAL_ERROR(filePath << ": epoch " << epoch.epochIndex << " row " << row
-                                    << " sum " << rowSum
-                                    << " exceeds port rate " << scenario.portRateGbps);
+            NS_FATAL_ERROR(filePath << ": epoch " << epoch.epochIndex << " row " << row << " sum "
+                                    << rowSum << " exceeds port rate " << scenario.portRateGbps);
         }
     }
 
@@ -182,11 +182,11 @@ ValidateMatrixEpoch(const TrafficMatrixScenario& scenario,
     {
         for (uint32_t col = 0; col < scenario.numPorts; ++col)
         {
-            if (columnSums[col] > scenario.portRateGbps + kTolerance)
+            if (columnSums[col] > scenario.portRateGbps + kCapacityToleranceGbps)
             {
                 NS_FATAL_ERROR(filePath << ": epoch " << epoch.epochIndex << " column " << col
-                                        << " sum " << columnSums[col]
-                                        << " exceeds port rate " << scenario.portRateGbps);
+                                        << " sum " << columnSums[col] << " exceeds port rate "
+                                        << scenario.portRateGbps);
             }
         }
     }

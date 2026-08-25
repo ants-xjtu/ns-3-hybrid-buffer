@@ -197,6 +197,7 @@ PrintGeneratedTrafficPlans(const ns3::hb::TrafficMatrixScenario& scenario,
                            Time flowStopTime,
                            ns3::hb::MatrixFlowStartMode flowStartMode,
                            Time flowStartMean,
+                           double destinationEgressRateGbps,
                            const std::string& outputDir)
 {
     const auto plans = ns3::hb::BuildRandomizedUdpMatrixFlowPlans(scenario,
@@ -206,7 +207,8 @@ PrintGeneratedTrafficPlans(const ns3::hb::TrafficMatrixScenario& scenario,
                                                                   flowStartTime,
                                                                   flowStopTime,
                                                                   flowStartMode,
-                                                                  flowStartMean);
+                                                                  flowStartMean,
+                                                                  destinationEgressRateGbps);
 
     std::ofstream flowCsv;
     if (!outputDir.empty())
@@ -364,10 +366,13 @@ main(int argc, char* argv[])
     cmd.AddValue("DrainGuardUs",
                  "Extra drain guard time after the last traffic epoch in microseconds.",
                  drainGuardUs);
-    cmd.AddValue("FlowStartMode", "Flow start mode: random, load-aware, or zero.", flowStartMode);
+    cmd.AddValue("FlowStartMode",
+                 "Flow start mode: random, load-aware, load-aware-incast, or zero.",
+                 flowStartMode);
     cmd.AddValue("FlowStartMeanUs",
                  "Mean flow start offset in microseconds; 0 selects the automatic random mean, "
-                 "while load-aware requires a positive total idle budget.",
+                 "while load-aware mode requires a positive total idle budget; incast requires "
+                 "auto.",
                  flowStartMeanUs);
     cmd.AddValue("EnableTracing", "Enable the normal star-sim tracing path.", enableTracing);
     cmd.Parse(argc, argv);
@@ -380,14 +385,19 @@ main(int argc, char* argv[])
     NS_ABORT_MSG_IF(matrixFile.empty(), "MatrixFile is required");
     NS_ABORT_MSG_IF(portRateGbps <= 0.0, "PortRateGbps must be positive");
     NS_ABORT_MSG_IF(flowStartMode != "random" && flowStartMode != "load-aware" &&
-                        flowStartMode != "zero",
-                    "FlowStartMode must be random, load-aware, or zero");
+                        flowStartMode != "load-aware-incast" && flowStartMode != "zero",
+                    "FlowStartMode must be random, load-aware, load-aware-incast, or zero");
     NS_ABORT_MSG_IF(!std::isfinite(flowStartMeanUs) || flowStartMeanUs < 0.0,
                     "FlowStartMeanUs must be finite and non-negative");
     if (flowStartMode == "load-aware")
     {
         NS_ABORT_MSG_IF(flowStartMeanUs <= 0.0,
                         "FlowStartMeanUs must be positive in load-aware mode");
+    }
+    if (flowStartMode == "load-aware-incast")
+    {
+        NS_ABORT_MSG_IF(flowStartMeanUs > 0.0,
+                        "FlowStartMeanUs must be auto in load-aware-incast mode");
     }
     ns3::hb::MatrixFlowStartMode parsedFlowStartMode;
     if (flowStartMode == "random")
@@ -397,6 +407,10 @@ main(int argc, char* argv[])
     else if (flowStartMode == "load-aware")
     {
         parsedFlowStartMode = ns3::hb::MatrixFlowStartMode::LOAD_AWARE;
+    }
+    else if (flowStartMode == "load-aware-incast")
+    {
+        parsedFlowStartMode = ns3::hb::MatrixFlowStartMode::LOAD_AWARE_INCAST;
     }
     else
     {
@@ -422,6 +436,7 @@ main(int argc, char* argv[])
     BackboneMatrixSimHelper simHelper(simName, simStart, simStop);
     uint32_t effectiveMtu = mtu;
     double effectivePortRateGbps = portRateGbps;
+    double effectiveDestinationEgressRateGbps = portRateGbps;
 
     if (!topologyYaml.empty())
     {
@@ -441,6 +456,8 @@ main(int argc, char* argv[])
         effectiveMtu = selectedTopologyConfig.links.mtu;
         effectivePortRateGbps =
             DataRate(selectedTopologyConfig.links.hostToSwitchRate).GetBitRate() / 1e9;
+        effectiveDestinationEgressRateGbps =
+            DataRate(selectedTopologyConfig.links.switchToHostRate).GetBitRate() / 1e9;
     }
     else
     {
@@ -468,6 +485,7 @@ main(int argc, char* argv[])
                                simStop,
                                parsedFlowStartMode,
                                flowStartMean,
+                               effectiveDestinationEgressRateGbps,
                                outputDir);
     ConfigBufferManagement(simHelper, bm, !topologyYaml.empty());
     simHelper.SetTrafficMatrixScenario(scenario);

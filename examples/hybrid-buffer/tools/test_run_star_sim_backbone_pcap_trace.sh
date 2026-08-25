@@ -144,6 +144,7 @@ if grep -Fq -- '--endpoint-key' <<< "$help_output"; then
 fi
 grep -Fq -- '--flow-start-mode' <<< "$help_output"
 grep -Fq -- '--flow-start-mean-us' <<< "$help_output"
+grep -Fq -- '95% completion target' <<< "$help_output"
 grep -Fq -- '--summary-parallel' <<< "$help_output"
 
 if bash "$RUNNER" --destination-key ip-port >"$TEST_ROOT/invalid-key.stdout" 2>"$TEST_ROOT/invalid-key.stderr"; then
@@ -156,15 +157,24 @@ if bash "$RUNNER" --flow-start-mode delayed >"$TEST_ROOT/invalid-mode.stdout" 2>
   echo "invalid flow start mode was accepted" >&2
   exit 1
 fi
-grep -Fq -- '--flow-start-mode must be random, load-aware, or zero' "$TEST_ROOT/invalid-mode.stderr"
+grep -Fq -- '--flow-start-mode must be random, load-aware, load-aware-incast, or zero' "$TEST_ROOT/invalid-mode.stderr"
 
 if bash "$RUNNER" --flow-start-mode load-aware --flow-start-mean-us 50 \
     >"$TEST_ROOT/load-aware-mean.stdout" 2>"$TEST_ROOT/load-aware-mean.stderr"; then
   echo "load-aware mode accepted an explicit flow start mean" >&2
   exit 1
 fi
-grep -Fq -- '--flow-start-mean-us must be auto in load-aware mode' \
+grep -Fq -- '--flow-start-mean-us must be auto in load-aware modes' \
   "$TEST_ROOT/load-aware-mean.stderr"
+
+if bash "$RUNNER" --flow-start-mode load-aware-incast --flow-start-mean-us 50 \
+    >"$TEST_ROOT/load-aware-incast-mean.stdout" \
+    2>"$TEST_ROOT/load-aware-incast-mean.stderr"; then
+  echo "load-aware-incast mode accepted an explicit flow start mean" >&2
+  exit 1
+fi
+grep -Fq -- '--flow-start-mean-us must be auto in load-aware modes' \
+  "$TEST_ROOT/load-aware-incast-mean.stderr"
 
 if bash "$RUNNER" --flow-start-mode load-aware --end-load-percent 100 \
     >"$TEST_ROOT/load-aware-full-load.stdout" 2>"$TEST_ROOT/load-aware-full-load.stderr"; then
@@ -173,6 +183,32 @@ if bash "$RUNNER" --flow-start-mode load-aware --end-load-percent 100 \
 fi
 grep -Fq -- '--flow-start-mode load-aware requires load percentages below 100' \
   "$TEST_ROOT/load-aware-full-load.stderr"
+
+if ! bash "$RUNNER" \
+    --run-root "$TEST_ROOT/incast-full-load-results" \
+    --binary-dir "$TEST_ROOT/bin" \
+    --flow-start-mode load-aware-incast \
+    --start-load-percent 100 \
+    --end-load-percent 100 \
+    --dry-run \
+    >"$TEST_ROOT/load-aware-incast-full-load.stdout" \
+    2>"$TEST_ROOT/load-aware-incast-full-load.stderr"; then
+  echo "load-aware-incast mode rejected a 100 percent load" >&2
+  exit 1
+fi
+if [[ -s "$TEST_ROOT/load-aware-incast-full-load.stderr" ]]; then
+  cat "$TEST_ROOT/load-aware-incast-full-load.stderr" >&2
+  exit 1
+fi
+
+if bash "$RUNNER" --flow-start-mode load-aware-incast --end-load-percent 101 \
+    >"$TEST_ROOT/load-aware-incast-overfull.stdout" \
+    2>"$TEST_ROOT/load-aware-incast-overfull.stderr"; then
+  echo "load-aware-incast mode accepted a load above 100 percent" >&2
+  exit 1
+fi
+grep -Fq -- '--flow-start-mode load-aware-incast requires load percentages at most 100' \
+  "$TEST_ROOT/load-aware-incast-overfull.stderr"
 
 for value in 0 -1 nan inf bad; do
   if bash "$RUNNER" --flow-start-mean-us "$value" \

@@ -338,10 +338,12 @@ main(int argc, char* argv[])
                  drainGuardUs);
     cmd.AddValue("Enable8Qos", "Map UDP destination ports across 8 traffic classes.", enable8Qos);
     cmd.AddValue("FlowStartMode",
-                 "Flow start offset mode: random, load-aware, or zero.",
+                 "Flow start offset mode: random, load-aware, load-aware-incast, or zero.",
                  flowStartMode);
     cmd.AddValue("FlowStartMeanUs",
-                 "Flow start mean or load-aware total idle budget in microseconds; 0 selects auto.",
+                 "Random-mode mean or load-aware total idle budget in microseconds; "
+                 "load-aware-incast computes a bounded safe-window mean internally using a "
+                 "95% completion target; 0 selects auto.",
                  flowStartMeanUs);
     cmd.AddValue("DefaultTrafficClass",
                  "Traffic class used when Enable8Qos is false.",
@@ -364,12 +366,16 @@ main(int argc, char* argv[])
 
     ns3::hb::TopologyYamlConfig topologyConfig;
     NS_ABORT_MSG_IF(flowStartMode != "random" && flowStartMode != "load-aware" &&
-                        flowStartMode != "zero",
-                    "FlowStartMode must be random, load-aware, or zero");
+                        flowStartMode != "load-aware-incast" && flowStartMode != "zero",
+                    "FlowStartMode must be random, load-aware, load-aware-incast, or zero");
     NS_ABORT_MSG_IF(!std::isfinite(flowStartMeanUs) || flowStartMeanUs < 0.0,
                     "FlowStartMeanUs must be finite and non-negative");
-    NS_ABORT_MSG_IF(flowStartMode == "load-aware" && flowStartMeanUs <= 0.0,
+    const bool loadAwareFlowStartTimes = flowStartMode == "load-aware";
+    const bool loadAwareIncastFlowStartTimes = flowStartMode == "load-aware-incast";
+    NS_ABORT_MSG_IF(loadAwareFlowStartTimes && flowStartMeanUs <= 0.0,
                     "FlowStartMeanUs must be positive in load-aware mode");
+    NS_ABORT_MSG_IF(loadAwareIncastFlowStartTimes && flowStartMeanUs != 0.0,
+                    "FlowStartMeanUs must be zero in load-aware-incast mode");
     const bool randomizeFlowStartTimes = flowStartMode == "random";
     bool hasTopologyYaml = false;
     if (!topologyYaml.empty())
@@ -420,7 +426,8 @@ main(int argc, char* argv[])
     simHelper.SetPktSize(pktSize);
     simHelper.SetAggregateFlows(aggregate);
     simHelper.SetRandomizeFlowStartTimes(randomizeFlowStartTimes);
-    simHelper.SetLoadAwareFlowStartTimes(flowStartMode == "load-aware");
+    simHelper.SetLoadAwareFlowStartTimes(loadAwareFlowStartTimes);
+    simHelper.SetLoadAwareIncastFlowStartTimes(loadAwareIncastFlowStartTimes);
     simHelper.SetFlowStartMean(MicroSeconds(flowStartMeanUs));
     simHelper.SetTrafficClassPolicy(enable8Qos, defaultTrafficClass);
     if (!outputDir.empty())

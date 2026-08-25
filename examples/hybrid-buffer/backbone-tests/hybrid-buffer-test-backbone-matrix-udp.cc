@@ -107,6 +107,26 @@ RunMatrixPlannerSelfTest()
 }
 
 static void
+RunMatrixCapacityToleranceSelfTest()
+{
+    ns3::hb::TrafficMatrixScenario scenario{};
+    scenario.numPorts = 2;
+    scenario.portRateGbps = 40.0;
+    scenario.numEpochs = 1;
+    scenario.epochDuration = MicroSeconds(100);
+    scenario.mode = "feasible";
+
+    ns3::hb::TrafficMatrixEpoch epoch{};
+    epoch.epochIndex = 0;
+    epoch.startTime = Seconds(0);
+    epoch.stopTime = MicroSeconds(100);
+    epoch.rateGbps = {{0.0, 40.0 + 4.65e-9}, {0.0, 0.0}};
+    scenario.epochs.push_back(epoch);
+
+    ns3::hb::ValidateTrafficMatrixScenario(scenario, "capacity_tolerance_self_test");
+}
+
+static void
 RunTrafficMatrixPortReductionSelfTest()
 {
     ns3::hb::TrafficMatrixScenario scenario{};
@@ -361,6 +381,127 @@ RunMatrixDestinationStartSelfTest()
                         loadAwarePlans[1].startTime > MicroSeconds(110),
                     "expected suffix minimum bound to constrain every destination start");
 
+    auto incastScenario = loadAwareScenario;
+    incastScenario.epochs[0].rateGbps[2][1] = 10.0;
+    ns3::RngSeedManager::SetSeed(1);
+    ns3::RngSeedManager::SetRun(1);
+    const auto incastPlans =
+        ns3::hb::BuildRandomizedUdpMatrixFlowPlans(incastScenario,
+                                                   1000,
+                                                   1.0,
+                                                   100.0,
+                                                   Seconds(0),
+                                                   MicroSeconds(200),
+                                                   ns3::hb::MatrixFlowStartMode::LOAD_AWARE_INCAST,
+                                                   TimeStep(0),
+                                                   100.0);
+    ns3::RngSeedManager::SetSeed(1);
+    ns3::RngSeedManager::SetRun(1);
+    const auto repeatedIncastPlans =
+        ns3::hb::BuildRandomizedUdpMatrixFlowPlans(incastScenario,
+                                                   1000,
+                                                   1.0,
+                                                   100.0,
+                                                   Seconds(0),
+                                                   MicroSeconds(200),
+                                                   ns3::hb::MatrixFlowStartMode::LOAD_AWARE_INCAST,
+                                                   TimeStep(0),
+                                                   100.0);
+    NS_ABORT_MSG_IF(incastPlans.size() != 3,
+                    "expected load-aware-incast plans for two destinations");
+    NS_ABORT_MSG_IF(incastPlans[0].dstId != 2 || incastPlans[1].dstId != 2 ||
+                        incastPlans[2].dstId != 1,
+                    "expected load-aware-incast destination grouping");
+    NS_ABORT_MSG_IF(incastPlans[0].startTime != incastPlans[1].startTime,
+                    "expected load-aware-incast flows sharing a destination to start together");
+    NS_ABORT_MSG_IF(incastPlans[0].startTime == incastPlans[2].startTime,
+                    "expected different destinations to use independent random streams");
+    NS_ABORT_MSG_IF(incastPlans[0].startTime < Seconds(0) ||
+                        incastPlans[0].startTime > MicroSeconds(110) ||
+                        incastPlans[1].startTime < Seconds(0) ||
+                        incastPlans[1].startTime > MicroSeconds(110) ||
+                        incastPlans[2].startTime < Seconds(0) ||
+                        incastPlans[2].startTime > MicroSeconds(190),
+                    "expected load-aware-incast starts to respect each destination bound");
+    for (std::size_t index = 0; index < incastPlans.size(); ++index)
+    {
+        NS_ABORT_MSG_IF(incastPlans[index].startTime != repeatedIncastPlans[index].startTime,
+                        "expected load-aware-incast starts to be reproducible for a fixed "
+                        "seed/run");
+    }
+
+    auto incastMeanScenario = scenario;
+    incastMeanScenario.epochDuration = Seconds(1);
+    incastMeanScenario.epochs[0].stopTime = Seconds(1);
+    incastMeanScenario.epochs[0].rateGbps =
+        std::vector<std::vector<double>>(3, std::vector<double>(3, 0.0));
+    incastMeanScenario.epochs[0].rateGbps[0][2] = 1.0;
+
+    ns3::RngSeedManager::SetSeed(1);
+    ns3::RngSeedManager::SetRun(1);
+    const auto onePlanIncast =
+        ns3::hb::BuildRandomizedUdpMatrixFlowPlans(incastMeanScenario,
+                                                   1000,
+                                                   1.0,
+                                                   100.0,
+                                                   Seconds(0),
+                                                   Seconds(1),
+                                                   ns3::hb::MatrixFlowStartMode::LOAD_AWARE_INCAST,
+                                                   TimeStep(0),
+                                                   100.0);
+
+    incastMeanScenario.epochs[0].rateGbps[1][2] = 1.0;
+    ns3::RngSeedManager::SetSeed(1);
+    ns3::RngSeedManager::SetRun(1);
+    const auto twoPlanIncast =
+        ns3::hb::BuildRandomizedUdpMatrixFlowPlans(incastMeanScenario,
+                                                   1000,
+                                                   1.0,
+                                                   100.0,
+                                                   Seconds(0),
+                                                   Seconds(1),
+                                                   ns3::hb::MatrixFlowStartMode::LOAD_AWARE_INCAST,
+                                                   TimeStep(0),
+                                                   100.0);
+    NS_ABORT_MSG_IF(onePlanIncast.size() != 1 || twoPlanIncast.size() != 2,
+                    "expected one-plan and two-plan incast comparisons");
+    NS_ABORT_MSG_IF(onePlanIncast[0].startTime <= Seconds(0) ||
+                        twoPlanIncast[0].startTime <= Seconds(0),
+                    "expected positive incast samples inside the safe windows");
+    const double oneSafeWindowSeconds = 1.0 - 0.01;
+    const double twoSafeWindowSeconds = 1.0 - 0.02;
+    NS_ABORT_MSG_IF(std::abs(twoPlanIncast[0].startTime.GetSeconds() /
+                                 onePlanIncast[0].startTime.GetSeconds() -
+                             twoSafeWindowSeconds / oneSafeWindowSeconds) >
+                        1e-8,
+                    "expected load-aware-incast offset to scale with the safe window: one="
+                        << onePlanIncast[0].startTime.GetSeconds() << " two="
+                        << twoPlanIncast[0].startTime.GetSeconds());
+    NS_ABORT_MSG_IF(twoPlanIncast[0].startTime != twoPlanIncast[1].startTime,
+                    "expected the destination plan count comparison to retain a shared start");
+
+    auto sameBytesIncastScenario = incastMeanScenario;
+    sameBytesIncastScenario.epochs[0].rateGbps[0][2] = 0.5;
+    sameBytesIncastScenario.epochs[0].rateGbps[1][2] = 0.5;
+    ns3::RngSeedManager::SetSeed(1);
+    ns3::RngSeedManager::SetRun(1);
+    const auto sameBytesTwoPlanIncast =
+        ns3::hb::BuildRandomizedUdpMatrixFlowPlans(sameBytesIncastScenario,
+                                                   1000,
+                                                   1.0,
+                                                   100.0,
+                                                   Seconds(0),
+                                                   Seconds(1),
+                                                   ns3::hb::MatrixFlowStartMode::LOAD_AWARE_INCAST,
+                                                   TimeStep(0),
+                                                   100.0);
+    NS_ABORT_MSG_IF(sameBytesTwoPlanIncast.size() != 2,
+                    "expected two flows for the same-byte incast comparison");
+    NS_ABORT_MSG_IF(sameBytesTwoPlanIncast[0].startTime != onePlanIncast[0].startTime,
+                    "expected equal batch bytes to produce the same incast offset");
+    NS_ABORT_MSG_IF(sameBytesTwoPlanIncast[0].startTime != sameBytesTwoPlanIncast[1].startTime,
+                    "expected equal-byte incast flows to share one start time");
+
     ns3::RngSeedManager::SetSeed(originalSeed);
     ns3::RngSeedManager::SetRun(originalRun);
 }
@@ -432,6 +573,7 @@ main(int argc, char* argv[])
     if (plannerSelfTest)
     {
         RunMatrixPlannerSelfTest();
+        RunMatrixCapacityToleranceSelfTest();
         RunTrafficMatrixPortReductionSelfTest();
         return 0;
     }
