@@ -35,7 +35,7 @@ TrafficManagerConfig::TrafficManagerConfig()
       enablePerVoqBandwidthWeight(false),
       themisVariant(ThemisVariant::LEGACY),
       themisPortwiseSwapOutAlpha(4.0),
-      themisPortwiseSwapInAlpha(0.25),
+      themisPortwiseSwapInAlpha(0.125),
       schedulerHierarchy(ScheduleHierarchy::DEFAULT)
 {
     NS_LOG_FUNCTION(this);

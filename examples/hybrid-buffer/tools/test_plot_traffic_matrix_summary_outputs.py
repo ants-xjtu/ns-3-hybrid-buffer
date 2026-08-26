@@ -169,7 +169,32 @@ class TrafficMatrixSummaryOutputsTest(unittest.TestCase):
                     )
             self.assertFalse(list(across_output.rglob("*.csv")))
 
-    def test_ablation_validates_cube_and_builds_independent_tasks(self):
+    def test_merge_summary_rows_reads_only_bm_summary(self):
+        module = load_module()
+        with TemporaryDirectory() as temporary:
+            data_root = Path(temporary) / "data"
+            write_load(data_root, "50G-20%")
+            load_dir = data_root / "50G-20%"
+            write_csv(
+                load_dir / "epoch-summary.csv",
+                ("bm", "load_percent", "total_dropped_pkts"),
+                [
+                    {"bm": "dt", "load_percent": 20, "total_dropped_pkts": 999},
+                    {"bm": "bbm", "load_percent": 20, "total_dropped_pkts": 999},
+                ],
+            )
+
+            rows = module.merge_summary_rows(data_root, ("dt", "bbm"))
+
+            self.assertEqual(len(rows), 2)
+            self.assertEqual({row["bm"] for row in rows}, {"dt", "bbm"})
+            self.assertNotIn("999", {row["total_dropped_pkts"] for row in rows})
+            self.assertEqual(
+                module.find_summary_files(load_dir),
+                [load_dir / "bm-summary.csv"],
+            )
+
+    def test_ablation_stages_build_independent_sibling_tasks(self):
         module = load_module()
         rows = [
             {
@@ -189,19 +214,72 @@ class TrafficMatrixSummaryOutputsTest(unittest.TestCase):
                 self.assertEqual(parallel, 3)
                 return []
 
+            root = Path(temporary)
+            group_root = root / "ablation-groups"
+            stacked_root = root / "stacked-area"
             with mock.patch.object(module, "_run_process_tasks", side_effect=fake_run):
-                module.run_ablation_stage(rows, Path(temporary), parallel=3)
-            self.assertEqual(len(captured), 3 * 4 * len(module.SUMMARY_PLOTS))
+                module.run_ablation_group_stage(rows, group_root, parallel=3)
+            pair_tasks = 3 * 4 * len(module.SUMMARY_PLOTS)
+            stacked_tasks = 6 * len(module.SUMMARY_PLOTS)
+            self.assertEqual(len(captured), pair_tasks)
             self.assertTrue(
                 all(
                     Path(str(task["output"])).is_absolute()
-                    and "ablation-groups" in Path(str(task["output"])).parts
+                    and group_root in Path(str(task["output"])).parents
                     for task in captured
                 )
             )
+            self.assertTrue(all("factor_order" not in task for task in captured))
+            captured.clear()
+            with mock.patch.object(module, "_run_process_tasks", side_effect=fake_run):
+                module.run_ablation_stacked_area_stage(rows, stacked_root, parallel=3)
+            self.assertEqual(len(captured), stacked_tasks)
+            self.assertTrue(
+                all(stacked_root in Path(str(task["output"])).parents for task in captured)
+            )
+            orders = {
+                module.ablation_plot_groups.order_label(task["factor_order"])
+                for task in captured
+                if "factor_order" in task
+            }
+            self.assertEqual(orders, {"ABC", "ACB", "BAC", "BCA", "CAB", "CBA"})
+            stacked_directories = {
+                Path(str(task["output"])).parent.name
+                for task in captured
+                if "factor_order" in task
+            }
+            self.assertEqual(
+                stacked_directories,
+                {
+                    "spill-bandwidth-aware-proactive",
+                    "spill-proactive-bandwidth-aware",
+                    "bandwidth-aware-spill-proactive",
+                    "bandwidth-aware-proactive-spill",
+                    "proactive-spill-bandwidth-aware",
+                    "proactive-bandwidth-aware-spill",
+                },
+            )
             missing = [row for row in rows if row["bm"] != "bbm"]
             with self.assertRaisesRegex(ValueError, r"complete 2\^3"):
-                module.run_ablation_stage(missing, Path(temporary), parallel=3)
+                module.run_ablation_stacked_area_stage(missing, stacked_root, parallel=3)
+
+    def test_ablation_cli_flags_select_distinct_sibling_directories(self):
+        module = load_module()
+        with TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            common = [
+                "--data-root",
+                str(root / "per-load-summary-data"),
+                "--across-load-output-dir",
+                str(root / "across-load-summary-plot"),
+            ]
+            groups = module.parse_args([*common, "--ablation-groups"])
+            stacked = module.parse_args([*common, "--ablation-stacked-area"])
+
+        self.assertEqual(groups.stages, ["ablation-groups"])
+        self.assertEqual(stacked.stages, ["ablation-stacked-area"])
+        self.assertEqual(groups.ablation_groups_output_dir, root / "ablation-groups")
+        self.assertEqual(stacked.ablation_stacked_area_output_dir, root / "stacked-area")
 
 
 if __name__ == "__main__":

@@ -166,6 +166,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         choices=sorted(TIME_UNITS.keys()),
         help="Unit used on the y-axis.",
     )
+    parser.add_argument(
+        "--bar-chart",
+        action="store_true",
+        help="Plot grouped bar charts instead of line charts.",
+    )
     args = parser.parse_args(argv)
     args.results_dir = (
         args.results_dir_flag
@@ -395,6 +400,7 @@ def plot_metric(
     metric_spec: dict[str, str],
     output_png: Path,
     time_unit: str,
+    bar_chart: bool = False,
 ) -> Path:
     if not rows:
         raise ValueError("no summary rows supplied")
@@ -402,6 +408,7 @@ def plot_metric(
     time_scale, time_unit_label = TIME_UNITS[time_unit]
     scenarios = sorted({str(row["scenario"]) for row in rows}, key=natural_sort_key)
     rx_ticks = sorted({int(row["rx_size_mb"]) for row in rows})
+    tick_positions = {rx_size_mb: index for index, rx_size_mb in enumerate(rx_ticks)}
 
     fig, axes = plt.subplots(
         nrows=len(scenarios),
@@ -417,29 +424,45 @@ def plot_metric(
     field = metric_spec["field"]
     for axis, scenario in zip(axes, scenarios, strict=True):
         scenario_rows = [row for row in rows if str(row["scenario"]) == scenario]
-        for bm in sorted({str(row["bm"]) for row in scenario_rows}, key=bm_sort_key):
+        scenario_bms = sorted({str(row["bm"]) for row in scenario_rows}, key=bm_sort_key)
+        bar_width = 0.8 / max(1, len(scenario_bms))
+        for bm_index, bm in enumerate(scenario_bms):
             bm_rows = sorted(
                 [row for row in scenario_rows if str(row["bm"]) == bm],
                 key=lambda row: int(row["rx_size_mb"]),
             )
             x_values = [int(row["rx_size_mb"]) for row in bm_rows]
             y_values = [float(row[field]) / time_scale for row in bm_rows]
-            (line,) = axis.plot(
-                x_values,
-                y_values,
-                linewidth=1.8,
-                markersize=7,
-                label=bm_label(bm),
-                **bm_style(bm),
-            )
+            if bar_chart:
+                offset = (bm_index - (len(scenario_bms) - 1) / 2) * bar_width
+                bar_positions = [tick_positions[x_value] + offset for x_value in x_values]
+                artist = axis.bar(
+                    bar_positions,
+                    y_values,
+                    width=bar_width,
+                    label=bm_label(bm),
+                    color=bm_style(bm)["color"],
+                )
+            else:
+                (artist,) = axis.plot(
+                    x_values,
+                    y_values,
+                    linewidth=1.8,
+                    markersize=7,
+                    label=bm_label(bm),
+                    **bm_style(bm),
+                )
             label = bm_label(bm)
             if label not in legend_labels:
-                legend_handles.append(line)
+                legend_handles.append(artist)
                 legend_labels.append(label)
 
         axis.set_title(scenario)
         axis.set_ylabel(f"{metric_spec['ylabel']} ({time_unit_label})")
-        axis.set_xticks(rx_ticks, [f"{tick}MB" for tick in rx_ticks])
+        if bar_chart:
+            axis.set_xticks(range(len(rx_ticks)), [f"{tick}MB" for tick in rx_ticks])
+        else:
+            axis.set_xticks(rx_ticks, [f"{tick}MB" for tick in rx_ticks])
         axis.grid(True, linestyle=":", linewidth=0.8, alpha=0.7)
         axis.set_axisbelow(True)
 
@@ -490,8 +513,15 @@ def main(argv: list[str] | None = None) -> int:
     write_summary_csv(summary_rows, output_csv)
     print(f"[summary] {output_csv}")
     for metric_spec in METRIC_SPECS:
-        output_png = output_dir / f"{metric_spec['output_stem']}.png"
-        plot_path = plot_metric(summary_rows, metric_spec, output_png, args.time_unit)
+        chart_suffix = "-bar" if args.bar_chart else ""
+        output_png = output_dir / f"{metric_spec['output_stem']}{chart_suffix}.png"
+        plot_path = plot_metric(
+            summary_rows,
+            metric_spec,
+            output_png,
+            args.time_unit,
+            bar_chart=args.bar_chart,
+        )
         print(f"[plot] {plot_path}")
 
     return 0

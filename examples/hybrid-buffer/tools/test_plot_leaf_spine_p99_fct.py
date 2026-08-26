@@ -190,6 +190,12 @@ class PlotLeafSpineP99FctTest(unittest.TestCase):
 
         self.assertEqual(args.bm, ["dt", "bbm", "occamy"])
 
+    def test_parse_args_enables_bar_chart(self):
+        module = load_script_module()
+
+        self.assertFalse(module.parse_args(["results-dir"]).bar_chart)
+        self.assertTrue(module.parse_args(["results-dir", "--bar-chart"]).bar_chart)
+
     def test_bm_label_omits_directory_suffix(self):
         module = load_script_module()
 
@@ -326,6 +332,53 @@ class PlotLeafSpineP99FctTest(unittest.TestCase):
                     },
                 ],
             )
+
+    def test_main_writes_grouped_bar_chart_outputs(self):
+        module = load_script_module()
+        with tempfile.TemporaryDirectory() as tmpdir:
+            results_dir = Path(tmpdir) / "results"
+            output_dir = Path(tmpdir) / "analysis"
+            for message_size_mb in (128, 256):
+                self.write_run(
+                    results_dir,
+                    "alltoallv-g8-skew08",
+                    message_size_mb,
+                    "bbm",
+                    [1_000 * message_size_mb],
+                    [10_000 * message_size_mb],
+                )
+                self.write_run(
+                    results_dir,
+                    "alltoallv-g8-skew08",
+                    message_size_mb,
+                    "themis",
+                    [2_000 * message_size_mb],
+                    [20_000 * message_size_mb],
+                )
+
+            self.assertEqual(
+                module.main(
+                    [
+                        str(results_dir),
+                        "--output-dir",
+                        str(output_dir),
+                        "--min-message-size-mb",
+                        "128",
+                        "--max-message-size-mb",
+                        "256",
+                        "--bar-chart",
+                    ]
+                ),
+                0,
+            )
+
+            for metric in ("p99-fct", "avg-fct", "p99-cct", "avg-cct"):
+                self.assertTrue(
+                    (output_dir / f"leaf-spine-{metric}-vs-msgsize-bar.png").is_file()
+                )
+                self.assertTrue(
+                    (output_dir / f"leaf-spine-{metric}-vs-msgsize-bar.pdf").is_file()
+                )
 
 
 if __name__ == "__main__":

@@ -32,6 +32,7 @@ bash "$RUNNER" \
   --summary-parallel 3 \
   --auto-summary \
   --ablation-groups \
+  --ablation-stacked-area \
   --auto-flow-size-cdf \
   --auto-heatmap \
   --dry-run \
@@ -123,6 +124,11 @@ if grep -Fq -- "--ablation-groups" "$comparison_log"; then
   exit 1
 fi
 grep -Fq -- "--ablation-groups" "$ablation_log"
+if grep -Fq -- "--ablation-stacked-area" "$comparison_log"; then
+  echo "comparison pipeline unexpectedly received --ablation-stacked-area" >&2
+  exit 1
+fi
+grep -Fq -- "--ablation-stacked-area" "$ablation_log"
 
 build_log="$destination_root/build.log"
 if [[ ! -s "$build_log" ]]; then

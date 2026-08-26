@@ -123,6 +123,10 @@ class PlotTrafficMatrixSummaryTest(unittest.TestCase):
             self.assertFalse(module.parse_args().ablation_groups)
         with mock.patch.object(sys, "argv", [str(SCRIPT), "--ablation-groups"]):
             self.assertTrue(module.parse_args().ablation_groups)
+        with mock.patch.object(sys, "argv", [str(SCRIPT)]):
+            self.assertFalse(module.parse_args().ablation_stacked_area)
+        with mock.patch.object(sys, "argv", [str(SCRIPT), "--ablation-stacked-area"]):
+            self.assertTrue(module.parse_args().ablation_stacked_area)
 
     def test_main_reuses_collected_rows_for_ablation_groups(self):
         module = load_script_module()
@@ -145,6 +149,7 @@ class PlotTrafficMatrixSummaryTest(unittest.TestCase):
                 bm=["dt"],
                 log_level="ERROR",
                 ablation_groups=True,
+                ablation_stacked_area=False,
             )
             with (
                 mock.patch.object(module, "parse_args", return_value=args),
@@ -156,7 +161,7 @@ class PlotTrafficMatrixSummaryTest(unittest.TestCase):
 
             collect_rows.assert_called_once_with(args.results_root, args.test_name, args.bm)
             self.assertIs(captured["rows"], rows)
-            self.assertEqual(captured["output_dir"], output_dir)
+            self.assertEqual(captured["output_dir"], output_dir.parent / "ablation-groups")
             self.assertIs(captured["kwargs"]["plot_specs"], module.SUMMARY_PLOTS)
             self.assertTrue(callable(captured["kwargs"]["plot_metric"]))
             self.assertEqual(plot_metric.call_count, len(module.SUMMARY_PLOTS))

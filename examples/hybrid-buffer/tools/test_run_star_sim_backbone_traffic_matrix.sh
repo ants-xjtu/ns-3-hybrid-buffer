@@ -608,6 +608,7 @@ run_removed_group_hash_seed_test() {
 help_output=$(bash "$RUNNER" --help)
 grep -Fq -- '--auto-summary' <<< "$help_output"
 grep -Fq -- '--ablation-groups' <<< "$help_output"
+grep -Fq -- '--ablation-stacked-area' <<< "$help_output"
 grep -Fq -- '--auto-flow-size-cdf' <<< "$help_output"
 grep -Fq -- '--auto-heatmap' <<< "$help_output"
 grep -Fq -- '--reduction-method' <<< "$help_output"

@@ -669,21 +669,31 @@ def _metric_task(task: Mapping[str, Any]) -> str:
     return str(output)
 
 
-def _ablation_task(task: Mapping[str, Any]) -> list[str]:
+def _ablation_group_task(task: Mapping[str, Any]) -> list[str]:
     import ablation_plot_groups
     import plot_pcap_trace_drop_summary as common
 
-    # The helper writes output_dir.parent/ablation-groups.  Use a synthetic
-    # summary child so that this tree remains below the requested across-load
-    # directory and no CSV is produced.
-    output_dir = Path(task["output"]) / "summary"
     return [
         str(path)
         for path in ablation_plot_groups.write_ablation_group_plots(
             task["rows"],
-            output_dir,
+            Path(task["output"]),
             common.SUMMARY_PLOTS,
             common.plot_metric,
+        )
+    ]
+
+
+def _ablation_stacked_area_task(task: Mapping[str, Any]) -> list[str]:
+    import ablation_plot_groups
+    import plot_pcap_trace_drop_summary as common
+
+    return [
+        str(path)
+        for path in ablation_plot_groups.write_ablation_stacked_area_plots(
+            task["rows"],
+            Path(task["output"]),
+            common.SUMMARY_PLOTS,
         )
     ]
 
@@ -836,10 +846,29 @@ def run_across_load_stage(
     return rows
 
 
-def run_ablation_stage(rows: Sequence[Mapping[str, Any]], output_dir: Path) -> None:
+def run_ablation_group_stage(rows: Sequence[Mapping[str, Any]], output_dir: Path) -> None:
     if not rows:
         return
-    _run_process_tasks([{"rows": list(rows), "output": str(output_dir)}], _ablation_task, 1)
+    _run_process_tasks(
+        [{"rows": list(rows), "output": str(output_dir)}],
+        _ablation_group_task,
+        1,
+    )
+
+
+def run_ablation_stacked_area_stage(
+    rows: Sequence[Mapping[str, Any]], output_dir: Path
+) -> None:
+    if not rows:
+        return
+    _run_process_tasks(
+        [{"rows": list(rows), "output": str(output_dir)}],
+        _ablation_stacked_area_task,
+        1,
+    )
+
+
+run_ablation_stage = run_ablation_group_stage
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -857,6 +886,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--buffer-usage", action="store_true")
     parser.add_argument("--across-load", action="store_true")
     parser.add_argument("--ablation-groups", action="store_true")
+    parser.add_argument("--ablation-stacked-area", action="store_true")
     parser.add_argument("--group", default="summary")
     parser.add_argument("--scenario", default="pcap-trace")
     return parser
@@ -871,6 +901,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     bms = parse_bm_filter(args.bm)
     args.per_load_output_dir.mkdir(parents=True, exist_ok=True)
     args.across_load_output_dir.mkdir(parents=True, exist_ok=True)
+    ablation_groups_output_dir = args.across_load_output_dir.parent / "ablation-groups"
+    stacked_area_output_dir = args.across_load_output_dir.parent / "stacked-area"
     # Preserve one stable directory per discovered load even when an input
     # load has no optional trace/usage file to render.
     for load_dir in discover_load_dirs(args.data_dir):
@@ -884,6 +916,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             args.buffer_usage,
             args.across_load,
             args.ablation_groups,
+            args.ablation_stacked_area,
         )
     )
     if not selected:
@@ -943,7 +976,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             args.across_load_output_dir,
             elapsed_s,
         )
-    elif args.ablation_groups:
+    elif args.ablation_groups or args.ablation_stacked_area:
         # Ablation is a separate pipeline stage.  It needs the merged rows as
         # input, but must not render the regular across-load metric plots here:
         # the parent pipeline may run those stages independently and would
@@ -952,9 +985,11 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     if args.ablation_groups:
         started_at = time.monotonic()
-        _stage_line("ablation-groups", "start", args.group, args.scenario, args.across_load_output_dir)
+        _stage_line(
+            "ablation-groups", "start", args.group, args.scenario, ablation_groups_output_dir
+        )
         try:
-            run_ablation_stage(rows, args.across_load_output_dir)
+            run_ablation_group_stage(rows, ablation_groups_output_dir)
         except Exception as error:  # noqa: BLE001 - stage boundary must report failure
             elapsed_s = f"{time.monotonic() - started_at:.3f}"
             _stage_line(
@@ -962,7 +997,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 "failed",
                 args.group,
                 args.scenario,
-                args.across_load_output_dir,
+                ablation_groups_output_dir,
                 elapsed_s,
             )
             LOGGER.error("summary plot stage ablation-groups failed: %s", error)
@@ -973,7 +1008,39 @@ def main(argv: Sequence[str] | None = None) -> int:
             "done",
             args.group,
             args.scenario,
-            args.across_load_output_dir,
+            ablation_groups_output_dir,
+            elapsed_s,
+        )
+    if args.ablation_stacked_area:
+        started_at = time.monotonic()
+        _stage_line(
+            "ablation-stacked-area",
+            "start",
+            args.group,
+            args.scenario,
+            stacked_area_output_dir,
+        )
+        try:
+            run_ablation_stacked_area_stage(rows, stacked_area_output_dir)
+        except Exception as error:  # noqa: BLE001 - stage boundary must report failure
+            elapsed_s = f"{time.monotonic() - started_at:.3f}"
+            _stage_line(
+                "ablation-stacked-area",
+                "failed",
+                args.group,
+                args.scenario,
+                stacked_area_output_dir,
+                elapsed_s,
+            )
+            LOGGER.error("summary plot stage ablation-stacked-area failed: %s", error)
+            return 1
+        elapsed_s = f"{time.monotonic() - started_at:.3f}"
+        _stage_line(
+            "ablation-stacked-area",
+            "done",
+            args.group,
+            args.scenario,
+            stacked_area_output_dir,
             elapsed_s,
         )
     return 0

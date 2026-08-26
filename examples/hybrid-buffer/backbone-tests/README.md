@@ -388,6 +388,18 @@ Flow start offsets are selected with `--flow-start-mode`:
 - `--auto-flow-size-cdf` enables flow-size CDF data and plots.
 - `--auto-heatmap` enables traffic-heatmap data and plots.
 
+For the complete three-module ablation cube, `--ablation-groups` writes only
+the controlled off/on comparisons below `<scenario-output>/ablation-groups/`.
+`--ablation-stacked-area` independently writes the overlaid filled-area plots
+below `<scenario-output>/stacked-area/<module-order>/`.  Both roots are siblings
+of `<scenario-output>/across-load-summary-plot/`.  The module-order directory
+uses concrete names, such as `spill-bandwidth-aware-proactive`.  Every stacked
+figure keeps load on the x-axis and the original metric and units on the y-axis.
+For every metric, each original BM curve is filled independently from zero with
+a translucent area. Its upper boundary therefore remains the original metric
+curve, no BM is hard-coded as the bottom layer, and crossing curves remain
+visible in the same overlaid-area form.
+
 These flags request post-simulation analysis; they do not change which BM/load
 simulations run. After all selected BM/load simulations finish, the runner uses
 separate summary phases:
@@ -397,7 +409,8 @@ separate summary phases:
    `<scenario-output>/per-load-summary-data/<load>/`.
 2. After every data worker finishes, all requested plot substages start
    concurrently: flow-size CDF, traffic heatmap/hotspot, congested VOQ,
-   across-load metrics, and optional ablation groups. Each substage uses
+   across-load metrics, optional ablation groups, and optional stacked-area
+   ablation plots. Each substage uses
    `--summary-parallel` for its own load/metric workers.
 3. Per-load plots contain PNG/PDF files only below
    `<scenario-output>/per-load-summary-plot/<load>/`. Buffer usage remains in
@@ -412,6 +425,7 @@ Each plot substage writes a separate log below
 - `plot-congested-voq.log`
 - `plot-across-load.log`
 - `plot-ablation-groups.log` when requested
+- `plot-ablation-stacked-area.log` when requested
 
 Every completed or failed stage prints its wall-clock duration to the terminal
 as `elapsed_s=<seconds>`, with millisecond precision. Concurrent plot

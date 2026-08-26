@@ -228,7 +228,7 @@ class SummaryPlotOutputsTest(unittest.TestCase):
                 logs, r"\[stage:summary-plot-across-load\].*status=done elapsed_s=\d+\.\d{3}"
             )
 
-    def test_ablation_only_merges_rows_without_across_load_metric_stage(self) -> None:
+    def test_ablation_flags_run_independent_sibling_stages(self) -> None:
         with TemporaryDirectory() as temporary:
             root = Path(temporary)
             data_dir, per_dir, across_dir = root / "data", root / "per", root / "across"
@@ -236,8 +236,10 @@ class SummaryPlotOutputsTest(unittest.TestCase):
                 write_load_fixture(data_dir, load, with_plot_inputs=False)
 
             with mock.patch.object(summary, "run_across_load_stage") as across_stage, mock.patch.object(
-                summary, "run_ablation_stage"
-            ) as ablation_stage:
+                summary, "run_ablation_group_stage"
+            ) as group_stage, mock.patch.object(
+                summary, "run_ablation_stacked_area_stage"
+            ) as stacked_stage:
                 result, logs = self.invoke(data_dir, per_dir, across_dir, "--ablation-groups")
 
             self.assertEqual(result, 0)
@@ -245,7 +247,9 @@ class SummaryPlotOutputsTest(unittest.TestCase):
             self.assertTrue(across_dir.is_dir())
             self.assertFalse(list(across_dir.rglob("*.csv")))
             across_stage.assert_not_called()
-            ablation_stage.assert_called_once()
+            group_stage.assert_called_once()
+            self.assertEqual(group_stage.call_args.args[1], root / "ablation-groups")
+            stacked_stage.assert_not_called()
             self.assertFalse(
                 any((across_dir / spec["output_png"]).exists() for spec in summary.SUMMARY_PLOTS)
             )
@@ -257,6 +261,21 @@ class SummaryPlotOutputsTest(unittest.TestCase):
                 logs,
                 r"\[stage:summary-plot-ablation-groups\].*status=done elapsed_s=\d+\.\d{3}",
             )
+
+            with mock.patch.object(
+                summary, "run_ablation_group_stage"
+            ) as second_group_stage, mock.patch.object(
+                summary, "run_ablation_stacked_area_stage"
+            ) as second_stacked_stage:
+                result, logs = self.invoke(
+                    data_dir, per_dir, across_dir, "--ablation-stacked-area"
+                )
+            self.assertEqual(result, 0)
+            second_group_stage.assert_not_called()
+            second_stacked_stage.assert_called_once()
+            self.assertEqual(second_stacked_stage.call_args.args[1], root / "stacked-area")
+            self.assertNotIn("[stage:summary-plot-ablation-groups]", logs)
+            self.assertIn("[stage:summary-plot-ablation-stacked-area]", logs)
 
 if __name__ == "__main__":
     unittest.main()

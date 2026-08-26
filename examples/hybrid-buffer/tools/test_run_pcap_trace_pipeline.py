@@ -67,6 +67,7 @@ def make_args(module, tmp: Path, **overrides):
         "aggregate": False,
         "auto_summary": False,
         "ablation_groups": False,
+        "ablation_stacked_area": False,
         "auto_flow_size_cdf": False,
         "auto_heatmap": False,
         "postprocess": False,
@@ -207,6 +208,7 @@ class RunPcapTracePipelineTest(unittest.TestCase):
         self.assertFalse(hasattr(args, "ablation"))
         self.assertFalse(args.auto_summary)
         self.assertFalse(args.ablation_groups)
+        self.assertFalse(args.ablation_stacked_area)
         self.assertFalse(args.auto_flow_size_cdf)
         self.assertFalse(args.auto_heatmap)
 
@@ -216,6 +218,7 @@ class RunPcapTracePipelineTest(unittest.TestCase):
             "run_pcap_trace_pipeline.py",
             "--auto-summary",
             "--ablation-groups",
+            "--ablation-stacked-area",
             "--auto-flow-size-cdf",
             "--auto-heatmap",
             "--summary-parallel",
@@ -226,6 +229,7 @@ class RunPcapTracePipelineTest(unittest.TestCase):
 
         self.assertTrue(args.auto_summary)
         self.assertTrue(args.ablation_groups)
+        self.assertTrue(args.ablation_stacked_area)
         self.assertTrue(args.auto_flow_size_cdf)
         self.assertTrue(args.auto_heatmap)
         self.assertEqual(args.summary_parallel, 3)
@@ -412,6 +416,8 @@ class RunPcapTracePipelineTest(unittest.TestCase):
                 bm=["bbm", "occamy"],
                 summary_parallel=4,
                 auto_summary=True,
+                ablation_groups=True,
+                ablation_stacked_area=True,
                 auto_flow_size_cdf=True,
                 auto_heatmap=True,
             )
@@ -440,6 +446,8 @@ class RunPcapTracePipelineTest(unittest.TestCase):
                     ("heatmap", "--heatmap"),
                     ("congested-voq", "--congested-voq"),
                     ("across-load", "--across-load"),
+                    ("ablation-groups", "--ablation-groups"),
+                    ("ablation-stacked-area", "--ablation-stacked-area"),
                 ],
             )
             plot_cmd = module.build_summary_plot_command(args, "--flow-size-cdf")

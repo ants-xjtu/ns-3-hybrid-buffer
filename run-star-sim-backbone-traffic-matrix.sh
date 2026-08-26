@@ -59,6 +59,7 @@ ENABLE_TRACING="1"
 PREPARE_ONLY="0"
 AUTO_SUMMARY="0"
 ABLATION_GROUPS="0"
+ABLATION_STACKED_AREA="0"
 AUTO_FLOW_SIZE_CDF="0"
 AUTO_HEATMAP="0"
 PARALLEL="2"
@@ -144,6 +145,7 @@ Options:
   --prepare-only 0|1        Generate missing matrix files without running ns-3. Default: $PREPARE_ONLY
   --auto-summary            Generate overall summary plots after successful runs.
   --ablation-groups         Add controlled 2^3 ablation-group plots to summary output.
+  --ablation-stacked-area   Add incremental stacked-area ablation plots to summary output.
   --auto-flow-size-cdf      Generate flow-size CDF plots after successful runs.
   --auto-heatmap            Generate scenario traffic-matrix heatmaps and hotspot plots.
   --parallel N              Maximum concurrent ns-3 cases for the current kind across loads,
@@ -350,6 +352,10 @@ while [[ $# -gt 0 ]]; do
       ABLATION_GROUPS="1"
       shift
       ;;
+    --ablation-stacked-area)
+      ABLATION_STACKED_AREA="1"
+      shift
+      ;;
     --auto-flow-size-cdf)
       AUTO_FLOW_SIZE_CDF="1"
       shift
@@ -413,6 +419,14 @@ if [[ "$ABLATION_GROUPS" == "1" && "$AUTO_SUMMARY" != "1" ]]; then
 fi
 if [[ "$ABLATION_GROUPS" == "1" && "$RUN_MODE" == "comparison" ]]; then
   echo "--ablation-groups requires --run-mode ablation or all" >&2
+  exit 1
+fi
+if [[ "$ABLATION_STACKED_AREA" == "1" && "$AUTO_SUMMARY" != "1" ]]; then
+  echo "--ablation-stacked-area requires --auto-summary" >&2
+  exit 1
+fi
+if [[ "$ABLATION_STACKED_AREA" == "1" && "$RUN_MODE" == "comparison" ]]; then
+  echo "--ablation-stacked-area requires --run-mode ablation or all" >&2
   exit 1
 fi
 
@@ -791,7 +805,7 @@ print_terminal_stage() {
 }
 
 print_experiment_info() {
-  printf '[info] experiment=traffic-matrix run_mode=%s kinds=%s comparison_bms=%s ablation_bms=%s loads=%s port_rate_gbps=%s port_count=%s reduction_method=%s matrix_mode=%s group_hash_mode=%s group_hash_buckets=%s split_alpha=%s split_selection=%s epoch_duration_us=%s epochs_per_output=%s aggregate_epochs=%s aggregate_epoch_count=%s epoch_sample_count=%s epoch_selection_strategies=%s rng_seed=%s rng_run=%s flow_start_mode=%s flow_start_value_us=%s tracing=%s prepare_only=%s auto_summary=%s ablation_groups=%s auto_flow_size_cdf=%s auto_heatmap=%s parallel=%s matrix_prepare_parallel=%s summary_parallel=%s\n' \
+  printf '[info] experiment=traffic-matrix run_mode=%s kinds=%s comparison_bms=%s ablation_bms=%s loads=%s port_rate_gbps=%s port_count=%s reduction_method=%s matrix_mode=%s group_hash_mode=%s group_hash_buckets=%s split_alpha=%s split_selection=%s epoch_duration_us=%s epochs_per_output=%s aggregate_epochs=%s aggregate_epoch_count=%s epoch_sample_count=%s epoch_selection_strategies=%s rng_seed=%s rng_run=%s flow_start_mode=%s flow_start_value_us=%s tracing=%s prepare_only=%s auto_summary=%s ablation_groups=%s ablation_stacked_area=%s auto_flow_size_cdf=%s auto_heatmap=%s parallel=%s matrix_prepare_parallel=%s summary_parallel=%s\n' \
     "$RUN_MODE" \
     "$(join_csv "${kinds_to_run[@]}")" \
     "$(join_csv "${comparison_bms[@]}")" \
@@ -819,6 +833,7 @@ print_experiment_info() {
     "$PREPARE_ONLY" \
     "$AUTO_SUMMARY" \
     "$ABLATION_GROUPS" \
+    "$ABLATION_STACKED_AREA" \
     "$AUTO_FLOW_SIZE_CDF" \
     "$AUTO_HEATMAP" \
     "$PARALLEL" \
@@ -2851,6 +2866,8 @@ run_kind_data_and_plots() {
   local data_root
   local per_load_output_dir
   local across_load_output_dir
+  local ablation_groups_output_dir
+  local stacked_area_output_dir
   local log_dir
   local stage
   local -a plot_stages=()
@@ -2885,10 +2902,18 @@ run_kind_data_and_plots() {
       data_root="$results_root/per-load-summary-data"
       per_load_output_dir="$results_root/per-load-summary-plot"
       across_load_output_dir="$results_root/across-load-summary-plot"
+      ablation_groups_output_dir="$results_root/ablation-groups"
+      stacked_area_output_dir="$results_root/stacked-area"
       log_dir="$results_root/summary-stage-logs"
       # Plot outputs are stage-owned as well; remove obsolete load/metric
       # files before concurrent plot workers create the current run's set.
       rm -rf -- "$per_load_output_dir" "$across_load_output_dir"
+      if [[ "$ABLATION_GROUPS" == "1" && "$run_group" == "ablation" ]]; then
+        rm -rf -- "$ablation_groups_output_dir"
+      fi
+      if [[ "$ABLATION_STACKED_AREA" == "1" && "$run_group" == "ablation" ]]; then
+        rm -rf -- "$stacked_area_output_dir"
+      fi
       mkdir -p "$per_load_output_dir" "$across_load_output_dir"
       if [[ "$AUTO_FLOW_SIZE_CDF" == "1" ]]; then
         plot_stages+=(flow-size-cdf)
@@ -2924,7 +2949,7 @@ run_kind_data_and_plots() {
         plot_logs+=("$log_dir/plot-across-load.log")
       fi
       if [[ "$ABLATION_GROUPS" == "1" && "$run_group" == "ablation" ]]; then
-        plot_stages+=(ablation)
+        plot_stages+=(ablation-groups)
         plot_kinds+=("$kind")
         plot_strategies+=("$selection_strategy")
         plot_groups+=("$run_group")
@@ -2932,7 +2957,18 @@ run_kind_data_and_plots() {
         plot_data_roots+=("$data_root")
         plot_per_load+=("$per_load_output_dir")
         plot_across_load+=("$across_load_output_dir")
-        plot_logs+=("$log_dir/plot-ablation.log")
+        plot_logs+=("$log_dir/plot-ablation-groups.log")
+      fi
+      if [[ "$ABLATION_STACKED_AREA" == "1" && "$run_group" == "ablation" ]]; then
+        plot_stages+=(ablation-stacked-area)
+        plot_kinds+=("$kind")
+        plot_strategies+=("$selection_strategy")
+        plot_groups+=("$run_group")
+        plot_roots+=("$results_root")
+        plot_data_roots+=("$data_root")
+        plot_per_load+=("$per_load_output_dir")
+        plot_across_load+=("$across_load_output_dir")
+        plot_logs+=("$log_dir/plot-ablation-stacked-area.log")
       fi
     done
   done
@@ -3048,6 +3084,7 @@ write_run_configuration() {
     echo "prepare_only=$PREPARE_ONLY"
     echo "auto_summary=$AUTO_SUMMARY"
     echo "ablation_groups=$ABLATION_GROUPS"
+    echo "ablation_stacked_area=$ABLATION_STACKED_AREA"
     echo "auto_flow_size_cdf=$AUTO_FLOW_SIZE_CDF"
     echo "auto_heatmap=$AUTO_HEATMAP"
     echo "parallel_scenario_pipelines=$PARALLEL"

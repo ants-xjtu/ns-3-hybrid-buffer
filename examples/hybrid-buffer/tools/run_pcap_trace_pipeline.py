@@ -476,6 +476,11 @@ def parse_args() -> argparse.Namespace:
         help="Generate controlled ablation-group plots from the collected summary rows",
     )
     parser.add_argument(
+        "--ablation-stacked-area",
+        action="store_true",
+        help="Generate incremental stacked-area ablation plots from the collected summary rows",
+    )
+    parser.add_argument(
         "--auto-flow-size-cdf",
         action="store_true",
         help="Automatically render the flow-size CDF after simulations complete",
@@ -562,6 +567,8 @@ def validate_args(args: argparse.Namespace) -> None:
         raise ValueError("default-traffic-class must be non-negative")
     if args.ablation_groups and not args.auto_summary:
         raise ValueError("--ablation-groups requires --auto-summary")
+    if args.ablation_stacked_area and not args.auto_summary:
+        raise ValueError("--ablation-stacked-area requires --auto-summary")
     if traffic_mode_for(args) == "source-destination" and not args.skip_generate:
         packet_input = getattr(args, "packet_input", None)
         if packet_input is None:
@@ -744,6 +751,8 @@ def requested_summary_plot_stages(args: argparse.Namespace) -> list[tuple[str, s
         )
     if args.ablation_groups:
         stages.append(("ablation-groups", "--ablation-groups"))
+    if args.ablation_stacked_area:
+        stages.append(("ablation-stacked-area", "--ablation-stacked-area"))
     return stages
 
 

@@ -81,19 +81,40 @@ BM_STYLES = {
 
 def add_compact_legend(fig, ax) -> None:
     handles, labels = ax.get_legend_handles_labels()
-    if handles:
-        fig.legend(
+    if not handles:
+        fig.tight_layout(pad=1.4)
+        return
+
+    fig.canvas.draw()
+    axes_bbox = ax.get_window_extent()
+    for columns in range(min(3, len(handles)), 0, -1):
+        legend = ax.legend(
             handles,
             labels,
-            loc="lower center",
-            bbox_to_anchor=(0.5, 0.01),
-            ncol=min(3, len(handles)),
+            loc="best",
+            ncol=columns,
             frameon=True,
-            fontsize="small",
+            fontsize="x-small",
         )
-        fig.tight_layout(rect=(0, 0.17, 1, 1), pad=1.4)
-    else:
-        fig.tight_layout(pad=1.4)
+        fig.canvas.draw()
+        legend_bbox = legend.get_window_extent()
+        width_ratio = legend_bbox.width / axes_bbox.width
+        height_ratio = legend_bbox.height / axes_bbox.height
+        if width_ratio <= 0.55 and height_ratio <= 0.50 and width_ratio * height_ratio <= 0.22:
+            fig.tight_layout(pad=1.4)
+            return
+        legend.remove()
+
+    fig.legend(
+        handles,
+        labels,
+        loc="lower center",
+        bbox_to_anchor=(0.5, 0.01),
+        ncol=min(3, len(handles)),
+        frameon=True,
+        fontsize="x-small",
+    )
+    fig.tight_layout(rect=(0, 0.17, 1, 1), pad=1.4)
 
 
 USAGE_SPECS = {
@@ -560,6 +581,11 @@ def parse_args() -> argparse.Namespace:
         "--ablation-groups",
         action="store_true",
         help="Write the three-factor ablation group plots from the collected summary rows.",
+    )
+    parser.add_argument(
+        "--ablation-stacked-area",
+        action="store_true",
+        help="Write incremental stacked-area ablation plots from the collected summary rows.",
     )
 
     parser.add_argument(
@@ -1164,9 +1190,15 @@ def main() -> int:
     if getattr(args, "ablation_groups", False):
         ablation_plot_groups.write_ablation_group_plots(
             rows,
-            args.output_dir,
+            args.output_dir.parent / "ablation-groups",
             SUMMARY_PLOTS,
             plot_metric,
+        )
+    if getattr(args, "ablation_stacked_area", False):
+        ablation_plot_groups.write_ablation_stacked_area_plots(
+            rows,
+            args.output_dir.parent / "stacked-area",
+            SUMMARY_PLOTS,
         )
     LOGGER.info("Finished pcap-trace summary for %s", args.results_root)
     print(f"Wrote summary CSV to {output_csv}")

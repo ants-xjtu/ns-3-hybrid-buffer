@@ -17,7 +17,8 @@ and ablation pairs are independent tasks.
 
 The command accepts either ``--stage NAME`` or the stage flags used by the
 backbone runners.  The supported stages are ``flow-size-cdf``, ``heatmap``
-(including hotspot output), ``across-load``, and ``ablation``.
+(including hotspot output), ``across-load``, ``ablation-groups``, and
+``ablation-stacked-area``.
 """
 
 from __future__ import annotations
@@ -146,7 +147,7 @@ SUMMARY_PLOTS = (
     },
 )
 
-SUMMARY_NAMES = {"bm-summary.csv", "traffic-matrix-summary.csv", "summary.csv"}
+BM_SUMMARY_NAME = "bm-summary.csv"
 FLOW_CDF_NAME = "flow-size-cdf.csv"
 MATRIX_NAME = "traffic-demand-matrix.csv"
 HOTSPOT_NAME = "hotspot-share-distribution.csv"
@@ -155,7 +156,13 @@ RATE_LOAD_RE = re.compile(
     r"(?P<rate>[0-9]+(?:\.[0-9]+)?)G-(?P<load>[0-9]+(?:\.[0-9]+)?)%",
     re.IGNORECASE,
 )
-STAGES = ("flow-size-cdf", "heatmap", "across-load", "ablation")
+STAGES = (
+    "flow-size-cdf",
+    "heatmap",
+    "across-load",
+    "ablation-groups",
+    "ablation-stacked-area",
+)
 
 
 def parse_bm_filter(value: str | Sequence[str] | None) -> list[str]:
@@ -244,16 +251,10 @@ def _infer_bm(path: Path, row: Mapping[str, Any]) -> str | None:
 
 
 def find_summary_files(load_dir: Path) -> list[Path]:
-    """Find only summary CSVs; never treat CDF/heatmap data as summary rows."""
+    """Find the single BM-level summary used by across-load plots."""
 
-    files = []
-    for path in sorted(load_dir.rglob("*.csv")):
-        name = path.name.lower()
-        if name in SUMMARY_NAMES:
-            files.append(path)
-        elif name.endswith("-summary.csv") and name != "flow-size-summary.csv":
-            files.append(path)
-    return files
+    path = _find_named_file(load_dir, BM_SUMMARY_NAME)
+    return [] if path is None else [path]
 
 
 def _coerce_load(row: Mapping[str, Any], load_dir: Path) -> float | None:
@@ -269,7 +270,7 @@ def _coerce_load(row: Mapping[str, Any], load_dir: Path) -> float | None:
 
 
 def merge_summary_rows(data_dir: Path, bms: Sequence[str] | None = None) -> list[dict[str, Any]]:
-    """Read per-load summary CSVs into rows without writing a merged CSV."""
+    """Read each load's ``bm-summary.csv`` without writing a merged CSV."""
 
     selected = set(BMS if bms is None else bms)
     merged: list[dict[str, Any]] = []
@@ -339,6 +340,24 @@ def _metric_task(task: Mapping[str, Any]) -> str:
     output = Path(task["output"])
     rows = _normalize_plot_rows(task["rows"])
     output.parent.mkdir(parents=True, exist_ok=True)
+    factor_order = task.get("factor_order")
+    if factor_order is not None:
+        plotted = ablation_plot_groups.plot_incremental_stacked_metric(
+            rows,
+            str(task["metric"]),
+            output,
+            str(task["title"]),
+            str(task["ylabel"]),
+            tuple(str(factor) for factor in factor_order),
+            float(task.get("scale", 1.0)),
+            str(task.get("scenario", DEFAULT_SCENARIO)),
+        )
+        if not plotted:
+            raise ValueError(
+                f"no complete per-load ablation path for {task['metric']!r} "
+                f"and order {tuple(factor_order)!r}"
+            )
+        return str(output)
     common.plot_metric(
         rows,
         str(task["metric"]),
@@ -784,13 +803,13 @@ def _validate_ablation_rows(rows: Sequence[Mapping[str, Any]]) -> None:
         )
 
 
-def run_ablation_stage(
+def run_ablation_group_stage(
     rows: Sequence[Mapping[str, Any]],
     output_dir: Path,
     parallel: int,
     scenario: str = DEFAULT_SCENARIO,
 ) -> None:
-    """Render factor/pair/metric tasks independently with bounded workers."""
+    """Render pairwise ablation-group tasks with bounded workers."""
 
     _validate_ablation_rows(rows)
     tasks: list[dict[str, Any]] = []
@@ -799,12 +818,7 @@ def run_ablation_stage(
         for context in ablation_plot_groups.CONTEXT_BITS:
             pair = pairs_by_factor[factor][context]
             pair_rows = [row for row in rows if str(row.get("bm", "")).lower() in pair]
-            pair_dir = (
-                output_dir
-                / "ablation-groups"
-                / factor
-                / ablation_plot_groups.pair_label(pair)
-            )
+            pair_dir = output_dir / factor / ablation_plot_groups.pair_label(pair)
             for spec in _metric_specs():
                 metric = str(spec["metric"])
                 metric_rows = [row for row in pair_rows if _metric_present(row, metric)]
@@ -822,6 +836,43 @@ def run_ablation_stage(
                     }
                 )
     _run_process_tasks(tasks, _metric_task, parallel)
+
+
+def run_ablation_stacked_area_stage(
+    rows: Sequence[Mapping[str, Any]],
+    output_dir: Path,
+    parallel: int,
+    scenario: str = DEFAULT_SCENARIO,
+) -> None:
+    """Render the six incremental stacked-area orders with bounded workers."""
+
+    _validate_ablation_rows(rows)
+    tasks: list[dict[str, Any]] = []
+    for order in ablation_plot_groups.factor_orders():
+        stacked_dir = output_dir / ablation_plot_groups.order_directory_name(order)
+        path = ablation_plot_groups.incremental_bm_path(order)
+        path_rows = [row for row in rows if str(row.get("bm", "")).lower() in path]
+        for spec in _metric_specs():
+            metric = str(spec["metric"])
+            metric_rows = [row for row in path_rows if _metric_present(row, metric)]
+            if not metric_rows:
+                continue
+            tasks.append(
+                {
+                    "rows": metric_rows,
+                    "metric": metric,
+                    "output": str(stacked_dir / str(spec["output_png"])),
+                    "title": str(spec["title"]),
+                    "ylabel": str(spec["ylabel"]),
+                    "scale": float(spec.get("scale", 1.0)),
+                    "scenario": scenario,
+                    "factor_order": order,
+                }
+            )
+    _run_process_tasks(tasks, _metric_task, parallel)
+
+
+run_ablation_stage = run_ablation_group_stage
 
 
 def _stage_line(
@@ -875,7 +926,13 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
     )
     parser.add_argument("--across-load", action="store_true")
-    parser.add_argument("--ablation", "--ablation-groups", dest="ablation", action="store_true")
+    parser.add_argument(
+        "--ablation",
+        "--ablation-groups",
+        dest="ablation_groups",
+        action="store_true",
+    )
+    parser.add_argument("--ablation-stacked-area", action="store_true")
     parser.add_argument("--group", default="summary")
     parser.add_argument("--scenario", default=DEFAULT_SCENARIO)
     parser.add_argument(
@@ -906,9 +963,17 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         selected.append("heatmap")
     if args.across_load:
         selected.append("across-load")
-    if args.ablation:
-        selected.append("ablation")
+    if args.ablation_groups:
+        selected.append("ablation-groups")
+    if args.ablation_stacked_area:
+        selected.append("ablation-stacked-area")
     args.stages = list(dict.fromkeys(selected))
+    args.ablation_groups_output_dir = (
+        args.across_load_output_dir.parent / "ablation-groups"
+    )
+    args.ablation_stacked_area_output_dir = (
+        args.across_load_output_dir.parent / "stacked-area"
+    )
     return args
 
 
@@ -935,11 +1000,12 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     for stage in args.stages:
         started = time.monotonic()
-        output = (
-            args.across_load_output_dir
-            if stage in {"across-load", "ablation"}
-            else args.per_load_output_dir
-        )
+        output_by_stage = {
+            "across-load": args.across_load_output_dir,
+            "ablation-groups": args.ablation_groups_output_dir,
+            "ablation-stacked-area": args.ablation_stacked_area_output_dir,
+        }
+        output = output_by_stage.get(stage, args.per_load_output_dir)
         _stage_line(stage, "start", args.group, args.scenario, output)
         try:
             if stage == "flow-size-cdf":
@@ -956,9 +1022,12 @@ def main(argv: Sequence[str] | None = None) -> int:
                     args.parallel,
                     args.scenario,
                 )
-            elif stage == "ablation":
+            elif stage == "ablation-groups":
                 rows = merge_summary_rows(args.data_dir, args.bms)
-                run_ablation_stage(rows, args.across_load_output_dir, args.parallel, args.scenario)
+                run_ablation_group_stage(rows, output, args.parallel, args.scenario)
+            elif stage == "ablation-stacked-area":
+                rows = merge_summary_rows(args.data_dir, args.bms)
+                run_ablation_stacked_area_stage(rows, output, args.parallel, args.scenario)
         except Exception as error:  # noqa: BLE001 - stage boundary reports a stable status
             elapsed = f"{time.monotonic() - started:.3f}"
             _stage_line(stage, "failed", args.group, args.scenario, output, elapsed)

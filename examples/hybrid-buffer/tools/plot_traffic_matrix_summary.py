@@ -98,19 +98,40 @@ BM_STYLES = {
 
 def add_compact_legend(fig, ax) -> None:
     handles, labels = ax.get_legend_handles_labels()
-    if handles:
-        fig.legend(
+    if not handles:
+        fig.tight_layout(pad=1.4)
+        return
+
+    fig.canvas.draw()
+    axes_bbox = ax.get_window_extent()
+    for columns in range(min(3, len(handles)), 0, -1):
+        legend = ax.legend(
             handles,
             labels,
-            loc="lower center",
-            bbox_to_anchor=(0.5, 0.01),
-            ncol=min(3, len(handles)),
+            loc="best",
+            ncol=columns,
             frameon=True,
-            fontsize="small",
+            fontsize="x-small",
         )
-        fig.tight_layout(rect=(0, 0.17, 1, 1), pad=1.4)
-    else:
-        fig.tight_layout(pad=1.4)
+        fig.canvas.draw()
+        legend_bbox = legend.get_window_extent()
+        width_ratio = legend_bbox.width / axes_bbox.width
+        height_ratio = legend_bbox.height / axes_bbox.height
+        if width_ratio <= 0.55 and height_ratio <= 0.50 and width_ratio * height_ratio <= 0.22:
+            fig.tight_layout(pad=1.4)
+            return
+        legend.remove()
+
+    fig.legend(
+        handles,
+        labels,
+        loc="lower center",
+        bbox_to_anchor=(0.5, 0.01),
+        ncol=min(3, len(handles)),
+        frameon=True,
+        fontsize="x-small",
+    )
+    fig.tight_layout(rect=(0, 0.17, 1, 1), pad=1.4)
 
 
 USAGE_SPECS = {
@@ -360,6 +381,11 @@ def parse_args() -> argparse.Namespace:
         "--ablation-groups",
         action="store_true",
         help="Generate controlled ablation-group plots from the collected summary rows.",
+    )
+    parser.add_argument(
+        "--ablation-stacked-area",
+        action="store_true",
+        help="Generate incremental stacked-area ablation plots from the collected summary rows.",
     )
     parser.add_argument(
         "--log-level",
@@ -1002,6 +1028,8 @@ def plot_metric(
     plot.ax.set_title(f"Traffic Matrix ({scenario}) {title}")
     plot.ax.set_xlabel(r"Target Load (\%)")
     plot.ax.set_ylabel(ylabel.replace("%", r"\%"))
+    plot.ax.set_xlim(18, 92)
+    plot.ax.set_xticks(list(range(20, 91, 10)))
     add_compact_legend(plot.fig, plot.ax)
     plot.savefig(output_png)
 
@@ -1047,10 +1075,21 @@ def write_ablation_group_plots(
 
     write_groups(
         rows,
-        output_dir,
+        output_dir.parent / "ablation-groups",
         plot_specs=SUMMARY_PLOTS,
         plot_metric=plot_group_metric,
     )
+
+
+def write_ablation_stacked_area_plots(
+    rows: list[dict[str, object]],
+    output_dir: Path,
+) -> None:
+    """Render stacked-area ablation plots without recollecting summary rows."""
+
+    from ablation_plot_groups import write_ablation_stacked_area_plots as write_stacked
+
+    write_stacked(rows, output_dir.parent / "stacked-area", plot_specs=SUMMARY_PLOTS)
 
 
 
@@ -1083,6 +1122,8 @@ def main() -> int:
 
     if args.ablation_groups:
         write_ablation_group_plots(rows, args.output_dir)
+    if args.ablation_stacked_area:
+        write_ablation_stacked_area_plots(rows, args.output_dir)
 
     LOGGER.info("Finished traffic-matrix summary for %s", args.results_root)
     print(f"Wrote summary CSV to {output_csv}")

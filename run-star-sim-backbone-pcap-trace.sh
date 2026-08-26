@@ -51,6 +51,7 @@ ENABLE_TRACING="1"
 POSTPROCESS="${POSTPROCESS:-0}"
 AUTO_SUMMARY="0"
 ABLATION_GROUPS="0"
+ABLATION_STACKED_AREA="0"
 AUTO_FLOW_SIZE_CDF="0"
 AUTO_HEATMAP="0"
 AGGREGATE="0"
@@ -117,6 +118,7 @@ Options:
   --postprocess 0|1         Split traces and render per-run plots. Default: $POSTPROCESS
   --auto-summary             Automatically render summary plots after simulations complete.
   --ablation-groups          Add controlled 2^3 ablation-group plots to the summary output.
+  --ablation-stacked-area    Add incremental stacked-area ablation plots to the summary output.
   --auto-flow-size-cdf       Automatically render the flow-size CDF after simulations complete.
   --auto-heatmap             Automatically render traffic heatmaps after simulations complete.
   --aggregate                Aggregate all segment/bin bytes into one flow per source/destination.
@@ -346,6 +348,10 @@ while [[ $# -gt 0 ]]; do
       ABLATION_GROUPS="1"
       shift
       ;;
+    --ablation-stacked-area)
+      ABLATION_STACKED_AREA="1"
+      shift
+      ;;
     --auto-flow-size-cdf)
       AUTO_FLOW_SIZE_CDF="1"
       shift
@@ -448,6 +454,14 @@ if [[ "$ABLATION_GROUPS" == "1" && "$AUTO_SUMMARY" != "1" ]]; then
 fi
 if [[ "$ABLATION_GROUPS" == "1" && "$RUN_MODE" == "comparison" ]]; then
   echo "--ablation-groups requires --run-mode ablation or all" >&2
+  exit 1
+fi
+if [[ "$ABLATION_STACKED_AREA" == "1" && "$AUTO_SUMMARY" != "1" ]]; then
+  echo "--ablation-stacked-area requires --auto-summary" >&2
+  exit 1
+fi
+if [[ "$ABLATION_STACKED_AREA" == "1" && "$RUN_MODE" == "comparison" ]]; then
+  echo "--ablation-stacked-area requires --run-mode ablation or all" >&2
   exit 1
 fi
 
@@ -687,7 +701,7 @@ stage_elapsed_s() {
 }
 
 print_experiment_info() {
-  printf '[info] experiment=pcap-trace run_mode=%s capacities=%s profiles=%s comparison_bms=%s ablation_bms=%s link_gbps=%s load_percent=%s:%s:%s port_count=%s segment_us=%s segments_per_trace=%s input_bin_us=%s flow_start_mode=%s flow_start_mean_us=%s aggregate=%s tracing=%s postprocess=%s auto_summary=%s ablation_groups=%s auto_flow_size_cdf=%s auto_heatmap=%s summary_parallel=%s destination_key=%s ecmp_width=%s result_base=%s destination_dir=%s\n' \
+  printf '[info] experiment=pcap-trace run_mode=%s capacities=%s profiles=%s comparison_bms=%s ablation_bms=%s link_gbps=%s load_percent=%s:%s:%s port_count=%s segment_us=%s segments_per_trace=%s input_bin_us=%s flow_start_mode=%s flow_start_mean_us=%s aggregate=%s tracing=%s postprocess=%s auto_summary=%s ablation_groups=%s ablation_stacked_area=%s auto_flow_size_cdf=%s auto_heatmap=%s summary_parallel=%s destination_key=%s ecmp_width=%s result_base=%s destination_dir=%s\n' \
     "$RUN_MODE" \
     "$(join_csv "${capacities[@]}")" \
     "$(join_csv "${profiles[@]}")" \
@@ -708,6 +722,7 @@ print_experiment_info() {
     "$POSTPROCESS" \
     "$AUTO_SUMMARY" \
     "$ABLATION_GROUPS" \
+    "$ABLATION_STACKED_AREA" \
     "$AUTO_FLOW_SIZE_CDF" \
     "$AUTO_HEATMAP" \
     "$SUMMARY_PARALLEL" \
@@ -882,6 +897,9 @@ run_pipeline() {
   fi
   if [[ "$ABLATION_GROUPS" == "1" && "$run_group" == "ablation" ]]; then
     cmd+=("--ablation-groups")
+  fi
+  if [[ "$ABLATION_STACKED_AREA" == "1" && "$run_group" == "ablation" ]]; then
+    cmd+=("--ablation-stacked-area")
   fi
   if [[ "$AUTO_FLOW_SIZE_CDF" == "1" ]]; then
     cmd+=("--auto-flow-size-cdf")
