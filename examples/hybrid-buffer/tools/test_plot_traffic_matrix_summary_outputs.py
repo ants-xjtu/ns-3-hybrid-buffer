@@ -112,6 +112,36 @@ class TrafficMatrixSummaryOutputsTest(unittest.TestCase):
             self.assertEqual([load["load"] for load in task["loads"]], list(loads))
             self.assertEqual(len(task["loads"]), 8)
 
+    def test_drop_rate_main_routes_combined_plot_to_across_load_output(self):
+        module = load_module()
+        with TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            data_root = root / "data"
+            per_output = root / "per-load"
+            across_output = root / "across-load"
+            write_load(data_root, "100G-20%", ("pw-o8-i1", "themis"))
+            write_load(data_root, "100G-30%", ("pw-o8-i1", "themis"))
+
+            result = module.main(
+                [
+                    "--data-root",
+                    str(data_root),
+                    "--per-load-output-dir",
+                    str(per_output),
+                    "--across-load-output-dir",
+                    str(across_output),
+                    "--bm",
+                    "pw-o8-i1,themis",
+                    "--stage",
+                    "drop-rate-by-bm",
+                ]
+            )
+
+            self.assertEqual(result, 0)
+            self.assertTrue((across_output / "drop-rate-by-bm.png").is_file())
+            self.assertTrue((across_output / "drop-rate-by-bm.pdf").is_file())
+            self.assertFalse((per_output / "drop-rate-by-bm.png").exists())
+
     def test_drop_rate_by_bm_task_writes_png_and_pdf_for_all_selected_bms(self):
         module = load_module()
         with TemporaryDirectory() as temporary:
@@ -192,6 +222,16 @@ class TrafficMatrixSummaryOutputsTest(unittest.TestCase):
                 self.assertEqual(call.kwargs["label"], loads[index])
             self.assertEqual(
                 len({call.kwargs["color"] for call in axis.plot.call_args_list}), 8
+            )
+            import plot_traffic_matrix_summary as common
+
+            self.assertEqual(
+                [call.kwargs["color"] for call in axis.plot.call_args_list],
+                list(common.colors[: len(loads)]),
+            )
+            self.assertEqual(
+                [call.kwargs["marker"] for call in axis.plot.call_args_list],
+                list(common.markers[: len(loads)]),
             )
             self.assertFalse(axis.scatter.called)
             self.assertFalse(axis.bar.called)

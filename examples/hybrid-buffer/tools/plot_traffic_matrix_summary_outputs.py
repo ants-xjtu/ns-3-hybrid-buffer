@@ -545,19 +545,17 @@ def _drop_rate_by_bm_task(task: Mapping[str, Any]) -> str | None:
 
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
+    import plot_traffic_matrix_summary as common
 
     figure, axis = plt.subplots(figsize=(max(12.0, 0.7 * len(requested)), 7.0))
-    color_map = plt.get_cmap("viridis")
-    markers = ("o", "s", "^", "D", "v", "P", "X", "*", "<", ">")
-    denominator = max(1, len(curves) - 1)
     for index, (label, x_values, rates) in enumerate(curves):
-        color = color_map(index / denominator)
+        color = common.colors[index % len(common.colors)]
         axis.plot(
             x_values,
             rates,
             color=color,
             linewidth=1.5,
-            marker=markers[index % len(markers)],
+            marker=common.markers[index % len(common.markers)],
             markersize=6,
             markerfacecolor=color,
             markeredgecolor=color,
@@ -1069,7 +1067,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--per-load-drop-rate",
         dest="drop_rate_by_bm",
         action="store_true",
-        help="Render one categorical drop-rate comparison containing all loads.",
+        help="Render one across-load categorical drop-rate comparison.",
     )
     parser.add_argument("--across-load", action="store_true")
     parser.add_argument(
@@ -1154,8 +1152,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     for stage in args.stages:
         started = time.monotonic()
         output_by_stage = {
-            "drop-rate-by-bm": args.per_load_output_dir,
-            "per-load-drop-rate": args.per_load_output_dir,
+            "drop-rate-by-bm": args.across_load_output_dir,
+            "per-load-drop-rate": args.across_load_output_dir,
             "across-load": args.across_load_output_dir,
             "ablation-groups": args.ablation_groups_output_dir,
             "ablation-stacked-area": args.ablation_stacked_area_output_dir,
@@ -1169,7 +1167,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 )
             elif stage in {"drop-rate-by-bm", "per-load-drop-rate"}:
                 run_drop_rate_by_bm_stage(
-                    args.data_dir, args.per_load_output_dir, args.bms, args.parallel
+                    args.data_dir, args.across_load_output_dir, args.bms, args.parallel
                 )
             elif stage == "heatmap":
                 run_heatmap_stage(args.data_dir, args.per_load_output_dir, args.parallel)

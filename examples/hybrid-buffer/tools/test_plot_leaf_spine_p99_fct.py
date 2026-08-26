@@ -203,13 +203,13 @@ class PlotLeafSpineP99FctTest(unittest.TestCase):
         self.assertEqual(module.bm_label("dt-dt-2"), "dt")
         self.assertEqual(module.bm_label("dt-spill-dt-2"), "dt-spill")
 
-    def test_dt_baseline_matching_excludes_other_dt_variants(self):
+    def test_bbm_baseline_matching_excludes_other_bbm_variants(self):
         module = load_script_module()
 
-        for bm in ("dt", "dt-dt-2", "dt-evict-dt-2", "leaf-dt-spine-dt-tc3"):
-            self.assertTrue(module.is_dt_baseline(bm))
-        for bm in ("dt-sram", "dt-spill-dt-2", "dt-proactive-dt-2", "dt-unknown"):
-            self.assertFalse(module.is_dt_baseline(bm))
+        for bm in ("bbm", "bbm-dt-2", "leaf-bbm-spine-bbm-tc3"):
+            self.assertTrue(module.is_bbm_baseline(bm))
+        for bm in ("bbm-reactive", "bbm-pushout-dt-2", "bbm-bandwidth-agnostic", "bbm-unknown"):
+            self.assertFalse(module.is_bbm_baseline(bm))
 
     def test_bar_styles_follow_reference_palette_and_hatches(self):
         module = load_script_module()
@@ -280,7 +280,7 @@ class PlotLeafSpineP99FctTest(unittest.TestCase):
                 ],
             )
 
-    def test_add_normalized_avg_cct_uses_dt_average_per_case(self):
+    def test_add_normalized_avg_cct_uses_bbm_average_per_case(self):
         module = load_script_module()
         rows = [
             {
@@ -298,16 +298,16 @@ class PlotLeafSpineP99FctTest(unittest.TestCase):
             {
                 "scenario": "alltoall",
                 "rx_size_mb": 256,
-                "bm": "bbm-dt-2",
+                "bm": "occamy-dt-8",
                 "avg_cct_ns": 200.0,
             },
         ]
 
         module.add_normalized_avg_cct(rows)
 
-        self.assertEqual(rows[0]["normalized_avg_cct_vs_dt"], 1.0)
-        self.assertEqual(rows[1]["normalized_avg_cct_vs_dt"], 0.8)
-        self.assertNotIn("normalized_avg_cct_vs_dt", rows[2])
+        self.assertEqual(rows[0]["normalized_avg_cct_vs_bbm"], 1.25)
+        self.assertEqual(rows[1]["normalized_avg_cct_vs_bbm"], 1.0)
+        self.assertNotIn("normalized_avg_cct_vs_bbm", rows[2])
 
     def test_main_writes_summary_csv_and_metric_plot_outputs(self):
         module = load_script_module()
@@ -363,7 +363,7 @@ class PlotLeafSpineP99FctTest(unittest.TestCase):
             self.assertTrue((output_dir / "leaf-spine-p99-cct-vs-msgsize.png").is_file())
             self.assertTrue((output_dir / "leaf-spine-avg-cct-vs-msgsize.png").is_file())
             self.assertTrue((output_dir / "leaf-spine-max-cct-vs-msgsize.png").is_file())
-            self.assertFalse((output_dir / "leaf-spine-normalized-cct-vs-msgsize.png").exists())
+            self.assertTrue((output_dir / "leaf-spine-normalized-cct-vs-msgsize.png").is_file())
             with summary_csv.open(newline="", encoding="ascii") as handle:
                 rows = list(csv.DictReader(handle))
 
@@ -386,7 +386,7 @@ class PlotLeafSpineP99FctTest(unittest.TestCase):
                         "p99_cct_ns": "10000",
                         "avg_cct_ns": "15000.0",
                         "max_cct_ns": "20000",
-                        "normalized_avg_cct_vs_dt": "",
+                        "normalized_avg_cct_vs_bbm": "1.0",
                     },
                     {
                         "scenario": "alltoallv-g8-skew08",
@@ -404,7 +404,7 @@ class PlotLeafSpineP99FctTest(unittest.TestCase):
                         "p99_cct_ns": "40000",
                         "avg_cct_ns": "40000.0",
                         "max_cct_ns": "50000",
-                        "normalized_avg_cct_vs_dt": "",
+                        "normalized_avg_cct_vs_bbm": "",
                     },
                 ],
             )

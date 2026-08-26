@@ -75,8 +75,8 @@ FALLBACK_COLORS = [
 ]
 CCT_TRACE_PATTERN = re.compile(r"^ai-(?:cct|jct)-(?P<sim_name>.+)\.csv$")
 SCENARIO_SIZE_PATTERN = re.compile(r"^(?P<scenario>.+)-(?:rx|msg)(?P<message_size_mb>\d+)mb$", re.IGNORECASE)
-DT_BASELINE_PATTERN = re.compile(
-    r"^(?:dt(?:-evict)?|leaf-dt(?:-evict)?-spine-dt(?:-evict)?)(?:-(?:dt-\d+|tc\d+))?$",
+BBM_BASELINE_PATTERN = re.compile(
+    r"^(?:bbm|leaf-bbm-spine-bbm)(?:-(?:dt-\d+|tc\d+))?$",
     re.IGNORECASE,
 )
 TIME_UNITS = {
@@ -135,9 +135,9 @@ METRIC_SPECS = [
         "output_stem": "leaf-spine-max-cct-vs-msgsize",
     },
     {
-        "field": "normalized_avg_cct_vs_dt",
+        "field": "normalized_avg_cct_vs_bbm",
         "title": "Leaf-Spine Normalized Average CCT vs Message Size",
-        "ylabel": "Normalized Average CCT vs DT",
+        "ylabel": "Normalized Average CCT vs BBM",
         "output_stem": "leaf-spine-normalized-cct-vs-msgsize",
     },
 ]
@@ -268,8 +268,8 @@ def bm_matches_filter(bm: str, bm_filter: set[str]) -> bool:
     return bm in bm_filter or (base is not None and base in bm_filter)
 
 
-def is_dt_baseline(bm: str) -> bool:
-    return DT_BASELINE_PATTERN.fullmatch(bm) is not None
+def is_bbm_baseline(bm: str) -> bool:
+    return BBM_BASELINE_PATTERN.fullmatch(bm) is not None
 
 
 def bm_style(bm: str) -> dict[str, str]:
@@ -440,25 +440,25 @@ def summarize_sweep_traces(traces: list[SweepTrace]) -> list[dict[str, object]]:
 
 
 def add_normalized_avg_cct(rows: list[dict[str, object]]) -> None:
-    """Normalize average CCT to the single DT row for each scenario and message size."""
-    dt_rows_by_case: dict[tuple[str, int], list[dict[str, object]]] = {}
+    """Normalize average CCT to the single BBM row for each scenario and message size."""
+    bbm_rows_by_case: dict[tuple[str, int], list[dict[str, object]]] = {}
     for row in rows:
-        if not is_dt_baseline(str(row["bm"])):
+        if not is_bbm_baseline(str(row["bm"])):
             continue
         case = (str(row["scenario"]), int(row["rx_size_mb"]))
-        dt_rows_by_case.setdefault(case, []).append(row)
+        bbm_rows_by_case.setdefault(case, []).append(row)
 
-    for case, dt_rows in dt_rows_by_case.items():
-        if len(dt_rows) != 1:
-            names = ", ".join(sorted(str(row["bm"]) for row in dt_rows))
-            raise ValueError(f"Multiple DT baselines found for {case[0]} at {case[1]}MB: {names}")
-        baseline_cct = float(dt_rows[0]["avg_cct_ns"])
+    for case, bbm_rows in bbm_rows_by_case.items():
+        if len(bbm_rows) != 1:
+            names = ", ".join(sorted(str(row["bm"]) for row in bbm_rows))
+            raise ValueError(f"Multiple BBM baselines found for {case[0]} at {case[1]}MB: {names}")
+        baseline_cct = float(bbm_rows[0]["avg_cct_ns"])
         if baseline_cct <= 0:
-            raise ValueError(f"DT baseline CCT must be positive for {case[0]} at {case[1]}MB")
+            raise ValueError(f"BBM baseline CCT must be positive for {case[0]} at {case[1]}MB")
         for row in rows:
             row_case = (str(row["scenario"]), int(row["rx_size_mb"]))
             if row_case == case:
-                row["normalized_avg_cct_vs_dt"] = float(row["avg_cct_ns"]) / baseline_cct
+                row["normalized_avg_cct_vs_bbm"] = float(row["avg_cct_ns"]) / baseline_cct
 
 
 def write_summary_csv(rows: list[dict[str, object]], output_csv: Path) -> None:
@@ -482,7 +482,7 @@ def write_summary_csv(rows: list[dict[str, object]], output_csv: Path) -> None:
                 "p99_cct_ns",
                 "avg_cct_ns",
                 "max_cct_ns",
-                "normalized_avg_cct_vs_dt",
+                "normalized_avg_cct_vs_bbm",
             ],
         )
         writer.writeheader()
@@ -504,7 +504,7 @@ def plot_metric(
     if not rows:
         raise ValueError(f"no summary rows contain metric {field}")
 
-    normalized_metric = field == "normalized_avg_cct_vs_dt"
+    normalized_metric = field == "normalized_avg_cct_vs_bbm"
     time_scale, time_unit_label = (1.0, "") if normalized_metric else TIME_UNITS[time_unit]
     scenarios = sorted({str(row["scenario"]) for row in rows}, key=natural_sort_key)
     rx_ticks = sorted({int(row["rx_size_mb"]) for row in rows})
@@ -617,7 +617,7 @@ def main(argv: list[str] | None = None) -> int:
     print(f"[summary] {output_csv}")
     for metric_spec in METRIC_SPECS:
         if not any(metric_spec["field"] in row for row in summary_rows):
-            print(f"[skip] {metric_spec['field']}: no matching DT baseline")
+            print(f"[skip] {metric_spec['field']}: no matching BBM baseline")
             continue
         chart_suffix = "-bar" if args.bar_chart else ""
         output_png = output_dir / f"{metric_spec['output_stem']}{chart_suffix}.png"

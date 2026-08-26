@@ -17,6 +17,7 @@ if str(TOOLS_DIR) not in sys.path:
     sys.path.insert(0, str(TOOLS_DIR))
 
 import plot_pcap_trace_summary_outputs as summary  # noqa: E402
+import plot_pcap_trace_drop_summary as drop_summary  # noqa: E402
 
 
 METRIC_FIELDS = tuple(spec["metric"] for spec in summary.SUMMARY_PLOTS)
@@ -203,6 +204,11 @@ class SummaryPlotOutputsTest(unittest.TestCase):
             self.assertEqual(call.kwargs["color"], call.kwargs["markeredgecolor"])
             colors.append(call.kwargs["color"])
         self.assertEqual(len(set(colors)), len(loads))
+        self.assertEqual(colors, list(drop_summary.colors[: len(loads)]))
+        self.assertEqual(
+            [call.kwargs["marker"] for call in axis.plot.call_args_list],
+            list(drop_summary.markers[: len(loads)]),
+        )
         self.assertEqual(axis.set_xticklabels.call_args.args[0], list(bms))
         self.assertEqual(axis.legend.call_args.kwargs["title"], "Load")
 
@@ -255,7 +261,7 @@ class SummaryPlotOutputsTest(unittest.TestCase):
                 sorted(LOADS),
             )
             for suffix in ("png", "pdf"):
-                self.assertTrue((per_dir / f"drop-rate-by-bm.{suffix}").is_file())
+                self.assertTrue((across_dir / f"drop-rate-by-bm.{suffix}").is_file())
             for load in LOADS:
                 load_dir = per_dir / load
                 for stem in (

@@ -77,17 +77,6 @@ THEMIS_SWEEP_GROUPS = {
     "fixed-out-o4": ("pw-o4-i1", "pw-o4-i0p5", "pw-o4-i0p25", "pw-o4-i0p125"),
     "fixed-out-o2": ("pw-o2-i1", "pw-o2-i0p5", "pw-o2-i0p25", "pw-o2-i0p125"),
 }
-DROP_RATE_LOAD_COLORS = (
-    "#1f77b4",
-    "#ff7f0e",
-    "#2ca02c",
-    "#d62728",
-    "#9467bd",
-    "#8c564b",
-    "#e377c2",
-    "#7f7f7f",
-)
-DROP_RATE_LOAD_MARKERS = ("o", "s", "^", "D", "v", "P", "X", "*")
 # Keep summary metric metadata local to this coordinator.  The existing plotting
 # module imports pyplot at module import time; importing it here would defeat the
 # process isolation promised by this entry point.  Worker functions still
@@ -775,6 +764,7 @@ def _drop_rate_task(task: Mapping[str, Any]) -> str | None:
 
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
+    import plot_pcap_trace_drop_summary as common
 
     output = Path(task["output"])
 
@@ -782,7 +772,7 @@ def _drop_rate_task(task: Mapping[str, Any]) -> str | None:
         figure, axis = plt.subplots(figsize=(max(11.0, 0.75 * len(bms)), 6.0))
         positions = list(range(len(bms)))
         for index, load in enumerate(values_by_load):
-            color = DROP_RATE_LOAD_COLORS[index % len(DROP_RATE_LOAD_COLORS)]
+            color = common.colors[index % len(common.colors)]
             rates = [
                 100.0 * float(values_by_load[load][bm])
                 if bm in values_by_load[load]
@@ -795,7 +785,7 @@ def _drop_rate_task(task: Mapping[str, Any]) -> str | None:
                 label=load,
                 color=color,
                 linewidth=1.5,
-                marker=DROP_RATE_LOAD_MARKERS[index % len(DROP_RATE_LOAD_MARKERS)],
+                marker=common.markers[index % len(common.markers)],
                 markersize=6,
                 markerfacecolor=color,
                 markeredgecolor=color,
@@ -1125,7 +1115,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     stages = (
         ("flow-size-cdf", args.flow_size_cdf, run_flow_size_stage, args.per_load_output_dir),
         ("heatmap", args.heatmap, run_heatmap_stage, args.per_load_output_dir),
-        ("drop-rate", args.drop_rate, run_drop_rate_stage, args.per_load_output_dir),
+        ("drop-rate", args.drop_rate, run_drop_rate_stage, args.across_load_output_dir),
         ("congested-voq", args.congested_voq, run_congested_stage, args.per_load_output_dir),
         ("buffer-usage", args.buffer_usage, run_buffer_stage, args.per_load_output_dir),
     )
