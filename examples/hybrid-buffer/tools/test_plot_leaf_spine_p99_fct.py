@@ -203,6 +203,26 @@ class PlotLeafSpineP99FctTest(unittest.TestCase):
         self.assertEqual(module.bm_label("dt-dt-2"), "dt")
         self.assertEqual(module.bm_label("dt-spill-dt-2"), "dt-spill")
 
+    def test_bar_styles_follow_reference_palette_and_hatches(self):
+        module = load_script_module()
+
+        self.assertEqual(
+            module.bm_bar_style("dt"),
+            {"facecolor": "#a00000", "edgecolor": "#a00000", "hatch": "", "linewidth": 1.0},
+        )
+        self.assertEqual(
+            module.bm_bar_style("dt-sram"),
+            {"facecolor": "#808080", "edgecolor": "#808080", "hatch": "", "linewidth": 1.0},
+        )
+        self.assertEqual(
+            module.bm_bar_style("bbm"),
+            {"facecolor": "white", "edgecolor": "#00a000", "hatch": "////", "linewidth": 1.0},
+        )
+        self.assertEqual(
+            module.bm_bar_style("occamy"),
+            {"facecolor": "white", "edgecolor": "#5060d0", "hatch": "xxxx", "linewidth": 1.0},
+        )
+
     def test_summarize_sweep_traces_computes_all_metrics(self):
         module = load_script_module()
         with tempfile.TemporaryDirectory() as tmpdir:

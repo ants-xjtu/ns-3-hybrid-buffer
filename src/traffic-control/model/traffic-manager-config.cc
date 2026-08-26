@@ -34,8 +34,8 @@ TrafficManagerConfig::TrafficManagerConfig()
       wcachePolicy(WcachePolicy::FIFO),
       enablePerVoqBandwidthWeight(false),
       themisVariant(ThemisVariant::LEGACY),
-      themisPortwiseSwapOutAlpha(4.0),
-      themisPortwiseSwapInAlpha(0.125),
+      themisPortwiseSwapOutAlpha(8.0),
+      themisPortwiseSwapInAlpha(1.0),
       schedulerHierarchy(ScheduleHierarchy::DEFAULT)
 {
     NS_LOG_FUNCTION(this);

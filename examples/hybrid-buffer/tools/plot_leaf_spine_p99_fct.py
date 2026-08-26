@@ -44,6 +44,21 @@ BM_STYLES = {
     "themis": {"color": "#500050", "marker": "*"},
     "themis-portwise": {"color": "#8c564b", "marker": "d"},
 }
+BM_BAR_STYLES = {
+    "dt-sram": {"facecolor": "#808080", "edgecolor": "#808080", "hatch": ""},
+    "dt": {"facecolor": "#a00000", "edgecolor": "#a00000", "hatch": ""},
+    "bbm": {"facecolor": "white", "edgecolor": "#00a000", "hatch": "////"},
+    "occamy": {"facecolor": "white", "edgecolor": "#5060d0", "hatch": "xxxx"},
+    "pushout": {"facecolor": "white", "edgecolor": "#f25900", "hatch": "---"},
+    "themis": {"facecolor": "white", "edgecolor": "#500050", "hatch": "\\\\\\\\"},
+    "themis-portwise": {"facecolor": "white", "edgecolor": "#ffb700", "hatch": "////"},
+    "dt-spill": {"facecolor": "white", "edgecolor": "#808080", "hatch": "++++"},
+    "dt-bandwidth-aware": {"facecolor": "white", "edgecolor": "#f25900", "hatch": "\\\\"},
+    "dt-proactive": {"facecolor": "white", "edgecolor": "#00a000", "hatch": "...."},
+    "bbm-reactive": {"facecolor": "white", "edgecolor": "#500050", "hatch": "xx"},
+    "bbm-pushout": {"facecolor": "white", "edgecolor": "#ffb700", "hatch": "oo"},
+    "bbm-bandwidth-agnostic": {"facecolor": "white", "edgecolor": "#808080", "hatch": "...."},
+}
 FALLBACK_MARKERS = ["o", "s", "^", "D", "v", "P", "X", "<", ">", "*"]
 FALLBACK_COLORS = [
     "#1f77b4",
@@ -228,6 +243,15 @@ def bm_style(bm: str) -> dict[str, str]:
         "color": FALLBACK_COLORS[style_index % len(FALLBACK_COLORS)],
         "marker": FALLBACK_MARKERS[style_index % len(FALLBACK_MARKERS)],
     }
+
+
+def bm_bar_style(bm: str) -> dict[str, str | float]:
+    base = bm_base_name(bm)
+    if base is not None:
+        return {**BM_BAR_STYLES[base], "linewidth": 1.0}
+
+    color = bm_style(bm)["color"]
+    return {"facecolor": "white", "edgecolor": color, "hatch": "//", "linewidth": 1.0}
 
 
 def discover_sweep_traces(
@@ -441,7 +465,7 @@ def plot_metric(
                     y_values,
                     width=bar_width,
                     label=bm_label(bm),
-                    color=bm_style(bm)["color"],
+                    **bm_bar_style(bm),
                 )
             else:
                 (artist,) = axis.plot(
