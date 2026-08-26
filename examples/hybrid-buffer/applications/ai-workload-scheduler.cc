@@ -54,7 +54,7 @@ GetZipfRank(const AiWorkloadScenario& scenario,
     uint32_t zipfRank = 0;
     for (const uint32_t candidate : scenario.groupMetadata[groupId].zipfRankOrder)
     {
-        if (candidate == srcIndex)
+        if (!scenario.includeSelfInDistribution && candidate == srcIndex)
         {
             continue;
         }

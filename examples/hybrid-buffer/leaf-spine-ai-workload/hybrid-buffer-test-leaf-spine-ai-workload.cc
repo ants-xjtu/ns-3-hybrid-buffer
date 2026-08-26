@@ -189,24 +189,18 @@ BuildAllToAllMatrices(const std::vector<std::vector<uint32_t>>& groups,
 
             std::vector<std::vector<uint64_t>> matrix(groupSize,
                                                       std::vector<uint64_t>(groupSize, 0));
-            const uint64_t perSender = messageSizeBytes / (groupSize - 1);
-            const uint64_t remainder = messageSizeBytes % (groupSize - 1);
+            const uint64_t perDestination = messageSizeBytes / groupSize;
+            const uint64_t remainder = messageSizeBytes % groupSize;
 
-            for (uint32_t dst = 0; dst < groupSize; ++dst)
+            for (uint32_t src = 0; src < groupSize; ++src)
             {
-                bool remainderAssigned = false;
-                for (uint32_t src = 0; src < groupSize; ++src)
+                for (uint32_t dst = 0; dst < groupSize; ++dst)
                 {
                     if (src == dst)
                     {
                         continue;
                     }
-                    matrix[src][dst] = perSender;
-                    if (!remainderAssigned)
-                    {
-                        matrix[src][dst] += remainder;
-                        remainderAssigned = true;
-                    }
+                    matrix[src][dst] = perDestination + (dst < remainder ? 1 : 0);
                 }
             }
 
@@ -357,15 +351,28 @@ RunSelfTest()
                         leafBalanced16In4x8x16Groups[0].size() != 16,
                     "Expected 4x8x16 leaf-balanced16 to build 8 groups of 16 hosts");
 
-    const auto allToAllMatrices =
-        BuildAllToAllMatrices(stride16Groups, 1, kDefaultMessageSizeBytes);
-    uint64_t rxTotal = 0;
-    for (uint32_t src = 0; src < allToAllMatrices[0][0].size(); ++src)
+    constexpr uint64_t allToAllTestMessageSize = 1003;
+    const auto allToAllMatrices = BuildAllToAllMatrices({{0, 1, 2, 3}}, 1, allToAllTestMessageSize);
+    const auto& allToAllMatrix = allToAllMatrices[0][0];
+    for (uint32_t src = 0; src < allToAllMatrix.size(); ++src)
     {
-        rxTotal += allToAllMatrices[0][0][src][0];
+        uint64_t txTotal = 0;
+        for (uint32_t dst = 0; dst < allToAllMatrix[src].size(); ++dst)
+        {
+            const uint64_t fullShare =
+                allToAllTestMessageSize / allToAllMatrix.size() +
+                (dst < allToAllTestMessageSize % allToAllMatrix.size() ? 1 : 0);
+            NS_ABORT_MSG_IF(src == dst && allToAllMatrix[src][dst] != 0,
+                            "Expected AllToAll matrix diagonal to stay zero");
+            NS_ABORT_MSG_IF(src != dst && allToAllMatrix[src][dst] != fullShare,
+                            "Expected AllToAll flow to preserve its N-way destination share");
+            txTotal += allToAllMatrix[src][dst];
+        }
+        const uint64_t selfShare = allToAllTestMessageSize / allToAllMatrix.size() +
+                                   (src < allToAllTestMessageSize % allToAllMatrix.size() ? 1 : 0);
+        NS_ABORT_MSG_IF(txTotal + selfShare != allToAllTestMessageSize,
+                        "Expected AllToAll transmission to remove only the self share");
     }
-    NS_ABORT_MSG_IF(rxTotal != kDefaultMessageSizeBytes,
-                    "Expected all-to-all matrix to preserve the per-node message size target");
 
     AiWorkloadConfig allToAllVCfg;
     allToAllVCfg.workloadType = AiWorkloadType::AllToAllV;
@@ -375,8 +382,11 @@ RunSelfTest()
     allToAllVCfg.zipfianIncast.alpha = 0.8;
     allToAllVCfg.zipfianIncast.baseSizeBytes = 1000;
     allToAllVCfg.zipfianIncast.randomRankSeed = 7;
+    allToAllVCfg.zipfianIncast.includeSelfInDistribution = true;
     const auto allToAllVScenario = GenerateAiWorkloadScenario(allToAllVCfg);
     const auto& allToAllVGroupMatrices = allToAllVScenario.rounds[0].groupMatrices;
+    NS_ABORT_MSG_IF(!allToAllVScenario.includeSelfInDistribution,
+                    "Expected AllToAllV scenario to preserve the self-share mode");
     NS_ABORT_MSG_IF(allToAllVGroupMatrices.size() != 2,
                     "Expected AllToAllV self-test to generate two group matrices");
     NS_ABORT_MSG_IF(allToAllVScenario.groupMetadata.size() != 2,
@@ -388,6 +398,7 @@ RunSelfTest()
     {
         const auto& matrix = allToAllVGroupMatrices[groupId];
         const auto& metadata = allToAllVScenario.groupMetadata[groupId];
+        uint64_t matrixTotal = 0;
         NS_ABORT_MSG_IF(metadata.logicalIds.size() != matrix.size(),
                         "Expected AllToAllV logical ID metadata to match matrix size");
         NS_ABORT_MSG_IF(metadata.zipfRankOrder.size() != matrix.size(),
@@ -425,9 +436,15 @@ RunSelfTest()
                                 "Expected AllToAllV self-test matrix diagonal to stay zero");
                 txTotal += matrix[src][dst];
             }
-            NS_ABORT_MSG_IF(txTotal != allToAllVCfg.zipfianIncast.baseSizeBytes,
-                            "Expected AllToAllV matrix rows to preserve per-server send size");
+            const uint32_t otherSrc = (src + 1) % matrix.size();
+            const uint64_t selfShare = matrix[otherSrc][src];
+            NS_ABORT_MSG_IF(txTotal + selfShare != allToAllVCfg.zipfianIncast.baseSizeBytes,
+                            "Expected AllToAllV transmission to remove only the self share");
+            matrixTotal += txTotal;
         }
+        NS_ABORT_MSG_IF(
+            matrixTotal != (matrix.size() - 1) * allToAllVCfg.zipfianIncast.baseSizeBytes,
+            "Expected AllToAllV matrix to remove one full logical message of self shares");
     }
 
     NS_ABORT_MSG_IF(ResolveRingMessageSizeBytes(16, kDefaultMessageSizeBytes) * 30 !=
@@ -519,7 +536,7 @@ main(int argc, char* argv[])
     cmd.AddValue("TopologyYaml", "Topology/links/TrafficManager YAML file.", topologyYaml);
     cmd.AddValue("NumRounds", "Number of AI workload rounds.", numRounds);
     cmd.AddValue("MessageSizeBytes",
-                 "Per-node message size in bytes for the selected workload.",
+                 "Per-node logical message size before removing the self share.",
                  messageSizeBytes);
     cmd.AddValue("StopTimeMs", "Simulation stop time in milliseconds.", stopTimeMs);
     cmd.AddValue("MeasureWindowUs", "Tracing measure window in microseconds.", measureWindowUs);
@@ -629,6 +646,7 @@ main(int argc, char* argv[])
         cfg.zipfianIncast.alpha = allToAllVSkew;
         cfg.zipfianIncast.baseSizeBytes = messageSizeBytes;
         cfg.zipfianIncast.randomRankSeed = allToAllVRandomRankSeed;
+        cfg.zipfianIncast.includeSelfInDistribution = true;
         simHelper.SetAiWorkloadConfig(cfg);
     }
     else if (workload == "ring")

@@ -47,6 +47,8 @@ struct ZipfianIncastParams
     double alpha = 0.8;
     uint64_t baseSizeBytes = 0;
     uint32_t randomRankSeed = 1;
+    // Allocate the logical message across all group members before dropping the self share.
+    bool includeSelfInDistribution = false;
 };
 
 struct AiWorkloadConfig
@@ -61,6 +63,7 @@ struct AiWorkloadConfig
 struct AiWorkloadScenario
 {
     AiWorkloadType workloadType = AiWorkloadType::AllToAllV;
+    bool includeSelfInDistribution = false;
     std::vector<std::vector<uint32_t>> groups;
     std::vector<AiWorkloadGroupMetadata> groupMetadata;
     AiCollectiveParams collective;

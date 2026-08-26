@@ -77,8 +77,12 @@ PrintAllToAllVGroupMatrix(uint32_t groupIndex,
 {
     std::cout << "[AllToAllVMatrix] Group " << groupIndex << " size=" << group.size()
               << " numRounds=" << numRounds << " messageSizeBytes=" << params.baseSizeBytes
-              << " alpha=" << params.alpha << " randomRankSeed=" << params.randomRankSeed
-              << std::endl;
+              << " alpha=" << params.alpha << " randomRankSeed=" << params.randomRankSeed;
+    if (params.includeSelfInDistribution)
+    {
+        std::cout << " includeSelfInDistribution=true";
+    }
+    std::cout << std::endl;
 
     std::cout << "[AllToAllVMatrix] Group " << groupIndex << " physical-to-logical(randomized)";
     for (std::size_t i = 0; i < group.size(); ++i)
@@ -133,7 +137,9 @@ BuildZipfianGroupMatrix(uint32_t groupSize, const ZipfianIncastParams& params, s
     NS_ABORT_MSG_IF(groupSize < 2, "Zipfian AllToAllV requires group size >= 2");
     NS_ABORT_MSG_IF(params.baseSizeBytes == 0, "Zipfian AllToAllV baseSizeBytes must be > 0");
 
-    const auto weights = GenerateZipfWeights(groupSize - 1, params.alpha);
+    const uint32_t numWeightedDestinations =
+        params.includeSelfInDistribution ? groupSize : groupSize - 1;
+    const auto weights = GenerateZipfWeights(numWeightedDestinations, params.alpha);
     const long double weightSum = std::accumulate(weights.begin(), weights.end(), 0.0L);
     NS_ABORT_MSG_IF(weightSum <= 0.0L, "Zipfian AllToAllV destination weight sum is zero");
 
@@ -145,12 +151,12 @@ BuildZipfianGroupMatrix(uint32_t groupSize, const ZipfianIncastParams& params, s
     for (uint32_t src = 0; src < groupSize; ++src)
     {
         std::vector<WeightedShare> shares;
-        shares.reserve(groupSize - 1);
+        shares.reserve(numWeightedDestinations);
         uint64_t assigned = 0;
         uint32_t zipfRank = 0;
         for (const uint32_t dst : result.zipfRankOrder)
         {
-            if (src == dst)
+            if (!params.includeSelfInDistribution && src == dst)
             {
                 continue;
             }
@@ -192,7 +198,10 @@ BuildZipfianGroupMatrix(uint32_t groupSize, const ZipfianIncastParams& params, s
 
         for (const auto& share : shares)
         {
-            result.matrix[src][share.dstIdx] = share.bytes;
+            if (!params.includeSelfInDistribution || share.dstIdx != src)
+            {
+                result.matrix[src][share.dstIdx] = share.bytes;
+            }
         }
     }
 
@@ -241,6 +250,7 @@ GenerateAiWorkloadScenario(const AiWorkloadConfig& config)
     auto scenario = BuildAiWorkloadScenarioFromMatrices(config.workloadType,
                                                         config.groups,
                                                         perRoundGroupMatrices);
+    scenario.includeSelfInDistribution = config.zipfianIncast.includeSelfInDistribution;
     scenario.groupMetadata = std::move(groupMetadata);
     ValidateAiWorkloadScenario(scenario);
     return scenario;
