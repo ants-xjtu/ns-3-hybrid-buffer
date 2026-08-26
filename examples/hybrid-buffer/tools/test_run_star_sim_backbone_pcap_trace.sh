@@ -141,6 +141,39 @@ if [[ -e "$scenario_config_root/build.log" ]]; then
   exit 1
 fi
 
+sweep_root="$TEST_ROOT/themis-sweep-results"
+bash "$RUNNER" \
+  --run-root "$sweep_root" \
+  --binary-dir "$TEST_ROOT/bin" \
+  --run-mode themis-sweep \
+  --capacities sram32MB-dram8GB \
+  --profiles default \
+  --start-load-percent 20 \
+  --end-load-percent 20 \
+  --step-load-percent 10 \
+  --segment-us 100 \
+  --input-bin-us 100 \
+  --dry-run \
+  >"$TEST_ROOT/themis-sweep.stdout.log" \
+  2>"$TEST_ROOT/themis-sweep.stderr.log"
+if [[ -s "$TEST_ROOT/themis-sweep.stderr.log" ]]; then
+  cat "$TEST_ROOT/themis-sweep.stderr.log" >&2
+  exit 1
+fi
+grep -Fq 'run_mode=themis-sweep' "$TEST_ROOT/themis-sweep.stdout.log"
+grep -Fq 'themis_sweep_bms=pw-o8-i1,pw-o8-i0p5,pw-o8-i0p25,pw-o8-i0p125,pw-o4-i1,pw-o4-i0p5,pw-o4-i0p25,pw-o4-i0p125,pw-o2-i1,pw-o2-i0p5,pw-o2-i0p25,pw-o2-i0p125,themis' \
+  "$TEST_ROOT/themis-sweep.stdout.log"
+grep -Fq 'themis_sweep_groups=fixed-out-o8,fixed-out-o4,fixed-out-o2' \
+  "$TEST_ROOT/themis-sweep.stdout.log"
+sweep_log=$(find "$sweep_root" -type f -path '*/themis-sweep/pipeline.log' -print -quit)
+if [[ -z "$sweep_log" || ! -s "$sweep_log" ]]; then
+  echo "missing Themis sweep PCAP pipeline log" >&2
+  exit 1
+fi
+grep -Fq 'bms=pw-o8-i1,pw-o8-i0p5,pw-o8-i0p25,pw-o8-i0p125,pw-o4-i1,pw-o4-i0p5,pw-o4-i0p25,pw-o4-i0p125,pw-o2-i1,pw-o2-i0p5,pw-o2-i0p25,pw-o2-i0p125,themis' \
+  "$sweep_log"
+grep -Eq -- '--run-group +themis-sweep' "$sweep_log"
+
 help_output=$(bash "$RUNNER" --help)
 grep -Fq -- '--destination-key' <<< "$help_output"
 grep -Fq -- '--ecmp-width' <<< "$help_output"

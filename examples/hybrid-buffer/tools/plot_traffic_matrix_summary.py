@@ -3,6 +3,7 @@
 import argparse
 import copy
 import csv
+import hashlib
 import logging
 import os
 import re
@@ -52,6 +53,24 @@ BM_DIR_NAMES = {
     "themis": "THEMIS",
     "themis-portwise": "THEMIS-Portwise",
 }
+SWEEP_CASE_RE = re.compile(
+    r"^pw-o[0-9]+(?:p[0-9]+)?-i[0-9]+(?:p[0-9]+)?$",
+    re.IGNORECASE,
+)
+THEMIS_SWEEP_CASE_ORDER = (
+    "pw-o8-i1",
+    "pw-o8-i0p5",
+    "pw-o8-i0p25",
+    "pw-o8-i0p125",
+    "pw-o4-i1",
+    "pw-o4-i0p5",
+    "pw-o4-i0p25",
+    "pw-o4-i0p125",
+    "pw-o2-i1",
+    "pw-o2-i0p5",
+    "pw-o2-i0p25",
+    "pw-o2-i0p125",
+)
 markers = ("o", "x", ">", "+", "*", "d", "v", "h", "<", "^", "D", "P")
 mstyles = []
 for marker in markers:
@@ -75,6 +94,7 @@ colors = (
     "#00bfc4",
     "#cc79a7",
     "#4d4d4d",
+    "#7f3c8d",
 )
 markerstyles = tuple(
     {
@@ -94,6 +114,23 @@ BM_STYLES = {
     }
     for index, bm in enumerate(BMS)
 }
+# Keep the legacy ``themis`` colour out of the sweep and give every default
+# portwise case its own colour.  The final colour extends the core BM palette
+# to cover all 12 current sweep cases.
+THEMIS_SWEEP_STYLE_INDICES = (
+    0,
+    1,
+    2,
+    3,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+)
 
 
 def add_compact_legend(fig, ax) -> None:
@@ -330,16 +367,52 @@ class LinePointPlot(LinePlot):
 
 
 def get_bm_plot_args(bm: str, markevery: int = 1) -> dict[str, object]:
-    plot_args = copy.deepcopy(BM_STYLES[bm])
+    """Return a stable style for a core BM or a sweep case identifier.
+
+    The sweep runner stores threshold combinations as result-directory labels
+    (for example ``pw-o4-i0p5``), so they must not be added to the core BM
+    registry.  Hashing unknown labels gives every such case a deterministic
+    colour/marker while retaining the existing styles for registered BMs.
+    """
+
+    if bm in BM_STYLES:
+        plot_args = copy.deepcopy(BM_STYLES[bm])
+    else:
+        if bm in THEMIS_SWEEP_CASE_ORDER:
+            case_index = THEMIS_SWEEP_CASE_ORDER.index(bm)
+            style_index = THEMIS_SWEEP_STYLE_INDICES[case_index]
+        else:
+            digest = hashlib.sha256(str(bm).encode("utf-8")).digest()
+            case_index = int.from_bytes(digest[:4], "big")
+            style_index = THEMIS_SWEEP_STYLE_INDICES[
+                case_index % len(THEMIS_SWEEP_STYLE_INDICES)
+            ]
+        plot_args = {
+            "color": colors[style_index],
+            **copy.deepcopy(markerstyles[style_index % len(markerstyles)]),
+        }
     plot_args["markevery"] = markevery
     return plot_args
 
 
+def ordered_bm_names(rows: list[dict[str, object]]) -> list[str]:
+    """Order known BMs first and dynamically discovered case labels after them."""
+
+    present = {str(row.get("bm", "")).lower() for row in rows}
+    return [bm for bm in BMS if bm in present] + sorted(present - set(BMS) - {""})
+
+
 def parse_bm_filter(value: str) -> list[str]:
     requested = [item.strip().lower() for item in value.replace(",", " ").split() if item.strip()]
-    invalid = [bm for bm in requested if bm not in BMS]
+    invalid = [
+        bm
+        for bm in requested
+        if bm not in BMS and not SWEEP_CASE_RE.fullmatch(bm)
+    ]
     if invalid:
-        raise argparse.ArgumentTypeError(f"invalid BM(s): {invalid}; valid options: {BMS}")
+        raise argparse.ArgumentTypeError(
+            f"invalid BM(s): {invalid}; valid options: {BMS} or a case identifier"
+        )
     return list(dict.fromkeys(requested))
 
 
@@ -768,22 +841,37 @@ def add_bm_layout(
     layouts.append((kind, bm, bm_dir))
 
 
+def add_bm_layouts_under(
+    layouts: list[tuple[str, str, Path]],
+    seen: set[tuple[str, str, str]],
+    kind: str,
+    parent: Path,
+) -> None:
+    """Add core BM layouts and dynamically named Themis sweep cases."""
+
+    for bm in BMS:
+        add_bm_layout(layouts, seen, kind, bm, parent / bm)
+        add_bm_layout(layouts, seen, kind, bm, parent / BM_DIR_NAMES[bm])
+    if not parent.is_dir():
+        return
+    for child in sorted(path for path in parent.iterdir() if path.is_dir()):
+        bm = child.name.lower()
+        if SWEEP_CASE_RE.fullmatch(bm):
+            add_bm_layout(layouts, seen, kind, bm, child)
+
+
 def discover_bm_layouts(results_root: Path) -> list[tuple[str, str, Path]]:
     layouts: list[tuple[str, str, Path]] = []
     seen: set[tuple[str, str, str]] = set()
 
     # Legacy layout: <results-root>/<kind>/<BM>/load-*.
     for kind in TOPOLOGY_KINDS:
-        kind_dir = results_root / kind
-        for bm in BMS:
-            add_bm_layout(layouts, seen, kind, bm, kind_dir / BM_DIR_NAMES[bm])
+        add_bm_layouts_under(layouts, seen, kind, results_root / kind)
 
     # New single-scenario layout: <scenario>/<bm>/<rate>G-<load>%.
     direct_kind = infer_kind_from_path(results_root)
     if direct_kind is not None:
-        for bm in BMS:
-            add_bm_layout(layouts, seen, direct_kind, bm, results_root / bm)
-            add_bm_layout(layouts, seen, direct_kind, bm, results_root / BM_DIR_NAMES[bm])
+        add_bm_layouts_under(layouts, seen, direct_kind, results_root)
 
     # New run-root layouts: <run-root>/<scenario>/<bm>/<rate>G-<load>% and
     # <run-root>/<scenario>/<feature>/<bm>/<rate>G-<load>%.
@@ -792,13 +880,9 @@ def discover_bm_layouts(results_root: Path) -> list[tuple[str, str, Path]]:
             scenario_kind = infer_kind_from_path(scenario_dir)
             if scenario_kind is None:
                 continue
-            for bm in BMS:
-                add_bm_layout(layouts, seen, scenario_kind, bm, scenario_dir / bm)
-                add_bm_layout(layouts, seen, scenario_kind, bm, scenario_dir / BM_DIR_NAMES[bm])
+            add_bm_layouts_under(layouts, seen, scenario_kind, scenario_dir)
             for feature_dir in sorted(path for path in scenario_dir.iterdir() if path.is_dir()):
-                for bm in BMS:
-                    add_bm_layout(layouts, seen, scenario_kind, bm, feature_dir / bm)
-                    add_bm_layout(layouts, seen, scenario_kind, bm, feature_dir / BM_DIR_NAMES[bm])
+                add_bm_layouts_under(layouts, seen, scenario_kind, feature_dir)
 
     return layouts
 
@@ -1005,7 +1089,8 @@ def plot_metric(
     plotted = False
 
     for kind in (kinds if split_by_kind else [None]):
-        for bm in BMS:
+        kind_rows = rows if kind is None else [row for row in rows if str(row["kind"]) == kind]
+        for bm in ordered_bm_names(kind_rows):
             bm_rows = [
                 row
                 for row in rows

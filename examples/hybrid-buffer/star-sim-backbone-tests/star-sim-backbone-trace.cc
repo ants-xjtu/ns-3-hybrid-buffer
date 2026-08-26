@@ -212,6 +212,55 @@ ConfigBufferManagement(ns3::hb::RelativePortUdpStarSimHelper& simHelper,
     }
 }
 
+void
+ApplyThemisPortwiseOverrides(ns3::hb::RelativePortUdpStarSimHelper& simHelper,
+                             const std::string& bm,
+                             bool overrideSwapOutAlpha,
+                             bool overrideSwapInAlpha,
+                             double swapOutAlpha,
+                             double swapInAlpha)
+{
+    if (!overrideSwapOutAlpha && !overrideSwapInAlpha)
+    {
+        return;
+    }
+
+    NS_ABORT_MSG_IF(strcasecmp(bm.c_str(), "themis-portwise") != 0,
+                    "ThemisPortwiseSwapOutAlpha and ThemisPortwiseSwapInAlpha overrides "
+                    "require bm=themis-portwise (received '"
+                        << bm << "')");
+    NS_ABORT_MSG_IF(!std::isfinite(swapOutAlpha), "ThemisPortwiseSwapOutAlpha must be finite");
+    NS_ABORT_MSG_IF(swapOutAlpha <= 0.0, "ThemisPortwiseSwapOutAlpha must be greater than zero");
+    NS_ABORT_MSG_IF(!std::isfinite(swapInAlpha), "ThemisPortwiseSwapInAlpha must be finite");
+    NS_ABORT_MSG_IF(swapInAlpha <= 0.0, "ThemisPortwiseSwapInAlpha must be greater than zero");
+
+    TrafficManagerConfig routerConfig = simHelper.GetRouterConfig();
+    if (overrideSwapOutAlpha)
+    {
+        routerConfig.themisPortwiseSwapOutAlpha = swapOutAlpha;
+    }
+    if (overrideSwapInAlpha)
+    {
+        routerConfig.themisPortwiseSwapInAlpha = swapInAlpha;
+    }
+
+    NS_ABORT_MSG_IF(!std::isfinite(routerConfig.themisPortwiseSwapOutAlpha),
+                    "ThemisPortwiseSwapOutAlpha must be finite");
+    NS_ABORT_MSG_IF(routerConfig.themisPortwiseSwapOutAlpha <= 0.0,
+                    "ThemisPortwiseSwapOutAlpha must be greater than zero");
+    NS_ABORT_MSG_IF(!std::isfinite(routerConfig.themisPortwiseSwapInAlpha),
+                    "ThemisPortwiseSwapInAlpha must be finite");
+    NS_ABORT_MSG_IF(routerConfig.themisPortwiseSwapInAlpha <= 0.0,
+                    "ThemisPortwiseSwapInAlpha must be greater than zero");
+    NS_ABORT_MSG_IF(
+        routerConfig.themisPortwiseSwapOutAlpha <= routerConfig.themisPortwiseSwapInAlpha,
+        "ThemisPortwiseSwapOutAlpha (" << routerConfig.themisPortwiseSwapOutAlpha
+                                       << ") must be greater than ThemisPortwiseSwapInAlpha ("
+                                       << routerConfig.themisPortwiseSwapInAlpha << ")");
+
+    simHelper.SetRouterConfig(routerConfig);
+}
+
 static void
 RunSelfTest()
 {
@@ -298,6 +347,9 @@ main(int argc, char* argv[])
     uint32_t hostQueueMb = 64;
     uint32_t drainGuardUs = 500;
     uint32_t defaultTrafficClass = 7;
+    const TrafficManagerConfig defaultTrafficManagerConfig;
+    double themisPortwiseSwapOutAlpha = defaultTrafficManagerConfig.themisPortwiseSwapOutAlpha;
+    double themisPortwiseSwapInAlpha = defaultTrafficManagerConfig.themisPortwiseSwapInAlpha;
     std::string flowStartMode = "random";
     double flowStartMeanUs = 0.0;
     bool enable8Qos = false;
@@ -310,6 +362,10 @@ main(int argc, char* argv[])
     const bool overrideLinkDelay = HasCommandLineValue(argc, argv, "LinkDelayUs");
     const bool overrideMtu = HasCommandLineValue(argc, argv, "Mtu");
     const bool overrideHostQueue = HasCommandLineValue(argc, argv, "HostQueueMb");
+    const bool overrideThemisPortwiseSwapOutAlpha =
+        HasCommandLineValue(argc, argv, "ThemisPortwiseSwapOutAlpha");
+    const bool overrideThemisPortwiseSwapInAlpha =
+        HasCommandLineValue(argc, argv, "ThemisPortwiseSwapInAlpha");
 
     CommandLine cmd(__FILE__);
     cmd.AddValue("CsvDir",
@@ -348,6 +404,12 @@ main(int argc, char* argv[])
     cmd.AddValue("DefaultTrafficClass",
                  "Traffic class used when Enable8Qos is false.",
                  defaultTrafficClass);
+    cmd.AddValue("ThemisPortwiseSwapOutAlpha",
+                 "Themis portwise swap-out alpha; only valid with bm=themis-portwise.",
+                 themisPortwiseSwapOutAlpha);
+    cmd.AddValue("ThemisPortwiseSwapInAlpha",
+                 "Themis portwise swap-in alpha; only valid with bm=themis-portwise.",
+                 themisPortwiseSwapInAlpha);
     cmd.AddValue("EnableTracing", "Enable the normal star-sim tracing path.", enableTracing);
     cmd.AddValue("Aggregate",
                  "Aggregate all trace bins into one finite flow per source/destination.",
@@ -435,6 +497,12 @@ main(int argc, char* argv[])
         simHelper.SetOutputDir(outputDir);
     }
     ConfigBufferManagement(simHelper, bm, hasTopologyYaml);
+    ApplyThemisPortwiseOverrides(simHelper,
+                                 bm,
+                                 overrideThemisPortwiseSwapOutAlpha,
+                                 overrideThemisPortwiseSwapInAlpha,
+                                 themisPortwiseSwapOutAlpha,
+                                 themisPortwiseSwapInAlpha);
     simHelper.SetScenario(scenario);
 
     if (enableTracing)

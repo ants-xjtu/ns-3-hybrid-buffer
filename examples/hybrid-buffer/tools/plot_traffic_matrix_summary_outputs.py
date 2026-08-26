@@ -17,8 +17,8 @@ and ablation pairs are independent tasks.
 
 The command accepts either ``--stage NAME`` or the stage flags used by the
 backbone runners.  The supported stages are ``flow-size-cdf``, ``heatmap``
-(including hotspot output), ``across-load``, ``ablation-groups``, and
-``ablation-stacked-area``.
+(including hotspot output), ``drop-rate-by-bm``, ``across-load``,
+``ablation-groups``, and ``ablation-stacked-area``.
 """
 
 from __future__ import annotations
@@ -64,6 +64,7 @@ BMS = (
     "bbm-pushout",
     "bbm-bandwidth-agnostic",
 )
+SWEEP_CASE_RE = re.compile(r"^pw-o[0-9]+(?:p[0-9]+)?-i[0-9]+(?:p[0-9]+)?$", re.IGNORECASE)
 
 SUMMARY_PLOTS = (
     {
@@ -159,6 +160,9 @@ RATE_LOAD_RE = re.compile(
 STAGES = (
     "flow-size-cdf",
     "heatmap",
+    "drop-rate-by-bm",
+    # Keep a descriptive alias for callers that name the stage by its scope.
+    "per-load-drop-rate",
     "across-load",
     "ablation-groups",
     "ablation-stacked-area",
@@ -183,10 +187,28 @@ def parse_bm_filter(value: str | Sequence[str] | None) -> list[str]:
     if not requested:
         raise ValueError("--bm must list at least one BM")
     normalized = [item.lower() for item in requested]
-    invalid = [bm for bm in normalized if bm not in BMS]
+    invalid = [bm for bm in normalized if bm not in BMS and not SWEEP_CASE_RE.fullmatch(bm)]
     if invalid:
-        raise ValueError(f"invalid BM(s): {invalid}; valid options: {list(BMS)}")
+        raise ValueError(
+            f"invalid BM(s): {invalid}; valid options: {list(BMS)} or a sweep case identifier"
+        )
     return list(dict.fromkeys(normalized))
+
+
+def discover_summary_bms(data_dir: Path) -> list[str]:
+    """Discover core BMs and sweep case identifiers from summary CSVs."""
+
+    discovered: set[str] = set()
+    for path in data_dir.rglob(BM_SUMMARY_NAME):
+        try:
+            rows = read_csv_rows(path)
+        except (OSError, UnicodeError, csv.Error):
+            continue
+        for row in rows:
+            value = str(row.get("bm", "")).strip().lower()
+            if value in BMS or SWEEP_CASE_RE.fullmatch(value):
+                discovered.add(value)
+    return [bm for bm in BMS if bm in discovered] + sorted(discovered - set(BMS))
 
 
 def parse_load_value(name: str) -> float | None:
@@ -239,10 +261,10 @@ def _find_named_file(load_dir: Path, name: str) -> Path | None:
 
 def _infer_bm(path: Path, row: Mapping[str, Any]) -> str | None:
     value = str(row.get("bm", "")).strip().lower()
-    if value in BMS:
+    if value in BMS or SWEEP_CASE_RE.fullmatch(value):
         return value
     stem = path.stem.lower()
-    if stem in BMS:
+    if stem in BMS or SWEEP_CASE_RE.fullmatch(stem):
         return stem
     for bm in sorted(BMS, key=len, reverse=True):
         if stem in {f"{bm}-summary", f"{bm}_summary"}:
@@ -460,6 +482,94 @@ def _flow_size_task(task: Mapping[str, Any]) -> str | None:
     axis.grid(True, alpha=0.3)
     if len(curves) > 1 or next(iter(curves), ""):
         axis.legend(loc="best")
+    figure.tight_layout()
+    output = Path(task["output"])
+    _save_figure(figure, output)
+    return str(output)
+
+
+def _drop_rate_by_bm_task(task: Mapping[str, Any]) -> str | None:
+    """Render all loads as drop-rate lines over the selected BMs."""
+
+    requested = tuple(str(bm).lower() for bm in task["bms"])
+    load_specs = list(task.get("loads", ()))
+    # Keep the worker tolerant of the old one-load task shape.  This is useful
+    # for callers embedding the tool, while the stage coordinator below always
+    # submits one task containing all available loads.
+    if not load_specs and task.get("input"):
+        load_specs = [{"input": task["input"], "load": task.get("load", "")}]
+
+    def load_sort_key(spec: Mapping[str, Any]) -> tuple[float, str]:
+        label = str(spec.get("load", ""))
+        value = spec.get("load_value")
+        try:
+            numeric = float(value)
+        except (TypeError, ValueError):
+            numeric = parse_load_value(label)
+        return (math.inf if numeric is None else numeric, label)
+
+    curves: list[tuple[str, list[int], list[float]]] = []
+    for spec in sorted(load_specs, key=load_sort_key):
+        path = Path(str(spec["input"]))
+        values_by_bm: dict[str, list[float]] = {}
+        for row in read_csv_rows(path):
+            bm = _infer_bm(path, row)
+            if bm not in requested:
+                continue
+            try:
+                drop_rate = float(row.get("drop_rate", ""))
+            except (TypeError, ValueError):
+                continue
+            if math.isfinite(drop_rate):
+                # Summary data stores drop_rate as a fraction; this plot
+                # presents the result in the percentage units used by its
+                # y-axis.
+                values_by_bm.setdefault(bm, []).append(100.0 * drop_rate)
+
+        values = {
+            bm: sum(rates) / len(rates)
+            for bm, rates in values_by_bm.items()
+            if rates
+        }
+        if not values:
+            continue
+        x_values = [index for index, bm in enumerate(requested) if bm in values]
+        rates = [values[requested[index]] for index in x_values]
+        label = str(spec.get("load", "")).strip() or path.parent.name
+        curves.append((label, x_values, rates))
+
+    if not curves:
+        return None
+
+    import matplotlib
+
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
+    figure, axis = plt.subplots(figsize=(max(12.0, 0.7 * len(requested)), 7.0))
+    color_map = plt.get_cmap("viridis")
+    markers = ("o", "s", "^", "D", "v", "P", "X", "*", "<", ">")
+    denominator = max(1, len(curves) - 1)
+    for index, (label, x_values, rates) in enumerate(curves):
+        color = color_map(index / denominator)
+        axis.plot(
+            x_values,
+            rates,
+            color=color,
+            linewidth=1.5,
+            marker=markers[index % len(markers)],
+            markersize=6,
+            markerfacecolor=color,
+            markeredgecolor=color,
+            label=label,
+        )
+    axis.set_xticks(list(range(len(requested))), labels=list(requested), rotation=45, ha="right")
+    axis.set_ylabel("Drop Rate (%)")
+    axis.set_xlabel("Buffer manager")
+    axis.set_title("Traffic Matrix Drop Rate by BM and Load")
+    axis.set_ylim(bottom=0.0)
+    axis.grid(axis="y", alpha=0.25)
+    axis.legend(title="Load", loc="best")
     figure.tight_layout()
     output = Path(task["output"])
     _save_figure(figure, output)
@@ -743,6 +853,35 @@ def run_flow_size_stage(
     _run_process_tasks(tasks, _flow_size_task, parallel)
 
 
+def run_drop_rate_by_bm_stage(
+    data_dir: Path, output_dir: Path, bms: Sequence[str], parallel: int
+) -> None:
+    """Render one categorical drop-rate plot containing every available load."""
+
+    loads = []
+    for load_dir in discover_load_dirs(data_dir):
+        input_path = _find_named_file(load_dir, BM_SUMMARY_NAME)
+        if input_path is None:
+            continue
+        loads.append(
+            {
+                "input": str(input_path),
+                "load": load_dir.name,
+                "load_value": parse_load_value(load_dir.name),
+            }
+        )
+    tasks = []
+    if loads:
+        tasks.append(
+            {
+                "loads": tuple(loads),
+                "output": str(output_dir / "drop-rate-by-bm.png"),
+                "bms": tuple(bms),
+            }
+        )
+    _run_process_tasks(tasks, _drop_rate_by_bm_task, parallel)
+
+
 def run_heatmap_stage(
     data_dir: Path, output_dir: Path, parallel: int
 ) -> None:
@@ -925,6 +1064,13 @@ def build_parser() -> argparse.ArgumentParser:
         dest="heatmap",
         action="store_true",
     )
+    parser.add_argument(
+        "--drop-rate-by-bm",
+        "--per-load-drop-rate",
+        dest="drop_rate_by_bm",
+        action="store_true",
+        help="Render one categorical drop-rate comparison containing all loads.",
+    )
     parser.add_argument("--across-load", action="store_true")
     parser.add_argument(
         "--ablation",
@@ -945,6 +1091,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     args = build_parser().parse_args(argv)
+    args.bm_filter_explicit = args.bm is not None
     args.bms = parse_bm_filter(args.bm)
     if args.parallel <= 0:
         raise ValueError("--parallel must be positive")
@@ -961,6 +1108,8 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         selected.append("flow-size-cdf")
     if args.heatmap:
         selected.append("heatmap")
+    if args.drop_rate_by_bm:
+        selected.append("drop-rate-by-bm")
     if args.across_load:
         selected.append("across-load")
     if args.ablation_groups:
@@ -990,6 +1139,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     if not args.data_dir.is_dir():
         LOGGER.error("data directory does not exist: %s", args.data_dir)
         return 2
+    if not args.bm_filter_explicit:
+        discovered_bms = discover_summary_bms(args.data_dir)
+        if discovered_bms:
+            args.bms = discovered_bms
     args.per_load_output_dir.mkdir(parents=True, exist_ok=True)
     args.across_load_output_dir.mkdir(parents=True, exist_ok=True)
     for load_dir in discover_load_dirs(args.data_dir):
@@ -1001,6 +1154,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     for stage in args.stages:
         started = time.monotonic()
         output_by_stage = {
+            "drop-rate-by-bm": args.per_load_output_dir,
+            "per-load-drop-rate": args.per_load_output_dir,
             "across-load": args.across_load_output_dir,
             "ablation-groups": args.ablation_groups_output_dir,
             "ablation-stacked-area": args.ablation_stacked_area_output_dir,
@@ -1010,6 +1165,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         try:
             if stage == "flow-size-cdf":
                 run_flow_size_stage(
+                    args.data_dir, args.per_load_output_dir, args.bms, args.parallel
+                )
+            elif stage in {"drop-rate-by-bm", "per-load-drop-rate"}:
+                run_drop_rate_by_bm_stage(
                     args.data_dir, args.per_load_output_dir, args.bms, args.parallel
                 )
             elif stage == "heatmap":

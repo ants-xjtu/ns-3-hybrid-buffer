@@ -25,6 +25,10 @@ ECMP_WIDTH="8"
 HASH_TIME_SLICE_US="0"
 ABLATION_BMS="dt dt-spill dt-bandwidth-aware dt-proactive bbm bbm-reactive bbm-pushout bbm-bandwidth-agnostic"
 RUN_MODE="comparison"
+# The labels below are result-directory labels. Each is mapped by the Python
+# pipeline to bm=themis-portwise plus explicit swap-out/swap-in alphas.
+THEMIS_SWEEP_BMS="pw-o8-i1 pw-o8-i0p5 pw-o8-i0p25 pw-o8-i0p125 pw-o4-i1 pw-o4-i0p5 pw-o4-i0p25 pw-o4-i0p125 pw-o2-i1 pw-o2-i0p5 pw-o2-i0p25 pw-o2-i0p125 themis"
+THEMIS_SWEEP_GROUPS="fixed-out-o8 fixed-out-o4 fixed-out-o2"
 BM_PROFILES="dt-sram=dt-2,dt=dt-2,bbm=dt-2,bbm-reactive=dt-2,bbm-pushout=dt-2,bbm-bandwidth-agnostic=dt-2,bbm-no-bandwidth=dt-2,occamy=dt-8,pushout=dt-2,dt-spill=dt-2,dt-bandwidth-aware=dt-2,dt-proactive=dt-2,themis=dt-2,themis-portwise=dt-2"
 LINK_GBPS="100"
 START_LOAD_PERCENT="20"
@@ -79,7 +83,9 @@ Options:
   --ecmp-width N            Candidate ports for prefix-ecmp. Default: $ECMP_WIDTH
   --hash-time-slice-us N     Hash time-slice duration in microseconds; 0 disables it. Default: $HASH_TIME_SLICE_US
   --profiles "LIST"         Space-separated profiles: default 8qos dt-8 dt-4 dt-2. Default: "$PROFILES"
-  --run-mode MODE           comparison, ablation, or all. Default: $RUN_MODE
+  --run-mode MODE           comparison, ablation, themis-sweep, or all. Default: $RUN_MODE
+                            themis-sweep runs fixed-out-o8/o4/o2 groups with in values
+                            1/0.5/0.25/0.125 (12 unique pairs plus legacy themis).
   --comparison-bm "LIST"    BMs for the normal comparison run. Default: "$COMPARISON_BMS"
   --ablation-bm "LIST"      BMs for the DT/BBM ablation run. Default: "$ABLATION_BMS"
   --bm-profiles "MAP"       Per-BM default profile map used by --profiles default.
@@ -155,10 +161,24 @@ validate_profile() {
   esac
 }
 
+is_themis_sweep_case() {
+  case "$1" in
+    pw-o8-i1|pw-o8-i0p5|pw-o8-i0p25|pw-o8-i0p125|pw-o4-i1|pw-o4-i0p5|pw-o4-i0p25|pw-o4-i0p125|pw-o2-i1|pw-o2-i0p5|pw-o2-i0p25|pw-o2-i0p125)
+      return 0
+      ;;
+    *)
+      return 1
+      ;;
+  esac
+}
+
 validate_bm() {
   case "$1" in
     dt-sram|dt|bbm|bbm-reactive|bbm-pushout|bbm-bandwidth-agnostic|bbm-no-bandwidth|occamy|pushout|dt-spill|dt-bandwidth-aware|dt-proactive|themis|themis-portwise) ;;
     *)
+      if is_themis_sweep_case "$1"; then
+        return 0
+      fi
       echo "unsupported bm: $1" >&2
       exit 1
       ;;
@@ -442,8 +462,11 @@ case "$RUN_MODE" in
   all)
     run_groups=(comparison ablation)
     ;;
+  themis-sweep)
+    run_groups=(themis-sweep)
+    ;;
   *)
-    echo "--run-mode must be comparison, ablation, or all" >&2
+    echo "--run-mode must be comparison, ablation, themis-sweep, or all" >&2
     exit 1
     ;;
 esac
@@ -701,12 +724,14 @@ stage_elapsed_s() {
 }
 
 print_experiment_info() {
-  printf '[info] experiment=pcap-trace run_mode=%s capacities=%s profiles=%s comparison_bms=%s ablation_bms=%s link_gbps=%s load_percent=%s:%s:%s port_count=%s segment_us=%s segments_per_trace=%s input_bin_us=%s flow_start_mode=%s flow_start_mean_us=%s aggregate=%s tracing=%s postprocess=%s auto_summary=%s ablation_groups=%s ablation_stacked_area=%s auto_flow_size_cdf=%s auto_heatmap=%s summary_parallel=%s destination_key=%s ecmp_width=%s result_base=%s destination_dir=%s\n' \
+  printf '[info] experiment=pcap-trace run_mode=%s capacities=%s profiles=%s comparison_bms=%s ablation_bms=%s themis_sweep_bms=%s themis_sweep_groups=%s link_gbps=%s load_percent=%s:%s:%s port_count=%s segment_us=%s segments_per_trace=%s input_bin_us=%s flow_start_mode=%s flow_start_mean_us=%s aggregate=%s tracing=%s postprocess=%s auto_summary=%s ablation_groups=%s ablation_stacked_area=%s auto_flow_size_cdf=%s auto_heatmap=%s summary_parallel=%s destination_key=%s ecmp_width=%s result_base=%s destination_dir=%s\n' \
     "$RUN_MODE" \
     "$(join_csv "${capacities[@]}")" \
     "$(join_csv "${profiles[@]}")" \
     "$(join_csv "${comparison_bms[@]}")" \
     "$(join_csv "${ablation_bms[@]}")" \
+    "$(join_csv $THEMIS_SWEEP_BMS)" \
+    "$(join_csv $THEMIS_SWEEP_GROUPS)" \
     "$LINK_GBPS" \
     "$START_LOAD_PERCENT" \
     "$END_LOAD_PERCENT" \
@@ -788,8 +813,12 @@ bm_default_traffic_class_map_for_profile() {
   local traffic_class
 
   for bm in "${bms[@]}"; do
+    profile_bm="$bm"
+    if [[ "$RUN_MODE" == "themis-sweep" && "$bm" != "themis" ]] && is_themis_sweep_case "$bm"; then
+      profile_bm="themis-portwise"
+    fi
     if [[ "$requested_profile" == "default" ]]; then
-      resolved_profile="${BM_PROFILE[$bm]}"
+      resolved_profile="${BM_PROFILE[$profile_bm]}"
     else
       resolved_profile="$requested_profile"
     fi
@@ -1081,6 +1110,12 @@ for capacity in "${capacities[@]}"; do
           ;;
         ablation)
           bms=("${ablation_bms[@]}")
+          ;;
+        themis-sweep)
+          bms=()
+          for sweep_bm in $THEMIS_SWEEP_BMS; do
+            bms+=("$sweep_bm")
+          done
           ;;
       esac
 

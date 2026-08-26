@@ -125,6 +125,7 @@ BM_ALIASES.update(
         "dt-sram": "dt-sram",
     }
 )
+SWEEP_CASE_RE = re.compile(r"^pw-o[0-9]+(?:p[0-9]+)?-i[0-9]+(?:p[0-9]+)?$", re.IGNORECASE)
 
 LOAD_RE = re.compile(
     r"^(?P<rate>[0-9]+(?:\.[0-9]+)?)G-(?P<load>[0-9]+(?:\.[0-9]+)?)%(?:-.+)?$",
@@ -238,8 +239,11 @@ def _normalise_bms(values: Iterable[Any] | None, results_root: Path) -> list[str
         return []
     discovered: set[str] = set()
     for path in results_root.rglob("*"):
-        if path.is_dir() and _canonical_bm(path.name) in KNOWN_BMS:
-            discovered.add(_canonical_bm(path.name))
+        if not path.is_dir():
+            continue
+        canonical = _canonical_bm(path.name)
+        if canonical in KNOWN_BMS or SWEEP_CASE_RE.fullmatch(path.name):
+            discovered.add(canonical)
     return sorted(discovered)
 
 

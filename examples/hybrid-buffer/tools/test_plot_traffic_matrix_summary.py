@@ -116,6 +116,30 @@ class PlotTrafficMatrixSummaryTest(unittest.TestCase):
             module.get_bm_plot_args("themis")["marker"],
             module.get_bm_plot_args("themis-portwise")["marker"],
         )
+        themis_color = module.get_bm_plot_args("themis")["color"]
+        sweep_colors = {
+            module.get_bm_plot_args(case_id)["color"]
+            for case_id in module.THEMIS_SWEEP_CASE_ORDER
+        }
+        self.assertNotIn(themis_color, sweep_colors)
+        self.assertEqual(len(sweep_colors), len(module.THEMIS_SWEEP_CASE_ORDER))
+
+    def test_discovers_dynamic_themis_sweep_case_layout(self):
+        module = load_script_module()
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            case_dir = (
+                root
+                / "germany50-scenario"
+                / "themis-sweep"
+                / "pw-o4-i0p5"
+            )
+            (case_dir / "100G-30%").mkdir(parents=True)
+
+            layouts = module.discover_bm_layouts(root)
+
+            self.assertIn(("germany50", "pw-o4-i0p5", case_dir), layouts)
+            self.assertEqual(module.parse_bm_filter("pw-o4-i0p5"), ["pw-o4-i0p5"])
 
     def test_parse_args_ablation_groups_is_explicit_boolean(self):
         module = load_script_module()

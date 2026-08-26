@@ -80,12 +80,113 @@ def make_args(module, tmp: Path, **overrides):
 
 
 class RunPcapTracePipelineTest(unittest.TestCase):
+    def test_themis_sweep_maps_cases_groups_and_explicit_thresholds(self):
+        module = load_script_module()
+
+        self.assertEqual(len(module.THEMIS_SWEEP_CASES), 12)
+        self.assertEqual(len(module.THEMIS_SWEEP_BMS), 13)
+        self.assertEqual(module.THEMIS_SWEEP_BMS[-1], "themis")
+        self.assertEqual(
+            module.THEMIS_SWEEP_GROUPS,
+            {
+                "fixed-out-o8": (
+                    "pw-o8-i1",
+                    "pw-o8-i0p5",
+                    "pw-o8-i0p25",
+                    "pw-o8-i0p125",
+                ),
+                "fixed-out-o4": (
+                    "pw-o4-i1",
+                    "pw-o4-i0p5",
+                    "pw-o4-i0p25",
+                    "pw-o4-i0p125",
+                ),
+                "fixed-out-o2": (
+                    "pw-o2-i1",
+                    "pw-o2-i0p5",
+                    "pw-o2-i0p25",
+                    "pw-o2-i0p125",
+                ),
+            },
+        )
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp = Path(tmpdir)
+            args = make_args(
+                module,
+                tmp,
+                run_group="themis-sweep",
+                bm=list(module.THEMIS_SWEEP_BMS),
+            )
+            target = module.LoadTarget(load_percent=80.0, target_gbps=80.0)
+            command = module.build_sim_command(args, target, "pw-o4-i0p5")
+
+            self.assertIn("--bm=themis-portwise", command)
+            self.assertIn("--ThemisPortwiseSwapOutAlpha=4", command)
+            self.assertIn("--ThemisPortwiseSwapInAlpha=0.5", command)
+            self.assertIn(
+                "--OutputDir="
+                + str(
+                    tmp
+                    / "sim-results/100G-10us-1ms/ip/themis-sweep/pw-o4-i0p5/80%"
+                ),
+                command,
+            )
+
+            summary_groups = module.summary_bm_groups(args)
+            self.assertEqual(
+                summary_groups,
+                [
+                    (group, [*cases, "themis"])
+                    for group, cases in module.THEMIS_SWEEP_GROUPS.items()
+                ],
+            )
+            self.assertEqual(
+                module.run_metadata_for_bm("pw-o4-i0p5"),
+                {
+                    "case_id": "pw-o4-i0p5",
+                    "base_bm": "themis-portwise",
+                    "swap_out_alpha": "4",
+                    "swap_in_alpha": "0.5",
+                    "groups": "fixed-out-o4",
+                },
+            )
+
     def test_destination_key_cli_has_exact_four_choices(self):
         module = load_script_module()
         self.assertEqual(
             module.DESTINATION_KEY_CHOICES,
             ("ip", "prefix", "pure-ecmp", "prefix-ecmp"),
         )
+
+    def test_themis_sweep_has_one_global_drop_rate_stage(self):
+        module = load_script_module()
+        with tempfile.TemporaryDirectory() as tmpdir:
+            args = make_args(
+                module,
+                Path(tmpdir),
+                run_group="themis-sweep",
+                bm=list(module.THEMIS_SWEEP_BMS),
+                auto_summary=True,
+            )
+            jobs = module.build_summary_plot_jobs(args)
+            names = [name for name, _, _ in jobs]
+            self.assertEqual(names[0], "drop-rate")
+            self.assertEqual(
+                names[1:],
+                [
+                    f"{group}-{stage}"
+                    for group in module.THEMIS_SWEEP_GROUPS
+                    for stage in ("congested-voq", "across-load")
+                ],
+            )
+            drop_rate_cmd = jobs[0][1]
+            self.assertIn("--drop-rate", drop_rate_cmd)
+            self.assertNotIn("--themis-group", drop_rate_cmd)
+            self.assertEqual(
+                drop_rate_cmd[drop_rate_cmd.index("--bm") + 1],
+                ",".join(module.THEMIS_SWEEP_BMS),
+            )
 
     def test_build_trace_generate_command_contains_expected_flags(self):
         module = load_script_module()
@@ -444,6 +545,7 @@ class RunPcapTracePipelineTest(unittest.TestCase):
                 [
                     ("flow-size-cdf", "--flow-size-cdf"),
                     ("heatmap", "--heatmap"),
+                    ("drop-rate", "--drop-rate"),
                     ("congested-voq", "--congested-voq"),
                     ("across-load", "--across-load"),
                     ("ablation-groups", "--ablation-groups"),
@@ -579,7 +681,7 @@ class RunPcapTracePipelineTest(unittest.TestCase):
                 auto_heatmap=True,
             )
             calls: list[tuple[str, list[str], Path]] = []
-            plot_barrier = threading.Barrier(4)
+            plot_barrier = threading.Barrier(5)
 
             def fake_run_command(cmd: list[str], log_path: Path | None = None) -> None:
                 assert log_path is not None
@@ -608,12 +710,13 @@ class RunPcapTracePipelineTest(unittest.TestCase):
             )
             self.assertEqual(calls[0][2].name, "data-processing.log")
             plot_calls = calls[1:]
-            self.assertEqual(len(plot_calls), 4)
+            self.assertEqual(len(plot_calls), 5)
             self.assertEqual(
                 sorted(log_path.name for _, _, log_path in plot_calls),
                 [
                     "plot-across-load.log",
                     "plot-congested-voq.log",
+                    "plot-drop-rate.log",
                     "plot-flow-size-cdf.log",
                     "plot-heatmap.log",
                 ],
@@ -632,7 +735,7 @@ class RunPcapTracePipelineTest(unittest.TestCase):
         cases = (
             (
                 "auto_summary",
-                {"--congested-voq", "--across-load"},
+                {"--drop-rate", "--congested-voq", "--across-load"},
             ),
             ("auto_flow_size_cdf", {"--flow-size-cdf"}),
             ("auto_heatmap", {"--heatmap"}),

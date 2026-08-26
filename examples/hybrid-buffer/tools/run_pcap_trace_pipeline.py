@@ -9,7 +9,7 @@ import sys
 import time
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from pathlib import Path
-from typing import NamedTuple
+from typing import Mapping, NamedTuple
 
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
@@ -33,6 +33,30 @@ LEGACY_BM_ALIASES = {
     "dt-evict": "dt",
 }
 COMPARISON_BMS = ("dt", "bbm", "occamy", "pushout", "themis", "themis-portwise")
+# The sweep labels are result-directory labels, not additional simulator BMs.
+# Keep the exact pairs here so both the command builder and the summary stages
+# use a stable, human-readable name without relying on floating-point parsing.
+THEMIS_SWEEP_CASES = {
+    "pw-o8-i1": (8.0, 1.0),
+    "pw-o8-i0p5": (8.0, 0.5),
+    "pw-o8-i0p25": (8.0, 0.25),
+    "pw-o8-i0p125": (8.0, 0.125),
+    "pw-o4-i1": (4.0, 1.0),
+    "pw-o4-i0p5": (4.0, 0.5),
+    "pw-o4-i0p25": (4.0, 0.25),
+    "pw-o4-i0p125": (4.0, 0.125),
+    "pw-o2-i1": (2.0, 1.0),
+    "pw-o2-i0p5": (2.0, 0.5),
+    "pw-o2-i0p25": (2.0, 0.25),
+    "pw-o2-i0p125": (2.0, 0.125),
+}
+THEMIS_SWEEP_GROUPS = {
+    "fixed-out-o8": ("pw-o8-i1", "pw-o8-i0p5", "pw-o8-i0p25", "pw-o8-i0p125"),
+    "fixed-out-o4": ("pw-o4-i1", "pw-o4-i0p5", "pw-o4-i0p25", "pw-o4-i0p125"),
+    "fixed-out-o2": ("pw-o2-i1", "pw-o2-i0p5", "pw-o2-i0p25", "pw-o2-i0p125"),
+}
+THEMIS_SWEEP_BMS = tuple(THEMIS_SWEEP_CASES) + ("themis",)
+GLOBAL_SUMMARY_PLOT_STAGES = frozenset(("drop-rate",))
 DEFAULT_TRAFFIC_MODE = "destination-only"
 TRAFFIC_MODE_CHOICES = ("destination-only", "source-destination")
 DEFAULT_DESTINATION_KEY = "ip"
@@ -52,6 +76,34 @@ class LoadTarget(NamedTuple):
 
 def format_number(value: float) -> str:
     return f"{value:g}"
+
+
+def is_themis_sweep_case(value: str) -> bool:
+    """Return whether *value* is one of the configured sweep labels."""
+
+    return value in THEMIS_SWEEP_CASES
+
+
+def themis_case_parameters(value: str) -> tuple[float, float] | None:
+    """Return (swap-out alpha, swap-in alpha) for a sweep label."""
+
+    return THEMIS_SWEEP_CASES.get(value)
+
+
+def summary_bm_groups(args: argparse.Namespace) -> list[tuple[str | None, list[str]]]:
+    """Return the BM filters used by summary plots.
+
+    The data stage collects all sweep cases once. Plot stages then reuse that
+    data for each controlled comparison group, including legacy Themis in
+    every group.
+    """
+
+    if run_group_name(args) != "themis-sweep":
+        return [(None, list(args.bm))]
+    return [
+        (group_name, [*group_bms, "themis"])
+        for group_name, group_bms in THEMIS_SWEEP_GROUPS.items()
+    ]
 
 
 def trace_duration_us(args: argparse.Namespace) -> int:
@@ -221,12 +273,22 @@ def build_per_load_summary_data_dir(args: argparse.Namespace) -> Path:
     return build_scenario_output_dir(args) / "per-load-summary-data"
 
 
-def build_per_load_summary_plot_dir(args: argparse.Namespace) -> Path:
-    return build_scenario_output_dir(args) / "per-load-summary-plot"
+def build_per_load_summary_plot_dir(
+    args: argparse.Namespace, summary_group: str | None = None
+) -> Path:
+    output_dir = build_scenario_output_dir(args) / "per-load-summary-plot"
+    if summary_group is not None:
+        output_dir /= summary_group
+    return output_dir
 
 
-def build_across_load_summary_plot_dir(args: argparse.Namespace) -> Path:
-    return build_scenario_output_dir(args) / "across-load-summary-plot"
+def build_across_load_summary_plot_dir(
+    args: argparse.Namespace, summary_group: str | None = None
+) -> Path:
+    output_dir = build_scenario_output_dir(args) / "across-load-summary-plot"
+    if summary_group is not None:
+        output_dir /= summary_group
+    return output_dir
 
 
 def build_summary_stage_log_dir(args: argparse.Namespace) -> Path:
@@ -256,7 +318,9 @@ def parse_bm_list(value: str) -> list[str]:
     ]
     if not bms:
         raise argparse.ArgumentTypeError("--bm must list at least one BM")
-    invalid = [bm for bm in bms if bm not in VALID_BMS]
+    invalid = [
+        bm for bm in bms if bm not in VALID_BMS and not is_themis_sweep_case(bm)
+    ]
     if invalid:
         raise argparse.ArgumentTypeError(
             f"invalid BM(s): {invalid}; valid options: {list(VALID_BMS)}"
@@ -298,7 +362,7 @@ def parse_bm_default_traffic_class(value: str) -> dict[str, int]:
             )
         bm, traffic_class = item.split("=", 1)
         bm = LEGACY_BM_ALIASES.get(bm.strip().lower(), bm.strip().lower())
-        if bm not in VALID_BMS:
+        if bm not in VALID_BMS and not is_themis_sweep_case(bm):
             raise argparse.ArgumentTypeError(
                 f"invalid BM in --bm-default-traffic-class: {bm}"
             )
@@ -380,7 +444,7 @@ def parse_args() -> argparse.Namespace:
     )
     parser.add_argument(
         "--run-group",
-        choices=("comparison", "ablation"),
+        choices=("comparison", "ablation", "themis-sweep"),
         default=None,
         help=argparse.SUPPRESS,
     )
@@ -500,11 +564,25 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--progress", action="store_true", help="Pass progress through to trace generation")
     args = parser.parse_args()
     if args.bm is None:
-        args.bm = list(COMPARISON_BMS)
+        args.bm = list(THEMIS_SWEEP_BMS if args.run_group == "themis-sweep" else COMPARISON_BMS)
     return args
 
 
 def validate_args(args: argparse.Namespace) -> None:
+    sweep_cases = [bm for bm in args.bm if is_themis_sweep_case(bm)]
+    if run_group_name(args) == "themis-sweep":
+        invalid_sweep_bms = [
+            bm for bm in args.bm if bm != "themis" and not is_themis_sweep_case(bm)
+        ]
+        if invalid_sweep_bms:
+            raise ValueError(
+                "themis-sweep accepts only configured portwise cases and themis: "
+                + ", ".join(invalid_sweep_bms)
+            )
+        if not sweep_cases:
+            raise ValueError("themis-sweep requires at least one portwise case")
+    elif sweep_cases:
+        raise ValueError("portwise sweep cases require --run-group themis-sweep")
     if args.link_gbps <= 0:
         raise ValueError("link-gbps must be positive")
     if uses_legacy_gbps_range(args):
@@ -675,10 +753,40 @@ def build_run_grid(args: argparse.Namespace) -> list[tuple[str, LoadTarget]]:
     return [(bm, target) for bm in args.bm for target in iter_targets(args)]
 
 
+def simulator_bm_and_parameters(
+    args: argparse.Namespace, bm: str
+) -> tuple[str, tuple[float, float] | None]:
+    """Map a result label to the simulator BM and optional Themis alphas."""
+
+    del args
+    parameters = themis_case_parameters(bm)
+    if parameters is not None:
+        return "themis-portwise", parameters
+    return bm, None
+
+
+def run_metadata_for_bm(bm: str) -> dict[str, object] | None:
+    parameters = themis_case_parameters(bm)
+    if parameters is None:
+        return None
+    swap_out_alpha, swap_in_alpha = parameters
+    groups = [
+        group_name for group_name, group_bms in THEMIS_SWEEP_GROUPS.items() if bm in group_bms
+    ]
+    return {
+        "case_id": bm,
+        "base_bm": "themis-portwise",
+        "swap_out_alpha": format_number(swap_out_alpha),
+        "swap_in_alpha": format_number(swap_in_alpha),
+        "groups": ",".join(groups),
+    }
+
+
 def build_sim_command(args: argparse.Namespace, target: LoadTarget, bm: str) -> list[str]:
     default_traffic_class = args.bm_default_traffic_class.get(bm, args.default_traffic_class)
     test_name = infer_test_name(args.binary)
     flow_start_mode, flow_start_value_us = flow_start_parameters_for(args, target)
+    simulator_bm, themis_parameters = simulator_bm_and_parameters(args, bm)
     cmd = [
         str(args.binary),
         f"--CsvDir={trace_output_dir_for_args(args, target)}",
@@ -696,9 +804,17 @@ def build_sim_command(args: argparse.Namespace, target: LoadTarget, bm: str) -> 
         f"--FlowStartMode={flow_start_mode}",
         f"--FlowStartMeanUs={format_number(flow_start_value_us)}",
         f"--Aggregate={1 if args.aggregate else 0}",
-        f"--bm={bm}",
+        f"--bm={simulator_bm}",
         f"--EnableTracing={1 if args.enable_tracing else 0}",
     ]
+    if themis_parameters is not None:
+        swap_out_alpha, swap_in_alpha = themis_parameters
+        cmd.extend(
+            [
+                f"--ThemisPortwiseSwapOutAlpha={format_number(swap_out_alpha)}",
+                f"--ThemisPortwiseSwapInAlpha={format_number(swap_in_alpha)}",
+            ]
+        )
     if args.topology_yaml is not None:
         cmd.append(f"--TopologyYaml={args.topology_yaml}")
     return cmd
@@ -710,7 +826,7 @@ def build_summary_data_command(
     bms: list[str] | None = None,
 ) -> list[str]:
     selected_bms = args.bm if bms is None else bms
-    return [
+    cmd = [
         sys.executable,
         str(SUMMARY_DATA_SCRIPT),
         "--results-root",
@@ -734,6 +850,7 @@ def build_summary_data_command(
         "--log-level",
         "INFO",
     ]
+    return cmd
 
 
 def requested_summary_plot_stages(args: argparse.Namespace) -> list[tuple[str, str]]:
@@ -745,6 +862,7 @@ def requested_summary_plot_stages(args: argparse.Namespace) -> list[tuple[str, s
     if args.auto_summary:
         stages.extend(
             [
+                ("drop-rate", "--drop-rate"),
                 ("congested-voq", "--congested-voq"),
                 ("across-load", "--across-load"),
             ]
@@ -756,24 +874,67 @@ def requested_summary_plot_stages(args: argparse.Namespace) -> list[tuple[str, s
     return stages
 
 
+def build_summary_plot_jobs(
+    args: argparse.Namespace,
+) -> list[tuple[str, list[str], str | None]]:
+    """Build summary plot commands, keeping global stages outside sweep groups."""
+
+    stages = requested_summary_plot_stages(args)
+    jobs: list[tuple[str, list[str], str | None]] = []
+    for stage_name, stage_flag in stages:
+        if stage_name not in GLOBAL_SUMMARY_PLOT_STAGES:
+            continue
+        jobs.append(
+            (
+                stage_name,
+                build_summary_plot_command(args, stage_flag, list(args.bm)),
+                None,
+            )
+        )
+
+    for summary_group, selected_bms in summary_bm_groups(args):
+        for stage_name, stage_flag in stages:
+            if stage_name in GLOBAL_SUMMARY_PLOT_STAGES:
+                continue
+            plot_stage_name = (
+                stage_name
+                if summary_group is None
+                else f"{summary_group}-{stage_name}"
+            )
+            jobs.append(
+                (
+                    plot_stage_name,
+                    build_summary_plot_command(
+                        args,
+                        stage_flag,
+                        selected_bms,
+                        summary_group,
+                    ),
+                    summary_group,
+                )
+            )
+    return jobs
+
+
 def build_summary_plot_command(
     args: argparse.Namespace,
     stage_flag: str,
     bms: list[str] | None = None,
+    summary_group: str | None = None,
 ) -> list[str]:
     valid_flags = {flag for _, flag in requested_summary_plot_stages(args)}
     if stage_flag not in valid_flags:
         raise ValueError(f"summary plot stage is not requested: {stage_flag}")
     selected_bms = args.bm if bms is None else bms
-    return [
+    cmd = [
         sys.executable,
         str(SUMMARY_OUTPUT_PLOT_SCRIPT),
         "--data-dir",
         str(build_per_load_summary_data_dir(args)),
         "--per-load-output-dir",
-        str(build_per_load_summary_plot_dir(args)),
+        str(build_per_load_summary_plot_dir(args, summary_group)),
         "--across-load-output-dir",
-        str(build_across_load_summary_plot_dir(args)),
+        str(build_across_load_summary_plot_dir(args, summary_group)),
         "--parallel",
         str(args.summary_parallel),
         "--bm",
@@ -784,15 +945,27 @@ def build_summary_plot_command(
         scenario_dir_name(args),
         stage_flag,
     ]
+    if summary_group is not None:
+        cmd.extend(["--themis-group", summary_group])
+    return cmd
 
 
-def run_command(cmd: list[str], log_path: Path | None = None) -> None:
+def run_command(
+    cmd: list[str],
+    log_path: Path | None = None,
+    metadata: Mapping[str, object] | None = None,
+) -> None:
     if log_path is None:
         subprocess.run(cmd, check=True, cwd=REPO_ROOT)
         return
 
     log_path.parent.mkdir(parents=True, exist_ok=True)
     with log_path.open("w", encoding="utf-8") as handle:
+        if metadata:
+            handle.write("[metadata]\n")
+            for key, value in metadata.items():
+                handle.write(f"{key}={value}\n")
+            handle.write("\n")
         handle.write("[command]\n")
         handle.write(" ".join(shlex.quote(part) for part in cmd))
         handle.write("\n\n")
@@ -1065,8 +1238,12 @@ def postprocess_run(run_dir: Path, test_name: str) -> None:
         )
 
 
-def run_one_target(cmd: list[str], log_path: Path) -> None:
-    run_command(cmd, log_path)
+def run_one_target(
+    cmd: list[str],
+    log_path: Path,
+    metadata: Mapping[str, object] | None = None,
+) -> None:
+    run_command(cmd, log_path, metadata)
 
 
 def postprocess_one_run(run_dir: Path, test_name: str) -> None:
@@ -1113,16 +1290,21 @@ def run_summary_pipeline(args: argparse.Namespace, test_name: str) -> None:
         log=data_log,
     )
 
-    per_load_plot_dir = build_per_load_summary_plot_dir(args)
-    across_load_plot_dir = build_across_load_summary_plot_dir(args)
+    summary_groups = summary_bm_groups(args)
     plot_jobs = [
         (
-            stage_name,
-            build_summary_plot_command(args, stage_flag),
-            log_dir / f"plot-{stage_name}.log",
+            plot_stage_name,
+            plot_cmd,
+            log_dir / f"plot-{plot_stage_name}.log",
         )
-        for stage_name, stage_flag in requested_summary_plot_stages(args)
+        for plot_stage_name, plot_cmd, _ in build_summary_plot_jobs(args)
     ]
+    if len(summary_groups) == 1 and summary_groups[0][0] is None:
+        per_load_plot_dir = build_per_load_summary_plot_dir(args)
+        across_load_plot_dir = build_across_load_summary_plot_dir(args)
+    else:
+        per_load_plot_dir = build_scenario_output_dir(args) / "per-load-summary-plot"
+        across_load_plot_dir = build_scenario_output_dir(args) / "across-load-summary-plot"
     plotting_started_at = time.monotonic()
     print_stage(
         args,
@@ -1268,6 +1450,7 @@ def run_simulations(args: argparse.Namespace, grid: list[tuple[str, LoadTarget]]
             print(f"[run] {log_context(args)} bm={bm} link={format_number(args.link_gbps)}Gbps load={format_number(target.load_percent)}% target={format_number(target.target_gbps)}Gbps", flush=True)
             print(" ".join(cmd), flush=True)
         if summary_requested(args):
+            summary_groups = summary_bm_groups(args)
             print_stage(
                 args,
                 "summary-data-processing",
@@ -1276,27 +1459,40 @@ def run_simulations(args: argparse.Namespace, grid: list[tuple[str, LoadTarget]]
                 output=build_per_load_summary_data_dir(args),
             )
             print(" ".join(build_summary_data_command(args, test_name)), flush=True)
-            plot_stages = requested_summary_plot_stages(args)
+            plot_jobs = [
+                (
+                    plot_stage_name,
+                    plot_cmd,
+                    build_summary_stage_log_dir(args)
+                    / f"plot-{plot_stage_name}.log",
+                )
+                for plot_stage_name, plot_cmd, _ in build_summary_plot_jobs(args)
+            ]
+            if len(summary_groups) == 1 and summary_groups[0][0] is None:
+                planned_per_load_dir = build_per_load_summary_plot_dir(args)
+                planned_across_load_dir = build_across_load_summary_plot_dir(args)
+            else:
+                planned_per_load_dir = build_scenario_output_dir(args) / "per-load-summary-plot"
+                planned_across_load_dir = build_scenario_output_dir(args) / "across-load-summary-plot"
             print_stage(
                 args,
                 "summary-plotting",
                 "planned",
                 workers=args.summary_parallel,
-                parallel_stages=len(plot_stages),
-                stages=",".join(stage_name for stage_name, _ in plot_stages),
-                per_load_output=build_per_load_summary_plot_dir(args),
-                across_load_output=build_across_load_summary_plot_dir(args),
+                parallel_stages=len(plot_jobs),
+                stages=",".join(stage_name for stage_name, _, _ in plot_jobs),
+                per_load_output=planned_per_load_dir,
+                across_load_output=planned_across_load_dir,
                 log_dir=build_summary_stage_log_dir(args),
             )
-            for stage_name, stage_flag in plot_stages:
-                plot_log = build_summary_stage_log_dir(args) / f"plot-{stage_name}.log"
+            for stage_name, plot_cmd, plot_log in plot_jobs:
                 print_stage(
                     args,
                     f"summary-plot-{stage_name}",
                     "planned",
                     log=plot_log,
                 )
-                print(" ".join(build_summary_plot_command(args, stage_flag)), flush=True)
+                print(" ".join(plot_cmd), flush=True)
         if args.enable_tracing and args.postprocess:
             print_stage(
                 args,
@@ -1338,6 +1534,7 @@ def run_simulations(args: argparse.Namespace, grid: list[tuple[str, LoadTarget]]
                     run_one_target,
                     cmd,
                     run_dir / "run.log",
+                    run_metadata_for_bm(bm),
                 )
                 in_flight[future] = (bm, target)
 

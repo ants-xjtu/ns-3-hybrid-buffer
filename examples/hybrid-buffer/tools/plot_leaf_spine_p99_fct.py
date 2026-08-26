@@ -4,6 +4,7 @@ import argparse
 import csv
 import math
 import re
+import statistics
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -74,6 +75,10 @@ FALLBACK_COLORS = [
 ]
 CCT_TRACE_PATTERN = re.compile(r"^ai-(?:cct|jct)-(?P<sim_name>.+)\.csv$")
 SCENARIO_SIZE_PATTERN = re.compile(r"^(?P<scenario>.+)-(?:rx|msg)(?P<message_size_mb>\d+)mb$", re.IGNORECASE)
+DT_BASELINE_PATTERN = re.compile(
+    r"^(?:dt(?:-evict)?|leaf-dt(?:-evict)?-spine-dt(?:-evict)?)(?:-(?:dt-\d+|tc\d+))?$",
+    re.IGNORECASE,
+)
 TIME_UNITS = {
     "ns": (1.0, "ns"),
     "us": (1_000.0, "us"),
@@ -81,6 +86,24 @@ TIME_UNITS = {
     "s": (1_000_000_000.0, "s"),
 }
 METRIC_SPECS = [
+    {
+        "field": "p50_fct_ns",
+        "title": "Leaf-Spine Median FCT vs Message Size",
+        "ylabel": "Median FCT",
+        "output_stem": "leaf-spine-p50-fct-vs-msgsize",
+    },
+    {
+        "field": "p90_fct_ns",
+        "title": "Leaf-Spine p90 FCT vs Message Size",
+        "ylabel": "p90 FCT",
+        "output_stem": "leaf-spine-p90-fct-vs-msgsize",
+    },
+    {
+        "field": "p95_fct_ns",
+        "title": "Leaf-Spine p95 FCT vs Message Size",
+        "ylabel": "p95 FCT",
+        "output_stem": "leaf-spine-p95-fct-vs-msgsize",
+    },
     {
         "field": "p99_fct_ns",
         "title": "Leaf-Spine p99 FCT vs Message Size",
@@ -105,6 +128,18 @@ METRIC_SPECS = [
         "ylabel": "Average CCT",
         "output_stem": "leaf-spine-avg-cct-vs-msgsize",
     },
+    {
+        "field": "max_cct_ns",
+        "title": "Leaf-Spine Maximum CCT vs Message Size",
+        "ylabel": "Maximum CCT",
+        "output_stem": "leaf-spine-max-cct-vs-msgsize",
+    },
+    {
+        "field": "normalized_avg_cct_vs_dt",
+        "title": "Leaf-Spine Normalized Average CCT vs Message Size",
+        "ylabel": "Normalized Average CCT vs DT",
+        "output_stem": "leaf-spine-normalized-cct-vs-msgsize",
+    },
 ]
 
 
@@ -122,7 +157,7 @@ class SweepTrace:
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description=(
-            "Summarize leaf-spine message-size sweep results and plot p99/average FCT/CCT vs message size."
+            "Summarize leaf-spine message-size sweep results and plot FCT/CCT metrics vs message size."
         )
     )
     parser.add_argument(
@@ -231,6 +266,10 @@ def bm_label(bm: str) -> str:
 def bm_matches_filter(bm: str, bm_filter: set[str]) -> bool:
     base = bm_base_name(bm)
     return bm in bm_filter or (base is not None and base in bm_filter)
+
+
+def is_dt_baseline(bm: str) -> bool:
+    return DT_BASELINE_PATTERN.fullmatch(bm) is not None
 
 
 def bm_style(bm: str) -> dict[str, str]:
@@ -387,13 +426,39 @@ def summarize_sweep_traces(traces: list[SweepTrace]) -> list[dict[str, object]]:
                 "trace_count": len(grouped[(scenario, rx_size_mb, bm)]),
                 "flow_count": len(fct_values),
                 "job_count": len(cct_values),
+                "p50_fct_ns": statistics.median(fct_values),
+                "p90_fct_ns": percentile_lower(fct_values, 0.90),
+                "p95_fct_ns": percentile_lower(fct_values, 0.95),
                 "p99_fct_ns": percentile_lower(fct_values, 0.99),
                 "avg_fct_ns": sum(fct_values) / len(fct_values),
                 "p99_cct_ns": percentile_lower(cct_values, 0.99),
                 "avg_cct_ns": sum(cct_values) / len(cct_values),
+                "max_cct_ns": max(cct_values),
             }
         )
     return rows
+
+
+def add_normalized_avg_cct(rows: list[dict[str, object]]) -> None:
+    """Normalize average CCT to the single DT row for each scenario and message size."""
+    dt_rows_by_case: dict[tuple[str, int], list[dict[str, object]]] = {}
+    for row in rows:
+        if not is_dt_baseline(str(row["bm"])):
+            continue
+        case = (str(row["scenario"]), int(row["rx_size_mb"]))
+        dt_rows_by_case.setdefault(case, []).append(row)
+
+    for case, dt_rows in dt_rows_by_case.items():
+        if len(dt_rows) != 1:
+            names = ", ".join(sorted(str(row["bm"]) for row in dt_rows))
+            raise ValueError(f"Multiple DT baselines found for {case[0]} at {case[1]}MB: {names}")
+        baseline_cct = float(dt_rows[0]["avg_cct_ns"])
+        if baseline_cct <= 0:
+            raise ValueError(f"DT baseline CCT must be positive for {case[0]} at {case[1]}MB")
+        for row in rows:
+            row_case = (str(row["scenario"]), int(row["rx_size_mb"]))
+            if row_case == case:
+                row["normalized_avg_cct_vs_dt"] = float(row["avg_cct_ns"]) / baseline_cct
 
 
 def write_summary_csv(rows: list[dict[str, object]], output_csv: Path) -> None:
@@ -409,10 +474,15 @@ def write_summary_csv(rows: list[dict[str, object]], output_csv: Path) -> None:
                 "trace_count",
                 "flow_count",
                 "job_count",
+                "p50_fct_ns",
+                "p90_fct_ns",
+                "p95_fct_ns",
                 "p99_fct_ns",
                 "avg_fct_ns",
                 "p99_cct_ns",
                 "avg_cct_ns",
+                "max_cct_ns",
+                "normalized_avg_cct_vs_dt",
             ],
         )
         writer.writeheader()
@@ -429,7 +499,13 @@ def plot_metric(
     if not rows:
         raise ValueError("no summary rows supplied")
 
-    time_scale, time_unit_label = TIME_UNITS[time_unit]
+    field = metric_spec["field"]
+    rows = [row for row in rows if field in row]
+    if not rows:
+        raise ValueError(f"no summary rows contain metric {field}")
+
+    normalized_metric = field == "normalized_avg_cct_vs_dt"
+    time_scale, time_unit_label = (1.0, "") if normalized_metric else TIME_UNITS[time_unit]
     scenarios = sorted({str(row["scenario"]) for row in rows}, key=natural_sort_key)
     rx_ticks = sorted({int(row["rx_size_mb"]) for row in rows})
     tick_positions = {rx_size_mb: index for index, rx_size_mb in enumerate(rx_ticks)}
@@ -445,7 +521,6 @@ def plot_metric(
 
     legend_handles = []
     legend_labels: list[str] = []
-    field = metric_spec["field"]
     for axis, scenario in zip(axes, scenarios, strict=True):
         scenario_rows = [row for row in rows if str(row["scenario"]) == scenario]
         scenario_bms = sorted({str(row["bm"]) for row in scenario_rows}, key=bm_sort_key)
@@ -482,7 +557,10 @@ def plot_metric(
                 legend_labels.append(label)
 
         axis.set_title(scenario)
-        axis.set_ylabel(f"{metric_spec['ylabel']} ({time_unit_label})")
+        ylabel = metric_spec["ylabel"]
+        axis.set_ylabel(ylabel if normalized_metric else f"{ylabel} ({time_unit_label})")
+        if normalized_metric:
+            axis.axhline(1.0, color="black", linestyle="--", linewidth=1.0)
         if bar_chart:
             axis.set_xticks(range(len(rx_ticks)), [f"{tick}MB" for tick in rx_ticks])
         else:
@@ -532,11 +610,15 @@ def main(argv: list[str] | None = None) -> int:
     summary_rows = summarize_sweep_traces(traces)
     if not summary_rows:
         raise SystemExit("No non-empty FCT/CCT traces found to summarize.")
+    add_normalized_avg_cct(summary_rows)
 
     output_csv = output_dir / "leaf-spine-message-size-sweep-summary.csv"
     write_summary_csv(summary_rows, output_csv)
     print(f"[summary] {output_csv}")
     for metric_spec in METRIC_SPECS:
+        if not any(metric_spec["field"] in row for row in summary_rows):
+            print(f"[skip] {metric_spec['field']}: no matching DT baseline")
+            continue
         chart_suffix = "-bar" if args.bar_chart else ""
         output_png = output_dir / f"{metric_spec['output_stem']}{chart_suffix}.png"
         plot_path = plot_metric(

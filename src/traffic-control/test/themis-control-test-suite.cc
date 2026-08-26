@@ -84,7 +84,9 @@ class ThemisControlFixture
   public:
     explicit ThemisControlFixture(TrafficManagerConfig::ThemisVariant themisVariant =
                                       TrafficManagerConfig::ThemisVariant::LEGACY,
-                                  uint32_t sramBufferNum = 64)
+                                  uint32_t sramBufferNum = 64,
+                                  double themisPortwiseSwapOutAlpha = 8.0,
+                                  double themisPortwiseSwapInAlpha = 1.0)
     {
         TrafficManagerConfig config;
         config.nPort = 2;
@@ -92,6 +94,8 @@ class ThemisControlFixture
         config.bufferModel = TrafficManagerConfig::BufferModel::DRAM_DIRECT;
         config.bmPolicy = TrafficManagerConfig::BufferManagerPolicy::THEMIS;
         config.themisVariant = themisVariant;
+        config.themisPortwiseSwapOutAlpha = themisPortwiseSwapOutAlpha;
+        config.themisPortwiseSwapInAlpha = themisPortwiseSwapInAlpha;
         config.admissionPolicy = TrafficManagerConfig::AdmissionPolicy::HYBRID;
         config.sramBufferSize = 256;
         config.sramBufferNum = sramBufferNum;
@@ -383,11 +387,11 @@ class ThemisLegacyVariantIsDefaultTestCase : public TestCase
             static_cast<int>(TrafficManagerConfig::ThemisVariant::LEGACY),
             "Themis should remain on the legacy global policy unless portwise mode is selected");
         NS_TEST_ASSERT_MSG_EQ(config.themisPortwiseSwapOutAlpha,
-                              8.0,
-                              "The portwise swap-out threshold should default to 8R");
+                              4.0,
+                              "The portwise swap-out threshold should default to 4R");
         NS_TEST_ASSERT_MSG_EQ(config.themisPortwiseSwapInAlpha,
-                              1.0,
-                              "The portwise swap-in threshold should default to R");
+                              0.125,
+                              "The portwise swap-in threshold should default to 0.125R");
     }
 };
 
@@ -402,7 +406,7 @@ class ThemisPortwiseThresholdAggregatesTrafficClassesTestCase : public TestCase
   private:
     void DoRun() override
     {
-        ThemisControlFixture fixture(TrafficManagerConfig::ThemisVariant::PORTWISE, 16);
+        ThemisControlFixture fixture(TrafficManagerConfig::ThemisVariant::PORTWISE, 16, 8.0, 1.0);
         Ptr<TrafficManager> tm = fixture.GetTrafficManager();
 
         for (uint32_t i = 0; i < 9; ++i)
@@ -447,7 +451,7 @@ class ThemisPortwiseSwapOutSelectsTriggeredPortTestCase : public TestCase
   private:
     void DoRun() override
     {
-        ThemisControlFixture fixture(TrafficManagerConfig::ThemisVariant::PORTWISE, 16);
+        ThemisControlFixture fixture(TrafficManagerConfig::ThemisVariant::PORTWISE, 16, 8.0, 1.0);
         Ptr<TrafficManager> tm = fixture.GetTrafficManager();
         Ptr<QueueDiscItem> port0Max;
         Ptr<QueueDiscItem> port1Max;
@@ -505,7 +509,7 @@ class ThemisPortwiseSwapInSelectsLocalMinimumRankTestCase : public TestCase
   private:
     void DoRun() override
     {
-        ThemisControlFixture fixture(TrafficManagerConfig::ThemisVariant::PORTWISE, 16);
+        ThemisControlFixture fixture(TrafficManagerConfig::ThemisVariant::PORTWISE, 16, 8.0, 1.0);
         Ptr<TrafficManager> tm = fixture.GetTrafficManager();
 
         for (uint32_t i = 0; i < 2; ++i)

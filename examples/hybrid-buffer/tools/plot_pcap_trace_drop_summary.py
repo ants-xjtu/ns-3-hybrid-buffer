@@ -31,6 +31,26 @@ DEFAULT_RESULTS_ROOT = REPO_ROOT / "results" / "star-sim-backbone" / "pcap-trace
 DEFAULT_OUTPUT_DIR = DEFAULT_RESULTS_ROOT / "summary"
 TEST_NAME = "star-sim-backbone-trace"
 BMS = ["dt", "bbm", "occamy", "pushout", "themis", "themis-portwise", "dt-sram", "dt-spill", "dt-bandwidth-aware", "dt-proactive", "bbm-reactive", "bbm-pushout", "bbm-bandwidth-agnostic"]
+# These are result labels for the PCAP Themis sweep, not new simulator BMs.
+THEMIS_SWEEP_CASES = {
+    "pw-o8-i1": (8.0, 1.0),
+    "pw-o8-i0p5": (8.0, 0.5),
+    "pw-o8-i0p25": (8.0, 0.25),
+    "pw-o8-i0p125": (8.0, 0.125),
+    "pw-o4-i1": (4.0, 1.0),
+    "pw-o4-i0p5": (4.0, 0.5),
+    "pw-o4-i0p25": (4.0, 0.25),
+    "pw-o4-i0p125": (4.0, 0.125),
+    "pw-o2-i1": (2.0, 1.0),
+    "pw-o2-i0p5": (2.0, 0.5),
+    "pw-o2-i0p25": (2.0, 0.25),
+    "pw-o2-i0p125": (2.0, 0.125),
+}
+THEMIS_SWEEP_GROUPS = {
+    "fixed-out-o8": ("pw-o8-i1", "pw-o8-i0p5", "pw-o8-i0p25", "pw-o8-i0p125"),
+    "fixed-out-o4": ("pw-o4-i1", "pw-o4-i0p5", "pw-o4-i0p25", "pw-o4-i0p125"),
+    "fixed-out-o2": ("pw-o2-i1", "pw-o2-i0p5", "pw-o2-i0p25", "pw-o2-i0p125"),
+}
 DT_VARIANT_BMS = ("dt-spill", "dt-bandwidth-aware", "dt-proactive")
 BBM_VARIANT_BMS = ("bbm-reactive", "bbm-pushout", "bbm-bandwidth-agnostic")
 SUMMARY_BMS = [bm for bm in BMS if bm not in DT_VARIANT_BMS + BBM_VARIANT_BMS]
@@ -59,6 +79,23 @@ colors = (
     "#cc79a7",
     "#4d4d4d",
 )
+# Dedicated colors keep all 12 portwise sweep cases distinguishable. Do
+# not derive these from BMS: the sweep labels are result variants and should
+# not inherit or collide with a core BM's color.
+THEMIS_SWEEP_COLORS = (
+    "#1f77b4",
+    "#ff7f0e",
+    "#2ca02c",
+    "#d62728",
+    "#9467bd",
+    "#9c755f",
+    "#e377c2",
+    "#7f7f7f",
+    "#bcbd22",
+    "#17becf",
+    "#393b79",
+    "#637939",
+)
 markerstyles = tuple(
     {
         "marker": mstyles[index],
@@ -77,6 +114,33 @@ BM_STYLES = {
     }
     for index, bm in enumerate(BMS)
 }
+THEMIS_SWEEP_STYLE_INDICES = tuple(range(len(THEMIS_SWEEP_CASES)))
+
+
+def is_themis_sweep_case(value: str) -> bool:
+    return value in THEMIS_SWEEP_CASES
+
+
+def plot_bm_order(values: object) -> list[str]:
+    """Return stable core-BM then sweep-case order for plotting."""
+
+    if isinstance(values, dict):
+        requested = {str(value) for value in values}
+    else:
+        requested = {str(value) for value in values}  # type: ignore[union-attr]
+    return [
+        *[bm for bm in BMS if bm in requested],
+        *[bm for bm in THEMIS_SWEEP_CASES if bm in requested],
+    ]
+
+
+def _sweep_bm_style(bm: str) -> dict[str, object]:
+    case_index = list(THEMIS_SWEEP_CASES).index(bm)
+    style_index = THEMIS_SWEEP_STYLE_INDICES[case_index]
+    return {
+        "color": THEMIS_SWEEP_COLORS[style_index],
+        **copy.deepcopy(markerstyles[style_index % len(markerstyles)]),
+    }
 
 
 def add_compact_legend(fig, ax) -> None:
@@ -445,7 +509,12 @@ def iter_run_scenarios(
 
 
 def get_bm_plot_args(bm: str, markevery: int = 1) -> dict[str, object]:
-    plot_args = copy.deepcopy(BM_STYLES[bm])
+    if bm in BM_STYLES:
+        plot_args = copy.deepcopy(BM_STYLES[bm])
+    elif is_themis_sweep_case(bm):
+        plot_args = _sweep_bm_style(bm)
+    else:
+        raise KeyError(f"unknown BM plot label: {bm}")
     plot_args["markevery"] = markevery
     return plot_args
 
@@ -504,13 +573,23 @@ def resolve_output_dir(
     return output_dir.parent / summary_dir_name(link_gbps, input_bin_us, total_us)
 
 
-def parse_bm_filter(value: str | None) -> list[str]:
+def parse_bm_filter(value: str | list[str] | tuple[str, ...] | None) -> list[str]:
     if value is None:
         return list(SUMMARY_BMS)
-    requested = [part.strip() for raw in value.split(",") for part in raw.split() if part.strip()]
+    if isinstance(value, str):
+        raw_values = [value]
+    else:
+        raw_values = list(value)
+    requested = [
+        part.strip()
+        for raw in raw_values
+        for part in raw.split(",")
+        for part in part.split()
+        if part.strip()
+    ]
     if not requested:
         raise argparse.ArgumentTypeError("--bm must list at least one BM")
-    invalid = [bm for bm in requested if bm not in BMS]
+    invalid = [bm for bm in requested if bm not in BMS and not is_themis_sweep_case(bm)]
     if invalid:
         raise argparse.ArgumentTypeError(f"invalid BM(s): {invalid}; valid options: {BMS}")
     deduped = []
@@ -521,6 +600,23 @@ def parse_bm_filter(value: str | None) -> list[str]:
         seen.add(bm)
         deduped.append(bm)
     return deduped
+
+
+def bm_filter_for_themis_group(
+    value: str | list[str] | tuple[str, ...] | None, group: str | None
+) -> list[str]:
+    if group is not None and group not in THEMIS_SWEEP_GROUPS:
+        raise ValueError(f"unknown Themis sweep group: {group}")
+    if value is None and group is not None:
+        return [*THEMIS_SWEEP_GROUPS[group], "themis"]
+    selected = parse_bm_filter(value)
+    if group is None:
+        return selected
+    allowed = set(THEMIS_SWEEP_GROUPS[group]) | {"themis"}
+    filtered = [bm for bm in selected if bm in allowed]
+    if not filtered:
+        raise ValueError(f"no selected BMs belong to Themis sweep group: {group}")
+    return filtered
 
 
 def parse_args() -> argparse.Namespace:
@@ -569,8 +665,14 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--bm",
         type=parse_bm_filter,
-        default=list(SUMMARY_BMS),
+        default=None,
         help="BM list to include, comma- or space-separated. Default: non-BBM-ablation modes",
+    )
+    parser.add_argument(
+        "--themis-group",
+        choices=tuple(THEMIS_SWEEP_GROUPS),
+        default=None,
+        help="Optional controlled Themis sweep group label.",
     )
     parser.add_argument(
         "--test-name",
@@ -761,7 +863,7 @@ def write_scenario_congested_voq_outputs(
         scenario_label = f"{format_number(load_percent)}% Load"
 
         plot = LinePlot()
-        for bm in BMS:
+        for bm in plot_bm_order(series_by_bm):
             series = series_by_bm.get(bm)
             if not series:
                 continue
@@ -1024,7 +1126,7 @@ def plot_metric(rows: list[dict[str, object]], metric: str, output_png: Path, ti
     LOGGER.info("Plotting summary metric %s to %s", metric, output_png)
     plot = LinePointPlot()
     plotted = False
-    for bm in BMS:
+    for bm in plot_bm_order({str(row.get("bm", "")) for row in rows}):
         bm_rows = []
         for row in rows:
             if row["bm"] != bm:
@@ -1071,7 +1173,7 @@ def write_usage_csv(
     with output_csv.open("w", newline="", encoding="ascii") as handle:
         writer = csv.DictWriter(handle, fieldnames=["gbps", "bm", "time", "value"])
         writer.writeheader()
-        for bm in BMS:
+        for bm in plot_bm_order(usage_by_bm):
             for time_value, value in usage_by_bm.get(bm, []):
                 writer.writerow(
                     {
@@ -1097,7 +1199,7 @@ def plot_usage_by_scenario(
         output_png,
     )
     plot = LinePointPlot()
-    for bm in BMS:
+    for bm in plot_bm_order(usage_by_bm):
         series = usage_by_bm.get(bm)
         if not series:
             continue
@@ -1168,7 +1270,10 @@ def main() -> int:
         total_us,
         args.test_name,
         args.link_gbps,
-        args.bm,
+        bm_filter_for_themis_group(
+            args.bm,
+            getattr(args, "themis_group", None),
+        ),
         args.input_bin_us,
     )
     if not rows:

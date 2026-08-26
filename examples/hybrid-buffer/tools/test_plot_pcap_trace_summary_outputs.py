@@ -21,6 +21,7 @@ import plot_pcap_trace_summary_outputs as summary  # noqa: E402
 
 METRIC_FIELDS = tuple(spec["metric"] for spec in summary.SUMMARY_PLOTS)
 LOADS = ("20%", "40%")
+DROP_RATE_LOADS = tuple(f"{load}%" for load in range(10, 90, 10))
 
 
 def write_csv(path: Path, fieldnames: tuple[str, ...], rows: list[dict[str, object]]) -> None:
@@ -156,6 +157,76 @@ class SummaryPlotOutputsTest(unittest.TestCase):
         self.assertEqual(axis.bar.call_args.args[:2], ([0, 1, 2], [20.0, 10.0, 30.0]))
         self.assertEqual(axis.plot.call_args.args[:2], ([0, 1, 2], [20.0, 10.0, 30.0]))
 
+    def test_drop_rate_all_loads_uses_one_colored_line_per_load(self) -> None:
+        figure = mock.Mock()
+        axis = mock.Mock()
+        bms = ("themis", *summary.THEMIS_SWEEP_CASES)
+        loads = DROP_RATE_LOADS
+        task = {
+            "values_by_load": {
+                load: {
+                    bm: (load_index + bm_index + 1) / 100
+                    for bm_index, bm in enumerate(bms)
+                }
+                for load_index, load in enumerate(loads)
+            },
+            "bms": list(bms),
+            "output": "drop-rate-by-bm.png",
+        }
+
+        with mock.patch("matplotlib.pyplot.subplots", return_value=(figure, axis)):
+            with mock.patch("matplotlib.pyplot.close"):
+                with mock.patch("matplotlib.use"):
+                    with mock.patch.object(summary, "_write_png_pdf") as write_png_pdf:
+                        # The worker imports pyplot locally, so execute the plotter
+                        # passed to _write_png_pdf to inspect its axis operations.
+                        def invoke_plotter(plotter, _output):
+                            plotter(Path("drop-rate-by-bm.png"))
+
+                        write_png_pdf.side_effect = invoke_plotter
+                        summary._drop_rate_task(task)
+
+        axis.bar.assert_not_called()
+        axis.scatter.assert_not_called()
+        self.assertEqual(axis.plot.call_count, len(loads))
+        expected_positions = list(range(len(bms)))
+        colors = []
+        for load_index, call in enumerate(axis.plot.call_args_list):
+            expected_rates = [
+                float(load_index + bm_index + 1) for bm_index in expected_positions
+            ]
+            self.assertEqual(call.args[0], expected_positions)
+            for actual, expected in zip(call.args[1], expected_rates, strict=True):
+                self.assertAlmostEqual(actual, expected)
+            self.assertEqual(call.kwargs["label"], loads[load_index])
+            self.assertEqual(call.kwargs["color"], call.kwargs["markerfacecolor"])
+            self.assertEqual(call.kwargs["color"], call.kwargs["markeredgecolor"])
+            colors.append(call.kwargs["color"])
+        self.assertEqual(len(set(colors)), len(loads))
+        self.assertEqual(axis.set_xticklabels.call_args.args[0], list(bms))
+        self.assertEqual(axis.legend.call_args.kwargs["title"], "Load")
+
+    def test_drop_rate_stage_uses_one_task_for_all_loads(self) -> None:
+        with TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            data_dir, output_dir = root / "data", root / "per"
+            for load in DROP_RATE_LOADS:
+                write_load_fixture(data_dir, load, with_plot_inputs=False)
+
+            captured: list[object] = []
+
+            def capture(tasks, _worker, _parallel):
+                captured.extend(tasks)
+                return []
+
+            with mock.patch.object(summary, "_run_process_tasks", side_effect=capture):
+                summary.run_drop_rate_stage(data_dir, output_dir, ("bbm", "occamy"), 2)
+
+            self.assertEqual(len(captured), 1)
+            task = captured[0]
+            self.assertEqual(task["output"], str(output_dir / "drop-rate-by-bm.png"))
+            self.assertEqual(list(task["values_by_load"]), list(DROP_RATE_LOADS))
+
     def test_per_load_layout_logs_and_no_csv_outputs(self) -> None:
         with TemporaryDirectory() as temporary:
             root = Path(temporary)
@@ -169,6 +240,7 @@ class SummaryPlotOutputsTest(unittest.TestCase):
                 across_dir,
                 "--flow-size-cdf",
                 "--heatmap",
+                "--drop-rate",
                 "--congested-voq",
                 "--buffer-usage",
                 "--group",
@@ -178,7 +250,12 @@ class SummaryPlotOutputsTest(unittest.TestCase):
             )
 
             self.assertEqual(result, 0)
-            self.assertEqual(sorted(path.name for path in per_dir.iterdir()), sorted(LOADS))
+            self.assertEqual(
+                sorted(path.name for path in per_dir.iterdir() if path.is_dir()),
+                sorted(LOADS),
+            )
+            for suffix in ("png", "pdf"):
+                self.assertTrue((per_dir / f"drop-rate-by-bm.{suffix}").is_file())
             for load in LOADS:
                 load_dir = per_dir / load
                 for stem in (
@@ -198,7 +275,13 @@ class SummaryPlotOutputsTest(unittest.TestCase):
                 "status=start",
                 logs,
             )
-            for name in ("flow-size-cdf", "heatmap", "congested-voq", "buffer-usage"):
+            for name in (
+                "flow-size-cdf",
+                "heatmap",
+                "drop-rate",
+                "congested-voq",
+                "buffer-usage",
+            ):
                 self.assertIn(f"[stage:summary-plot-{name}]", logs)
                 self.assertRegex(
                     logs,

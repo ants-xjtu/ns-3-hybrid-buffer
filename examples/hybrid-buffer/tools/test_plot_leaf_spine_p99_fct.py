@@ -203,6 +203,14 @@ class PlotLeafSpineP99FctTest(unittest.TestCase):
         self.assertEqual(module.bm_label("dt-dt-2"), "dt")
         self.assertEqual(module.bm_label("dt-spill-dt-2"), "dt-spill")
 
+    def test_dt_baseline_matching_excludes_other_dt_variants(self):
+        module = load_script_module()
+
+        for bm in ("dt", "dt-dt-2", "dt-evict-dt-2", "leaf-dt-spine-dt-tc3"):
+            self.assertTrue(module.is_dt_baseline(bm))
+        for bm in ("dt-sram", "dt-spill-dt-2", "dt-proactive-dt-2", "dt-unknown"):
+            self.assertFalse(module.is_dt_baseline(bm))
+
     def test_bar_styles_follow_reference_palette_and_hatches(self):
         module = load_script_module()
 
@@ -260,15 +268,48 @@ class PlotLeafSpineP99FctTest(unittest.TestCase):
                         "trace_count": 2,
                         "flow_count": 5,
                         "job_count": 5,
+                        "p50_fct_ns": 30,
+                        "p90_fct_ns": 40,
+                        "p95_fct_ns": 40,
                         "p99_fct_ns": 40,
                         "avg_fct_ns": 30.0,
                         "p99_cct_ns": 400,
                         "avg_cct_ns": 300.0,
+                        "max_cct_ns": 500,
                     }
                 ],
             )
 
-    def test_main_writes_summary_csv_and_four_plot_outputs(self):
+    def test_add_normalized_avg_cct_uses_dt_average_per_case(self):
+        module = load_script_module()
+        rows = [
+            {
+                "scenario": "alltoall",
+                "rx_size_mb": 128,
+                "bm": "dt-evict-dt-2",
+                "avg_cct_ns": 100.0,
+            },
+            {
+                "scenario": "alltoall",
+                "rx_size_mb": 128,
+                "bm": "bbm-dt-2",
+                "avg_cct_ns": 80.0,
+            },
+            {
+                "scenario": "alltoall",
+                "rx_size_mb": 256,
+                "bm": "bbm-dt-2",
+                "avg_cct_ns": 200.0,
+            },
+        ]
+
+        module.add_normalized_avg_cct(rows)
+
+        self.assertEqual(rows[0]["normalized_avg_cct_vs_dt"], 1.0)
+        self.assertEqual(rows[1]["normalized_avg_cct_vs_dt"], 0.8)
+        self.assertNotIn("normalized_avg_cct_vs_dt", rows[2])
+
+    def test_main_writes_summary_csv_and_metric_plot_outputs(self):
         module = load_script_module()
         with tempfile.TemporaryDirectory() as tmpdir:
             results_dir = Path(tmpdir) / "results"
@@ -316,8 +357,13 @@ class PlotLeafSpineP99FctTest(unittest.TestCase):
             self.assertTrue((output_dir / "leaf-spine-p99-fct-vs-msgsize.png").is_file())
             self.assertTrue((output_dir / "leaf-spine-p99-fct-vs-msgsize.pdf").is_file())
             self.assertTrue((output_dir / "leaf-spine-avg-fct-vs-msgsize.png").is_file())
+            self.assertTrue((output_dir / "leaf-spine-p50-fct-vs-msgsize.png").is_file())
+            self.assertTrue((output_dir / "leaf-spine-p90-fct-vs-msgsize.png").is_file())
+            self.assertTrue((output_dir / "leaf-spine-p95-fct-vs-msgsize.png").is_file())
             self.assertTrue((output_dir / "leaf-spine-p99-cct-vs-msgsize.png").is_file())
             self.assertTrue((output_dir / "leaf-spine-avg-cct-vs-msgsize.png").is_file())
+            self.assertTrue((output_dir / "leaf-spine-max-cct-vs-msgsize.png").is_file())
+            self.assertFalse((output_dir / "leaf-spine-normalized-cct-vs-msgsize.png").exists())
             with summary_csv.open(newline="", encoding="ascii") as handle:
                 rows = list(csv.DictReader(handle))
 
@@ -332,10 +378,15 @@ class PlotLeafSpineP99FctTest(unittest.TestCase):
                         "trace_count": "1",
                         "flow_count": "2",
                         "job_count": "2",
+                        "p50_fct_ns": "1500.0",
+                        "p90_fct_ns": "1000",
+                        "p95_fct_ns": "1000",
                         "p99_fct_ns": "1000",
                         "avg_fct_ns": "1500.0",
                         "p99_cct_ns": "10000",
                         "avg_cct_ns": "15000.0",
+                        "max_cct_ns": "20000",
+                        "normalized_avg_cct_vs_dt": "",
                     },
                     {
                         "scenario": "alltoallv-g8-skew08",
@@ -345,10 +396,15 @@ class PlotLeafSpineP99FctTest(unittest.TestCase):
                         "trace_count": "1",
                         "flow_count": "3",
                         "job_count": "3",
+                        "p50_fct_ns": "4000",
+                        "p90_fct_ns": "4000",
+                        "p95_fct_ns": "4000",
                         "p99_fct_ns": "4000",
                         "avg_fct_ns": "4666.666666666667",
                         "p99_cct_ns": "40000",
                         "avg_cct_ns": "40000.0",
+                        "max_cct_ns": "50000",
+                        "normalized_avg_cct_vs_dt": "",
                     },
                 ],
             )
@@ -359,6 +415,14 @@ class PlotLeafSpineP99FctTest(unittest.TestCase):
             results_dir = Path(tmpdir) / "results"
             output_dir = Path(tmpdir) / "analysis"
             for message_size_mb in (128, 256):
+                self.write_run(
+                    results_dir,
+                    "alltoallv-g8-skew08",
+                    message_size_mb,
+                    "dt",
+                    [500 * message_size_mb],
+                    [5_000 * message_size_mb],
+                )
                 self.write_run(
                     results_dir,
                     "alltoallv-g8-skew08",
@@ -392,7 +456,17 @@ class PlotLeafSpineP99FctTest(unittest.TestCase):
                 0,
             )
 
-            for metric in ("p99-fct", "avg-fct", "p99-cct", "avg-cct"):
+            for metric in (
+                "p50-fct",
+                "p90-fct",
+                "p95-fct",
+                "p99-fct",
+                "avg-fct",
+                "p99-cct",
+                "avg-cct",
+                "max-cct",
+                "normalized-cct",
+            ):
                 self.assertTrue(
                     (output_dir / f"leaf-spine-{metric}-vs-msgsize-bar.png").is_file()
                 )

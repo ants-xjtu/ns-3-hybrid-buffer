@@ -55,6 +55,39 @@ BMS = (
     "bbm-pushout",
     "bbm-bandwidth-agnostic",
 )
+# Result-directory labels for the Themis portwise sweep. They are accepted by
+# this plotting coordinator but intentionally are not added to the core BM
+# list above.
+THEMIS_SWEEP_CASES = {
+    "pw-o8-i1": (8.0, 1.0),
+    "pw-o8-i0p5": (8.0, 0.5),
+    "pw-o8-i0p25": (8.0, 0.25),
+    "pw-o8-i0p125": (8.0, 0.125),
+    "pw-o4-i1": (4.0, 1.0),
+    "pw-o4-i0p5": (4.0, 0.5),
+    "pw-o4-i0p25": (4.0, 0.25),
+    "pw-o4-i0p125": (4.0, 0.125),
+    "pw-o2-i1": (2.0, 1.0),
+    "pw-o2-i0p5": (2.0, 0.5),
+    "pw-o2-i0p25": (2.0, 0.25),
+    "pw-o2-i0p125": (2.0, 0.125),
+}
+THEMIS_SWEEP_GROUPS = {
+    "fixed-out-o8": ("pw-o8-i1", "pw-o8-i0p5", "pw-o8-i0p25", "pw-o8-i0p125"),
+    "fixed-out-o4": ("pw-o4-i1", "pw-o4-i0p5", "pw-o4-i0p25", "pw-o4-i0p125"),
+    "fixed-out-o2": ("pw-o2-i1", "pw-o2-i0p5", "pw-o2-i0p25", "pw-o2-i0p125"),
+}
+DROP_RATE_LOAD_COLORS = (
+    "#1f77b4",
+    "#ff7f0e",
+    "#2ca02c",
+    "#d62728",
+    "#9467bd",
+    "#8c564b",
+    "#e377c2",
+    "#7f7f7f",
+)
+DROP_RATE_LOAD_MARKERS = ("o", "s", "^", "D", "v", "P", "X", "*")
 # Keep summary metric metadata local to this coordinator.  The existing plotting
 # module imports pyplot at module import time; importing it here would defeat the
 # process isolation promised by this entry point.  Worker functions still
@@ -169,6 +202,20 @@ RATE_LOAD_RE = re.compile(
 )
 
 
+def is_themis_sweep_case(value: str) -> bool:
+    return value in THEMIS_SWEEP_CASES
+
+
+def plot_bm_order(values: Iterable[str] | Mapping[str, Any]) -> list[str]:
+    """Return stable core-BM then sweep-case order for plotting."""
+
+    requested = set(values)
+    return [
+        *[bm for bm in BMS if bm in requested],
+        *[bm for bm in THEMIS_SWEEP_CASES if bm in requested],
+    ]
+
+
 def format_number(value: float) -> str:
     return f"{value:g}"
 
@@ -182,10 +229,29 @@ def parse_bm_filter(value: str | Sequence[str] | None) -> list[str]:
         requested = [item for part in value for item in part.split(",") for item in part.split()]
     if not requested:
         raise ValueError("--bm must list at least one BM")
-    invalid = [bm for bm in requested if bm not in BMS]
+    invalid = [bm for bm in requested if bm not in BMS and not is_themis_sweep_case(bm)]
     if invalid:
         raise ValueError(f"invalid BM(s): {invalid}; valid options: {list(BMS)}")
     return list(dict.fromkeys(requested))
+
+
+def bm_filter_for_themis_group(
+    value: str | Sequence[str] | None, group: str | None
+) -> list[str]:
+    """Apply an optional controlled Themis group filter to a BM selection."""
+
+    if group is not None and group not in THEMIS_SWEEP_GROUPS:
+        raise ValueError(f"unknown Themis sweep group: {group}")
+    if value is None and group is not None:
+        return [*THEMIS_SWEEP_GROUPS[group], "themis"]
+    selected = parse_bm_filter(value)
+    if group is None:
+        return selected
+    allowed = set(THEMIS_SWEEP_GROUPS[group]) | {"themis"}
+    filtered = [bm for bm in selected if bm in allowed]
+    if not filtered:
+        raise ValueError(f"no selected BMs belong to Themis sweep group: {group}")
+    return filtered
 
 
 def parse_load_value(name: str) -> float | None:
@@ -235,24 +301,24 @@ def _relative_parts(path: Path, root: Path) -> list[str]:
 def infer_bm(path: Path, load_dir: Path, row: Mapping[str, Any] | None = None) -> str | None:
     if row is not None:
         value = str(row.get("bm", "")).strip().lower()
-        if value in BMS:
+        if value in BMS or is_themis_sweep_case(value):
             return value
 
     relative_parts = _relative_parts(path, load_dir)
     for component in relative_parts[:-1]:
         candidate = component.lower()
-        if candidate in BMS:
+        if candidate in BMS or is_themis_sweep_case(candidate):
             return candidate
 
     stem = path.stem.lower()
-    for bm in sorted(BMS, key=len, reverse=True):
+    for bm in sorted((*BMS, *THEMIS_SWEEP_CASES), key=len, reverse=True):
         if stem == bm or stem.startswith(f"{bm}-") or stem.endswith(f"-{bm}"):
             return bm
     if stem == "bm-summary":
         return None
     if stem.endswith("-summary"):
         candidate = stem[: -len("-summary")]
-        if candidate in BMS:
+        if candidate in BMS or is_themis_sweep_case(candidate):
             return candidate
     return None
 
@@ -614,7 +680,7 @@ def _congested_task(task: Mapping[str, Any]) -> str | None:
 
     def plot(path_out: Path) -> None:
         plot = common.LinePlot()
-        for bm in common.BMS:
+        for bm in common.plot_bm_order(series_by_bm):
             series = series_by_bm.get(bm)
             if not series:
                 continue
@@ -666,6 +732,87 @@ def _metric_task(task: Mapping[str, Any]) -> str:
         task["title"],
         task["ylabel"],
     )
+    return str(output)
+
+
+def _drop_rate_task(task: Mapping[str, Any]) -> str | None:
+    """Render one drop-rate-by-BM plot containing all available loads."""
+
+    values_by_load = task.get("values_by_load")
+    if values_by_load is None:
+        # Keep direct callers of the old worker contract working while the
+        # coordinator uses the single-task multi-load contract below.
+        values = task.get("values")
+        load = str(task.get("load", ""))
+        values_by_load = {load: values} if isinstance(values, Mapping) else {}
+    if not isinstance(values_by_load, Mapping):
+        return None
+
+    ordered_loads = sorted(
+        (str(load) for load in values_by_load),
+        key=lambda load: (
+            float("inf") if parse_load_value(load) is None else parse_load_value(load),
+            load,
+        ),
+    )
+    values_by_load = {
+        load: values_by_load[load]
+        for load in ordered_loads
+        if isinstance(values_by_load[load], Mapping) and values_by_load[load]
+    }
+    if not values_by_load:
+        return None
+
+    bms = [
+        bm
+        for bm in task["bms"]
+        if any(bm in values for values in values_by_load.values())
+    ]
+    if not bms:
+        return None
+
+    import matplotlib
+
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
+    output = Path(task["output"])
+
+    def plot(path_out: Path) -> None:
+        figure, axis = plt.subplots(figsize=(max(11.0, 0.75 * len(bms)), 6.0))
+        positions = list(range(len(bms)))
+        for index, load in enumerate(values_by_load):
+            color = DROP_RATE_LOAD_COLORS[index % len(DROP_RATE_LOAD_COLORS)]
+            rates = [
+                100.0 * float(values_by_load[load][bm])
+                if bm in values_by_load[load]
+                else float("nan")
+                for bm in bms
+            ]
+            axis.plot(
+                positions,
+                rates,
+                label=load,
+                color=color,
+                linewidth=1.5,
+                marker=DROP_RATE_LOAD_MARKERS[index % len(DROP_RATE_LOAD_MARKERS)],
+                markersize=6,
+                markerfacecolor=color,
+                markeredgecolor=color,
+            )
+        axis.set_title("PCAP Trace - Drop rate by BM")
+        axis.set_xlabel("Buffer management mode")
+        axis.set_ylabel("Drop rate (%)")
+        axis.set_xticks(positions)
+        axis.set_xticklabels(bms, rotation=45, ha="right")
+        axis.set_ylim(bottom=0.0)
+        axis.grid(axis="y", alpha=0.25)
+        axis.legend(title="Load", loc="best")
+        figure.tight_layout()
+        figure.savefig(path_out, dpi=180)
+        plt.close(figure)
+
+    _write_png_pdf(plot, output)
     return str(output)
 
 
@@ -806,6 +953,49 @@ def run_buffer_stage(data_dir: Path, output_dir: Path, bms: Sequence[str], paral
     _run_process_tasks(tasks, _usage_task, parallel)
 
 
+def collect_drop_rates(load_dir: Path, bms: Sequence[str]) -> dict[str, float]:
+    """Read one drop-rate value per selected BM from a per-load summary."""
+
+    values: dict[str, float] = {}
+    for path in find_summary_files(load_dir):
+        try:
+            rows = read_csv_rows(path)
+        except (OSError, csv.Error, UnicodeError):
+            continue
+        for row in rows:
+            bm = infer_bm(path, load_dir, row)
+            if bm not in bms:
+                continue
+            try:
+                value = float(row["drop_rate"])
+            except (KeyError, TypeError, ValueError):
+                continue
+            values[bm] = value
+    return values
+
+
+def run_drop_rate_stage(
+    data_dir: Path, output_dir: Path, bms: Sequence[str], parallel: int
+) -> None:
+    """Render one drop-rate-by-BM chart containing every discovered load."""
+
+    values_by_load: dict[str, dict[str, float]] = {}
+    for load_dir in discover_load_dirs(data_dir):
+        values = collect_drop_rates(load_dir, bms)
+        if values:
+            values_by_load[load_dir.name] = values
+    tasks = []
+    if values_by_load:
+        tasks.append(
+            {
+                "values_by_load": values_by_load,
+                "bms": list(bms),
+                "output": str(output_dir / "drop-rate-by-bm.png"),
+            }
+        )
+    _run_process_tasks(tasks, _drop_rate_task, parallel)
+
+
 def _metric_specs() -> list[dict[str, str]]:
     return [
         {
@@ -882,12 +1072,19 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--bm", default=None, help="Comma- or space-separated BM filter")
     parser.add_argument("--flow-size-cdf", action="store_true")
     parser.add_argument("--heatmap", "--traffic-demand-heatmap", dest="heatmap", action="store_true")
+    parser.add_argument("--drop-rate", action="store_true")
     parser.add_argument("--congested-voq", action="store_true")
     parser.add_argument("--buffer-usage", action="store_true")
     parser.add_argument("--across-load", action="store_true")
     parser.add_argument("--ablation-groups", action="store_true")
     parser.add_argument("--ablation-stacked-area", action="store_true")
     parser.add_argument("--group", default="summary")
+    parser.add_argument(
+        "--themis-group",
+        choices=tuple(THEMIS_SWEEP_GROUPS),
+        default=None,
+        help="Optional controlled Themis sweep group label for this plot output.",
+    )
     parser.add_argument("--scenario", default="pcap-trace")
     return parser
 
@@ -898,7 +1095,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         raise SystemExit("--parallel must be positive")
     if not args.data_dir.is_dir():
         raise SystemExit(f"data directory does not exist: {args.data_dir}")
-    bms = parse_bm_filter(args.bm)
+    bms = bm_filter_for_themis_group(args.bm, getattr(args, "themis_group", None))
     args.per_load_output_dir.mkdir(parents=True, exist_ok=True)
     args.across_load_output_dir.mkdir(parents=True, exist_ok=True)
     ablation_groups_output_dir = args.across_load_output_dir.parent / "ablation-groups"
@@ -912,6 +1109,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         (
             args.flow_size_cdf,
             args.heatmap,
+            args.drop_rate,
             args.congested_voq,
             args.buffer_usage,
             args.across_load,
@@ -927,6 +1125,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     stages = (
         ("flow-size-cdf", args.flow_size_cdf, run_flow_size_stage, args.per_load_output_dir),
         ("heatmap", args.heatmap, run_heatmap_stage, args.per_load_output_dir),
+        ("drop-rate", args.drop_rate, run_drop_rate_stage, args.per_load_output_dir),
         ("congested-voq", args.congested_voq, run_congested_stage, args.per_load_output_dir),
         ("buffer-usage", args.buffer_usage, run_buffer_stage, args.per_load_output_dir),
     )

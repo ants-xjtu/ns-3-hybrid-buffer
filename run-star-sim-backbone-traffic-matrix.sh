@@ -20,6 +20,15 @@ ABLATION_BMS="dt dt-spill dt-bandwidth-aware dt-proactive bbm bbm-reactive bbm-p
 RUN_MODE="comparison"
 ACTIVE_RUN_GROUP=""
 TEST_BMS=""
+# The sweep labels are result-directory identifiers.  They are deliberately
+# kept separate from the simulator BM names: every portwise case runs the
+# same ``themis-portwise`` implementation with explicit threshold overrides.
+# The default sweep varies swap-in over {1, 0.5, 0.25, 0.125} for each
+# fixed-out group.
+THEMIS_FIXED_OUT_O8_CASES="8:1 8:0.5 8:0.25 8:0.125"
+THEMIS_FIXED_OUT_O4_CASES="4:1 4:0.5 4:0.25 4:0.125"
+THEMIS_FIXED_OUT_O2_CASES="2:1 2:0.5 2:0.25 2:0.125"
+THEMIS_INCLUDE_LEGACY="1"
 BM_PROFILES="dt-sram=dt-2,dt=dt-2,bbm=dt-2,bbm-reactive=dt-2,bbm-pushout=dt-2,bbm-bandwidth-agnostic=dt-2,bbm-no-bandwidth=dt-2,occamy=dt-8,pushout=dt-2,dt-spill=dt-2,dt-bandwidth-aware=dt-2,dt-proactive=dt-2,themis=dt-2,themis-portwise=dt-2"
 LOADS="30 40 50 60 70 80 90"
 PORT_RATE_GBPS="100"
@@ -80,9 +89,17 @@ usage: $0 [options]
 
 Options:
   --kind KIND               all, brain, geant22, germany17, or germany50. Default: $KIND
-  --run-mode MODE           comparison, ablation, or all. Default: $RUN_MODE
+  --run-mode MODE           comparison, ablation, themis-sweep, or all. Default: $RUN_MODE
   --comparison-bm "BM..."    BMs for the normal comparison run. Default: "$COMPARISON_BMS"
   --ablation-bm "BM..."      BMs for the DT/BBM ablation run. Default: "$ABLATION_BMS"
+  --themis-fixed-out-o8-cases "OUT:IN..."
+                            Fixed-out-o8 sweep pairs. Default: "$THEMIS_FIXED_OUT_O8_CASES"
+  --themis-fixed-out-o4-cases "OUT:IN..."
+                            Fixed-out-o4 sweep pairs. Default: "$THEMIS_FIXED_OUT_O4_CASES"
+  --themis-fixed-out-o2-cases "OUT:IN..."
+                            Fixed-out-o2 sweep pairs. Default: "$THEMIS_FIXED_OUT_O2_CASES"
+  --themis-include-legacy 0|1
+                            Include the legacy themis reference in themis-sweep. Default: $THEMIS_INCLUDE_LEGACY
   --bm-profiles "MAP"       Per-BM traffic class profile map: bm=dt-8|dt-4|dt-2.
                             Default: "$BM_PROFILES"
   --loads "PERCENT..."      Space-separated target load percentages. Actual per-port bandwidth is port-rate-gbps × load / 100. Default: "$LOADS"
@@ -175,6 +192,22 @@ while [[ $# -gt 0 ]]; do
       ;;
     --ablation-bm)
       ABLATION_BMS="$2"
+      shift 2
+      ;;
+    --themis-fixed-out-o8-cases)
+      THEMIS_FIXED_OUT_O8_CASES="$2"
+      shift 2
+      ;;
+    --themis-fixed-out-o4-cases)
+      THEMIS_FIXED_OUT_O4_CASES="$2"
+      shift 2
+      ;;
+    --themis-fixed-out-o2-cases)
+      THEMIS_FIXED_OUT_O2_CASES="$2"
+      shift 2
+      ;;
+    --themis-include-legacy)
+      THEMIS_INCLUDE_LEGACY="$2"
       shift 2
       ;;
     --bm-profiles)
@@ -404,11 +437,14 @@ case "$RUN_MODE" in
   ablation)
     run_groups=(ablation)
     ;;
+  themis-sweep)
+    run_groups=(themis-sweep)
+    ;;
   all)
     run_groups=(comparison ablation)
     ;;
   *)
-    echo "--run-mode must be comparison, ablation, or all" >&2
+    echo "--run-mode must be comparison, ablation, themis-sweep, or all" >&2
     exit 1
     ;;
 esac
@@ -509,6 +545,14 @@ case "$ENABLE_TRACING" in
   0|1) ;;
   *)
     echo "--enable-tracing must be 0 or 1" >&2
+    exit 1
+    ;;
+esac
+
+case "$THEMIS_INCLUDE_LEGACY" in
+  0|1) ;;
+  *)
+    echo "--themis-include-legacy must be 0 or 1" >&2
     exit 1
     ;;
 esac
@@ -771,6 +815,135 @@ format_number() {
   awk -v value="$1" 'BEGIN { printf "%g", value }'
 }
 
+themis_sweep_value_for_case() {
+  local case_id="$1"
+  local component="$2"
+  if [[ "$component" == "out" ]]; then
+    printf '%s\n' "${THEMIS_SWEEP_CASE_OUT[$case_id]-}"
+  else
+    printf '%s\n' "${THEMIS_SWEEP_CASE_IN[$case_id]-}"
+  fi
+}
+
+themis_case_id() {
+  local swap_out="$1"
+  local swap_in="$2"
+  local normalized_out
+  local normalized_in
+
+  normalized_out=$(format_number "$swap_out")
+  normalized_in=$(format_number "$swap_in")
+  normalized_out=${normalized_out//./p}
+  normalized_in=${normalized_in//./p}
+  printf 'pw-o%s-i%s\n' "$normalized_out" "$normalized_in"
+}
+
+validate_themis_sweep_pair() {
+  local pair="$1"
+  local swap_out
+  local swap_in
+
+  if [[ "$pair" != *:* || "$pair" == *:*:* ]]; then
+    echo "Themis sweep pairs must use OUT:IN: $pair" >&2
+    exit 1
+  fi
+  swap_out=${pair%%:*}
+  swap_in=${pair#*:}
+  if [[ -z "$swap_out" || -z "$swap_in" ]] ||
+     ! [[ "$swap_out" =~ ^([0-9]+([.][0-9]*)?|[.][0-9]+)([eE][-+]?[0-9]+)?$ ]] ||
+     ! [[ "$swap_in" =~ ^([0-9]+([.][0-9]*)?|[.][0-9]+)([eE][-+]?[0-9]+)?$ ]] ||
+     ! awk -v swap_out="$swap_out" -v swap_in="$swap_in" \
+       'BEGIN { exit !(swap_out > 0 && swap_in > 0 && swap_out > swap_in) }'; then
+    echo "Themis sweep pairs require positive numeric OUT > IN values: $pair" >&2
+    exit 1
+  fi
+}
+
+add_themis_sweep_pair() {
+  local group="$1"
+  local pair="$2"
+  local swap_out
+  local swap_in
+  local case_id
+  local existing_group
+
+  validate_themis_sweep_pair "$pair"
+  swap_out=${pair%%:*}
+  swap_in=${pair#*:}
+  case_id=$(themis_case_id "$swap_out" "$swap_in")
+  if [[ -z "${THEMIS_SWEEP_CASE_OUT[$case_id]+x}" ]]; then
+    THEMIS_SWEEP_CASE_IDS+=("$case_id")
+    THEMIS_SWEEP_CASE_OUT["$case_id"]=$(format_number "$swap_out")
+    THEMIS_SWEEP_CASE_IN["$case_id"]=$(format_number "$swap_in")
+  else
+    existing_group="${THEMIS_SWEEP_CASE_GROUPS[$case_id]-}"
+    if [[ -n "$existing_group" && ",$existing_group," != *",$group,"* ]]; then
+      THEMIS_SWEEP_CASE_GROUPS["$case_id"]="$existing_group,$group"
+    fi
+    if [[ " ${THEMIS_SWEEP_GROUP_CASES[$group]-} " != *" $case_id "* ]]; then
+      THEMIS_SWEEP_GROUP_CASES["$group"]="${THEMIS_SWEEP_GROUP_CASES[$group]-}${THEMIS_SWEEP_GROUP_CASES[$group]:+ }$case_id"
+    fi
+    return 0
+  fi
+  THEMIS_SWEEP_CASE_GROUPS["$case_id"]="$group"
+  THEMIS_SWEEP_GROUP_CASES["$group"]="${THEMIS_SWEEP_GROUP_CASES[$group]-}${THEMIS_SWEEP_GROUP_CASES[$group]:+ }$case_id"
+}
+
+initialize_themis_sweep_cases() {
+  local group
+  local pair
+  local -a pairs=()
+
+  THEMIS_SWEEP_GROUP_NAMES=(fixed-out-o8 fixed-out-o4 fixed-out-o2)
+  THEMIS_SWEEP_CASE_IDS=()
+  THEMIS_SWEEP_CASE_OUT=()
+  THEMIS_SWEEP_CASE_IN=()
+  THEMIS_SWEEP_CASE_GROUPS=()
+  THEMIS_SWEEP_GROUP_CASES=()
+
+  for group in "${THEMIS_SWEEP_GROUP_NAMES[@]}"; do
+    THEMIS_SWEEP_GROUP_CASES["$group"]=""
+  done
+  for group in fixed-out-o8 fixed-out-o4 fixed-out-o2; do
+    case "$group" in
+      fixed-out-o8) pairs=( $THEMIS_FIXED_OUT_O8_CASES ) ;;
+      fixed-out-o4) pairs=( $THEMIS_FIXED_OUT_O4_CASES ) ;;
+      fixed-out-o2) pairs=( $THEMIS_FIXED_OUT_O2_CASES ) ;;
+    esac
+    if [[ "${#pairs[@]}" -eq 0 ]]; then
+      echo "Themis sweep group $group must contain at least one OUT:IN pair" >&2
+      exit 1
+    fi
+    for pair in "${pairs[@]}"; do
+      add_themis_sweep_pair "$group" "$pair"
+    done
+  done
+
+  if [[ "$THEMIS_INCLUDE_LEGACY" == "1" ]]; then
+    THEMIS_SWEEP_CASE_IDS+=(themis)
+  fi
+}
+
+declare -a THEMIS_SWEEP_GROUP_NAMES=()
+declare -a THEMIS_SWEEP_CASE_IDS=()
+declare -A THEMIS_SWEEP_CASE_OUT=()
+declare -A THEMIS_SWEEP_CASE_IN=()
+declare -A THEMIS_SWEEP_CASE_GROUPS=()
+declare -A THEMIS_SWEEP_GROUP_CASES=()
+initialize_themis_sweep_cases
+
+is_themis_portwise_case() {
+  [[ "$1" != "themis" && -n "${THEMIS_SWEEP_CASE_OUT[$1]+x}" ]]
+}
+
+themis_case_bm() {
+  if is_themis_portwise_case "$1"; then
+    printf 'themis-portwise\n'
+  else
+    printf '%s\n' "$1"
+  fi
+}
+
 stage_elapsed_s() {
   local started_at="$1"
   awk -v started_at="$started_at" -v finished_at="$EPOCHREALTIME" \
@@ -805,11 +978,16 @@ print_terminal_stage() {
 }
 
 print_experiment_info() {
-  printf '[info] experiment=traffic-matrix run_mode=%s kinds=%s comparison_bms=%s ablation_bms=%s loads=%s port_rate_gbps=%s port_count=%s reduction_method=%s matrix_mode=%s group_hash_mode=%s group_hash_buckets=%s split_alpha=%s split_selection=%s epoch_duration_us=%s epochs_per_output=%s aggregate_epochs=%s aggregate_epoch_count=%s epoch_sample_count=%s epoch_selection_strategies=%s rng_seed=%s rng_run=%s flow_start_mode=%s flow_start_value_us=%s tracing=%s prepare_only=%s auto_summary=%s ablation_groups=%s ablation_stacked_area=%s auto_flow_size_cdf=%s auto_heatmap=%s parallel=%s matrix_prepare_parallel=%s summary_parallel=%s\n' \
+  printf '[info] experiment=traffic-matrix run_mode=%s kinds=%s comparison_bms=%s ablation_bms=%s themis_fixed_out_o8_cases=%s themis_fixed_out_o4_cases=%s themis_fixed_out_o2_cases=%s themis_include_legacy=%s themis_sweep_cases=%s loads=%s port_rate_gbps=%s port_count=%s reduction_method=%s matrix_mode=%s group_hash_mode=%s group_hash_buckets=%s split_alpha=%s split_selection=%s epoch_duration_us=%s epochs_per_output=%s aggregate_epochs=%s aggregate_epoch_count=%s epoch_sample_count=%s epoch_selection_strategies=%s rng_seed=%s rng_run=%s flow_start_mode=%s flow_start_value_us=%s tracing=%s prepare_only=%s auto_summary=%s ablation_groups=%s ablation_stacked_area=%s auto_flow_size_cdf=%s auto_heatmap=%s parallel=%s matrix_prepare_parallel=%s summary_parallel=%s\n' \
     "$RUN_MODE" \
     "$(join_csv "${kinds_to_run[@]}")" \
     "$(join_csv "${comparison_bms[@]}")" \
     "$(join_csv "${ablation_bms[@]}")" \
+    "$THEMIS_FIXED_OUT_O8_CASES" \
+    "$THEMIS_FIXED_OUT_O4_CASES" \
+    "$THEMIS_FIXED_OUT_O2_CASES" \
+    "$THEMIS_INCLUDE_LEGACY" \
+    "$(join_csv "${THEMIS_SWEEP_CASE_IDS[@]}")" \
     "$(join_csv $LOADS)" \
     "$PORT_RATE_GBPS" \
     "$PORT_COUNT" \
@@ -1443,6 +1621,9 @@ run_case() {
   local topology_yaml="${10}"
   local kind="${11}"
   local load_percent="${12}"
+  local case_id="${13:-$bm}"
+  local themis_swap_out_alpha="${14:-}"
+  local themis_swap_in_alpha="${15:-}"
   local simulation_port_count="$PORT_COUNT"
   if (( $(prefix_isolated_port_count_for_kind "$kind") > 0 )); then
     simulation_port_count=0
@@ -1470,6 +1651,13 @@ run_case() {
   printf "%s\n" "$selection_strategy" > "$target_dir/epoch-selection-strategy.txt"
   printf "%s\n" "$bm_profile" > "$target_dir/bm-profile.txt"
   {
+    echo "case_id=$case_id"
+    echo "base_bm=$bm"
+    if [[ -n "$themis_swap_out_alpha" ]]; then
+      echo "themis_swap_out_alpha=$themis_swap_out_alpha"
+      echo "themis_swap_in_alpha=$themis_swap_in_alpha"
+      echo "themis_groups=${THEMIS_SWEEP_CASE_GROUPS[$case_id]-}"
+    fi
     echo "epoch_seed=$EPOCH_SEED"
     echo "epoch_selection_file=${EPOCH_SELECTION_FILE:-<none>}"
     echo "flow_start_mean_us=$FLOW_START_MEAN_US"
@@ -1524,6 +1712,10 @@ run_case() {
   if [[ "$OVERRIDE_HOST_QUEUE" == "1" ]]; then
     cmd+=("--HostQueueMb=$HOST_QUEUE_MB")
   fi
+  if [[ -n "$themis_swap_out_alpha" ]]; then
+    cmd+=("--ThemisPortwiseSwapOutAlpha=$themis_swap_out_alpha")
+    cmd+=("--ThemisPortwiseSwapInAlpha=$themis_swap_in_alpha")
+  fi
 
   {
     printf '[run] group=%s scenario=%s kind=%s strategy=%s bm=%s load=%s%% target=%sGbps output=%s\n' \
@@ -1533,6 +1725,11 @@ run_case() {
       "$FLOW_START_MODE" "$resolved_flow_start_mode" "$load_percent" \
       "$resolved_matrix_duration_us" "$(flow_start_value_label "$resolved_flow_start_mode")" \
       "$resolved_flow_start_value_us"
+    if [[ -n "$themis_swap_out_alpha" ]]; then
+      printf '[themis] case_id=%s base_bm=%s swap_out_alpha=%s swap_in_alpha=%s groups=%s\n' \
+        "$case_id" "$bm" "$themis_swap_out_alpha" "$themis_swap_in_alpha" \
+        "${THEMIS_SWEEP_CASE_GROUPS[$case_id]-}"
+    fi
     printf '  %q' "${cmd[@]}"
     printf '\n'
     printf '[stage:simulation-run] group=%s scenario=%s status=start kind=%s strategy=%s bm=%s load=%s%% output=%s\n' \
@@ -2375,6 +2572,9 @@ selected_bms_for_group() {
     ablation)
       printf '%s\n' "${ablation_bms[@]}"
       ;;
+    themis-sweep)
+      printf '%s\n' "${THEMIS_SWEEP_CASE_IDS[@]}"
+      ;;
     *)
       echo "unsupported run group: $1" >&2
       return 1
@@ -2412,7 +2612,10 @@ run_one_case() {
   local selection_strategy="$7"
   local topology_yaml="$8"
   local run_group="$9"
-  local bm="${10}"
+  local case_id="${10}"
+  local bm
+  local themis_swap_out_alpha=""
+  local themis_swap_in_alpha=""
   local shared_selection_key
   local shared_xml_selection_file
   local matrix_dir
@@ -2420,6 +2623,12 @@ run_one_case() {
   local matrix_file
   local target_dir
   local sim_name
+
+  bm=$(themis_case_bm "$case_id")
+  if is_themis_portwise_case "$case_id"; then
+    themis_swap_out_alpha=$(themis_sweep_value_for_case "$case_id" out)
+    themis_swap_in_alpha=$(themis_sweep_value_for_case "$case_id" in)
+  fi
 
   ACTIVE_RUN_GROUP="$run_group"
   shared_selection_key=$(shared_epoch_selection_key "$kind" "$selection_strategy")
@@ -2432,14 +2641,15 @@ run_one_case() {
   load_prebuilt_sampled_matrix "$matrix_dir" "$selection_strategy"
   selection_file="$SAMPLED_PARTS_FILE"
   matrix_file=$(cd "$(dirname "$SAMPLED_MATRIX_FILE")" && pwd)/$(basename "$SAMPLED_MATRIX_FILE")
-  target_dir=$(target_root_dir_for_group "$kind" "$bm" "$load" "$selection_strategy" "$run_group")
-  sim_name="${test_name}-${selection_strategy}-${kind}-$(format_number "$PORT_RATE_GBPS")G-$(format_number "$load")pct-${bm,,}"
+  target_dir=$(target_root_dir_for_group "$kind" "$case_id" "$load" "$selection_strategy" "$run_group")
+  sim_name="${test_name}-${selection_strategy}-${kind}-$(format_number "$PORT_RATE_GBPS")G-$(format_number "$load")pct-${case_id,,}"
   mkdir -p "$target_dir"
-  printf '[run] group=%s scenario=%s kind=%s strategy=%s bm=%s load=%s%% target=%sGbps epochs=%s output=%s log=%s\n' \
-    "$run_group" "$kind" "$kind" "$selection_strategy" "$bm" "$load" \
+  printf '[run] group=%s scenario=%s kind=%s strategy=%s bm=%s case_id=%s load=%s%% target=%sGbps epochs=%s output=%s log=%s\n' \
+    "$run_group" "$kind" "$kind" "$selection_strategy" "$bm" "$case_id" "$load" \
     "$(load_target_gbps "$load")" "${#SAMPLED_MATRIX_FILES[@]}" "$target_dir" "$target_dir/run.log"
   run_case "$BINARY_PATH" "$sim_name" "$target_dir" "$matrix_file" "$matrix_kind" "$bm" \
-    "$trace_port_count" "$selection_file" "$selection_strategy" "$topology_yaml" "$kind" "$load"
+    "$trace_port_count" "$selection_file" "$selection_strategy" "$topology_yaml" "$kind" "$load" \
+    "$case_id" "$themis_swap_out_alpha" "$themis_swap_in_alpha"
 }
 
 write_scenario_epoch_manifests() {
@@ -2487,6 +2697,16 @@ write_scenario_epoch_manifests() {
     echo "load_percentages=$LOADS"
     echo "bms=$TEST_BMS"
     echo "bm_profiles=$BM_PROFILES"
+    if [[ "$ACTIVE_RUN_GROUP" == "themis-sweep" ]]; then
+      echo "themis_sweep_cases=${THEMIS_SWEEP_CASE_IDS[*]}"
+      echo "themis_fixed_out_o8_cases=$THEMIS_FIXED_OUT_O8_CASES"
+      echo "themis_fixed_out_o4_cases=$THEMIS_FIXED_OUT_O4_CASES"
+      echo "themis_fixed_out_o2_cases=$THEMIS_FIXED_OUT_O2_CASES"
+      echo "themis_include_legacy=$THEMIS_INCLUDE_LEGACY"
+      echo "themis_group_fixed_out_o8=${THEMIS_SWEEP_GROUP_CASES[fixed-out-o8]}"
+      echo "themis_group_fixed_out_o4=${THEMIS_SWEEP_GROUP_CASES[fixed-out-o4]}"
+      echo "themis_group_fixed_out_o2=${THEMIS_SWEEP_GROUP_CASES[fixed-out-o2]}"
+    fi
     echo "epoch_count=$(grep -cve '^[[:space:]]*$' "$shared_selection_file")"
     echo "selected_epochs=$(tr '\n' ' ' < "$shared_selection_file" | sed 's/[[:space:]]*$//')"
     echo "selected_xml_files=$(tr '\n' ' ' < "$shared_xml_selection_file" | sed 's/[[:space:]]*$//')"
@@ -2529,6 +2749,9 @@ bm_csv_for_group() {
     ablation)
       selected_bms=("${ablation_bms[@]}")
       ;;
+    themis-sweep)
+      selected_bms=("${THEMIS_SWEEP_CASE_IDS[@]}")
+      ;;
     *)
       echo "unsupported run group: $run_group" >&2
       return 1
@@ -2557,6 +2780,9 @@ initialize_strategy_pipeline() {
       ;;
     ablation)
       TEST_BMS="${ablation_bms[*]}"
+      ;;
+    themis-sweep)
+      TEST_BMS="${THEMIS_SWEEP_CASE_IDS[*]}"
       ;;
   esac
   shared_selection_key=$(shared_epoch_selection_key "$kind" "$selection_strategy")
@@ -2592,6 +2818,14 @@ initialize_strategy_pipeline() {
   printf '[stage:simulation] group=%s scenario=%s status=start runs=%s parallel=%s output=%s\n' \
     "$run_group" "$scenario" \
     "$(( $(wc -w <<< "$LOADS") * $(wc -w <<< "$TEST_BMS") ))" "$PARALLEL" "$sim_output_root" >> "$pipeline_log"
+  if [[ "$run_group" == "themis-sweep" ]]; then
+    {
+      printf '[themis-sweep] cases=%s\n' "$TEST_BMS"
+      printf '[themis-sweep] fixed-out-o8=%s\n' "${THEMIS_SWEEP_GROUP_CASES[fixed-out-o8]}"
+      printf '[themis-sweep] fixed-out-o4=%s\n' "${THEMIS_SWEEP_GROUP_CASES[fixed-out-o4]}"
+      printf '[themis-sweep] fixed-out-o2=%s\n' "${THEMIS_SWEEP_GROUP_CASES[fixed-out-o2]}"
+    } >> "$pipeline_log"
+  fi
 }
 
 launch_case_job() {
@@ -2799,6 +3033,7 @@ run_plot_stage() {
   local per_load_output_dir="$7"
   local across_load_output_dir="$8"
   local log_file="$9"
+  local bm_filter="${10:-}"
   local started_at
   local -a cmd
 
@@ -2811,6 +3046,9 @@ run_plot_stage() {
     --across-load-output-dir "$across_load_output_dir"
     --parallel "$SUMMARY_PARALLEL"
   )
+  if [[ -n "$bm_filter" ]]; then
+    cmd+=(--bm "$bm_filter")
+  fi
   started_at="$EPOCHREALTIME"
   {
     printf '[stage:summary-plot] group=%s scenario=%s kind=%s strategy=%s stage=%s status=start workers=%s\n' \
@@ -2870,6 +3108,7 @@ run_kind_data_and_plots() {
   local stacked_area_output_dir
   local log_dir
   local stage
+  local sweep_group
   local -a plot_stages=()
   local -a plot_kinds=()
   local -a plot_strategies=()
@@ -2879,6 +3118,7 @@ run_kind_data_and_plots() {
   local -a plot_per_load=()
   local -a plot_across_load=()
   local -a plot_logs=()
+  local -a plot_bm_filters=()
   local -a plot_pids=()
   local failed=0
   local index
@@ -2915,6 +3155,21 @@ run_kind_data_and_plots() {
         rm -rf -- "$stacked_area_output_dir"
       fi
       mkdir -p "$per_load_output_dir" "$across_load_output_dir"
+      if [[ "$AUTO_SUMMARY" == "1" ]]; then
+        plot_stages+=(drop-rate-by-bm)
+        plot_kinds+=("$kind")
+        plot_strategies+=("$selection_strategy")
+        plot_groups+=("$run_group")
+        plot_roots+=("$results_root")
+        plot_data_roots+=("$data_root")
+        plot_per_load+=("$per_load_output_dir")
+        plot_across_load+=("$across_load_output_dir")
+        plot_logs+=("$log_dir/plot-drop-rate-by-bm.log")
+        # No filter means the output tool discovers exactly the BMs written by
+        # this run's data stage, including every Themis sweep case and legacy
+        # themis once for the global per-load comparison.
+        plot_bm_filters+=("")
+      fi
       if [[ "$AUTO_FLOW_SIZE_CDF" == "1" ]]; then
         plot_stages+=(flow-size-cdf)
         plot_kinds+=("$kind")
@@ -2925,6 +3180,7 @@ run_kind_data_and_plots() {
         plot_per_load+=("$per_load_output_dir")
         plot_across_load+=("$across_load_output_dir")
         plot_logs+=("$log_dir/plot-flow-size-cdf.log")
+        plot_bm_filters+=("")
       fi
       if [[ "$AUTO_HEATMAP" == "1" ]]; then
         plot_stages+=(heatmap)
@@ -2936,17 +3192,34 @@ run_kind_data_and_plots() {
         plot_per_load+=("$per_load_output_dir")
         plot_across_load+=("$across_load_output_dir")
         plot_logs+=("$log_dir/plot-heatmap.log")
+        plot_bm_filters+=("")
       fi
       if [[ "$AUTO_SUMMARY" == "1" ]]; then
-        plot_stages+=(across-load)
-        plot_kinds+=("$kind")
-        plot_strategies+=("$selection_strategy")
-        plot_groups+=("$run_group")
-        plot_roots+=("$results_root")
-        plot_data_roots+=("$data_root")
-        plot_per_load+=("$per_load_output_dir")
-        plot_across_load+=("$across_load_output_dir")
-        plot_logs+=("$log_dir/plot-across-load.log")
+        if [[ "$run_group" == "themis-sweep" ]]; then
+          for sweep_group in "${THEMIS_SWEEP_GROUP_NAMES[@]}"; do
+            plot_stages+=(across-load)
+            plot_kinds+=("$kind")
+            plot_strategies+=("$selection_strategy")
+            plot_groups+=("$run_group")
+            plot_roots+=("$results_root")
+            plot_data_roots+=("$data_root")
+            plot_per_load+=("$per_load_output_dir")
+            plot_across_load+=("$across_load_output_dir/$sweep_group")
+            plot_logs+=("$log_dir/plot-across-load-$sweep_group.log")
+            plot_bm_filters+=("${THEMIS_SWEEP_GROUP_CASES[$sweep_group]},themis")
+          done
+        else
+          plot_stages+=(across-load)
+          plot_kinds+=("$kind")
+          plot_strategies+=("$selection_strategy")
+          plot_groups+=("$run_group")
+          plot_roots+=("$results_root")
+          plot_data_roots+=("$data_root")
+          plot_per_load+=("$per_load_output_dir")
+          plot_across_load+=("$across_load_output_dir")
+          plot_logs+=("$log_dir/plot-across-load.log")
+          plot_bm_filters+=("")
+        fi
       fi
       if [[ "$ABLATION_GROUPS" == "1" && "$run_group" == "ablation" ]]; then
         plot_stages+=(ablation-groups)
@@ -2958,6 +3231,7 @@ run_kind_data_and_plots() {
         plot_per_load+=("$per_load_output_dir")
         plot_across_load+=("$across_load_output_dir")
         plot_logs+=("$log_dir/plot-ablation-groups.log")
+        plot_bm_filters+=("")
       fi
       if [[ "$ABLATION_STACKED_AREA" == "1" && "$run_group" == "ablation" ]]; then
         plot_stages+=(ablation-stacked-area)
@@ -2969,6 +3243,7 @@ run_kind_data_and_plots() {
         plot_per_load+=("$per_load_output_dir")
         plot_across_load+=("$across_load_output_dir")
         plot_logs+=("$log_dir/plot-ablation-stacked-area.log")
+        plot_bm_filters+=("")
       fi
     done
   done
@@ -2979,7 +3254,8 @@ run_kind_data_and_plots() {
     (
       run_plot_stage "$stage" "${plot_kinds[$index]}" "${plot_strategies[$index]}" \
         "${plot_groups[$index]}" "${plot_roots[$index]}" "${plot_data_roots[$index]}" \
-        "${plot_per_load[$index]}" "${plot_across_load[$index]}" "${plot_logs[$index]}"
+        "${plot_per_load[$index]}" "${plot_across_load[$index]}" "${plot_logs[$index]}" \
+        "${plot_bm_filters[$index]}"
     ) &
     plot_pids+=("$!")
   done
@@ -3046,6 +3322,14 @@ write_run_configuration() {
     echo "run_mode=$RUN_MODE"
     echo "comparison_bm=$COMPARISON_BMS"
     echo "ablation_bm=$ABLATION_BMS"
+    echo "themis_fixed_out_o8_cases=$THEMIS_FIXED_OUT_O8_CASES"
+    echo "themis_fixed_out_o4_cases=$THEMIS_FIXED_OUT_O4_CASES"
+    echo "themis_fixed_out_o2_cases=$THEMIS_FIXED_OUT_O2_CASES"
+    echo "themis_include_legacy=$THEMIS_INCLUDE_LEGACY"
+    echo "themis_sweep_cases=${THEMIS_SWEEP_CASE_IDS[*]}"
+    echo "themis_group_fixed_out_o8=${THEMIS_SWEEP_GROUP_CASES[fixed-out-o8]}"
+    echo "themis_group_fixed_out_o4=${THEMIS_SWEEP_GROUP_CASES[fixed-out-o4]}"
+    echo "themis_group_fixed_out_o2=${THEMIS_SWEEP_GROUP_CASES[fixed-out-o2]}"
     echo "bm_profiles=$BM_PROFILES"
     echo "result_base=$RESULT_BASE"
     echo "run_root=$RUN_ROOT"
@@ -3174,6 +3458,10 @@ if [[ -n "$OUTPUT_DIR" ]]; then
       ;;
     ablation)
       output_bms="$ABLATION_BMS"
+      ;;
+    themis-sweep)
+      echo "--output-dir cannot be used with --run-mode themis-sweep; use --run-root" >&2
+      exit 1
       ;;
   esac
   if [[ "${#kinds_to_run[@]}" -ne 1 || "$(wc -w <<< "$output_bms")" -ne 1 ||

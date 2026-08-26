@@ -55,15 +55,149 @@ def write_load(data_root: Path, load: str, bms: tuple[str, ...] = ("dt", "bbm"))
 
 
 class TrafficMatrixSummaryOutputsTest(unittest.TestCase):
+    def test_discovers_themis_sweep_case_from_summary_data(self):
+        module = load_module()
+        with TemporaryDirectory() as temporary:
+            data_root = Path(temporary) / "data"
+            write_load(data_root, "100G-30%", ("pw-o4-i0p5", "themis"))
+
+            self.assertEqual(
+                module.discover_summary_bms(data_root),
+                ["themis", "pw-o4-i0p5"],
+            )
+            self.assertEqual(
+                module.parse_bm_filter("pw-o4-i0p5,themis"),
+                ["pw-o4-i0p5", "themis"],
+            )
+
     def test_parse_cli_contract_accepts_data_root_and_stage(self):
         module = load_module()
         with TemporaryDirectory() as temporary:
             args = module.parse_args(
-                ["--data-root", temporary, "--stage", "across-load", "--parallel", "3"]
+                ["--data-root", temporary, "--stage", "drop-rate-by-bm", "--parallel", "3"]
             )
         self.assertEqual(args.data_dir, Path(temporary))
-        self.assertEqual(args.stages, ["across-load"])
+        self.assertEqual(args.stages, ["drop-rate-by-bm"])
         self.assertEqual(args.parallel, 3)
+
+    def test_drop_rate_by_bm_stage_builds_one_task_for_all_loads(self):
+        module = load_module()
+        with TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            data_root = root / "data"
+            output_root = root / "per-load"
+            loads = tuple(f"100G-{load}%" for load in (20, 30, 40, 50, 60, 70, 80, 90))
+            for load in loads:
+                write_load(data_root, load, ("pw-o8-i1", "themis"))
+            captured: list[dict[str, object]] = []
+
+            def fake_run(tasks, worker, parallel):
+                del worker
+                self.assertEqual(parallel, 2)
+                captured.extend(tasks)
+                return []
+
+            with mock.patch.object(module, "_run_process_tasks", side_effect=fake_run):
+                module.run_drop_rate_by_bm_stage(
+                    data_root, output_root, ("pw-o8-i1", "themis"), parallel=2
+                )
+
+            self.assertEqual(len(captured), 1)
+            task = captured[0]
+            self.assertEqual(
+                Path(str(task["output"])).relative_to(output_root).as_posix(),
+                "drop-rate-by-bm.png",
+            )
+            self.assertEqual(task["bms"], ("pw-o8-i1", "themis"))
+            self.assertEqual([load["load"] for load in task["loads"]], list(loads))
+            self.assertEqual(len(task["loads"]), 8)
+
+    def test_drop_rate_by_bm_task_writes_png_and_pdf_for_all_selected_bms(self):
+        module = load_module()
+        with TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            data_root = root / "data"
+            selected = tuple(
+                f"pw-o{swap_out}-i{swap_in}"
+                for swap_out in (8, 4, 2)
+                for swap_in in ("1", "0p5", "0p25", "0p125")
+            ) + ("themis",)
+            loads = tuple(f"100G-{load}%" for load in (20, 30, 40, 50, 60, 70, 80, 90))
+            for load in loads:
+                write_load(data_root, load, selected)
+            output = root / "per-load" / "drop-rate-by-bm.png"
+
+            result = module._drop_rate_by_bm_task(
+                {
+                    "loads": tuple(
+                        {
+                            "input": str(data_root / load / "bm-summary.csv"),
+                            "load": load,
+                            "load_value": module.parse_load_value(load),
+                        }
+                        for load in loads
+                    ),
+                    "output": str(output),
+                    "bms": selected,
+                }
+            )
+
+            self.assertEqual(result, str(output))
+            self.assertTrue(output.is_file())
+            self.assertTrue(output.with_suffix(".pdf").is_file())
+
+    def test_drop_rate_by_bm_task_uses_one_colored_line_per_load(self):
+        module = load_module()
+        selected = ("pw-o8-i1", "pw-o4-i0p5", "pw-o2-i0p125", "themis")
+        loads = tuple(f"100G-{load}%" for load in (20, 30, 40, 50, 60, 70, 80, 90))
+        with TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            data_root = root / "data"
+            for load in loads:
+                write_load(data_root, load, selected)
+            output = root / "per-load" / "drop-rate-by-bm.png"
+
+            figure = mock.Mock()
+            axis = mock.Mock()
+            import matplotlib
+
+            matplotlib.use("Agg")
+            import matplotlib.pyplot as pyplot
+
+            with mock.patch.object(pyplot, "subplots", return_value=(figure, axis)):
+                with mock.patch.object(module, "_save_figure"):
+                    result = module._drop_rate_by_bm_task(
+                        {
+                            "loads": tuple(
+                                {
+                                    "input": str(data_root / load / "bm-summary.csv"),
+                                    "load": load,
+                                    "load_value": module.parse_load_value(load),
+                                }
+                                for load in loads
+                            ),
+                            "output": str(output),
+                            "bms": selected,
+                        }
+                    )
+
+            self.assertEqual(result, str(output))
+            expected_x = list(range(len(selected)))
+            expected_y = [100.0 * (index + 1) for index in range(len(selected))]
+            self.assertEqual(axis.plot.call_count, 8)
+            for index, call in enumerate(axis.plot.call_args_list):
+                self.assertEqual(call.args[:2], (expected_x, expected_y))
+                self.assertEqual(call.kwargs["color"], call.kwargs["markerfacecolor"])
+                self.assertEqual(call.kwargs["color"], call.kwargs["markeredgecolor"])
+                self.assertEqual(call.kwargs["label"], loads[index])
+            self.assertEqual(
+                len({call.kwargs["color"] for call in axis.plot.call_args_list}), 8
+            )
+            self.assertFalse(axis.scatter.called)
+            self.assertFalse(axis.bar.called)
+            self.assertEqual(axis.set_xticks.call_args.args[0], expected_x)
+            self.assertEqual(axis.set_xticks.call_args.kwargs["labels"], list(selected))
+            self.assertEqual(axis.legend.call_args.kwargs["title"], "Load")
 
     def test_flow_and_heatmap_outputs_are_png_pdf_only_with_deterministic_paths(self):
         module = load_module()

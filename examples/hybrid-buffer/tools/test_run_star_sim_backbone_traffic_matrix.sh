@@ -490,6 +490,54 @@ run_invalid_reduction_method_test() {
   grep -Fq -- "--reduction-method must be drop-coldest or aggregate" "$stderr_log"
 }
 
+run_themis_sweep_test() {
+  local sweep_root="$TEST_ROOT/themis-sweep"
+  local stdout_log="$sweep_root/stdout.log"
+  local stderr_log="$sweep_root/stderr.log"
+  local pipeline_log
+  local preparation_log
+
+  mkdir -p "$sweep_root"
+  bash "$RUNNER" \
+    --kind germany17 \
+    --run-mode themis-sweep \
+    --loads 30 \
+    --epoch-sample-count 1 \
+    --epoch-xml "$XML_PATH" \
+    --run-root "$sweep_root/results" \
+    --port-count 18 \
+    --matrix-base "$sweep_root/matrix" \
+    --prepare-only 1 \
+    >"$stdout_log" \
+    2>"$stderr_log"
+
+  if [[ -s "$stderr_log" ]]; then
+    cat "$stderr_log" >&2
+    exit 1
+  fi
+  assert_compact_terminal_output "$stdout_log" themis-sweep
+  grep -Fq 'run_mode=themis-sweep' "$stdout_log"
+  grep -Fq 'themis_sweep_cases=pw-o8-i1,pw-o8-i0p5,pw-o8-i0p25,pw-o8-i0p125,pw-o4-i1,pw-o4-i0p5,pw-o4-i0p25,pw-o4-i0p125,pw-o2-i1,pw-o2-i0p5,pw-o2-i0p25,pw-o2-i0p125,themis' \
+    "$stdout_log"
+
+  pipeline_log=$(find "$sweep_root/results" -type f -path '*/themis-sweep/pipeline.log' -print -quit)
+  preparation_log=$(find "$sweep_root/results" -type f -name matrix-preparation.log -print -quit)
+  for log_file in "$pipeline_log" "$preparation_log"; do
+    if [[ -z "$log_file" || ! -s "$log_file" ]]; then
+      echo "missing traffic-matrix Themis sweep log" >&2
+      exit 1
+    fi
+  done
+  grep -Fq '[themis-sweep] fixed-out-o8=pw-o8-i1 pw-o8-i0p5 pw-o8-i0p25 pw-o8-i0p125' \
+    "$pipeline_log"
+  grep -Fq '[themis-sweep] fixed-out-o4=pw-o4-i1 pw-o4-i0p5 pw-o4-i0p25 pw-o4-i0p125' \
+    "$pipeline_log"
+  grep -Fq '[themis-sweep] fixed-out-o2=pw-o2-i1 pw-o2-i0p5 pw-o2-i0p25 pw-o2-i0p125' \
+    "$pipeline_log"
+  grep -Fq 'themis_sweep_cases=pw-o8-i1 pw-o8-i0p5 pw-o8-i0p25 pw-o8-i0p125 pw-o4-i1 pw-o4-i0p5 pw-o4-i0p25 pw-o4-i0p125 pw-o2-i1 pw-o2-i0p5 pw-o2-i0p25 pw-o2-i0p125 themis' \
+    "$preparation_log"
+}
+
 run_invalid_split_alpha_test() {
   local stdout_log="$TEST_ROOT/invalid-alpha.stdout.log"
   local stderr_log="$TEST_ROOT/invalid-alpha.stderr.log"
@@ -640,6 +688,7 @@ run_invalid_flow_start_mean_test
 run_invalid_summary_parallel_test
 run_removed_summary_stage_parallel_test
 run_removed_group_hash_seed_test
+run_themis_sweep_test
 run_reduction_test
 run_group_weighted_prepare_test
 run_group_test comparison

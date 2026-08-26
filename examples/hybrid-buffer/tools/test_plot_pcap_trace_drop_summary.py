@@ -42,6 +42,13 @@ class PlotRelativeUdpDropSummaryTest(unittest.TestCase):
             module.get_bm_plot_args("themis")["marker"],
             module.get_bm_plot_args("themis-portwise")["marker"],
         )
+        themis_color = module.get_bm_plot_args("themis")["color"]
+        sweep_colors = {
+            module.get_bm_plot_args(case_id)["color"]
+            for case_id in module.THEMIS_SWEEP_CASES
+        }
+        self.assertNotIn(themis_color, sweep_colors)
+        self.assertEqual(len(sweep_colors), len(module.THEMIS_SWEEP_CASES))
 
     def test_parse_run_scenario_supports_new_and_legacy_names(self):
         module = load_script_module()
