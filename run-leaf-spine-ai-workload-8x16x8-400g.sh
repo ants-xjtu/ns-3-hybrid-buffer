@@ -24,7 +24,8 @@ Options:
   --workloads VALUE             Workloads to run, e.g. "alltoall alltoallv"
   --message-size-mb VALUE                 Message sizes in MB, e.g. "32 64 128 256"
   --run-mode VALUE              comparison or themis-sweep. Default: ${DEFAULT_RUN_MODE}
-  --bms VALUE                   Shared leaf/spine buffer managers, e.g. "dt-sram dt"
+  --bms VALUE                   Algorithms/cases to run, e.g. "dt-sram dt"; in themis-sweep,
+                                accepts pw-o*-i* case IDs, themis, and themis-portwise
   --bm-profiles VALUE           Per-BM threshold profile map, e.g. "dt=dt-2,occamy=dt-8"
   --rdma-data-tc VALUE          Override RDMA data traffic class for all BMs, e.g. 7
   --leaf-bms VALUE              Leaf buffer managers for layered BM runs
@@ -396,7 +397,8 @@ MESSAGE_SIZE_MB_STR="${MESSAGE_SIZE_MB:-2 4 8 16 32 64 128 256 512}"
 read -r -a WORKLOADS <<< "${WORKLOADS_STR}"
 read -r -a MESSAGE_SIZE_MB <<< "${MESSAGE_SIZE_MB_STR}"
 
-BASE_BMS_STR="${BMS:-dt-sram}"
+REQUESTED_BMS_STR="${BMS:-}"
+BASE_BMS_STR="${REQUESTED_BMS_STR:-dt-sram}"
 LEAF_BMS_STR="${LEAF_BMS:-}"
 SPINE_BMS_STR="${SPINE_BMS:-}"
 USE_LAYER_BMS=0
@@ -416,7 +418,28 @@ if [[ -n "${LEAF_BMS_STR}" || -n "${SPINE_BMS_STR}" ]]; then
   read -r -a SPINE_BMS <<< "${SPINE_BMS_STR}"
 else
   if [[ "${RUN_MODE}" == "themis-sweep" ]]; then
-    BMS=("${THEMIS_SWEEP_CASE_IDS[@]}")
+    if [[ -n "${REQUESTED_BMS_STR}" ]]; then
+      read -r -a BMS <<< "${REQUESTED_BMS_STR}"
+    else
+      BMS=("${THEMIS_SWEEP_CASE_IDS[@]}")
+    fi
+    declare -A seen_themis_sweep_bms=()
+    for bm_index in "${!BMS[@]}"; do
+      case_id="${BMS[bm_index],,}"
+      BMS[bm_index]="${case_id}"
+      if [[ "${case_id}" != "themis" && "${case_id}" != "themis-portwise" &&
+            -z "${THEMIS_SWEEP_CASE_OUT[${case_id}]+x}" ]]; then
+        echo "Unsupported --bms entry for themis-sweep: ${case_id}" >&2
+        echo "Use --list-themis-cases to show configured case IDs; themis-portwise is also accepted." >&2
+        exit 1
+      fi
+      if [[ -n "${seen_themis_sweep_bms[${case_id}]+x}" ]]; then
+        echo "Duplicate --bms entry for themis-sweep: ${case_id}" >&2
+        exit 1
+      fi
+      seen_themis_sweep_bms["${case_id}"]=1
+    done
+    unset seen_themis_sweep_bms
   else
     read -r -a BMS <<< "${BASE_BMS_STR}"
   fi
