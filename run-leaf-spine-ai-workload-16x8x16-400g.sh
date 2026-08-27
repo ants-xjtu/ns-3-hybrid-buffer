@@ -11,10 +11,12 @@ BINARY_PATH_OPTIMIZED="${ROOT_DIR}/build/examples/hybrid-buffer/ns3.37-${PROGRAM
 BINARY_PATH_DEFAULT="${ROOT_DIR}/build/examples/hybrid-buffer/ns3.37-${PROGRAM}-default"
 DEFAULT_GROUP_MODE_LIST="leaf-balanced8 leaf-balanced16 leaf-balanced32 leaf-balanced64 leaf-balanced128"
 DEFAULT_RUN_MODE="comparison"
+DEFAULT_ABLATION_BMS="dt dt-spill dt-bandwidth-aware dt-proactive bbm bbm-reactive bbm-pushout bbm-bandwidth-agnostic"
 DEFAULT_THEMIS_FIXED_OUT_O8_CASES="8:1 8:0.5 8:0.25 8:0.125"
 DEFAULT_THEMIS_FIXED_OUT_O4_CASES="4:1 4:0.5 4:0.25 4:0.125"
 DEFAULT_THEMIS_FIXED_OUT_O2_CASES="2:1 2:0.5 2:0.25 2:0.125"
 LIST_THEMIS_CASES=0
+LIST_ABLATION_BMS=0
 
 usage() {
   cat <<EOF
@@ -23,9 +25,10 @@ Usage: $(basename "$0") [options]
 Options:
   --workloads VALUE             Workloads to run, e.g. "alltoall alltoallv"
   --message-size-mb VALUE                 Message sizes in MB, e.g. "32 64 128 256"
-  --run-mode VALUE              comparison or themis-sweep. Default: ${DEFAULT_RUN_MODE}
-  --bms VALUE                   Algorithms/cases to run, e.g. "dt-sram dt"; in themis-sweep,
-                                accepts pw-o*-i* case IDs, themis, and themis-portwise
+  --run-mode VALUE              comparison, ablation, or themis-sweep. Default: ${DEFAULT_RUN_MODE}
+  --bms VALUE                   Algorithms/cases to run, e.g. "dt-sram dt"; in ablation,
+                                accepts configured DT/BBM variants; in themis-sweep, accepts
+                                pw-o*-i* case IDs, themis, and themis-portwise
   --bm-profiles VALUE           Per-BM threshold profile map, e.g. "dt=dt-2,occamy=dt-8"
   --rdma-data-tc VALUE          Override RDMA data traffic class for all BMs, e.g. 7
   --leaf-bms VALUE              Leaf buffer managers for layered BM runs
@@ -47,6 +50,7 @@ Options:
   --themis-fixed-out-o2-cases VALUE
                                 Themis OUT:IN pairs for fixed-out-o2. Default: "${DEFAULT_THEMIS_FIXED_OUT_O2_CASES}"
   --themis-include-legacy VALUE Include legacy themis in themis-sweep, 0 or 1. Default: 1
+  --list-ablation-bms           Print default ablation algorithms and exit
   --list-themis-cases           Print resolved sweep cases and exit
   --max-parallel VALUE          Maximum parallel simulations
   -h, --help                    Show this help
@@ -268,6 +272,10 @@ while (($#)); do
       LIST_THEMIS_CASES=1
       shift
       ;;
+    --list-ablation-bms)
+      LIST_ABLATION_BMS=1
+      shift
+      ;;
     --max-parallel)
       require_value "$1" "${2:-}"
       MAX_PARALLEL="$2"
@@ -296,9 +304,9 @@ THEMIS_FIXED_OUT_O2_CASES="${THEMIS_FIXED_OUT_O2_CASES:-${DEFAULT_THEMIS_FIXED_O
 THEMIS_INCLUDE_LEGACY="${THEMIS_INCLUDE_LEGACY:-1}"
 
 case "${RUN_MODE}" in
-  comparison|themis-sweep) ;;
+  comparison|ablation|themis-sweep) ;;
   *)
-    echo "--run-mode must be comparison or themis-sweep, got ${RUN_MODE}" >&2
+    echo "--run-mode must be comparison, ablation, or themis-sweep, got ${RUN_MODE}" >&2
     exit 1
     ;;
 esac
@@ -306,6 +314,18 @@ esac
 if [[ ! "${THEMIS_INCLUDE_LEGACY}" =~ ^[01]$ ]]; then
   echo "--themis-include-legacy must be 0 or 1, got ${THEMIS_INCLUDE_LEGACY}" >&2
   exit 1
+fi
+
+read -r -a DEFAULT_ABLATION_BM_LIST <<< "${DEFAULT_ABLATION_BMS}"
+declare -A ALLOWED_ABLATION_BMS=()
+for bm in "${DEFAULT_ABLATION_BM_LIST[@]}"; do
+  ALLOWED_ABLATION_BMS["${bm}"]=1
+done
+
+if (( LIST_ABLATION_BMS )); then
+  printf 'algorithm\n'
+  printf '%s\n' "${DEFAULT_ABLATION_BM_LIST[@]}"
+  exit 0
 fi
 
 format_number() {
@@ -405,9 +425,9 @@ USE_LAYER_BMS=0
 BMS=()
 LEAF_BMS=()
 SPINE_BMS=()
-if [[ "${RUN_MODE}" == "themis-sweep" &&
+if [[ "${RUN_MODE}" != "comparison" &&
       ( -n "${LEAF_BMS_STR}" || -n "${SPINE_BMS_STR}" ) ]]; then
-  echo "--leaf-bms and --spine-bms cannot be used with --run-mode themis-sweep" >&2
+  echo "--leaf-bms and --spine-bms can only be used with --run-mode comparison" >&2
   exit 1
 fi
 if [[ -n "${LEAF_BMS_STR}" || -n "${SPINE_BMS_STR}" ]]; then
@@ -440,6 +460,28 @@ else
       seen_themis_sweep_bms["${case_id}"]=1
     done
     unset seen_themis_sweep_bms
+  elif [[ "${RUN_MODE}" == "ablation" ]]; then
+    if [[ -n "${REQUESTED_BMS_STR}" ]]; then
+      read -r -a BMS <<< "${REQUESTED_BMS_STR}"
+    else
+      BMS=("${DEFAULT_ABLATION_BM_LIST[@]}")
+    fi
+    declare -A seen_ablation_bms=()
+    for bm_index in "${!BMS[@]}"; do
+      bm="${BMS[bm_index],,}"
+      BMS[bm_index]="${bm}"
+      if [[ -z "${ALLOWED_ABLATION_BMS[${bm}]+x}" ]]; then
+        echo "Unsupported --bms entry for ablation: ${bm}" >&2
+        echo "Use --list-ablation-bms to show supported algorithms." >&2
+        exit 1
+      fi
+      if [[ -n "${seen_ablation_bms[${bm}]+x}" ]]; then
+        echo "Duplicate --bms entry for ablation: ${bm}" >&2
+        exit 1
+      fi
+      seen_ablation_bms["${bm}"]=1
+    done
+    unset seen_ablation_bms
   else
     read -r -a BMS <<< "${BASE_BMS_STR}"
   fi
