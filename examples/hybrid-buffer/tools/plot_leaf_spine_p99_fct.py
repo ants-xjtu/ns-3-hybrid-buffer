@@ -2,6 +2,7 @@
 
 import argparse
 import csv
+import hashlib
 import math
 import re
 import statistics
@@ -30,6 +31,79 @@ BM_LABELS = {
     "themis": "THEMIS",
     "themis-portwise": "THEMIS-Portwise",
 }
+# Keep the Themis sweep identifiers and fixed swap-out groups aligned with the
+# backbone experiment scripts.  These are result-directory labels, rather than
+# simulator BM names, so they intentionally stay outside ``BM_ORDER``.
+THEMIS_SWEEP_CASE_ORDER = (
+    "pw-o8-i1",
+    "pw-o8-i0p5",
+    "pw-o8-i0p25",
+    "pw-o8-i0p125",
+    "pw-o4-i1",
+    "pw-o4-i0p5",
+    "pw-o4-i0p25",
+    "pw-o4-i0p125",
+    "pw-o2-i1",
+    "pw-o2-i0p5",
+    "pw-o2-i0p25",
+    "pw-o2-i0p125",
+)
+THEMIS_SWEEP_GROUPS = {
+    "fixed-out-o8": (
+        "pw-o8-i1",
+        "pw-o8-i0p5",
+        "pw-o8-i0p25",
+        "pw-o8-i0p125",
+    ),
+    "fixed-out-o4": (
+        "pw-o4-i1",
+        "pw-o4-i0p5",
+        "pw-o4-i0p25",
+        "pw-o4-i0p125",
+    ),
+    "fixed-out-o2": (
+        "pw-o2-i1",
+        "pw-o2-i0p5",
+        "pw-o2-i0p25",
+        "pw-o2-i0p125",
+    ),
+}
+# This is the same palette selection used by the backbone summary plot.  A
+# fixed case gets one color/marker; a profile suffix gets a deterministic
+# marker/line variation while retaining its case color.
+THEMIS_SWEEP_COLORS = (
+    "#a00000",
+    "#00a000",
+    "#5060d0",
+    "#f25900",
+    "#8c564b",
+    "#0072b2",
+    "#d55e00",
+    "#009e73",
+    "#00bfc4",
+    "#cc79a7",
+    "#4d4d4d",
+    "#7f3c8d",
+)
+THEMIS_SWEEP_MARKERS = ("o", "x", ">", "+", "*", "d", "v", "h", "<", "^", "D", "P")
+THEMIS_SWEEP_HATCHES = (
+    "",
+    "////",
+    "xxxx",
+    "---",
+    "\\\\\\\\",
+    "++++",
+    "....",
+    "xx",
+    "oo",
+    "||",
+    "**",
+    "..",
+)
+THEMIS_PROFILE_MARKERS = ("s", "X", "8", "p", "H", "1", "2", "3", "4", "|", "_")
+THEMIS_PROFILE_LINESTYLES = ("--", "-.", ":", "-")
+THEMIS_PROFILE_HATCHES = ("oo", "xx", "++", "..", "//", "\\\\", "||", "--", "**")
+THEMIS_PROFILE_ORDER = {"dt-8": 0, "dt-4": 1, "dt-2": 2, "tc7": 3}
 BM_STYLES = {
     "dt-sram": {"color": "#404040", "marker": "s"},
     "dt": {"color": "#a00000", "marker": "o"},
@@ -191,7 +265,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         default=[],
         help=(
             "Only summarize matching BM base names. May be repeated or comma-separated, "
-            "for example --bm dt --bm bbm or --bm bbm,occamy."
+            "for example --bm dt --bm bbm or --bm bbm,occamy. A Themis sweep base "
+            "case also includes profile-suffixed directories."
         ),
     )
     parser.add_argument(
@@ -242,7 +317,40 @@ def natural_sort_key(value: str) -> list[int | str]:
     return key
 
 
+def themis_sweep_case_name(bm: str) -> str | None:
+    """Return the canonical sweep case for a case or profile-suffixed label."""
+    value = bm.lower()
+    for case in THEMIS_SWEEP_CASE_ORDER:
+        if value == case or value.startswith(f"{case}-"):
+            return case
+    return None
+
+
+def themis_sweep_profile(bm: str) -> str | None:
+    """Return the optional profile suffix from a Themis sweep result label."""
+    case = themis_sweep_case_name(bm)
+    if case is None:
+        return None
+    value = bm.lower()
+    suffix = value[len(case) :]
+    return suffix[1:] if suffix.startswith("-") else None
+
+
+def themis_sweep_group_name(bm: str) -> str | None:
+    """Return the fixed swap-out group associated with a sweep result label."""
+    case = themis_sweep_case_name(bm)
+    if case is None:
+        return None
+    for group, cases in THEMIS_SWEEP_GROUPS.items():
+        if case in cases:
+            return group
+    return None
+
+
 def bm_base_name(bm: str) -> str | None:
+    sweep_case = themis_sweep_case_name(bm)
+    if sweep_case is not None:
+        return sweep_case
     for base in sorted(BM_ORDER, key=len, reverse=True):
         if bm == base or bm.startswith(f"{base}-"):
             return base
@@ -251,12 +359,19 @@ def bm_base_name(bm: str) -> str | None:
 
 def bm_sort_key(bm: str) -> tuple[int, str]:
     base = bm_base_name(bm)
-    if base is not None:
+    if base in BM_ORDER:
         return (BM_ORDER.index(base), bm)
-    return (len(BM_ORDER), bm)
+    if base in THEMIS_SWEEP_CASE_ORDER:
+        return (len(BM_ORDER) + THEMIS_SWEEP_CASE_ORDER.index(base), bm.lower())
+    return (len(BM_ORDER) + len(THEMIS_SWEEP_CASE_ORDER), bm.lower())
 
 
 def bm_label(bm: str) -> str:
+    sweep_case = themis_sweep_case_name(bm)
+    if sweep_case is not None:
+        profile = themis_sweep_profile(bm)
+        label = f"THEMIS {sweep_case}"
+        return f"{label} ({profile})" if profile else label
     base = bm_base_name(bm)
     if base is None:
         return bm.lower()
@@ -264,8 +379,10 @@ def bm_label(bm: str) -> str:
 
 
 def bm_matches_filter(bm: str, bm_filter: set[str]) -> bool:
-    base = bm_base_name(bm)
-    return bm in bm_filter or (base is not None and base in bm_filter)
+    value = bm.lower()
+    normalized_filter = {entry.lower() for entry in bm_filter}
+    base = bm_base_name(value)
+    return value in normalized_filter or (base is not None and base in normalized_filter)
 
 
 def is_bbm_baseline(bm: str) -> bool:
@@ -273,6 +390,27 @@ def is_bbm_baseline(bm: str) -> bool:
 
 
 def bm_style(bm: str) -> dict[str, str]:
+    sweep_case = themis_sweep_case_name(bm)
+    if sweep_case is not None:
+        case_index = THEMIS_SWEEP_CASE_ORDER.index(sweep_case)
+        style = {
+            "color": THEMIS_SWEEP_COLORS[case_index],
+            "marker": THEMIS_SWEEP_MARKERS[case_index],
+        }
+        profile = themis_sweep_profile(bm)
+        if profile:
+            profile_index = _themis_profile_style_index(profile)
+            style.update(
+                {
+                    "marker": THEMIS_PROFILE_MARKERS[
+                        profile_index % len(THEMIS_PROFILE_MARKERS)
+                    ],
+                    "linestyle": THEMIS_PROFILE_LINESTYLES[
+                        profile_index % len(THEMIS_PROFILE_LINESTYLES)
+                    ],
+                }
+            )
+        return style
     base = bm_base_name(bm)
     if base is not None:
         return BM_STYLES[base]
@@ -285,12 +423,35 @@ def bm_style(bm: str) -> dict[str, str]:
 
 
 def bm_bar_style(bm: str) -> dict[str, str | float]:
+    sweep_case = themis_sweep_case_name(bm)
+    if sweep_case is not None:
+        case_index = THEMIS_SWEEP_CASE_ORDER.index(sweep_case)
+        profile = themis_sweep_profile(bm)
+        hatch = THEMIS_SWEEP_HATCHES[case_index]
+        if profile:
+            profile_index = _themis_profile_style_index(profile)
+            hatch = THEMIS_PROFILE_HATCHES[profile_index % len(THEMIS_PROFILE_HATCHES)]
+        return {
+            "facecolor": "white",
+            "edgecolor": THEMIS_SWEEP_COLORS[case_index],
+            "hatch": hatch,
+            "linewidth": 1.0,
+        }
     base = bm_base_name(bm)
     if base is not None:
         return {**BM_BAR_STYLES[base], "linewidth": 1.0}
 
     color = bm_style(bm)["color"]
     return {"facecolor": "white", "edgecolor": color, "hatch": "//", "linewidth": 1.0}
+
+
+def _themis_profile_style_index(profile: str) -> int:
+    """Return a stable style index without depending on Python hash randomization."""
+    known_index = THEMIS_PROFILE_ORDER.get(profile.lower())
+    if known_index is not None:
+        return known_index
+    digest = hashlib.sha256(profile.lower().encode("utf-8")).digest()
+    return int.from_bytes(digest[:4], "big")
 
 
 def discover_sweep_traces(

@@ -7,6 +7,7 @@
 #include "ns3/core-module.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <cstdlib>
 #include <fstream>
@@ -28,6 +29,22 @@ constexpr uint64_t kDefaultMessageSizeBytes = 150ull * 1024ull * 1024ull;
 constexpr uint32_t kPureSramBufferNum = 1u << 20;
 const char* kDefaultTopologyYaml =
     "examples/hybrid-buffer/leaf-spine-ai-workload/scenarios/topology100GLeafSpine16x16x16.yaml";
+
+bool
+HasCommandLineValue(int argc, char* argv[], const std::string& name)
+{
+    const std::string flag = "--" + name;
+    const std::string flagWithEquals = flag + "=";
+    for (int i = 1; i < argc; ++i)
+    {
+        const std::string arg(argv[i]);
+        if (arg == flag || arg.rfind(flagWithEquals, 0) == 0)
+        {
+            return true;
+        }
+    }
+    return false;
+}
 
 std::vector<std::vector<uint32_t>>
 BuildStrideGroups(uint32_t numLeafs, uint32_t serversPerLeaf)
@@ -301,6 +318,66 @@ ConfigureBufferModel(LeafSpineSimHelper& simHelper,
 }
 
 void
+ApplyThemisPortwiseOverrides(LeafSpineSimHelper& simHelper,
+                             const std::string& leafBm,
+                             const std::string& spineBm,
+                             bool overrideSwapOutAlpha,
+                             bool overrideSwapInAlpha,
+                             double swapOutAlpha,
+                             double swapInAlpha)
+{
+    if (!overrideSwapOutAlpha && !overrideSwapInAlpha)
+    {
+        return;
+    }
+
+    const bool leafIsPortwise = strcasecmp(leafBm.c_str(), "themis-portwise") == 0;
+    const bool spineIsPortwise = strcasecmp(spineBm.c_str(), "themis-portwise") == 0;
+    NS_ABORT_MSG_IF(!leafIsPortwise && !spineIsPortwise,
+                    "ThemisPortwiseSwapOutAlpha and ThemisPortwiseSwapInAlpha overrides require "
+                    "LeafBm or SpineBm to be themis-portwise (received LeafBm='"
+                        << leafBm << "', SpineBm='" << spineBm << "')");
+    NS_ABORT_MSG_IF(!std::isfinite(swapOutAlpha), "ThemisPortwiseSwapOutAlpha must be finite");
+    NS_ABORT_MSG_IF(swapOutAlpha <= 0.0, "ThemisPortwiseSwapOutAlpha must be greater than zero");
+    NS_ABORT_MSG_IF(!std::isfinite(swapInAlpha), "ThemisPortwiseSwapInAlpha must be finite");
+    NS_ABORT_MSG_IF(swapInAlpha <= 0.0, "ThemisPortwiseSwapInAlpha must be greater than zero");
+
+    auto applyOverrides = [&](TrafficManagerConfig config, bool isPortwise) {
+        if (!isPortwise)
+        {
+            return config;
+        }
+        if (overrideSwapOutAlpha)
+        {
+            config.themisPortwiseSwapOutAlpha = swapOutAlpha;
+        }
+        if (overrideSwapInAlpha)
+        {
+            config.themisPortwiseSwapInAlpha = swapInAlpha;
+        }
+        NS_ABORT_MSG_IF(!std::isfinite(config.themisPortwiseSwapOutAlpha),
+                        "ThemisPortwiseSwapOutAlpha must be finite");
+        NS_ABORT_MSG_IF(config.themisPortwiseSwapOutAlpha <= 0.0,
+                        "ThemisPortwiseSwapOutAlpha must be greater than zero");
+        NS_ABORT_MSG_IF(!std::isfinite(config.themisPortwiseSwapInAlpha),
+                        "ThemisPortwiseSwapInAlpha must be finite");
+        NS_ABORT_MSG_IF(config.themisPortwiseSwapInAlpha <= 0.0,
+                        "ThemisPortwiseSwapInAlpha must be greater than zero");
+        NS_ABORT_MSG_IF(config.themisPortwiseSwapOutAlpha <= config.themisPortwiseSwapInAlpha,
+                        "ThemisPortwiseSwapOutAlpha ("
+                            << config.themisPortwiseSwapOutAlpha
+                            << ") must be greater than ThemisPortwiseSwapInAlpha ("
+                            << config.themisPortwiseSwapInAlpha << ")");
+        return config;
+    };
+
+    TrafficManagerConfig leafConfig = applyOverrides(simHelper.GetLeafConfig(), leafIsPortwise);
+    TrafficManagerConfig spineConfig = applyOverrides(simHelper.GetSpineConfig(), spineIsPortwise);
+    simHelper.SetLeafConfig(leafConfig);
+    simHelper.SetSpineConfig(spineConfig);
+}
+
+void
 RunSelfTest()
 {
     LeafSpineSimHelper simHelper("leaf-spine-ai-workload-selftest",
@@ -490,6 +567,21 @@ RunSelfTest()
     NS_ABORT_MSG_IF(mixedSpineConfig.admissionPolicy !=
                         TrafficManagerConfig::AdmissionPolicy::HYBRID,
                     "Expected mixed config to use HYBRID admission at spines");
+
+    ConfigureBufferModel(simHelper, "themis-portwise", "themis-portwise");
+    ApplyThemisPortwiseOverrides(simHelper,
+                                 "themis-portwise",
+                                 "themis-portwise",
+                                 true,
+                                 true,
+                                 8.0,
+                                 0.5);
+    NS_ABORT_MSG_IF(simHelper.GetLeafConfig().themisPortwiseSwapOutAlpha != 8.0 ||
+                        simHelper.GetLeafConfig().themisPortwiseSwapInAlpha != 0.5,
+                    "Expected Themis portwise alpha overrides at leaf switches");
+    NS_ABORT_MSG_IF(simHelper.GetSpineConfig().themisPortwiseSwapOutAlpha != 8.0 ||
+                        simHelper.GetSpineConfig().themisPortwiseSwapInAlpha != 0.5,
+                    "Expected Themis portwise alpha overrides at spine switches");
 }
 
 } // namespace
@@ -520,6 +612,14 @@ main(int argc, char* argv[])
     double allToAllVSkew = 0.8;
     uint32_t allToAllVRandomRankSeed = 1;
     std::string rdmaInitialRate = "";
+    const TrafficManagerConfig defaultTrafficManagerConfig;
+    double themisPortwiseSwapOutAlpha = defaultTrafficManagerConfig.themisPortwiseSwapOutAlpha;
+    double themisPortwiseSwapInAlpha = defaultTrafficManagerConfig.themisPortwiseSwapInAlpha;
+
+    const bool overrideThemisPortwiseSwapOutAlpha =
+        HasCommandLineValue(argc, argv, "ThemisPortwiseSwapOutAlpha");
+    const bool overrideThemisPortwiseSwapInAlpha =
+        HasCommandLineValue(argc, argv, "ThemisPortwiseSwapInAlpha");
 
     CommandLine cmd(__FILE__);
     cmd.AddValue("SelfTest", "Run local script self-tests only.", selfTest);
@@ -560,6 +660,14 @@ main(int argc, char* argv[])
     cmd.AddValue("RdmaInitialRate",
                  "Optional initial RDMA per-QP rate, for example 50Gbps. Empty keeps line rate.",
                  rdmaInitialRate);
+    cmd.AddValue("ThemisPortwiseSwapOutAlpha",
+                 "Themis portwise swap-out alpha; valid when LeafBm or SpineBm is "
+                 "themis-portwise.",
+                 themisPortwiseSwapOutAlpha);
+    cmd.AddValue("ThemisPortwiseSwapInAlpha",
+                 "Themis portwise swap-in alpha; valid when LeafBm or SpineBm is "
+                 "themis-portwise.",
+                 themisPortwiseSwapInAlpha);
     cmd.Parse(argc, argv);
 
     if (selfTest)
@@ -615,6 +723,13 @@ main(int argc, char* argv[])
     const std::string resolvedLeafBm = leafBm.empty() ? bm : leafBm;
     const std::string resolvedSpineBm = spineBm.empty() ? bm : spineBm;
     ConfigureBufferModel(simHelper, resolvedLeafBm, resolvedSpineBm, !topologyYaml.empty());
+    ApplyThemisPortwiseOverrides(simHelper,
+                                 resolvedLeafBm,
+                                 resolvedSpineBm,
+                                 overrideThemisPortwiseSwapOutAlpha,
+                                 overrideThemisPortwiseSwapInAlpha,
+                                 themisPortwiseSwapOutAlpha,
+                                 themisPortwiseSwapInAlpha);
     simHelper.SetRdmaDataTrafficClass(rdmaDataTrafficClass);
     simHelper.SetRdmaWindow(
         static_cast<uint32_t>(ResolveRdmaWindowBdps(rdmaWindowBdps, simHelper)));
