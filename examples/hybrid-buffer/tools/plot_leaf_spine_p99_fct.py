@@ -270,6 +270,17 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         ),
     )
     parser.add_argument(
+        "--message-size-mb",
+        "--message-sizes-mb",
+        action="append",
+        default=[],
+        help=(
+            "Only summarize the specified message sizes in MB. May be repeated or separated "
+            "by commas/spaces, for example --message-size-mb '128 256' or "
+            "--message-size-mb 128,256. Overrides the minimum/maximum size filters."
+        ),
+    )
+    parser.add_argument(
         "--min-message-size-mb",
         "--min-rx-mb",
         dest="min_rx_mb",
@@ -303,6 +314,19 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         or Path("results/leaf-spine-ai-workload/leaf-spine-ai-workload-8x8x16-message-size-sweep")
     )
     args.bm = [bm.strip().lower() for entry in args.bm for bm in entry.split(",") if bm.strip()]
+    message_sizes: set[int] = set()
+    for entry in args.message_size_mb:
+        for value in re.split(r"[\s,]+", entry.strip()):
+            if not value:
+                continue
+            try:
+                message_size = int(value)
+            except ValueError:
+                parser.error(f"invalid message size in MB: {value!r}")
+            if message_size <= 0:
+                parser.error(f"message size must be positive, got {message_size}")
+            message_sizes.add(message_size)
+    args.message_size_mb = sorted(message_sizes)
     delattr(args, "results_dir_flag")
     return args
 
@@ -460,9 +484,11 @@ def discover_sweep_traces(
     max_rx_mb: int,
     scenario: str | None = None,
     bms: list[str] | None = None,
+    message_sizes_mb: list[int] | None = None,
 ) -> list[SweepTrace]:
     traces: list[SweepTrace] = []
     bm_filter = set(bms or [])
+    message_size_filter = set(message_sizes_mb or [])
     canonical_paths = list(results_dir.rglob("ai-cct-*.csv"))
     canonical_runs = {
         (path.parent, CCT_TRACE_PATTERN.fullmatch(path.name).group("sim_name"))
@@ -491,7 +517,10 @@ def discover_sweep_traces(
             continue
 
         rx_size_mb = int(scenario_match.group("message_size_mb"))
-        if rx_size_mb < min_rx_mb or rx_size_mb > max_rx_mb:
+        if message_size_filter:
+            if rx_size_mb not in message_size_filter:
+                continue
+        elif rx_size_mb < min_rx_mb or rx_size_mb > max_rx_mb:
             continue
 
         scenario_name = scenario_match.group("scenario")
@@ -760,6 +789,7 @@ def main(argv: list[str] | None = None) -> int:
         args.max_rx_mb,
         args.scenario,
         args.bm,
+        args.message_size_mb,
     )
     if not traces:
         raise SystemExit(

@@ -190,6 +190,42 @@ class PlotLeafSpineP99FctTest(unittest.TestCase):
 
         self.assertEqual(args.bm, ["dt", "bbm", "occamy"])
 
+    def test_parse_args_accepts_exact_message_size_list(self):
+        module = load_script_module()
+
+        args = module.parse_args([
+            "results-dir",
+            "--message-size-mb",
+            "512,128",
+            "--message-size-mb",
+            "256 128",
+        ])
+
+        self.assertEqual(args.message_size_mb, [128, 256, 512])
+
+    def test_discover_sweep_traces_exact_sizes_override_range(self):
+        module = load_script_module()
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            for message_size_mb in (4, 128, 256, 512):
+                self.write_run(
+                    root,
+                    "alltoallv-g8-skew08",
+                    message_size_mb,
+                    "bbm",
+                    [message_size_mb],
+                    [message_size_mb * 10],
+                )
+
+            traces = module.discover_sweep_traces(
+                root,
+                min_rx_mb=2,
+                max_rx_mb=64,
+                message_sizes_mb=[128, 512],
+            )
+
+            self.assertEqual([trace.rx_size_mb for trace in traces], [128, 512])
+
     def test_parse_args_enables_bar_chart(self):
         module = load_script_module()
 
@@ -583,10 +619,8 @@ class PlotLeafSpineP99FctTest(unittest.TestCase):
                         str(results_dir),
                         "--output-dir",
                         str(output_dir),
-                        "--min-message-size-mb",
-                        "128",
-                        "--max-message-size-mb",
-                        "256",
+                        "--message-size-mb",
+                        "128 256",
                         "--bar-chart",
                     ]
                 ),
