@@ -120,11 +120,11 @@ THEMIS_PROFILE_HATCHES = ("oo", "xx", "++", "..", "//", "\\\\", "||", "--", "**"
 THEMIS_PROFILE_ORDER = {"dt-8": 0, "dt-4": 1, "dt-2": 2, "tc7": 3}
 BM_STYLES = {
     "dt-sram": {"color": "#404040", "marker": "s"},
-    "dt": {"color": "#a00000", "marker": "o"},
+    "dt": {"color": "#00a000", "marker": "x"},
     "dt-spill": {"color": "#0072b2", "marker": "v"},
     "dt-bandwidth-aware": {"color": "#d55e00", "marker": "h"},
     "dt-proactive": {"color": "#009e73", "marker": "<"},
-    "bbm": {"color": "#00a000", "marker": "x"},
+    "bbm": {"color": "#a00000", "marker": "o"},
     "bbm-reactive": {"color": "#00bfc4", "marker": "^"},
     "bbm-pushout": {"color": "#cc79a7", "marker": "D"},
     "bbm-bandwidth-agnostic": {"color": "#4d4d4d", "marker": "P"},
@@ -135,8 +135,8 @@ BM_STYLES = {
 }
 BM_BAR_STYLES = {
     "dt-sram": {"facecolor": "#808080", "edgecolor": "#808080", "hatch": ""},
-    "dt": {"facecolor": "#a00000", "edgecolor": "#a00000", "hatch": ""},
-    "bbm": {"facecolor": "white", "edgecolor": "#00a000", "hatch": "////"},
+    "dt": {"facecolor": "#00a000", "edgecolor": "#00a000", "hatch": ""},
+    "bbm": {"facecolor": "white", "edgecolor": "#a00000", "hatch": "////"},
     "occamy": {"facecolor": "white", "edgecolor": "#5060d0", "hatch": "xxxx"},
     "pushout": {"facecolor": "white", "edgecolor": "#f25900", "hatch": "---"},
     "themis": {"facecolor": "white", "edgecolor": "#500050", "hatch": "\\\\\\\\"},
