@@ -15,7 +15,21 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 
 
-BM_ORDER = ["dt-sram", "dt", "bbm", "occamy", "pushout", "themis", "themis-portwise", "dt-spill", "dt-bandwidth-aware", "dt-proactive", "bbm-reactive", "bbm-pushout", "bbm-bandwidth-agnostic"]
+BM_ORDER = [
+    "bbm",
+    "dt-sram",
+    "dt",
+    "occamy",
+    "pushout",
+    "themis",
+    "themis-portwise",
+    "dt-spill",
+    "dt-bandwidth-aware",
+    "dt-proactive",
+    "bbm-reactive",
+    "bbm-pushout",
+    "bbm-bandwidth-agnostic",
+]
 BM_LABELS = {
     "dt-sram": "DT-SRAM",
     "dt": "DT",

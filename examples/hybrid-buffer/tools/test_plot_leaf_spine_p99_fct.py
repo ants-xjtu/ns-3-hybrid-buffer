@@ -157,7 +157,16 @@ class PlotLeafSpineP99FctTest(unittest.TestCase):
                 bms=["dt-sram", "bbm"],
             )
 
-            self.assertEqual([trace.bm for trace in traces], ["dt-sram-dt-2", "bbm-dt-2"])
+            self.assertEqual([trace.bm for trace in traces], ["bbm-dt-2", "dt-sram-dt-2"])
+
+    def test_bbm_is_first_in_plot_order(self):
+        module = load_script_module()
+
+        self.assertEqual(module.BM_ORDER[0], "bbm")
+        self.assertEqual(
+            sorted(["themis", "dt", "bbm", "occamy"], key=module.bm_sort_key),
+            ["bbm", "dt", "occamy", "themis"],
+        )
 
     def test_canonical_cct_trace_takes_precedence_over_legacy_trace(self):
         module = load_script_module()
