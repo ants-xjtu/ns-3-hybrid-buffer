@@ -135,8 +135,8 @@ BM_STYLES = {
 }
 BM_BAR_STYLES = {
     "dt-sram": {"facecolor": "#808080", "edgecolor": "#808080", "hatch": ""},
-    "dt": {"facecolor": "#00a000", "edgecolor": "#00a000", "hatch": ""},
-    "bbm": {"facecolor": "white", "edgecolor": "#a00000", "hatch": "////"},
+    "dt": {"facecolor": "white", "edgecolor": "#00a000", "hatch": "////"},
+    "bbm": {"facecolor": "#a00000", "edgecolor": "#a00000", "hatch": ""},
     "occamy": {"facecolor": "white", "edgecolor": "#5060d0", "hatch": "xxxx"},
     "pushout": {"facecolor": "white", "edgecolor": "#f25900", "hatch": "---"},
     "themis": {"facecolor": "white", "edgecolor": "#500050", "hatch": "\\\\\\\\"},

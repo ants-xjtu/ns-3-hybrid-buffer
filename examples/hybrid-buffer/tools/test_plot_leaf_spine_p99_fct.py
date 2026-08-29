@@ -398,7 +398,7 @@ class PlotLeafSpineP99FctTest(unittest.TestCase):
 
         self.assertEqual(
             module.bm_bar_style("dt"),
-            {"facecolor": "#00a000", "edgecolor": "#00a000", "hatch": "", "linewidth": 1.0},
+            {"facecolor": "white", "edgecolor": "#00a000", "hatch": "////", "linewidth": 1.0},
         )
         self.assertEqual(
             module.bm_bar_style("dt-sram"),
@@ -406,7 +406,7 @@ class PlotLeafSpineP99FctTest(unittest.TestCase):
         )
         self.assertEqual(
             module.bm_bar_style("bbm"),
-            {"facecolor": "white", "edgecolor": "#a00000", "hatch": "////", "linewidth": 1.0},
+            {"facecolor": "#a00000", "edgecolor": "#a00000", "hatch": "", "linewidth": 1.0},
         )
         self.assertEqual(module.bm_style("bbm")["color"], "#a00000")
         self.assertEqual(module.bm_style("dt")["color"], "#00a000")
