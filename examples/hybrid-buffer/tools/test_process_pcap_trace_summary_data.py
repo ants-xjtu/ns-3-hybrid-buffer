@@ -118,6 +118,24 @@ def write_wcache(path: Path, values: list[int]) -> None:
             )
 
 
+def write_voq_stats(path: Path, rows: list[dict[str, object]], fields=None) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if fields is None:
+        fields = (
+            "time",
+            "port",
+            "priority",
+            "voq_id",
+            "total_buffered_pkts",
+            "sram_unique_dequeue_pkts",
+            "dram_unique_dequeue_pkts",
+        )
+    with path.open("w", newline="", encoding="ascii") as handle:
+        writer = csv.DictWriter(handle, fieldnames=fields)
+        writer.writeheader()
+        writer.writerows(rows)
+
+
 def write_run(root: Path, bm: str, load: int, flow_sizes: list[int], offset: int) -> None:
     run = root / bm / f"{load}%"
     test_name = "star-sim-backbone-trace"
@@ -126,6 +144,29 @@ def write_run(root: Path, bm: str, load: int, flow_sizes: list[int], offset: int
     write_tm_stats(run / f"tm-stats-{test_name}.csv",
                    [100 + offset, 200 + offset], [1000, 1200], offset)
     write_wcache(run / "wbuffer" / f"wcache-usage-{test_name}.csv", [50 + offset, 60 + offset])
+    write_voq_stats(
+        run / "stats" / f"voq-stats-{test_name}.csv",
+        [
+            {
+                "time": "0.1",
+                "port": 0,
+                "priority": 0,
+                "voq_id": 0,
+                "total_buffered_pkts": 0,
+                "sram_unique_dequeue_pkts": 8 + offset,
+                "dram_unique_dequeue_pkts": 2,
+            },
+            {
+                "time": "0.1",
+                "port": 1,
+                "priority": 1,
+                "voq_id": 1,
+                "total_buffered_pkts": 0,
+                "sram_unique_dequeue_pkts": 2 + offset,
+                "dram_unique_dequeue_pkts": 1,
+            },
+        ],
+    )
     (run / f"tm-congested-voq-{test_name}.csv").write_text(
         "time,congested_voq_count\n0.1,1\n0.1,3\n0.2,2\n",
         encoding="ascii",
@@ -137,6 +178,203 @@ def write_run(root: Path, bm: str, load: int, flow_sizes: list[int], offset: int
 
 
 class PcapTraceSummaryDataTest(unittest.TestCase):
+    def test_hit_rate_summary_is_packet_weighted_and_keeps_each_voq(self):
+        module = load_module()
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir) / "results"
+            output = Path(tmpdir) / "summary"
+            write_run(root, "themis", 20, [100, 200], 0)
+            write_voq_stats(
+                root / "themis" / "20%" / "stats" /
+                "voq-stats-star-sim-backbone-trace.csv",
+                [
+                    {
+                        "time": "0.1",
+                        "port": 0,
+                        "priority": 0,
+                        "voq_id": 7,
+                        "total_buffered_pkts": 0,
+                        "sram_unique_dequeue_pkts": 10,
+                        "dram_unique_dequeue_pkts": 2,
+                    },
+                    {
+                        "time": "0.1",
+                        "port": 1,
+                        "priority": 0,
+                        "voq_id": 8,
+                        "total_buffered_pkts": 0,
+                        "sram_unique_dequeue_pkts": 90,
+                        "dram_unique_dequeue_pkts": 0,
+                    },
+                ],
+            )
+
+            self.assertEqual(
+                module.run_data_stage(
+                    root,
+                    output,
+                    total_us=1000,
+                    input_bin_us=10,
+                    link_gbps=100.0,
+                    bms=["themis"],
+                    test_name="star-sim-backbone-trace",
+                    port_count=4,
+                    parallel=1,
+                ),
+                0,
+            )
+
+            with (output / "20%" / "bm-summary.csv").open(
+                newline="", encoding="ascii"
+            ) as handle:
+                summary = list(csv.DictReader(handle))
+            self.assertEqual(summary[0]["sram_unique_dequeue_pkts"], "100")
+            self.assertEqual(summary[0]["dram_unique_dequeue_pkts"], "2")
+            self.assertEqual(summary[0]["sram_hit_rate"], "0.98")
+            self.assertEqual(summary[0]["hit_rate_status"], "ok")
+            self.assertEqual(summary[0]["observed_voq_count"], "2")
+
+            with (output / "20%" / "voq-hit-rate-summary.csv").open(
+                newline="", encoding="ascii"
+            ) as handle:
+                rows = list(csv.DictReader(handle))
+            self.assertEqual(
+                [(row["port"], row["sram_unique_dequeue_pkts"], row["sram_hit_rate"])
+                 for row in rows],
+                [("0", "10", "0.8"), ("1", "90", "1.0")],
+            )
+
+    def test_voq_only_run_and_old_or_missing_columns_are_retained(self):
+        module = load_module()
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir) / "results"
+            output = Path(tmpdir) / "summary"
+            old_run = root / "bbm" / "20%" / "stats"
+            write_voq_stats(
+                old_run / "voq-stats-star-sim-backbone-trace.csv",
+                [
+                    {
+                        "time": "0.1",
+                        "port": 2,
+                        "priority": 3,
+                        "vod_id": 17,
+                        "total_buffered_pkts": 0,
+                        "sram_unique_dequeue_pkts": 2,
+                        "dram_unique_dequeue_pkts": 1,
+                    }
+                ],
+                fields=(
+                    "time",
+                    "port",
+                    "priority",
+                    "vod_id",
+                    "total_buffered_pkts",
+                    "sram_unique_dequeue_pkts",
+                    "dram_unique_dequeue_pkts",
+                ),
+            )
+            missing_run = root / "bbm" / "40%" / "stats"
+            write_voq_stats(
+                missing_run / "voq-stats-star-sim-backbone-trace.csv",
+                [
+                    {
+                        "time": "0.1",
+                        "port": 1,
+                        "priority": 2,
+                        "voq_id": 9,
+                        "total_buffered_pkts": 0,
+                        "sram_unique_dequeue_pkts": 4,
+                    }
+                ],
+                fields=(
+                    "time",
+                    "port",
+                    "priority",
+                    "voq_id",
+                    "total_buffered_pkts",
+                    "sram_unique_dequeue_pkts",
+                ),
+            )
+
+            self.assertEqual(
+                module.run_data_stage(
+                    root,
+                    output,
+                    total_us=1000,
+                    input_bin_us=10,
+                    link_gbps=100.0,
+                    bms=["bbm"],
+                    test_name="star-sim-backbone-trace",
+                    port_count=4,
+                    parallel=1,
+                ),
+                0,
+            )
+
+            with (output / "20%" / "bm-summary.csv").open(
+                newline="", encoding="ascii"
+            ) as handle:
+                old_summary = list(csv.DictReader(handle))[0]
+            self.assertEqual(old_summary["sram_unique_dequeue_pkts"], "2")
+            self.assertEqual(old_summary["dram_unique_dequeue_pkts"], "1")
+            self.assertEqual(old_summary["sram_hit_rate"], "0.6666666666666666")
+            self.assertEqual(old_summary["hit_rate_status"], "ok")
+
+            with (output / "40%" / "bm-summary.csv").open(
+                newline="", encoding="ascii"
+            ) as handle:
+                missing_summary = list(csv.DictReader(handle))[0]
+            self.assertEqual(missing_summary["sram_unique_dequeue_pkts"], "")
+            self.assertEqual(missing_summary["dram_unique_dequeue_pkts"], "")
+            self.assertEqual(missing_summary["hit_rate_status"], "missing_columns")
+            self.assertTrue((output / "40%" / "voq-hit-rate-summary.csv").is_file())
+
+    def test_unified_layout_writes_by_load_and_across_load_summary(self):
+        module = load_module()
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir) / "results"
+            output = Path(tmpdir) / "summary"
+            # Deliberately create the loads in reverse order.  The merged
+            # summary must use numeric load order, not filesystem/completion
+            # order.
+            for load in (100, 20):
+                write_run(root, "dt", load, [900 + load, 1000 + load], 2 + load)
+                write_run(root, "bbm", load, [100 + load, 300 + load], load)
+
+            status = module.run_data_stage(
+                root,
+                output,
+                total_us=1000,
+                input_bin_us=10,
+                link_gbps=100.0,
+                bms=["dt", "bbm"],
+                test_name="star-sim-backbone-trace",
+                port_count=4,
+                parallel=2,
+                layout="unified",
+            )
+            self.assertEqual(status, 0)
+
+            for load in (20, 100):
+                load_dir = output / "by-load" / f"{load}%"
+                self.assertTrue((load_dir / "bm-summary.csv").is_file())
+                self.assertEqual(len(list(load_dir.glob("*.csv"))), 8)
+
+            across_path = output / "across-load" / "bm-summary.csv"
+            self.assertTrue(across_path.is_file())
+            with across_path.open(newline="", encoding="ascii") as handle:
+                rows = list(csv.DictReader(handle))
+            self.assertEqual(
+                [(row["run_name"], row["bm"]) for row in rows],
+                [("20%", "bbm"), ("20%", "dt"), ("100%", "bbm"), ("100%", "dt")],
+            )
+            self.assertEqual(
+                list(rows[0]),
+                list(module.SUMMARY_FIELDS),
+            )
+            self.assertFalse(list(output.rglob("*.png")))
+            self.assertFalse(list(output.rglob("*.pdf")))
+
     def test_processes_each_load_and_bm_and_writes_only_sorted_csv_data(self):
         module = load_module()
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -180,6 +418,7 @@ class PcapTraceSummaryDataTest(unittest.TestCase):
                         "flow-size-summary.csv",
                         "traffic-demand-matrix.csv",
                         "hotspot-share-distribution.csv",
+                        "voq-hit-rate-summary.csv",
                     },
                 )
                 self.assertFalse(list(load_dir.rglob("*.png")))
@@ -190,6 +429,20 @@ class PcapTraceSummaryDataTest(unittest.TestCase):
                 self.assertEqual([row["bm"] for row in summary], ["bbm", "dt"])
                 self.assertEqual(summary[0]["total_dropped_pkts"], "1")
                 self.assertEqual(summary[0]["peak_sram_buffered_bytes"], str(200 + load))
+                self.assertEqual(summary[0]["sram_unique_dequeue_pkts"], str(10 + 2 * load))
+                self.assertEqual(summary[0]["dram_unique_dequeue_pkts"], "3")
+                self.assertEqual(summary[0]["observed_voq_count"], "2")
+
+                with (load_dir / "voq-hit-rate-summary.csv").open(
+                    newline="", encoding="ascii"
+                ) as handle:
+                    hit_rows = list(csv.DictReader(handle))
+                self.assertEqual(list(hit_rows[0]), list(module.HIT_RATE_VOQ_FIELDS))
+                self.assertEqual(
+                    [(row["bm"], row["port"], row["priority"]) for row in hit_rows],
+                    [("bbm", "0", "0"), ("bbm", "1", "1"),
+                     ("dt", "0", "0"), ("dt", "1", "1")],
+                )
 
                 with (load_dir / "buffer-usage-timeseries.csv").open(
                     newline="", encoding="ascii"

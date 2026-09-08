@@ -3,11 +3,12 @@
 
 The eight ablation BMs are the vertices of a cube.  Each factor plot fixes the
 other two factors and compares the two BMs that differ only in the selected
-factor.  The area plots traverse all six factor orders from the original
-algorithm (000) to the complete algorithm (111), filling the four original
-metric curves independently from zero on the load axis.  This module
-deliberately operates on already collected summary rows; it never discovers run
-directories or reads result files.
+factor.  Incremental plots traverse all six factor orders from the original
+algorithm (000) to the complete algorithm (111).  The legacy area writer is
+kept for traffic-matrix callers, while the comparison writer uses all four
+incremental BMs as ordinary lines.  This module deliberately operates on
+already collected summary rows; it never discovers run directories or reads
+result files.
 """
 
 from __future__ import annotations
@@ -196,6 +197,20 @@ def incremental_bm_path(
     return path[0], path[1], path[2], path[3]
 
 
+def comparison_bm_path(
+    order: Sequence[str],
+    bm_factor: Mapping[str, Sequence[bool | int]] = BM_FACTOR,
+) -> tuple[str, str, str, str]:
+    """Return the four BMs compared for one incremental factor order.
+
+    Every comparison starts at the all-disabled ``dt`` baseline, then follows
+    the requested one-factor and two-factor vertices before reaching the
+    complete three-factor ``bbm`` algorithm.
+    """
+
+    return incremental_bm_path(order, bm_factor)
+
+
 def build_incremental_paths(
     bm_factor: Mapping[str, Sequence[bool | int]] = BM_FACTOR,
 ) -> dict[str, tuple[str, str, str, str]]:
@@ -214,6 +229,16 @@ def rows_for_pair(
     """Filter collected rows to the two BMs in *pair*, preserving row order."""
 
     selected = set(pair)
+    return [row for row in rows if str(row.get("bm", "")).lower() in selected]
+
+
+def rows_for_bms(
+    rows: Sequence[Mapping[str, object]],
+    bms: Sequence[str],
+) -> list[Mapping[str, object]]:
+    """Filter collected rows to the requested BMs, preserving row order."""
+
+    selected = {str(bm).lower() for bm in bms}
     return [row for row in rows if str(row.get("bm", "")).lower() in selected]
 
 
@@ -622,6 +647,73 @@ def write_ablation_group_plots(
                     str(spec["ylabel"]),
                 )
                 written.append(output_png)
+
+    return written
+
+
+def write_ablation_comparison_line_plots(
+    rows: Sequence[Mapping[str, object]],
+    output_dir: Path,
+    plot_specs: Sequence[Mapping[str, str]] | None = None,
+    plot_metric: Callable[..., object] | None = None,
+    bm_factor: Mapping[str, Sequence[bool | int]] = BM_FACTOR,
+) -> list[Path]:
+    """Write six four-BM incremental comparison plots below *output_dir*.
+
+    One directory is created for each permutation of the three ablation
+    factors.  For an order such as ``(spill, bandwidth-aware, proactive)``,
+    the chart contains ``dt``, ``dt-spill``, ``bbm-reactive``, and ``bbm``—the
+    complete path returned by :func:`incremental_bm_path`.  The injected
+    ``plot_metric`` renderer draws the original lines in that module-addition
+    order, so no stacked or filled area representation is produced here.
+
+    The complete cube is validated before plotting so a missing algorithm
+    cannot result in a partially populated comparison directory.  The helper
+    is intentionally separate from :func:`write_ablation_group_plots` and
+    :func:`write_ablation_stacked_area_plots`, whose behavior is retained for
+    traffic-matrix callers.
+    """
+
+    if plot_specs is None or plot_metric is None:
+        from plot_pcap_trace_drop_summary import SUMMARY_PLOTS, plot_metric as summary_plot_metric
+
+        if plot_specs is None:
+            plot_specs = SUMMARY_PLOTS
+        if plot_metric is None:
+            plot_metric = summary_plot_metric
+
+    validate_factor_cube(bm_factor)
+    available_bms = {str(row.get("bm", "")).lower() for row in rows}
+    expected_bms = {bm.lower() for bm in bm_factor}
+    missing_bms = sorted(expected_bms - available_bms)
+    if missing_bms:
+        raise ValueError(
+            "ablation comparison plots require a complete 2^3 row cube; "
+            f"missing BM rows: {', '.join(missing_bms)}"
+        )
+
+    written: list[Path] = []
+    for order in factor_orders():
+        comparison_bms = comparison_bm_path(order, bm_factor)
+        comparison_rows = rows_for_bms(rows, comparison_bms)
+        order_dir = output_dir / order_directory_name(order)
+        for spec in plot_specs:
+            metric = str(spec["metric"])
+            metric_rows = [
+                row for row in comparison_rows if row.get(metric, "") not in ("", None)
+            ]
+            if not metric_rows:
+                continue
+            output_png = order_dir / str(spec["output_png"])
+            plot_metric(
+                metric_rows,
+                metric,
+                output_png,
+                str(spec["title"]),
+                str(spec["ylabel"]),
+                bm_order=comparison_bms,
+            )
+            written.append(output_png)
 
     return written
 

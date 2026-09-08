@@ -35,6 +35,24 @@ class AblationPlotGroupsTest(unittest.TestCase):
             },
         )
 
+    def test_comparison_paths_include_the_all_disabled_baseline(self):
+        module = load_module()
+
+        self.assertEqual(
+            {
+                module.order_label(order): module.comparison_bm_path(order)
+                for order in module.factor_orders()
+            },
+            {
+                "ABC": ("dt", "dt-spill", "bbm-reactive", "bbm"),
+                "ACB": ("dt", "dt-spill", "bbm-bandwidth-agnostic", "bbm"),
+                "BAC": ("dt", "dt-bandwidth-aware", "bbm-reactive", "bbm"),
+                "BCA": ("dt", "dt-bandwidth-aware", "bbm-pushout", "bbm"),
+                "CAB": ("dt", "dt-proactive", "bbm-bandwidth-agnostic", "bbm"),
+                "CBA": ("dt", "dt-proactive", "bbm-pushout", "bbm"),
+            },
+        )
+
     def test_incremental_points_compute_signed_module_changes(self):
         module = load_module()
         values = {
@@ -188,6 +206,84 @@ class AblationPlotGroupsTest(unittest.TestCase):
                 "proactive-bandwidth-aware-spill",
             },
         )
+
+    def test_comparison_writer_uses_four_ordered_line_series_per_order(self):
+        module = load_module()
+        rows = [
+            {"load_percent": 40, "bm": bm, "drops": index}
+            for index, bm in enumerate(module.BM_FACTOR)
+        ]
+        specs = [
+            {
+                "metric": "drops",
+                "output_png": "drops.png",
+                "title": "Dropped packets",
+                "ylabel": "Packets",
+            }
+        ]
+        plot_metric = mock.Mock()
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary) / "ablation-comparisons"
+            written = module.write_ablation_comparison_line_plots(
+                rows,
+                root,
+                specs,
+                plot_metric,
+            )
+
+        self.assertEqual(len(written), 6)
+        self.assertEqual(plot_metric.call_count, 6)
+        expected = {
+            "spill-bandwidth-aware-proactive": (
+                "dt",
+                "dt-spill",
+                "bbm-reactive",
+                "bbm",
+            ),
+            "spill-proactive-bandwidth-aware": (
+                "dt",
+                "dt-spill",
+                "bbm-bandwidth-agnostic",
+                "bbm",
+            ),
+            "bandwidth-aware-spill-proactive": (
+                "dt",
+                "dt-bandwidth-aware",
+                "bbm-reactive",
+                "bbm",
+            ),
+            "bandwidth-aware-proactive-spill": (
+                "dt",
+                "dt-bandwidth-aware",
+                "bbm-pushout",
+                "bbm",
+            ),
+            "proactive-spill-bandwidth-aware": (
+                "dt",
+                "dt-proactive",
+                "bbm-bandwidth-agnostic",
+                "bbm",
+            ),
+            "proactive-bandwidth-aware-spill": (
+                "dt",
+                "dt-proactive",
+                "bbm-pushout",
+                "bbm",
+            ),
+        }
+        for call in plot_metric.call_args_list:
+            selected_rows = call.args[0]
+            output_png = Path(call.args[2])
+            self.assertEqual(
+                {str(row["bm"]) for row in selected_rows},
+                set(expected[output_png.parent.name]),
+            )
+            self.assertIn("dt", {str(row["bm"]) for row in selected_rows})
+            self.assertEqual(
+                tuple(call.kwargs["bm_order"]),
+                expected[output_png.parent.name],
+            )
+            self.assertTrue(root in output_png.parents)
 
 
 if __name__ == "__main__":

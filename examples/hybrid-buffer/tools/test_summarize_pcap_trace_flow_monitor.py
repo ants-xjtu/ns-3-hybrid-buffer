@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 
+import argparse
 import csv
 import importlib.util
 import tempfile
@@ -20,6 +21,16 @@ def load_script_module():
 
 
 class SummarizeRelativeUdpFlowMonitorTest(unittest.TestCase):
+    def test_bm_filter_accepts_only_canonical_themis_sbm_names(self):
+        module = load_script_module()
+
+        canonical = "themis-sbm-o4-i0p125"
+        self.assertEqual(module.parse_bm_filter(canonical), [canonical])
+        for legacy in ("themis-portwise", "pw-o4-i0p125"):
+            with self.subTest(legacy=legacy):
+                with self.assertRaises(argparse.ArgumentTypeError):
+                    module.parse_bm_filter(legacy)
+
     def test_collect_rows_sums_all_flows(self):
         module = load_script_module()
         with tempfile.TemporaryDirectory() as tmpdir:

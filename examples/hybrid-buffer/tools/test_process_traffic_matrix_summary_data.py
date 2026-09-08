@@ -4,6 +4,7 @@ import contextlib
 import csv
 import importlib.util
 import io
+import math
 import sys
 import tempfile
 import unittest
@@ -72,6 +73,23 @@ def write_tm_stats(path: Path, offset: int = 0) -> None:
                     "dram_dropped_pkts": offset + 1,
                 }
             )
+
+
+def write_voq_stats(path: Path, rows: list[dict[str, int | float]]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fields = (
+        "time",
+        "port",
+        "priority",
+        "voq_id",
+        "total_buffered_pkts",
+        "sram_unique_dequeue_pkts",
+        "dram_unique_dequeue_pkts",
+    )
+    with path.open("w", newline="", encoding="ascii") as handle:
+        writer = csv.DictWriter(handle, fieldnames=fields)
+        writer.writeheader()
+        writer.writerows(rows)
 
 
 def write_wcache(path: Path, offset: int = 0) -> None:
@@ -245,8 +263,168 @@ class TrafficMatrixSummaryDataTest(unittest.TestCase):
             with (load_dir / "bm-summary.csv").open(newline="", encoding="ascii") as handle:
                 rows = list(csv.DictReader(handle))
             self.assertEqual(rows[0]["status"], "OK")
+            self.assertEqual(rows[0]["hit_rate_status"], "missing")
+            self.assertEqual(rows[0]["sram_unique_dequeue_pkts"], "")
             with (load_dir / "flow-size-cdf.csv").open(newline="", encoding="ascii") as handle:
                 self.assertEqual(list(csv.DictReader(handle)), [])
+
+    def test_direct_run_writes_per_voq_and_weighted_hit_rate_summary(self):
+        module = load_module()
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir) / "results"
+            run = write_direct_run(root, "themis", "100G-30%", 1)
+            write_voq_stats(
+                run / "stats" / "voq-stats-star-sim-backbone-matrix.csv",
+                [
+                    {
+                        "time": 1.0,
+                        "port": 0,
+                        "priority": 7,
+                        "voq_id": 7,
+                        "total_buffered_pkts": 0,
+                        "sram_unique_dequeue_pkts": 100,
+                        "dram_unique_dequeue_pkts": 20,
+                    },
+                    {
+                        "time": 1.0,
+                        "port": 1,
+                        "priority": 3,
+                        "voq_id": 11,
+                        "total_buffered_pkts": 0,
+                        "sram_unique_dequeue_pkts": 40,
+                        "dram_unique_dequeue_pkts": 10,
+                    },
+                ],
+            )
+            output = Path(tmpdir) / "output"
+            self.assertEqual(
+                module.run_data_stage(
+                    root,
+                    output,
+                    bms=["themis"],
+                    test_name="star-sim-backbone-matrix",
+                    parallel=1,
+                ),
+                0,
+            )
+            load_dir = output / "100G-30%"
+            with (load_dir / "voq-hit-rate-summary.csv").open(
+                newline="", encoding="ascii"
+            ) as handle:
+                voq_rows = list(csv.DictReader(handle))
+            self.assertEqual(len(voq_rows), 2)
+            self.assertEqual(voq_rows[0]["bm"], "themis")
+            self.assertEqual(voq_rows[0]["epoch_label"], "")
+            self.assertAlmostEqual(float(voq_rows[0]["sram_hit_rate"]), 0.8)
+            with (load_dir / "bm-summary.csv").open(newline="", encoding="ascii") as handle:
+                summary = list(csv.DictReader(handle))[0]
+            self.assertEqual(int(summary["sram_unique_dequeue_pkts"]), 140)
+            self.assertEqual(int(summary["dram_unique_dequeue_pkts"]), 30)
+            self.assertAlmostEqual(float(summary["sram_hit_rate"]), 1.0 - 30.0 / 140.0)
+            self.assertEqual(summary["hit_rate_status"], "ok")
+
+    def test_epoch_summary_sums_counters_before_recomputing_hit_rate(self):
+        module = load_module()
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir) / "results"
+            load_root = root / "themis" / "100G-40%"
+            for index, (sram, dram) in enumerate(((100, 0), (1, 1)), start=1):
+                run = load_root / f"part-{index:03d}"
+                run.mkdir(parents=True)
+                (run / "case.status").write_text("OK\n", encoding="ascii")
+                write_flow_monitor(
+                    run / "flow-monitor-star-sim-backbone-matrix.xml",
+                    10 + index,
+                    9 + index,
+                )
+                write_tm_stats(run / "tm-stats-star-sim-backbone-matrix.csv", index)
+                write_voq_stats(
+                    run / "stats" / "voq-stats-star-sim-backbone-matrix.csv",
+                    [
+                        {
+                            "time": 1.0,
+                            "port": 0,
+                            "priority": 7,
+                            "voq_id": 7,
+                            "total_buffered_pkts": 0,
+                            "sram_unique_dequeue_pkts": sram,
+                            "dram_unique_dequeue_pkts": dram,
+                        }
+                    ],
+                )
+            output = Path(tmpdir) / "output"
+            self.assertEqual(
+                module.run_data_stage(
+                    root,
+                    output,
+                    bms=["themis"],
+                    test_name="star-sim-backbone-matrix",
+                    parallel=1,
+                ),
+                0,
+            )
+            load_dir = output / "100G-40%"
+            with (load_dir / "bm-summary.csv").open(newline="", encoding="ascii") as handle:
+                summary = list(csv.DictReader(handle))[0]
+            self.assertEqual(int(summary["sram_unique_dequeue_pkts"]), 101)
+            self.assertEqual(int(summary["dram_unique_dequeue_pkts"]), 1)
+            self.assertEqual(int(summary["observed_voq_count"]), 1)
+            self.assertAlmostEqual(float(summary["sram_hit_rate"]), 100.0 / 101.0)
+            with (load_dir / "epoch-summary.csv").open(newline="", encoding="ascii") as handle:
+                epochs = list(csv.DictReader(handle))
+            self.assertEqual([row["epoch_label"] for row in epochs], ["part-001", "part-002"])
+            with (load_dir / "voq-hit-rate-summary.csv").open(
+                newline="", encoding="ascii"
+            ) as handle:
+                voq_rows = list(csv.DictReader(handle))
+            self.assertEqual([row["epoch_label"] for row in voq_rows], ["part-001", "part-002"])
+
+    def test_missing_epoch_hit_rate_source_is_not_reported_as_complete(self):
+        module = load_module()
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir) / "results"
+            load_root = root / "themis" / "100G-50%"
+            for index in (1, 2):
+                run = load_root / f"part-{index:03d}"
+                run.mkdir(parents=True)
+                (run / "case.status").write_text("OK\n", encoding="ascii")
+                write_flow_monitor(
+                    run / "flow-monitor-star-sim-backbone-matrix.xml",
+                    10 + index,
+                    9 + index,
+                )
+                write_tm_stats(run / "tm-stats-star-sim-backbone-matrix.csv", index)
+            write_voq_stats(
+                load_root / "part-001" / "stats" / "voq-stats-star-sim-backbone-matrix.csv",
+                [
+                    {
+                        "time": 1.0,
+                        "port": 0,
+                        "priority": 7,
+                        "voq_id": 7,
+                        "total_buffered_pkts": 0,
+                        "sram_unique_dequeue_pkts": 100,
+                        "dram_unique_dequeue_pkts": 0,
+                    }
+                ],
+            )
+            output = Path(tmpdir) / "output"
+            self.assertEqual(
+                module.run_data_stage(
+                    root,
+                    output,
+                    bms=["themis"],
+                    test_name="star-sim-backbone-matrix",
+                    parallel=1,
+                ),
+                0,
+            )
+            with (output / "100G-50%" / "bm-summary.csv").open(
+                newline="", encoding="ascii"
+            ) as handle:
+                summary = list(csv.DictReader(handle))[0]
+            self.assertEqual(summary["hit_rate_status"], "missing_columns")
+            self.assertTrue(math.isnan(float(summary["sram_hit_rate"])))
 
     def test_raw_matrix_is_added_when_selected_xml_maps_one_to_one(self):
         module = load_module()
@@ -337,10 +515,66 @@ class TrafficMatrixSummaryDataTest(unittest.TestCase):
                 "occamy",
                 "--parallel",
                 "3",
+                "--unified-layout",
             ]
         )
         self.assertEqual(module._flatten_bm_values(args.bm), ["dt", "bbm", "occamy"])
         self.assertEqual(args.parallel, 3)
+        self.assertEqual(args.layout, module.LAYOUT_UNIFIED)
+
+    def test_unified_layout_writes_by_load_and_across_load_csvs(self):
+        module = load_module()
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir) / "data" / "runs"
+            output = Path(tmpdir) / "data" / "summary"
+            for load, offset in (("100G-20%", 1), ("100G-40%", 2)):
+                write_direct_run(root, "dt", load, offset)
+                write_direct_run(root, "bbm", load, offset)
+
+            self.assertEqual(
+                module.run_data_stage(
+                    root,
+                    output,
+                    bms=["dt", "bbm"],
+                    test_name="star-sim-backbone-matrix",
+                    parallel=2,
+                    layout=module.LAYOUT_UNIFIED,
+                ),
+                0,
+            )
+
+            for load in ("100G-20%", "100G-40%"):
+                self.assertTrue((output / "by-load" / load / "bm-summary.csv").is_file())
+            across = output / "across-load" / "bm-summary.csv"
+            self.assertTrue(across.is_file())
+            with across.open(newline="", encoding="ascii") as handle:
+                rows = list(csv.DictReader(handle))
+            self.assertEqual(
+                [(row["load_label"], row["bm"]) for row in rows],
+                [
+                    ("100G-20%", "bbm"),
+                    ("100G-20%", "dt"),
+                    ("100G-40%", "bbm"),
+                    ("100G-40%", "dt"),
+                ],
+            )
+            self.assertFalse(list(output.rglob("*.png")))
+
+    def test_canonical_themis_names_are_discovered_and_legacy_names_are_rejected(self):
+        module = load_module()
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            (root / "themis-sbm-o4-i0p125").mkdir()
+            (root / "themis-portwise").mkdir()
+            (root / "pw-o4-i0p125").mkdir()
+            self.assertEqual(
+                module._normalise_bms(None, root),
+                ["themis-sbm-o4-i0p125"],
+            )
+            for legacy in ("themis-portwise", "pw-o4-i0p125"):
+                with self.subTest(legacy=legacy):
+                    with self.assertRaisesRegex(ValueError, "legacy Themis BM names"):
+                        module._flatten_bm_values([legacy])
 
 
 if __name__ == "__main__":

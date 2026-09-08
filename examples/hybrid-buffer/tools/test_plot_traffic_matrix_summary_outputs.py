@@ -59,15 +59,15 @@ class TrafficMatrixSummaryOutputsTest(unittest.TestCase):
         module = load_module()
         with TemporaryDirectory() as temporary:
             data_root = Path(temporary) / "data"
-            write_load(data_root, "100G-30%", ("pw-o4-i0p5", "themis"))
+            write_load(data_root, "100G-30%", ("themis-sbm-o4-i0p5", "themis"))
 
             self.assertEqual(
                 module.discover_summary_bms(data_root),
-                ["themis", "pw-o4-i0p5"],
+                ["themis", "themis-sbm-o4-i0p5"],
             )
             self.assertEqual(
-                module.parse_bm_filter("pw-o4-i0p5,themis"),
-                ["pw-o4-i0p5", "themis"],
+                module.parse_bm_filter("themis-sbm-o4-i0p5,themis"),
+                ["themis-sbm-o4-i0p5", "themis"],
             )
 
     def test_parse_cli_contract_accepts_data_root_and_stage(self):
@@ -88,7 +88,7 @@ class TrafficMatrixSummaryOutputsTest(unittest.TestCase):
             output_root = root / "per-load"
             loads = tuple(f"100G-{load}%" for load in (20, 30, 40, 50, 60, 70, 80, 90))
             for load in loads:
-                write_load(data_root, load, ("pw-o8-i1", "themis"))
+                write_load(data_root, load, ("themis-sbm-o8-i1", "themis"))
             captured: list[dict[str, object]] = []
 
             def fake_run(tasks, worker, parallel):
@@ -99,7 +99,7 @@ class TrafficMatrixSummaryOutputsTest(unittest.TestCase):
 
             with mock.patch.object(module, "_run_process_tasks", side_effect=fake_run):
                 module.run_drop_rate_by_bm_stage(
-                    data_root, output_root, ("pw-o8-i1", "themis"), parallel=2
+                    data_root, output_root, ("themis-sbm-o8-i1", "themis"), parallel=2
                 )
 
             self.assertEqual(len(captured), 1)
@@ -108,7 +108,7 @@ class TrafficMatrixSummaryOutputsTest(unittest.TestCase):
                 Path(str(task["output"])).relative_to(output_root).as_posix(),
                 "drop-rate-by-bm.png",
             )
-            self.assertEqual(task["bms"], ("pw-o8-i1", "themis"))
+            self.assertEqual(task["bms"], ("themis-sbm-o8-i1", "themis"))
             self.assertEqual([load["load"] for load in task["loads"]], list(loads))
             self.assertEqual(len(task["loads"]), 8)
 
@@ -119,8 +119,8 @@ class TrafficMatrixSummaryOutputsTest(unittest.TestCase):
             data_root = root / "data"
             per_output = root / "per-load"
             across_output = root / "across-load"
-            write_load(data_root, "100G-20%", ("pw-o8-i1", "themis"))
-            write_load(data_root, "100G-30%", ("pw-o8-i1", "themis"))
+            write_load(data_root, "100G-20%", ("themis-sbm-o8-i1", "themis"))
+            write_load(data_root, "100G-30%", ("themis-sbm-o8-i1", "themis"))
 
             result = module.main(
                 [
@@ -131,7 +131,7 @@ class TrafficMatrixSummaryOutputsTest(unittest.TestCase):
                     "--across-load-output-dir",
                     str(across_output),
                     "--bm",
-                    "pw-o8-i1,themis",
+                    "themis-sbm-o8-i1,themis",
                     "--stage",
                     "drop-rate-by-bm",
                 ]
@@ -148,7 +148,7 @@ class TrafficMatrixSummaryOutputsTest(unittest.TestCase):
             root = Path(temporary)
             data_root = root / "data"
             selected = tuple(
-                f"pw-o{swap_out}-i{swap_in}"
+                f"themis-sbm-o{swap_out}-i{swap_in}"
                 for swap_out in (8, 4, 2)
                 for swap_in in ("1", "0p5", "0p25", "0p125")
             ) + ("themis",)
@@ -178,7 +178,12 @@ class TrafficMatrixSummaryOutputsTest(unittest.TestCase):
 
     def test_drop_rate_by_bm_task_uses_one_colored_line_per_load(self):
         module = load_module()
-        selected = ("pw-o8-i1", "pw-o4-i0p5", "pw-o2-i0p125", "themis")
+        selected = (
+            "themis-sbm-o8-i1",
+            "themis-sbm-o4-i0p5",
+            "themis-sbm-o2-i0p125",
+            "themis",
+        )
         loads = tuple(f"100G-{load}%" for load in (20, 30, 40, 50, 60, 70, 80, 90))
         with TemporaryDirectory() as temporary:
             root = Path(temporary)
@@ -368,7 +373,7 @@ class TrafficMatrixSummaryOutputsTest(unittest.TestCase):
                 [load_dir / "bm-summary.csv"],
             )
 
-    def test_ablation_stages_build_independent_sibling_tasks(self):
+    def test_ablation_comparison_stage_builds_six_four_bm_line_groups(self):
         module = load_module()
         rows = [
             {
@@ -389,41 +394,25 @@ class TrafficMatrixSummaryOutputsTest(unittest.TestCase):
                 return []
 
             root = Path(temporary)
-            group_root = root / "ablation-groups"
-            stacked_root = root / "stacked-area"
+            comparison_root = root / "ablation-comparisons"
             with mock.patch.object(module, "_run_process_tasks", side_effect=fake_run):
-                module.run_ablation_group_stage(rows, group_root, parallel=3)
-            pair_tasks = 3 * 4 * len(module.SUMMARY_PLOTS)
-            stacked_tasks = 6 * len(module.SUMMARY_PLOTS)
-            self.assertEqual(len(captured), pair_tasks)
+                module.run_ablation_comparison_stage(rows, comparison_root, parallel=3)
+            comparison_tasks = 6 * len(module.SUMMARY_PLOTS)
+            self.assertEqual(len(captured), comparison_tasks)
             self.assertTrue(
                 all(
                     Path(str(task["output"])).is_absolute()
-                    and group_root in Path(str(task["output"])).parents
+                    and comparison_root in Path(str(task["output"])).parents
                     for task in captured
                 )
             )
             self.assertTrue(all("factor_order" not in task for task in captured))
-            captured.clear()
-            with mock.patch.object(module, "_run_process_tasks", side_effect=fake_run):
-                module.run_ablation_stacked_area_stage(rows, stacked_root, parallel=3)
-            self.assertEqual(len(captured), stacked_tasks)
-            self.assertTrue(
-                all(stacked_root in Path(str(task["output"])).parents for task in captured)
-            )
-            orders = {
-                module.ablation_plot_groups.order_label(task["factor_order"])
-                for task in captured
-                if "factor_order" in task
-            }
-            self.assertEqual(orders, {"ABC", "ACB", "BAC", "BCA", "CAB", "CBA"})
-            stacked_directories = {
+            comparison_directories = {
                 Path(str(task["output"])).parent.name
                 for task in captured
-                if "factor_order" in task
             }
             self.assertEqual(
-                stacked_directories,
+                comparison_directories,
                 {
                     "spill-bandwidth-aware-proactive",
                     "spill-proactive-bandwidth-aware",
@@ -433,27 +422,52 @@ class TrafficMatrixSummaryOutputsTest(unittest.TestCase):
                     "proactive-bandwidth-aware-spill",
                 },
             )
+            first_metric_tasks = [
+                task
+                for task in captured
+                if str(task["output"]).endswith(str(module.SUMMARY_PLOTS[0]["output_png"]))
+            ]
+            self.assertEqual(len(first_metric_tasks), 6)
+            for task in first_metric_tasks:
+                self.assertEqual(len({row["bm"] for row in task["rows"]}), 4)
+                self.assertEqual(task["bm_order"][0], "dt")
+                self.assertEqual(task["bm_order"][-1], "bbm")
+                self.assertIn("bbm", {row["bm"] for row in task["rows"]})
             missing = [row for row in rows if row["bm"] != "bbm"]
             with self.assertRaisesRegex(ValueError, r"complete 2\^3"):
-                module.run_ablation_stacked_area_stage(missing, stacked_root, parallel=3)
+                module.run_ablation_comparison_stage(missing, comparison_root, parallel=3)
 
-    def test_ablation_cli_flags_select_distinct_sibling_directories(self):
+    def test_image_root_routes_outputs_and_only_new_ablation_flag_is_accepted(self):
         module = load_module()
         with TemporaryDirectory() as temporary:
             root = Path(temporary)
             common = [
                 "--data-root",
-                str(root / "per-load-summary-data"),
-                "--across-load-output-dir",
-                str(root / "across-load-summary-plot"),
+                str(root / "data" / "summary" / "by-load"),
+                "--image-root",
+                str(root / "plots" / "ablation"),
             ]
-            groups = module.parse_args([*common, "--ablation-groups"])
-            stacked = module.parse_args([*common, "--ablation-stacked-area"])
+            args = module.parse_args([*common, "--ablation-comparisons"])
 
-        self.assertEqual(groups.stages, ["ablation-groups"])
-        self.assertEqual(stacked.stages, ["ablation-stacked-area"])
-        self.assertEqual(groups.ablation_groups_output_dir, root / "ablation-groups")
-        self.assertEqual(stacked.ablation_stacked_area_output_dir, root / "stacked-area")
+            self.assertEqual(args.stages, ["ablation-comparisons"])
+            self.assertEqual(args.per_load_output_dir, root / "plots/ablation/per-load")
+            self.assertEqual(args.across_load_output_dir, root / "plots/ablation/across-load")
+            self.assertEqual(
+                args.ablation_comparisons_output_dir,
+                root / "plots/ablation/ablation-comparisons",
+            )
+
+        for removed in ("--ablation-groups", "--ablation-stacked-area"):
+            with self.subTest(removed=removed):
+                with self.assertRaises(SystemExit):
+                    module.parse_args([*common, removed])
+
+    def test_legacy_themis_names_are_rejected(self):
+        module = load_module()
+        for legacy in ("themis-portwise", "pw-o4-i0p5"):
+            with self.subTest(legacy=legacy):
+                with self.assertRaisesRegex(ValueError, "invalid BM"):
+                    module.parse_bm_filter(legacy)
 
 
 if __name__ == "__main__":

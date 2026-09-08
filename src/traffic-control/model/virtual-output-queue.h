@@ -110,6 +110,7 @@ class VirtualOutputQueue : public Object
     uint64_t GetNTotalDequeuedPackets() const;
     uint64_t GetNSramUniqueDequeuedPackets() const;
     uint64_t GetNDramUniqueDequeuedPackets() const;
+    virtual double GetSramHitRate() const;
 
     uint64_t GetNTotalArrivalBytes() const;
     uint64_t GetNTotalArrivalPackets() const;

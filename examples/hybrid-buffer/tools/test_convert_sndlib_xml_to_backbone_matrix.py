@@ -1790,6 +1790,85 @@ class ConvertSndlibXmlToBackboneMatrixTest(unittest.TestCase):
             baseline,
         )
 
+    def test_group_weighted_direct_no_source_prefix_hash_is_deterministic_and_raw_od_specific(self):
+        module = load_converter_module()
+        candidates = list(range(10, 20))
+
+        # The no-prefix mode hashes exactly the two raw node IDs.  For this
+        # candidate set, aa1|bb1 maps to 15, while the historical source-prefix
+        # salt maps the same raw OD to 12 (or 18 with a different prefix).
+        baseline = module.direct_hash_destination_port_no_source_prefix(
+            "aa1", "bb1", candidates
+        )
+        self.assertEqual(baseline, 15)
+        self.assertEqual(
+            module.direct_hash_destination_port_no_source_prefix(
+                "aa1", "bb1", candidates
+            ),
+            baseline,
+        )
+        self.assertNotEqual(
+            module.direct_hash_destination_port("aa", "aa1", "bb1", candidates),
+            baseline,
+        )
+        self.assertNotEqual(
+            module.direct_hash_destination_port("cc", "aa1", "bb1", candidates),
+            baseline,
+        )
+
+        # The raw OD remains part of the key: changing either endpoint can
+        # select a different destination port.
+        self.assertNotEqual(
+            module.direct_hash_destination_port_no_source_prefix(
+                "aa2", "bb1", candidates
+            ),
+            baseline,
+        )
+        self.assertNotEqual(
+            module.direct_hash_destination_port_no_source_prefix(
+                "aa1", "bb2", candidates
+            ),
+            baseline,
+        )
+
+    def test_group_weighted_direct_no_source_prefix_reuses_direct_source_assignment(self):
+        module = load_converter_module()
+        node_ids = ["aa1", "bb1"]
+        raw = [[0.0, 10.0], [0.0, 0.0]]
+        port_map = [
+            {"logical_port": 0, "prefix": "aa", "group_port_index": 0},
+            {"logical_port": 1, "prefix": "aa", "group_port_index": 1},
+            {"logical_port": 2, "prefix": "aa", "group_port_index": 2},
+            {"logical_port": 3, "prefix": "bb", "group_port_index": 0},
+            {"logical_port": 4, "prefix": "bb", "group_port_index": 1},
+        ]
+
+        direct = module.generate_group_weighted_matrix(
+            node_ids,
+            raw,
+            port_map,
+            100.0,
+            0.1,
+            group_hash_mode="direct",
+        )
+        no_source_prefix = module.generate_group_weighted_matrix(
+            node_ids,
+            raw,
+            port_map,
+            100.0,
+            0.1,
+            group_hash_mode="direct-no-source-prefix",
+        )
+
+        # Destination hashing changes, but direct source preferred/spill
+        # placement and all source-port row totals remain identical.
+        self.assertEqual(
+            [sum(row) for row in no_source_prefix],
+            [sum(row) for row in direct],
+        )
+        self.assertNotEqual(no_source_prefix, direct)
+        self.assertAlmostEqual(sum(map(sum, no_source_prefix)), 50.0, places=8)
+
     def test_group_weighted_direct_source_hash_preserves_raw_od_identity(self):
         module = load_converter_module()
         candidates = list(range(10, 20))
@@ -1801,6 +1880,98 @@ class ConvertSndlibXmlToBackboneMatrixTest(unittest.TestCase):
         )
         self.assertEqual(module.direct_hash_source_port_order("aa2", "bb1", candidates)[0], 16)
         self.assertEqual(module.direct_hash_source_port_order("aa1", "bb2", candidates)[0], 19)
+
+    def test_group_weighted_direct_source_prefix_hash_is_deterministic_and_changes_preference(self):
+        module = load_converter_module()
+        candidates = list(range(10, 20))
+
+        historical = module.direct_hash_source_port_order("aa1", "bb1", candidates)
+        source_prefix_aware = module.direct_hash_source_port_order_with_source_prefix(
+            "aa", "aa1", "bb1", candidates
+        )
+
+        # The new mode salts the source preferred-port hash with sourcePrefix;
+        # the old direct mapping remains unchanged.
+        self.assertEqual(historical[0], 15)
+        self.assertEqual(source_prefix_aware[0], 12)
+        self.assertNotEqual(source_prefix_aware, historical)
+        self.assertEqual(
+            module.direct_hash_source_port_order_with_source_prefix(
+                "aa", "aa1", "bb1", candidates
+            ),
+            source_prefix_aware,
+        )
+
+        # The prefix-aware key still identifies the raw OD and its source
+        # group, so changing either component can change the preference.
+        self.assertEqual(
+            module.direct_hash_source_port_order_with_source_prefix(
+                "cc", "aa1", "bb1", candidates
+            )[0],
+            18,
+        )
+        self.assertEqual(
+            module.direct_hash_source_port_order_with_source_prefix(
+                "aa", "aa2", "bb1", candidates
+            )[0],
+            10,
+        )
+        self.assertEqual(
+            module.direct_hash_source_port_order_with_source_prefix(
+                "aa", "aa1", "bb2", candidates
+            )[0],
+            14,
+        )
+
+    def test_group_weighted_direct_source_prefix_uses_direct_destination_and_existing_spill_hashes(self):
+        module = load_converter_module()
+        node_ids = ["aa1", "bb1"]
+        raw = [[0.0, 10.0], [0.0, 0.0]]
+        port_map = [
+            {"logical_port": 0, "prefix": "aa", "group_port_index": 0},
+            {"logical_port": 1, "prefix": "aa", "group_port_index": 1},
+            {"logical_port": 2, "prefix": "aa", "group_port_index": 2},
+            {"logical_port": 3, "prefix": "bb", "group_port_index": 0},
+            {"logical_port": 4, "prefix": "bb", "group_port_index": 1},
+        ]
+
+        output = module.generate_group_weighted_matrix(
+            node_ids,
+            raw,
+            port_map,
+            100.0,
+            0.1,
+            group_hash_mode="direct-source-prefix",
+        )
+        expected_destination = module.direct_hash_destination_port(
+            "aa", "aa1", "bb1", [3, 4]
+        )
+        active_destinations = {
+            destination
+            for source in range(3)
+            for destination in range(3, 5)
+            if output[source][destination] > 0.0
+        }
+
+        # Destination hashing retains direct's source-prefix/raw-OD key even
+        # though source preferred-port hashing has a separate prefix-aware key.
+        self.assertEqual(active_destinations, {expected_destination})
+        self.assertAlmostEqual(sum(map(sum, output)), 50.0, places=8)
+
+        # A preferred-port miss in the new mode uses the source-prefix-aware
+        # spill key without the literal spill label.
+        remaining_capacity = {0: 40.0, 1: 100.0, 2: 20.0}
+        chunks = module.allocate_direct_source_chunks(
+            "aa1",
+            "bb1",
+            50.0,
+            [0, 1, 2],
+            remaining_capacity,
+            module.SOURCE_CAPACITY_TOLERANCE_GBPS,
+            source_prefix="aa",
+            spill_hash_mode="direct-source-prefix",
+        )
+        self.assertEqual(chunks, [(1, 50.0)])
 
     def test_group_weighted_direct_spill_hash_is_stable_and_not_capacity_sorted(self):
         module = load_converter_module()
@@ -1826,6 +1997,49 @@ class ConvertSndlibXmlToBackboneMatrixTest(unittest.TestCase):
         # A remaining-capacity descending policy would start with port 0.  The
         # structural spill hash starts with port 2 instead.
         self.assertEqual(chunks, [(2, 80.0), (1, 50.0)])
+
+    def test_group_weighted_direct_source_prefix_spill_hash_omits_label_and_keeps_prefix(self):
+        module = load_converter_module()
+        candidates = [0, 1, 2]
+        source_prefix_spill_order = module.direct_hash_spill_port_order_with_source_prefix(
+            "aa", "aa1", "bb1", candidates
+        )
+
+        # The new mode's key is aa|aa1|bb1|sourcePort: it keeps sourcePrefix
+        # while removing only the literal spill label.
+        self.assertEqual(source_prefix_spill_order, [1, 0, 2])
+        self.assertEqual(
+            module.direct_hash_spill_port_order_with_source_prefix(
+                "aa", "aa1", "bb1", candidates
+            ),
+            source_prefix_spill_order,
+        )
+        self.assertNotEqual(
+            source_prefix_spill_order,
+            module.direct_hash_spill_port_order("aa1", "bb1", candidates),
+        )
+
+    def test_group_weighted_direct_no_source_prefix_spill_hash_omits_label_and_prefix(self):
+        module = load_converter_module()
+        candidates = [0, 1, 2, 3]
+        direct_order = module.direct_hash_spill_port_order("aa1", "aa2", candidates)
+        no_source_prefix_order = module.direct_hash_spill_port_order_no_source_prefix(
+            "aa1", "aa2", candidates
+        )
+        source_prefix_order = module.direct_hash_spill_port_order_with_source_prefix(
+            "aa", "aa1", "aa2", candidates
+        )
+
+        # The three direct variants intentionally use distinct spill key
+        # namespaces for this raw OD: spill|aa1|aa2|port, aa1|aa2|port, and
+        # aa|aa1|aa2|port respectively.
+        self.assertEqual(direct_order, [1, 2, 0, 3])
+        self.assertEqual(no_source_prefix_order, [2, 3, 1, 0])
+        self.assertEqual(source_prefix_order, [0, 1, 3, 2])
+        self.assertEqual(
+            len({tuple(direct_order), tuple(no_source_prefix_order), tuple(source_prefix_order)}),
+            3,
+        )
 
     def test_group_weighted_rejects_infeasible_hard_port_quota(self):
         module = load_converter_module()
@@ -1894,6 +2108,80 @@ class ConvertSndlibXmlToBackboneMatrixTest(unittest.TestCase):
         self.assertEqual(len(map_lines), 6)
         self.assertFalse(reduced_map_exists)
         self.assertFalse(expanded_map_exists)
+
+    def test_group_weighted_direct_no_source_prefix_cli_reports_mapping_version(self):
+        node_ids = ["aa1", "bb1"]
+        raw = [[0.0, 10.0], [0.0, 0.0]]
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            input_dir = root / "input"
+            output_dir = root / "output"
+            input_dir.mkdir()
+            (input_dir / "epoch-000.xml").write_text(
+                build_xml(node_ids, raw), encoding="utf-8"
+            )
+
+            result = subprocess.run(
+                [
+                    "python3", str(SCRIPT),
+                    "--input-dir", str(input_dir),
+                    "--output-dir", str(output_dir),
+                    "--epochs-per-output", "1",
+                    "--mode", "group_weighted",
+                    "--port-rate-gbps", "100",
+                    "--target-switch-load", "0.5",
+                    "--target-port-count", "2",
+                    "--group-hash-mode", "direct-no-source-prefix",
+                ],
+                capture_output=True, text=True, check=True,
+            )
+            output = read_first_epoch_matrix(only_output_matrix(output_dir))
+
+        self.assertIn("group_hash_mode=direct-no-source-prefix", result.stdout)
+        self.assertIn(
+            "group_mapping_version=raw-od-destination-hash-group-soft-cap-v2",
+            result.stdout,
+        )
+        self.assertNotIn(
+            "group_mapping_version=raw-od-source-prefix-destination-hash-group-soft-cap-v5",
+            result.stdout,
+        )
+        self.assertAlmostEqual(sum(map(sum, output)), 100.0, places=8)
+
+    def test_group_weighted_direct_source_prefix_cli_reports_mapping_version(self):
+        node_ids = ["aa1", "bb1"]
+        raw = [[0.0, 10.0], [0.0, 0.0]]
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            input_dir = root / "input"
+            output_dir = root / "output"
+            input_dir.mkdir()
+            (input_dir / "epoch-000.xml").write_text(
+                build_xml(node_ids, raw), encoding="utf-8"
+            )
+
+            result = subprocess.run(
+                [
+                    "python3", str(SCRIPT),
+                    "--input-dir", str(input_dir),
+                    "--output-dir", str(output_dir),
+                    "--epochs-per-output", "1",
+                    "--mode", "group_weighted",
+                    "--port-rate-gbps", "100",
+                    "--target-switch-load", "0.5",
+                    "--target-port-count", "2",
+                    "--group-hash-mode", "direct-source-prefix",
+                ],
+                capture_output=True, text=True, check=True,
+            )
+            output = read_first_epoch_matrix(only_output_matrix(output_dir))
+
+        self.assertIn("group_hash_mode=direct-source-prefix", result.stdout)
+        self.assertIn(
+            "group_mapping_version=raw-od-source-prefix-source-destination-hash-group-soft-cap-v2",
+            result.stdout,
+        )
+        self.assertAlmostEqual(sum(map(sum, output)), 100.0, places=8)
 
     def test_group_hash_seed_cli_option_is_removed(self):
         help_result = subprocess.run(

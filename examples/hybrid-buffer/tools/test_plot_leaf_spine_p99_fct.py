@@ -248,40 +248,40 @@ class PlotLeafSpineP99FctTest(unittest.TestCase):
         self.assertEqual(
             module.THEMIS_SWEEP_CASE_ORDER,
             (
-                "pw-o8-i1",
-                "pw-o8-i0p5",
-                "pw-o8-i0p25",
-                "pw-o8-i0p125",
-                "pw-o4-i1",
-                "pw-o4-i0p5",
-                "pw-o4-i0p25",
-                "pw-o4-i0p125",
-                "pw-o2-i1",
-                "pw-o2-i0p5",
-                "pw-o2-i0p25",
-                "pw-o2-i0p125",
+                "themis-sbm-o8-i1",
+                "themis-sbm-o8-i0p5",
+                "themis-sbm-o8-i0p25",
+                "themis-sbm-o8-i0p125",
+                "themis-sbm-o4-i1",
+                "themis-sbm-o4-i0p5",
+                "themis-sbm-o4-i0p25",
+                "themis-sbm-o4-i0p125",
+                "themis-sbm-o2-i1",
+                "themis-sbm-o2-i0p5",
+                "themis-sbm-o2-i0p25",
+                "themis-sbm-o2-i0p125",
             ),
         )
         self.assertEqual(
             module.THEMIS_SWEEP_GROUPS,
             {
                 "fixed-out-o8": (
-                    "pw-o8-i1",
-                    "pw-o8-i0p5",
-                    "pw-o8-i0p25",
-                    "pw-o8-i0p125",
+                    "themis-sbm-o8-i1",
+                    "themis-sbm-o8-i0p5",
+                    "themis-sbm-o8-i0p25",
+                    "themis-sbm-o8-i0p125",
                 ),
                 "fixed-out-o4": (
-                    "pw-o4-i1",
-                    "pw-o4-i0p5",
-                    "pw-o4-i0p25",
-                    "pw-o4-i0p125",
+                    "themis-sbm-o4-i1",
+                    "themis-sbm-o4-i0p5",
+                    "themis-sbm-o4-i0p25",
+                    "themis-sbm-o4-i0p125",
                 ),
                 "fixed-out-o2": (
-                    "pw-o2-i1",
-                    "pw-o2-i0p5",
-                    "pw-o2-i0p25",
-                    "pw-o2-i0p125",
+                    "themis-sbm-o2-i1",
+                    "themis-sbm-o2-i0p5",
+                    "themis-sbm-o2-i0p25",
+                    "themis-sbm-o2-i0p125",
                 ),
             },
         )
@@ -290,48 +290,76 @@ class PlotLeafSpineP99FctTest(unittest.TestCase):
         module = load_script_module()
 
         labels = [
-            "pw-o4-i0p5-tc7",
-            "pw-o8-i0p5-dt-2",
-            "pw-o4-i0p5-dt-2",
-            "pw-o8-i0p5-tc7",
-            "pw-o8-i0p5",
+            "themis-sbm-o4-i0p5-tc7",
+            "themis-sbm-o8-i0p5-dt-2",
+            "themis-sbm-o4-i0p5-dt-2",
+            "themis-sbm-o8-i0p5-tc7",
+            "themis-sbm-o8-i0p5",
         ]
         self.assertEqual(
             sorted(labels, key=module.bm_sort_key),
             [
-                "pw-o8-i0p5",
-                "pw-o8-i0p5-dt-2",
-                "pw-o8-i0p5-tc7",
-                "pw-o4-i0p5-dt-2",
-                "pw-o4-i0p5-tc7",
+                "themis-sbm-o8-i0p5",
+                "themis-sbm-o8-i0p5-dt-2",
+                "themis-sbm-o8-i0p5-tc7",
+                "themis-sbm-o4-i0p5-dt-2",
+                "themis-sbm-o4-i0p5-tc7",
             ],
         )
-        self.assertEqual(module.bm_base_name("pw-o8-i0p5-dt-2"), "pw-o8-i0p5")
-        self.assertEqual(module.themis_sweep_profile("pw-o8-i0p5-tc7"), "tc7")
         self.assertEqual(
-            module.themis_sweep_group_name("pw-o8-i0p5-dt-2"),
+            module.bm_base_name("themis-sbm-o8-i0p5-dt-2"),
+            "themis-sbm-o8-i0p5",
+        )
+        self.assertEqual(module.themis_sweep_profile("themis-sbm-o8-i0p5-tc7"), "tc7")
+        self.assertEqual(
+            module.themis_sweep_group_name("themis-sbm-o8-i0p5-dt-2"),
             "fixed-out-o8",
         )
         self.assertTrue(
-            module.bm_matches_filter("pw-o8-i0p5-dt-2", {"pw-o8-i0p5"})
+            module.bm_matches_filter(
+                "themis-sbm-o8-i0p5-dt-2", {"themis-sbm-o8-i0p5"}
+            )
         )
-        self.assertTrue(module.bm_matches_filter("pw-o8-i0p5-tc7", {"pw-o8-i0p5"}))
-        self.assertFalse(module.bm_matches_filter("pw-o4-i0p5-tc7", {"pw-o8-i0p5"}))
         self.assertTrue(
-            module.bm_matches_filter("pw-o8-i0p5-dt-2", {"pw-o8-i0p5-dt-2"})
+            module.bm_matches_filter(
+                "themis-sbm-o8-i0p5-tc7", {"themis-sbm-o8-i0p5"}
+            )
+        )
+        self.assertFalse(
+            module.bm_matches_filter(
+                "themis-sbm-o4-i0p5-tc7", {"themis-sbm-o8-i0p5"}
+            )
+        )
+        self.assertTrue(
+            module.bm_matches_filter(
+                "themis-sbm-o8-i0p5-dt-2", {"themis-sbm-o8-i0p5-dt-2"}
+            )
+        )
+        self.assertEqual(
+            sorted(
+                ["themis-sbm-o4-i0p125", "themis-sbm-o8-i1"],
+                key=module.bm_sort_key,
+            ),
+            ["themis-sbm-o8-i1", "themis-sbm-o4-i0p125"],
         )
 
     def test_themis_sweep_profile_labels_and_styles_are_distinct_and_stable(self):
         module = load_script_module()
 
-        self.assertEqual(module.bm_label("pw-o8-i0p5"), "THEMIS pw-o8-i0p5")
         self.assertEqual(
-            module.bm_label("pw-o8-i0p5-dt-2"),
-            "THEMIS pw-o8-i0p5 (dt-2)",
+            module.bm_label("themis-sbm-o8-i0p5"), "THEMIS themis-sbm-o8-i0p5"
         )
         self.assertEqual(
-            module.bm_label("pw-o8-i0p5-tc7"),
-            "THEMIS pw-o8-i0p5 (tc7)",
+            module.bm_label("themis-sbm-o8-i0p5-dt-2"),
+            "THEMIS themis-sbm-o8-i0p5 (dt-2)",
+        )
+        self.assertEqual(
+            module.bm_label("themis-sbm-o8-i0p5-tc7"),
+            "THEMIS themis-sbm-o8-i0p5 (tc7)",
+        )
+        self.assertEqual(
+            module.bm_label("themis-sbm-o4-i0p125"),
+            "THEMIS themis-sbm-o4-i0p125",
         )
 
         case_styles = [module.bm_style(case) for case in module.THEMIS_SWEEP_CASE_ORDER]
@@ -340,16 +368,32 @@ class PlotLeafSpineP99FctTest(unittest.TestCase):
             len(module.THEMIS_SWEEP_CASE_ORDER),
         )
         self.assertEqual(
-            module.bm_style("pw-o8-i0p5-dt-2"),
-            module.bm_style("pw-o8-i0p5-dt-2"),
+            module.bm_style("themis-sbm-o8-i0p5-dt-2"),
+            module.bm_style("themis-sbm-o8-i0p5-dt-2"),
         )
         self.assertNotEqual(
-            module.bm_style("pw-o8-i0p5-dt-2"),
-            module.bm_style("pw-o8-i0p5-tc7"),
+            module.bm_style("themis-sbm-o8-i0p5-dt-2"),
+            module.bm_style("themis-sbm-o8-i0p5-tc7"),
         )
         self.assertNotEqual(
-            module.bm_bar_style("pw-o8-i0p5-dt-2"),
-            module.bm_bar_style("pw-o8-i0p5-tc7"),
+            module.bm_bar_style("themis-sbm-o8-i0p5-dt-2"),
+            module.bm_bar_style("themis-sbm-o8-i0p5-tc7"),
+        )
+
+    def test_custom_themis_cases_are_classified_and_styled(self):
+        module = load_script_module()
+        case = "themis-sbm-o8-i0p75"
+        profiled_case = f"{case}-dt-2"
+
+        self.assertEqual(module.themis_sweep_case_name(profiled_case), case)
+        self.assertEqual(module.themis_sweep_profile(profiled_case), "dt-2")
+        self.assertEqual(module.bm_base_name(profiled_case), case)
+        self.assertIsNone(module.themis_sweep_group_name(profiled_case))
+        self.assertTrue(module.bm_matches_filter(profiled_case, {case}))
+        self.assertEqual(module.bm_label(case), f"THEMIS {case}")
+        self.assertEqual(module.bm_style(profiled_case), module.bm_style(profiled_case))
+        self.assertEqual(
+            module.bm_bar_style(profiled_case), module.bm_bar_style(profiled_case)
         )
 
     def test_discover_sweep_traces_accepts_profile_suffixed_cases(self):
@@ -357,26 +401,37 @@ class PlotLeafSpineP99FctTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             root = Path(tmpdir)
             scenario = "alltoallv-g8-skew08"
-            self.write_run(root, scenario, 8, "pw-o8-i0p5-tc7", [20], [200])
-            self.write_run(root, scenario, 8, "pw-o8-i0p5-dt-2", [10], [100])
-            self.write_run(root, scenario, 8, "pw-o4-i0p5-tc7", [30], [300])
+            self.write_run(root, scenario, 8, "themis-sbm-o8-i0p5-tc7", [20], [200])
+            self.write_run(root, scenario, 8, "themis-sbm-o8-i0p5-dt-2", [10], [100])
+            self.write_run(root, scenario, 8, "themis-sbm-o4-i0p5-tc7", [30], [300])
 
             all_traces = module.discover_sweep_traces(root, min_rx_mb=2, max_rx_mb=64)
             self.assertEqual(
                 [trace.bm for trace in all_traces],
-                ["pw-o8-i0p5-dt-2", "pw-o8-i0p5-tc7", "pw-o4-i0p5-tc7"],
+                [
+                    "themis-sbm-o8-i0p5-dt-2",
+                    "themis-sbm-o8-i0p5-tc7",
+                    "themis-sbm-o4-i0p5-tc7",
+                ],
             )
 
             base_filtered = module.discover_sweep_traces(
                 root,
                 min_rx_mb=2,
                 max_rx_mb=64,
-                bms=["pw-o8-i0p5"],
+                bms=["themis-sbm-o8-i0p5"],
             )
             self.assertEqual(
                 [trace.bm for trace in base_filtered],
-                ["pw-o8-i0p5-dt-2", "pw-o8-i0p5-tc7"],
+                ["themis-sbm-o8-i0p5-dt-2", "themis-sbm-o8-i0p5-tc7"],
             )
+
+    def test_removed_themis_aliases_are_rejected_by_bm_filter(self):
+        module = load_script_module()
+
+        for removed_name in ("themis-portwise", "pw-o8-i1"):
+            with self.assertRaises(SystemExit):
+                module.parse_args(["results-dir", "--bm", removed_name])
 
     def test_bm_label_omits_directory_suffix(self):
         module = load_script_module()

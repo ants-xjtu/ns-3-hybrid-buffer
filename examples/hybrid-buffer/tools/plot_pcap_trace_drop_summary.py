@@ -10,13 +10,11 @@ import sys
 import xml.etree.ElementTree as ET
 from collections import defaultdict
 from pathlib import Path
-from typing import NamedTuple
+from typing import NamedTuple, Sequence
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
-
-import ablation_plot_groups
 
 import matplotlib
 
@@ -27,33 +25,62 @@ from matplotlib.markers import JoinStyle
 from matplotlib.markers import MarkerStyle
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
-DEFAULT_RESULTS_ROOT = REPO_ROOT / "results" / "star-sim-backbone" / "pcap-trace" / "star-sim-backbone-trace-sram32MB-dram8GB-default"
+DEFAULT_RESULTS_ROOT = (
+    REPO_ROOT
+    / "results"
+    / "star-sim-backbone"
+    / "pcap-trace"
+    / "star-sim-backbone-trace-topologyBackBoneStar128x50G-default"
+)
 DEFAULT_OUTPUT_DIR = DEFAULT_RESULTS_ROOT / "summary"
 TEST_NAME = "star-sim-backbone-trace"
-BMS = ["dt", "bbm", "occamy", "pushout", "themis", "themis-portwise", "dt-sram", "dt-spill", "dt-bandwidth-aware", "dt-proactive", "bbm-reactive", "bbm-pushout", "bbm-bandwidth-agnostic"]
-# These are result labels for the PCAP Themis sweep, not new simulator BMs.
+# Core BM labels are kept separate from the parameterized Themis-SBM result
+# labels below.
+BMS = ["dt", "bbm", "occamy", "pushout", "themis", "dt-sram", "dt-spill", "dt-bandwidth-aware", "dt-proactive", "bbm-reactive", "bbm-pushout", "bbm-bandwidth-agnostic"]
+# These are result labels for the PCAP Themis sweep, not additional core BMs.
 THEMIS_SWEEP_CASES = {
-    "pw-o8-i1": (8.0, 1.0),
-    "pw-o8-i0p5": (8.0, 0.5),
-    "pw-o8-i0p25": (8.0, 0.25),
-    "pw-o8-i0p125": (8.0, 0.125),
-    "pw-o4-i1": (4.0, 1.0),
-    "pw-o4-i0p5": (4.0, 0.5),
-    "pw-o4-i0p25": (4.0, 0.25),
-    "pw-o4-i0p125": (4.0, 0.125),
-    "pw-o2-i1": (2.0, 1.0),
-    "pw-o2-i0p5": (2.0, 0.5),
-    "pw-o2-i0p25": (2.0, 0.25),
-    "pw-o2-i0p125": (2.0, 0.125),
-}
-THEMIS_SWEEP_GROUPS = {
-    "fixed-out-o8": ("pw-o8-i1", "pw-o8-i0p5", "pw-o8-i0p25", "pw-o8-i0p125"),
-    "fixed-out-o4": ("pw-o4-i1", "pw-o4-i0p5", "pw-o4-i0p25", "pw-o4-i0p125"),
-    "fixed-out-o2": ("pw-o2-i1", "pw-o2-i0p5", "pw-o2-i0p25", "pw-o2-i0p125"),
+    "themis-sbm-o8-i1": (8.0, 1.0),
+    "themis-sbm-o8-i0p5": (8.0, 0.5),
+    "themis-sbm-o8-i0p25": (8.0, 0.25),
+    "themis-sbm-o8-i0p125": (8.0, 0.125),
+    "themis-sbm-o4-i1": (4.0, 1.0),
+    "themis-sbm-o4-i0p5": (4.0, 0.5),
+    "themis-sbm-o4-i0p25": (4.0, 0.25),
+    "themis-sbm-o4-i0p125": (4.0, 0.125),
+    "themis-sbm-o2-i1": (2.0, 1.0),
+    "themis-sbm-o2-i0p5": (2.0, 0.5),
+    "themis-sbm-o2-i0p25": (2.0, 0.25),
+    "themis-sbm-o2-i0p125": (2.0, 0.125),
 }
 DT_VARIANT_BMS = ("dt-spill", "dt-bandwidth-aware", "dt-proactive")
 BBM_VARIANT_BMS = ("bbm-reactive", "bbm-pushout", "bbm-bandwidth-agnostic")
-SUMMARY_BMS = [bm for bm in BMS if bm not in DT_VARIANT_BMS + BBM_VARIANT_BMS]
+THEMIS_VARIANT_BMS = tuple(THEMIS_SWEEP_CASES)
+BASELINE_BMS = (
+    "bbm",
+    "dt",
+    "occamy",
+    "pushout",
+    "themis-sbm-o4-i0p125",
+)
+ABLATION_BMS = (
+    "dt",
+    "dt-spill",
+    "dt-bandwidth-aware",
+    "dt-proactive",
+    "bbm",
+    "bbm-reactive",
+    "bbm-pushout",
+    "bbm-bandwidth-agnostic",
+)
+PLOT_GROUP_BMS = {
+    "baseline": BASELINE_BMS,
+    "ablation": ABLATION_BMS,
+    "themis-varients": THEMIS_VARIANT_BMS,
+}
+# Keep the no-filter behavior aligned with the new baseline view.  The
+# ordinary ``themis`` result remains readable when explicitly requested, but
+# is never implicitly added to the Themis-SBM variant view.
+SUMMARY_BMS = list(BASELINE_BMS)
 markers = ("o", "x", ">", "+", "*", "d", "s", "v", "h", "<", "^", "D", "P")
 mstyles = []
 for marker in markers:
@@ -117,17 +144,23 @@ BM_STYLES = {
 THEMIS_SWEEP_STYLE_INDICES = tuple(range(len(THEMIS_SWEEP_CASES)))
 
 
+def canonical_bm_name(value: str) -> str:
+    """Return the canonical PCAP BM/result label for *value*."""
+
+    return str(value).strip().lower()
+
+
 def is_themis_sweep_case(value: str) -> bool:
-    return value in THEMIS_SWEEP_CASES
+    return canonical_bm_name(value) in THEMIS_SWEEP_CASES
 
 
 def plot_bm_order(values: object) -> list[str]:
     """Return stable core-BM then sweep-case order for plotting."""
 
     if isinstance(values, dict):
-        requested = {str(value) for value in values}
+        requested = {canonical_bm_name(str(value)) for value in values}
     else:
-        requested = {str(value) for value in values}  # type: ignore[union-attr]
+        requested = {canonical_bm_name(str(value)) for value in values}  # type: ignore[union-attr]
     return [
         *[bm for bm in BMS if bm in requested],
         *[bm for bm in THEMIS_SWEEP_CASES if bm in requested],
@@ -509,6 +542,7 @@ def iter_run_scenarios(
 
 
 def get_bm_plot_args(bm: str, markevery: int = 1) -> dict[str, object]:
+    bm = canonical_bm_name(bm)
     if bm in BM_STYLES:
         plot_args = copy.deepcopy(BM_STYLES[bm])
     elif is_themis_sweep_case(bm):
@@ -552,29 +586,23 @@ def resolve_output_dir(
         DESTINATION_DIR_RE.fullmatch(parent.name)
         and SCENARIO_DIR_RE.fullmatch(parent.parent.name)
     )
-    parent_is_run_group = (
-        parent.name in {"comparison", "ablation"}
-        and (
-            SCENARIO_DIR_RE.fullmatch(parent.parent.name)
-            or (
-                DESTINATION_DIR_RE.fullmatch(parent.parent.name)
-                and SCENARIO_DIR_RE.fullmatch(parent.parent.parent.name)
-            )
-        )
-    )
     if (
         link_gbps is None
         or output_dir.name != "summary"
         or parent_is_scenario
         or parent_is_destination
-        or parent_is_run_group
     ):
         return output_dir
     return output_dir.parent / summary_dir_name(link_gbps, input_bin_us, total_us)
 
 
-def parse_bm_filter(value: str | list[str] | tuple[str, ...] | None) -> list[str]:
+def parse_bm_filter(
+    value: str | list[str] | tuple[str, ...] | None,
+    group: str | None = None,
+) -> list[str]:
     if value is None:
+        if group in PLOT_GROUP_BMS:
+            return list(PLOT_GROUP_BMS[group])
         return list(SUMMARY_BMS)
     if isinstance(value, str):
         raw_values = [value]
@@ -589,12 +617,14 @@ def parse_bm_filter(value: str | list[str] | tuple[str, ...] | None) -> list[str
     ]
     if not requested:
         raise argparse.ArgumentTypeError("--bm must list at least one BM")
-    invalid = [bm for bm in requested if bm not in BMS and not is_themis_sweep_case(bm)]
+    canonical = [canonical_bm_name(bm) for bm in requested]
+    invalid = [bm for bm in canonical if bm not in BMS and not is_themis_sweep_case(bm)]
     if invalid:
-        raise argparse.ArgumentTypeError(f"invalid BM(s): {invalid}; valid options: {BMS}")
+        valid = [*BMS, *THEMIS_SWEEP_CASES]
+        raise argparse.ArgumentTypeError(f"invalid BM(s): {invalid}; valid options: {valid}")
     deduped = []
     seen = set()
-    for bm in requested:
+    for bm in canonical:
         if bm in seen:
             continue
         seen.add(bm)
@@ -602,21 +632,36 @@ def parse_bm_filter(value: str | list[str] | tuple[str, ...] | None) -> list[str
     return deduped
 
 
-def bm_filter_for_themis_group(
+def bm_filter_for_group(
     value: str | list[str] | tuple[str, ...] | None, group: str | None
 ) -> list[str]:
-    if group is not None and group not in THEMIS_SWEEP_GROUPS:
-        raise ValueError(f"unknown Themis sweep group: {group}")
-    if value is None and group is not None:
-        return [*THEMIS_SWEEP_GROUPS[group], "themis"]
-    selected = parse_bm_filter(value)
-    if group is None:
-        return selected
-    allowed = set(THEMIS_SWEEP_GROUPS[group]) | {"themis"}
-    filtered = [bm for bm in selected if bm in allowed]
-    if not filtered:
-        raise ValueError(f"no selected BMs belong to Themis sweep group: {group}")
-    return filtered
+    """Resolve a plot group's default without filtering explicit BM values.
+
+    Group names are view labels.  They do not carry the old comparison/sweep
+    semantics and, importantly, the Themis-SBM variant view contains only its
+    twelve explicit canonical cases.
+    """
+
+    return parse_bm_filter(value, group=group)
+
+
+def _bm_result_dir_names(bm: str) -> tuple[str, ...]:
+    """Return the only supported result directory name for a BM."""
+
+    canonical = canonical_bm_name(bm)
+    if canonical not in BMS and canonical not in THEMIS_SWEEP_CASES:
+        return ()
+    return (canonical,)
+
+
+def find_bm_result_dir(results_root: Path, bm: str) -> Path | None:
+    """Find a result directory using its canonical BM name."""
+
+    for name in _bm_result_dir_names(bm):
+        candidate = results_root / name
+        if candidate.is_dir():
+            return candidate
+    return None
 
 
 def parse_args() -> argparse.Namespace:
@@ -666,30 +711,24 @@ def parse_args() -> argparse.Namespace:
         "--bm",
         type=parse_bm_filter,
         default=None,
-        help="BM list to include, comma- or space-separated. Default: non-BBM-ablation modes",
+        help=(
+            "BM list to include, comma- or space-separated. The default is "
+            "the baseline group; use --group to select another group's default."
+        ),
     )
     parser.add_argument(
-        "--themis-group",
-        choices=tuple(THEMIS_SWEEP_GROUPS),
-        default=None,
-        help="Optional controlled Themis sweep group label.",
+        "--group",
+        default="baseline",
+        help=(
+            "Named plot view (baseline, ablation, or themis-varients). The "
+            "value is a label and does not restrict an explicit --bm list."
+        ),
     )
     parser.add_argument(
         "--test-name",
         default=None,
         help="Scenario test name. Defaults to auto-detect per run directory.",
     )
-    parser.add_argument(
-        "--ablation-groups",
-        action="store_true",
-        help="Write the three-factor ablation group plots from the collected summary rows.",
-    )
-    parser.add_argument(
-        "--ablation-stacked-area",
-        action="store_true",
-        help="Write incremental stacked-area ablation plots from the collected summary rows.",
-    )
-
     parser.add_argument(
         "--log-level",
         default="INFO",
@@ -804,9 +843,10 @@ def collect_congested_voq_series(
     input_bin_us: int | None = None,
 ) -> list[dict[str, object]]:
     collected: list[dict[str, object]] = []
-    for bm in bms if bms is not None else BMS:
-        bm_dir = results_root / bm
-        if not bm_dir.is_dir():
+    selected_bms = parse_bm_filter(bms)
+    for bm in selected_bms:
+        bm_dir = find_bm_result_dir(results_root, bm)
+        if bm_dir is None:
             continue
         scenarios = iter_run_scenarios(bm_dir, expected_total_us, link_gbps, input_bin_us)
         for scenario in scenarios:
@@ -825,7 +865,7 @@ def collect_congested_voq_series(
                 continue
             collected.append(
                 {
-                    "bm": bm,
+                    "bm": canonical_bm_name(bm),
                     "run_name": scenario.run_name,
                     "load_percent": scenario.load_percent,
                     "gbps": scenario.gbps,
@@ -844,7 +884,10 @@ def group_congested_voq_series_by_load(
         if load_percent is None:
             LOGGER.info("Skipping congestion trace without load metadata: %s", entry["run_name"])
             continue
-        grouped[float(load_percent)][str(entry["bm"])] = entry["series"]
+        bm = canonical_bm_name(str(entry["bm"]))
+        if bm not in BMS and not is_themis_sweep_case(bm):
+            continue
+        grouped[float(load_percent)][bm] = entry["series"]
     return dict(sorted(grouped.items()))
 
 
@@ -933,12 +976,16 @@ def collect_rows(
         lambda: {usage_key: {} for usage_key in USAGE_SPECS}
     )
 
-    selected_bms = bms if bms is not None else BMS
+    selected_bms = parse_bm_filter(bms)
     LOGGER.info("Scanning results root %s", results_root)
     for bm in selected_bms:
-        bm_dir = results_root / bm
-        if not bm_dir.is_dir():
-            LOGGER.info("Skipping BM %s: directory not found at %s", bm, bm_dir)
+        bm_dir = find_bm_result_dir(results_root, bm)
+        if bm_dir is None:
+            LOGGER.info(
+                "Skipping BM %s: no result directory found under %s",
+                bm,
+                results_root,
+            )
             continue
 
         scenarios = iter_run_scenarios(bm_dir, expected_total_us, link_gbps, input_bin_us)
@@ -1063,6 +1110,10 @@ def collect_rows(
 def write_summary_csv(rows: list[dict[str, object]], output_csv: Path) -> None:
     output_csv.parent.mkdir(parents=True, exist_ok=True)
     LOGGER.info("Writing summary CSV to %s", output_csv)
+    normalized_rows = [
+        {**row, "bm": canonical_bm_name(str(row.get("bm", "")))}
+        for row in rows
+    ]
     with output_csv.open("w", newline="", encoding="ascii") as handle:
         writer = csv.DictWriter(
             handle,
@@ -1096,7 +1147,7 @@ def write_summary_csv(rows: list[dict[str, object]], output_csv: Path) -> None:
             extrasaction="ignore",
         )
         writer.writeheader()
-        writer.writerows(rows)
+        writer.writerows(normalized_rows)
 
 
 def optional_float(value: object) -> float | None:
@@ -1122,13 +1173,29 @@ def metric_display_value(metric: str, value: float) -> float:
     return value
 
 
-def plot_metric(rows: list[dict[str, object]], metric: str, output_png: Path, title: str, ylabel: str) -> None:
+def plot_metric(
+    rows: list[dict[str, object]],
+    metric: str,
+    output_png: Path,
+    title: str,
+    ylabel: str,
+    bm_order: Sequence[str] | None = None,
+) -> None:
     LOGGER.info("Plotting summary metric %s to %s", metric, output_png)
     plot = LinePointPlot()
-    plotted = False
-    for bm in plot_bm_order({str(row.get("bm", "")) for row in rows}):
+    normalized_rows = [
+        {**row, "bm": canonical_bm_name(str(row.get("bm", "")))}
+        for row in rows
+    ]
+    present_bms = {str(row.get("bm", "")) for row in normalized_rows}
+    ordered_bms = (
+        plot_bm_order(present_bms)
+        if bm_order is None
+        else [canonical_bm_name(bm) for bm in bm_order if canonical_bm_name(bm) in present_bms]
+    )
+    for bm in ordered_bms:
         bm_rows = []
-        for row in rows:
+        for row in normalized_rows:
             if row["bm"] != bm:
                 continue
             load_percent = optional_float(row.get("load_percent"))
@@ -1146,7 +1213,6 @@ def plot_metric(rows: list[dict[str, object]], metric: str, output_png: Path, ti
             label=bm,
             **get_bm_plot_args(bm),
         )
-        plotted = True
 
     plot.ax.set_title(f"PCAP Trace - {title} {title_link_context(rows)}")
     plot.ax.set_xlabel("Load (%)")
@@ -1173,8 +1239,9 @@ def write_usage_csv(
     with output_csv.open("w", newline="", encoding="ascii") as handle:
         writer = csv.DictWriter(handle, fieldnames=["gbps", "bm", "time", "value"])
         writer.writeheader()
-        for bm in plot_bm_order(usage_by_bm):
-            for time_value, value in usage_by_bm.get(bm, []):
+        normalized_usage = _canonical_usage_by_bm(usage_by_bm)
+        for bm in plot_bm_order(normalized_usage):
+            for time_value, value in normalized_usage.get(bm, []):
                 writer.writerow(
                     {
                         "gbps": format_number(gbps),
@@ -1199,8 +1266,9 @@ def plot_usage_by_scenario(
         output_png,
     )
     plot = LinePointPlot()
-    for bm in plot_bm_order(usage_by_bm):
-        series = usage_by_bm.get(bm)
+    normalized_usage = _canonical_usage_by_bm(usage_by_bm)
+    for bm in plot_bm_order(normalized_usage):
+        series = normalized_usage.get(bm)
         if not series:
             continue
         x = [time_value for time_value, _ in series]
@@ -1218,6 +1286,21 @@ def plot_usage_by_scenario(
     plot.ax.set_ylabel(spec["ylabel"])
     add_compact_legend(plot.fig, plot.ax)
     plot.savefig(output_png)
+
+
+def _canonical_usage_by_bm(
+    usage_by_bm: dict[str, list[tuple[float, int]]],
+) -> dict[str, list[tuple[float, int]]]:
+    """Canonicalize usage-map keys before writing or displaying them."""
+
+    normalized: dict[str, list[tuple[float, int]]] = {}
+    for raw_bm, series in usage_by_bm.items():
+        bm = canonical_bm_name(raw_bm)
+        # Prefer a canonical key if callers supplied both a legacy alias and
+        # its canonical spelling.  Collection normally supplies only one.
+        if bm not in normalized or raw_bm == bm:
+            normalized[bm] = list(series)
+    return normalized
 
 
 def write_scenario_usage_outputs(
@@ -1270,10 +1353,7 @@ def main() -> int:
         total_us,
         args.test_name,
         args.link_gbps,
-        bm_filter_for_themis_group(
-            args.bm,
-            getattr(args, "themis_group", None),
-        ),
+        bm_filter_for_group(args.bm, args.group),
         args.input_bin_us,
     )
     if not rows:
@@ -1291,20 +1371,6 @@ def main() -> int:
             spec["ylabel"],
         )
 
-
-    if getattr(args, "ablation_groups", False):
-        ablation_plot_groups.write_ablation_group_plots(
-            rows,
-            args.output_dir.parent / "ablation-groups",
-            SUMMARY_PLOTS,
-            plot_metric,
-        )
-    if getattr(args, "ablation_stacked_area", False):
-        ablation_plot_groups.write_ablation_stacked_area_plots(
-            rows,
-            args.output_dir.parent / "stacked-area",
-            SUMMARY_PLOTS,
-        )
     LOGGER.info("Finished pcap-trace summary for %s", args.results_root)
     print(f"Wrote summary CSV to {output_csv}")
     print(f"Wrote plots to {args.output_dir}")

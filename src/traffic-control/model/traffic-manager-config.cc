@@ -7,11 +7,51 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cmath>
+#include <limits>
+#include <regex>
+#include <stdexcept>
 
 namespace ns3
 {
 
 NS_LOG_COMPONENT_DEFINE("TrafficManagerConfig");
+
+namespace
+{
+
+bool
+ParseThemisAlpha(const std::string& encoded, double& value)
+{
+    std::string decimal = encoded;
+    const std::size_t decimalMarker = decimal.find('p');
+    if (decimalMarker != std::string::npos)
+    {
+        decimal[decimalMarker] = '.';
+    }
+
+    try
+    {
+        std::size_t parsedLength = 0;
+        const double parsedValue = std::stod(decimal, &parsedLength);
+        if (parsedLength != decimal.size() || !std::isfinite(parsedValue) || parsedValue <= 0.0)
+        {
+            return false;
+        }
+        value = parsedValue;
+        return true;
+    }
+    catch (const std::invalid_argument&)
+    {
+        return false;
+    }
+    catch (const std::out_of_range&)
+    {
+        return false;
+    }
+}
+
+} // namespace
 
 TrafficManagerConfig::TrafficManagerConfig()
     : nPort(TrafficManager::MAX_PORT_NUM),
@@ -39,6 +79,27 @@ TrafficManagerConfig::TrafficManagerConfig()
       schedulerHierarchy(ScheduleHierarchy::DEFAULT)
 {
     NS_LOG_FUNCTION(this);
+}
+
+uint64_t
+TrafficManagerConfig::GetEgressBufferSizeWithCredit(uint64_t configuredSize) const
+{
+    NS_ASSERT_MSG(configuredSize <= std::numeric_limits<uint64_t>::max() - dramBufferSize,
+                  "TrafficManagerConfig::GetEgressBufferSizeWithCredit: size overflow");
+    return configuredSize + dramBufferSize;
+}
+
+uint64_t
+TrafficManagerConfig::GetEgressBufferSize(uint32_t port) const
+{
+    NS_ASSERT_MSG(port < nPort, "TrafficManagerConfig::GetEgressBufferSize: port out of range");
+    if (!egressBufferSizePerPort.empty())
+    {
+        NS_ASSERT_MSG(egressBufferSizePerPort.size() == nPort,
+                      "TrafficManagerConfig::GetEgressBufferSize: per-port size count mismatch");
+        return GetEgressBufferSizeWithCredit(egressBufferSizePerPort[port]);
+    }
+    return GetEgressBufferSizeWithCredit(egressBufferSize);
 }
 
 void
@@ -84,6 +145,19 @@ TrafficManagerConfig::Print(std::ostream& os) const
 void
 TrafficManagerConfig::CheckValid()
 {
+    NS_ASSERT_MSG(egressBufferSize > 0,
+                  "TrafficManagerConfig::CheckValid: egress buffer size must be positive");
+    GetEgressBufferSizeWithCredit(egressBufferSize);
+    NS_ASSERT_MSG(egressBufferSizePerPort.empty() || egressBufferSizePerPort.size() == nPort,
+                  "TrafficManagerConfig::CheckValid: per-port egress buffer size count mismatch");
+    for (uint64_t size : egressBufferSizePerPort)
+    {
+        NS_ASSERT_MSG(
+            size > 0,
+            "TrafficManagerConfig::CheckValid: per-port egress buffer size must be positive");
+        GetEgressBufferSizeWithCredit(size);
+    }
+
     if (bmPolicy == BufferManagerPolicy::THEMIS && themisVariant == ThemisVariant::PORTWISE)
     {
         NS_ASSERT_MSG(
@@ -203,7 +277,27 @@ TrafficManagerConfig::ConfigureThemisVariant(const std::string& name)
         return std::tolower(c);
     });
 
-    if (variant != "themis" && variant != "themis-portwise")
+    if (variant == "themis")
+    {
+        bmPolicy = BufferManagerPolicy::THEMIS;
+        bufferModel = BufferModel::DRAM_DIRECT;
+        admissionPolicy = AdmissionPolicy::HYBRID;
+        themisVariant = ThemisVariant::LEGACY;
+        return true;
+    }
+
+    static const std::regex themisSbmPattern(
+        R"(^themis-sbm-o([0-9]+(?:p[0-9]+)?)-i([0-9]+(?:p[0-9]+)?)$)");
+    std::smatch match;
+    if (!std::regex_match(variant, match, themisSbmPattern))
+    {
+        return false;
+    }
+
+    double swapOutAlpha = 0.0;
+    double swapInAlpha = 0.0;
+    if (!ParseThemisAlpha(match[1].str(), swapOutAlpha) ||
+        !ParseThemisAlpha(match[2].str(), swapInAlpha) || swapInAlpha >= swapOutAlpha)
     {
         return false;
     }
@@ -211,7 +305,9 @@ TrafficManagerConfig::ConfigureThemisVariant(const std::string& name)
     bmPolicy = BufferManagerPolicy::THEMIS;
     bufferModel = BufferModel::DRAM_DIRECT;
     admissionPolicy = AdmissionPolicy::HYBRID;
-    themisVariant = variant == "themis-portwise" ? ThemisVariant::PORTWISE : ThemisVariant::LEGACY;
+    themisVariant = ThemisVariant::PORTWISE;
+    themisPortwiseSwapOutAlpha = swapOutAlpha;
+    themisPortwiseSwapInAlpha = swapInAlpha;
 
     return true;
 }

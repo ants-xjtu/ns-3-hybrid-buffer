@@ -1024,8 +1024,26 @@ LeafSpineSimHelper::SetupSwitch()
 {
     NS_LOG_FUNCTION(this);
 
-    TrafficManagerHelper leafSwitchHelper(m_leafConfig);
-    TrafficManagerHelper spineSwitchHelper(m_spineConfig);
+    TrafficManagerConfig leafConfig = m_leafConfig;
+    leafConfig.egressBufferSizePerPort.resize(leafConfig.nPort);
+    for (uint32_t port = 0; port < leafConfig.nPort; ++port)
+    {
+        const uint64_t sizeBytes = ResolveLeafPortEgressBufferSizeBytes(port);
+        leafConfig.egressBufferSizePerPort[port] =
+            sizeBytes > 0 ? sizeBytes : leafConfig.egressBufferSize;
+    }
+
+    TrafficManagerConfig spineConfig = m_spineConfig;
+    spineConfig.egressBufferSizePerPort.resize(spineConfig.nPort);
+    for (uint32_t port = 0; port < spineConfig.nPort; ++port)
+    {
+        const uint64_t sizeBytes = ResolveSpinePortEgressBufferSizeBytes(port);
+        spineConfig.egressBufferSizePerPort[port] =
+            sizeBytes > 0 ? sizeBytes : spineConfig.egressBufferSize;
+    }
+
+    TrafficManagerHelper leafSwitchHelper(leafConfig);
+    TrafficManagerHelper spineSwitchHelper(spineConfig);
     spineSwitchHelper.Install(m_spines);
     leafSwitchHelper.Install(m_leaves);
 
@@ -1049,14 +1067,6 @@ LeafSpineSimHelper::SetupSwitch()
         m_portSendBytes[i].resize(nPorts, 0);
         for (uint32_t port = 0; port < nPorts; ++port)
         {
-            const uint64_t egressBufferSizeBytes = ResolveSpinePortEgressBufferSizeBytes(port);
-            if (egressBufferSizeBytes > 0)
-            {
-                Ptr<OutputQueueManager> oqManager = mmu->GetOQManager(port);
-                NS_ASSERT_MSG(oqManager, "LeafSpineSimHelper: missing spine output queue manager");
-                oqManager->SetEgressBufferSize(egressBufferSizeBytes);
-            }
-
             const uint64_t voqMaxQueueSizeBytes = ResolveSpinePortVoqMaxQueueSizeBytes(port);
             if (voqMaxQueueSizeBytes > 0)
             {
@@ -1078,14 +1088,6 @@ LeafSpineSimHelper::SetupSwitch()
         m_portSendBytes[id].resize(nPorts, 0);
         for (uint32_t port = 0; port < nPorts; ++port)
         {
-            const uint64_t egressBufferSizeBytes = ResolveLeafPortEgressBufferSizeBytes(port);
-            if (egressBufferSizeBytes > 0)
-            {
-                Ptr<OutputQueueManager> oqManager = mmu->GetOQManager(port);
-                NS_ASSERT_MSG(oqManager, "LeafSpineSimHelper: missing leaf output queue manager");
-                oqManager->SetEgressBufferSize(egressBufferSizeBytes);
-            }
-
             const uint64_t voqMaxQueueSizeBytes = ResolveLeafPortVoqMaxQueueSizeBytes(port);
             if (voqMaxQueueSizeBytes > 0)
             {

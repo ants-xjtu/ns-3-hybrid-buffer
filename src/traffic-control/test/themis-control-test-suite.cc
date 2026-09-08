@@ -22,8 +22,10 @@
 #include "ns3/test.h"
 
 #include <algorithm>
+#include <cmath>
 #include <initializer_list>
 #include <set>
+#include <string>
 #include <vector>
 
 #define private public
@@ -392,6 +394,151 @@ class ThemisLegacyVariantIsDefaultTestCase : public TestCase
         NS_TEST_ASSERT_MSG_EQ(config.themisPortwiseSwapInAlpha,
                               0.125,
                               "The portwise swap-in threshold should default to 0.125R");
+    }
+};
+
+class ThemisVariantNameConfigurationTestCase : public TestCase
+{
+  public:
+    ThemisVariantNameConfigurationTestCase()
+        : TestCase("Themis config accepts the canonical SBM names and parses their thresholds")
+    {
+    }
+
+  private:
+    void DoRun() override
+    {
+        struct VariantSpec
+        {
+            const char* name;
+            double swapOutAlpha;
+            double swapInAlpha;
+        };
+
+        const VariantSpec variants[] = {
+            {"themis-sbm-o8-i1", 8.0, 1.0},
+            {"themis-sbm-o8-i0p5", 8.0, 0.5},
+            {"themis-sbm-o8-i0p25", 8.0, 0.25},
+            {"themis-sbm-o8-i0p125", 8.0, 0.125},
+            {"themis-sbm-o4-i1", 4.0, 1.0},
+            {"themis-sbm-o4-i0p5", 4.0, 0.5},
+            {"themis-sbm-o4-i0p25", 4.0, 0.25},
+            {"themis-sbm-o4-i0p125", 4.0, 0.125},
+            {"themis-sbm-o2-i1", 2.0, 1.0},
+            {"themis-sbm-o2-i0p5", 2.0, 0.5},
+            {"themis-sbm-o2-i0p25", 2.0, 0.25},
+            {"themis-sbm-o2-i0p125", 2.0, 0.125},
+        };
+
+        for (const auto& expected : variants)
+        {
+            TrafficManagerConfig config;
+            const bool configured = config.ConfigureThemisVariant(expected.name);
+            NS_TEST_ASSERT_MSG_EQ(configured, true, "Themis SBM name should be accepted");
+            NS_TEST_ASSERT_MSG_EQ(
+                static_cast<int>(config.bmPolicy),
+                static_cast<int>(TrafficManagerConfig::BufferManagerPolicy::THEMIS),
+                "Themis SBM name should select the Themis policy");
+            NS_TEST_ASSERT_MSG_EQ(static_cast<int>(config.bufferModel),
+                                  static_cast<int>(TrafficManagerConfig::BufferModel::DRAM_DIRECT),
+                                  "Themis SBM name should select direct DRAM buffering");
+            NS_TEST_ASSERT_MSG_EQ(static_cast<int>(config.admissionPolicy),
+                                  static_cast<int>(TrafficManagerConfig::AdmissionPolicy::HYBRID),
+                                  "Themis SBM name should select hybrid admission");
+            NS_TEST_ASSERT_MSG_EQ(static_cast<int>(config.themisVariant),
+                                  static_cast<int>(TrafficManagerConfig::ThemisVariant::PORTWISE),
+                                  "Themis SBM name should select portwise Themis");
+            NS_TEST_ASSERT_MSG_EQ(config.themisPortwiseSwapOutAlpha,
+                                  expected.swapOutAlpha,
+                                  "Themis SBM name should set swap-out alpha");
+            NS_TEST_ASSERT_MSG_EQ(config.themisPortwiseSwapInAlpha,
+                                  expected.swapInAlpha,
+                                  "Themis SBM name should set swap-in alpha");
+        }
+
+        TrafficManagerConfig customConfig;
+        const bool customConfigured =
+            customConfig.ConfigureThemisVariant("THEMIS-SBM-O12P5-I0P0625");
+        NS_TEST_ASSERT_MSG_EQ(customConfigured,
+                              true,
+                              "Themis SBM names should be case-insensitive");
+        NS_TEST_ASSERT_MSG_EQ(customConfig.themisPortwiseSwapOutAlpha,
+                              12.5,
+                              "Custom p-encoded swap-out alpha should be parsed");
+        NS_TEST_ASSERT_MSG_EQ(customConfig.themisPortwiseSwapInAlpha,
+                              0.0625,
+                              "Custom p-encoded swap-in alpha should be parsed");
+
+        TrafficManagerConfig legacyConfig;
+        const bool legacyConfigured = legacyConfig.ConfigureThemisVariant("THEMIS");
+        NS_TEST_ASSERT_MSG_EQ(legacyConfigured,
+                              true,
+                              "The legacy Themis name should remain case-insensitive");
+        NS_TEST_ASSERT_MSG_EQ(static_cast<int>(legacyConfig.themisVariant),
+                              static_cast<int>(TrafficManagerConfig::ThemisVariant::LEGACY),
+                              "The legacy Themis name should select the legacy policy");
+    }
+};
+
+class ThemisVariantNameRejectionTestCase : public TestCase
+{
+  public:
+    ThemisVariantNameRejectionTestCase()
+        : TestCase("Themis config rejects legacy and malformed SBM names without side effects")
+    {
+    }
+
+  private:
+    void DoRun() override
+    {
+        TrafficManagerConfig config;
+        config.bmPolicy = TrafficManagerConfig::BufferManagerPolicy::DT;
+        config.bufferModel = TrafficManagerConfig::BufferModel::SRAM_ONLY;
+        config.admissionPolicy = TrafficManagerConfig::AdmissionPolicy::SRAM_ONLY;
+        config.themisVariant = TrafficManagerConfig::ThemisVariant::PORTWISE;
+        config.themisPortwiseSwapOutAlpha = 17.0;
+        config.themisPortwiseSwapInAlpha = 3.0;
+
+        const std::vector<std::string> invalidNames = {
+            "themis-portwise",
+            "pw-o4-i0p125",
+            "themis-sbm-o4-i.125",
+            "themis-sbm-o+4-i0p125",
+            "themis-sbm-o4-i1e-1",
+            "themis-sbm-o4-i0p125-trailing",
+            "themis-sbm-o4-i",
+            "themis-sbm-o4p-i0p125",
+            "themis-sbm-o0-i0p125",
+            "themis-sbm-o4-i0",
+            "themis-sbm-o4-i4",
+            "themis-sbm-o1-i2",
+            std::string("themis-sbm-o") + std::string(400, '9') + "-i0p125",
+        };
+
+        for (const auto& name : invalidNames)
+        {
+            const bool configured = config.ConfigureThemisVariant(name);
+            NS_TEST_ASSERT_MSG_EQ(configured, false, "Invalid Themis name should be rejected");
+            NS_TEST_ASSERT_MSG_EQ(static_cast<int>(config.bmPolicy),
+                                  static_cast<int>(TrafficManagerConfig::BufferManagerPolicy::DT),
+                                  "Rejected Themis name must not change BM policy");
+            NS_TEST_ASSERT_MSG_EQ(static_cast<int>(config.bufferModel),
+                                  static_cast<int>(TrafficManagerConfig::BufferModel::SRAM_ONLY),
+                                  "Rejected Themis name must not change buffer model");
+            NS_TEST_ASSERT_MSG_EQ(
+                static_cast<int>(config.admissionPolicy),
+                static_cast<int>(TrafficManagerConfig::AdmissionPolicy::SRAM_ONLY),
+                "Rejected Themis name must not change admission policy");
+            NS_TEST_ASSERT_MSG_EQ(static_cast<int>(config.themisVariant),
+                                  static_cast<int>(TrafficManagerConfig::ThemisVariant::PORTWISE),
+                                  "Rejected Themis name must not change Themis variant");
+            NS_TEST_ASSERT_MSG_EQ(config.themisPortwiseSwapOutAlpha,
+                                  17.0,
+                                  "Rejected Themis name must not change swap-out alpha");
+            NS_TEST_ASSERT_MSG_EQ(config.themisPortwiseSwapInAlpha,
+                                  3.0,
+                                  "Rejected Themis name must not change swap-in alpha");
+        }
     }
 };
 
@@ -785,6 +932,7 @@ class ThemisSchedulerBlocksOnHeadReadbackTestCase : public TestCase
 
         Ptr<TrafficManager> tm = fixture.GetTrafficManager();
         Ptr<LeafNode> leaf = fixture.GetPortScheduler(0);
+        Ptr<ThemisVirtualOutputQueue> voq = fixture.GetVoq(0, 0);
         uint32_t credit = 4096;
         std::vector<Ptr<QueueDiscItem>> items;
         bool ok = tm->GetCreditScheduler(0)->Schedule(credit, items);
@@ -807,6 +955,15 @@ class ThemisSchedulerBlocksOnHeadReadbackTestCase : public TestCase
         NS_TEST_ASSERT_MSG_EQ(leaf->m_rrIndex,
                               0u,
                               "Round-robin scheduling should not advance past the blocked head VOQ");
+        NS_TEST_ASSERT_MSG_EQ(voq->GetNDramUniqueDequeuedPackets(),
+                              1u,
+                              "The first DRAM miss should count once");
+
+        uint32_t followUpCredit = 4096;
+        tm->CreditReceived(0, followUpCredit);
+        NS_TEST_ASSERT_MSG_EQ(voq->GetNDramUniqueDequeuedPackets(),
+                              1u,
+                              "Credit ignored by the blocked port must not recount the DRAM miss");
     }
 };
 
@@ -937,6 +1094,240 @@ class ThemisSwapInInflightHeadRequestUnblocksPortTestCase : public TestCase
     }
 };
 
+class ThemisHeadReadbackProtectsHeadFromOverflowTestCase : public TestCase
+{
+  public:
+    ThemisHeadReadbackProtectsHeadFromOverflowTestCase()
+        : TestCase("Themis protects a demand-readback head from incoming overflow drops")
+    {
+    }
+
+  private:
+    void DoRun() override
+    {
+        ThemisControlFixture fixture(TrafficManagerConfig::ThemisVariant::LEGACY, 1);
+        BundleData dramBundle = fixture.CreateBundle(10, {{128, 0, 0, 100}, {128, 0, 0, 1}}, false);
+        fixture.BufferDramBundleInVoqs(dramBundle);
+        Ptr<TrafficManager> tm = fixture.GetTrafficManager();
+        Ptr<QueueDiscItem> head = dramBundle.items.front();
+        Ptr<QueueDiscItem> other = dramBundle.items.back();
+
+        bool started = tm->RequestThemisHeadBundleRead(head);
+
+        NS_TEST_ASSERT_MSG_EQ(started, true, "The demand readback should start for the VOQ head");
+        auto inflight = tm->m_themisReadbackBundles.find(dramBundle.bundle->GetDramBundleId());
+        bool inflightFound = inflight != tm->m_themisReadbackBundles.end();
+        NS_TEST_ASSERT_MSG_EQ(inflightFound,
+                              true,
+                              "The demand readback should remain tracked until completion");
+        NS_TEST_ASSERT_MSG_EQ(inflight->second.protectedHeadItems.count(head),
+                              1u,
+                              "The demand-readback head should be recorded as protected");
+
+        tm->OnThemisBundleReadComplete(dramBundle.bundle, dramBundle.items);
+
+        NS_TEST_ASSERT_MSG_EQ(static_cast<int>(head->GetPacket()->GetLocation()),
+                              static_cast<int>(Packet::Location::SRAM),
+                              "The protected demand-readback head must survive SRAM overflow");
+        NS_TEST_ASSERT_MSG_EQ(
+            static_cast<int>(other->GetPacket()->GetLocation()),
+            static_cast<int>(Packet::Location::NOTINBUFFER),
+            "A better-ranked non-head item should be dropped to preserve the head");
+        NS_TEST_ASSERT_MSG_EQ(tm->GetNTotalSramBufferedPackets(),
+                              1u,
+                              "Only the protected head should be admitted to SRAM");
+        NS_TEST_ASSERT_MSG_EQ(tm->GetNTotalDramDroppedPackets(),
+                              1u,
+                              "The unprotected incoming item should count as a DRAM drop");
+    }
+};
+
+class ThemisLowWatermarkReadbackDoesNotProtectHeadTestCase : public TestCase
+{
+  public:
+    ThemisLowWatermarkReadbackDoesNotProtectHeadTestCase()
+        : TestCase("Themis low-watermark readback does not protect the VOQ head from overflow")
+    {
+    }
+
+  private:
+    void DoRun() override
+    {
+        ThemisControlFixture fixture(TrafficManagerConfig::ThemisVariant::LEGACY, 1);
+        BundleData dramBundle = fixture.CreateBundle(11, {{128, 0, 0, 100}, {128, 0, 0, 1}}, false);
+        fixture.BufferDramBundleInVoqs(dramBundle);
+        Ptr<TrafficManager> tm = fixture.GetTrafficManager();
+        Ptr<QueueDiscItem> head = dramBundle.items.front();
+        Ptr<QueueDiscItem> better = dramBundle.items.back();
+
+        tm->StartThemisSwapIn();
+
+        auto inflight = tm->m_themisReadbackBundles.find(dramBundle.bundle->GetDramBundleId());
+        bool inflightFound = inflight != tm->m_themisReadbackBundles.end();
+        NS_TEST_ASSERT_MSG_EQ(inflightFound,
+                              true,
+                              "The low-watermark readback should remain tracked until completion");
+        NS_TEST_ASSERT_MSG_EQ(inflight->second.protectedHeadItems.empty(),
+                              true,
+                              "Low-watermark readback should not record a protected head");
+
+        tm->OnThemisBundleReadComplete(dramBundle.bundle, dramBundle.items);
+
+        NS_TEST_ASSERT_MSG_EQ(
+            static_cast<int>(head->GetPacket()->GetLocation()),
+            static_cast<int>(Packet::Location::NOTINBUFFER),
+            "A low-watermark readback head may be selected as the overflow victim");
+        NS_TEST_ASSERT_MSG_EQ(static_cast<int>(better->GetPacket()->GetLocation()),
+                              static_cast<int>(Packet::Location::SRAM),
+                              "The better-ranked item should survive low-watermark overflow");
+        NS_TEST_ASSERT_MSG_EQ(tm->GetNTotalSramBufferedPackets(),
+                              1u,
+                              "Low-watermark readback should admit only the better-ranked item");
+        NS_TEST_ASSERT_MSG_EQ(
+            tm->GetNTotalDramDroppedPackets(),
+            1u,
+            "The dropped low-watermark incoming item should count as a DRAM drop");
+    }
+};
+
+class ThemisPendingHeadSurvivesLaterReadbackAndSwapOutTestCase : public TestCase
+{
+  public:
+    ThemisPendingHeadSurvivesLaterReadbackAndSwapOutTestCase()
+        : TestCase("Themis keeps a readback head protected until its actual dequeue")
+    {
+    }
+
+  private:
+    void DoRun() override
+    {
+        ThemisControlFixture fixture(TrafficManagerConfig::ThemisVariant::LEGACY, 1);
+        BundleData firstBundle = fixture.CreateBundle(12, {{256, 0, 0, 100}}, false);
+        fixture.BufferDramBundleInVoqs(firstBundle);
+        Ptr<TrafficManager> tm = fixture.GetTrafficManager();
+        Ptr<ThemisVirtualOutputQueue> voq = fixture.GetVoq(0, 0);
+        Ptr<QueueDiscItem> head = firstBundle.items.front();
+
+        uint32_t credit = 4096;
+        std::vector<Ptr<QueueDiscItem>> items;
+        NS_TEST_ASSERT_MSG_EQ(voq->Dequeue(credit, items),
+                              true,
+                              "The demand head should trigger its initial readback");
+        tm->OnThemisBundleReadComplete(firstBundle.bundle, firstBundle.items);
+
+        NS_TEST_ASSERT_MSG_EQ(tm->m_themisPendingHeadItems.count(head),
+                              1u,
+                              "The demand head should remain pending after readback");
+        NS_TEST_ASSERT_MSG_EQ(static_cast<int>(head->GetPacket()->GetLocation()),
+                              static_cast<int>(Packet::Location::SRAM),
+                              "The demand head should be in SRAM while waiting for dequeue");
+
+        BundleData laterBundle = fixture.CreateBundle(13, {{256, 0, 0, 1}}, false);
+        fixture.BufferDramBundleInVoqs(laterBundle);
+        bool started = tm->StartThemisBundleReadback(
+            laterBundle.bundle, TrafficManager::ThemisReadReason::LOW_WATERMARK_SWAP_IN, {});
+        NS_TEST_ASSERT_MSG_EQ(started, true, "A later bundle readback should start");
+        tm->OnThemisBundleReadComplete(laterBundle.bundle, laterBundle.items);
+
+        NS_TEST_ASSERT_MSG_EQ(static_cast<int>(head->GetPacket()->GetLocation()),
+                              static_cast<int>(Packet::Location::SRAM),
+                              "A later readback must not drop the pending demand head");
+        NS_TEST_ASSERT_MSG_EQ(
+            static_cast<int>(laterBundle.items.front()->GetPacket()->GetLocation()),
+            static_cast<int>(Packet::Location::NOTINBUFFER),
+            "The later incoming item should be dropped when the pending head occupies SRAM");
+        NS_TEST_ASSERT_MSG_EQ(tm->ShouldStartThemisSwapOut(),
+                              false,
+                              "Swap-out should not be considered when only the pending head is resident");
+
+        tm->StartThemisSwapOut();
+        NS_TEST_ASSERT_MSG_EQ(static_cast<int>(head->GetPacket()->GetLocation()),
+                              static_cast<int>(Packet::Location::SRAM),
+                              "Swap-out must skip the pending demand head");
+    }
+};
+
+class ThemisRepeatedHeadReadbackCountsOneDramObservationTestCase : public TestCase
+{
+  public:
+    ThemisRepeatedHeadReadbackCountsOneDramObservationTestCase()
+        : TestCase("Themis counts one DRAM observation when a head joins an inflight readback")
+    {
+    }
+
+  private:
+    void DoRun() override
+    {
+        ThemisControlFixture fixture;
+        BundleData dramBundle = fixture.CreateBundle(14, {{128, 0, 0, 10}}, false);
+        fixture.BufferDramBundleInVoqs(dramBundle);
+        Ptr<TrafficManager> tm = fixture.GetTrafficManager();
+        Ptr<ThemisVirtualOutputQueue> voq = fixture.GetVoq(0, 0);
+        Ptr<QueueDiscItem> head = dramBundle.items.front();
+
+        tm->StartThemisSwapIn();
+
+        uint32_t credit = 4096;
+        std::vector<Ptr<QueueDiscItem>> items;
+        NS_TEST_ASSERT_MSG_EQ(voq->Dequeue(credit, items),
+                              true,
+                              "A head joining an inflight prefetch should request readback");
+        NS_TEST_ASSERT_MSG_EQ(items.empty(),
+                              true,
+                              "The inflight readback sentinel should return no item");
+        NS_TEST_ASSERT_MSG_EQ(voq->GetNDramUniqueDequeuedPackets(),
+                              1u,
+                              "Joining an inflight readback should count one DRAM observation");
+        NS_TEST_ASSERT_MSG_EQ(tm->m_themisPendingHeadItems.count(head),
+                              1u,
+                              "The joined head should be tracked as pending");
+
+        credit = 4096;
+        items.clear();
+        NS_TEST_ASSERT_MSG_EQ(voq->Dequeue(credit, items),
+                              true,
+                              "A repeated request should still observe the inflight readback");
+        NS_TEST_ASSERT_MSG_EQ(voq->GetNDramUniqueDequeuedPackets(),
+                              1u,
+                              "Repeated requests for one head must not recount DRAM");
+    }
+};
+
+class ThemisSramHitRateUsesTotalSramDequeuesTestCase : public TestCase
+{
+  public:
+    ThemisSramHitRateUsesTotalSramDequeuesTestCase()
+        : TestCase("Themis SRAM hit rate uses actual SRAM dequeues as its denominator")
+    {
+    }
+
+  private:
+    void DoRun() override
+    {
+        ThemisControlFixture fixture;
+        Ptr<ThemisVirtualOutputQueue> voq = fixture.GetVoq(0, 0);
+
+        voq->m_stats.nSramUniqueDequeuedPackets = 100;
+        voq->m_stats.nDramUniqueDequeuedPackets = 20;
+        NS_TEST_ASSERT_MSG_EQ_TOL(voq->GetSramHitRate(),
+                                  0.8,
+                                  1e-12,
+                                  "100 SRAM dequeues and 20 DRAM observations should yield 0.8");
+
+        voq->m_stats.nSramUniqueDequeuedPackets = 0;
+        voq->m_stats.nDramUniqueDequeuedPackets = 0;
+        NS_TEST_ASSERT_MSG_EQ(std::isnan(voq->GetSramHitRate()),
+                              true,
+                              "Themis hit rate should be NaN without an actual SRAM dequeue");
+
+        voq->m_stats.nSramUniqueDequeuedPackets = 10;
+        voq->m_stats.nDramUniqueDequeuedPackets = 11;
+        NS_TEST_ASSERT_MSG_EQ(std::isnan(voq->GetSramHitRate()),
+                              true,
+                              "Themis hit rate should be NaN while DRAM observations exceed SRAM dequeues");
+    }
+};
+
 class ThemisUniqueSramDequeueCountsUidOnceTestCase : public TestCase
 {
   public:
@@ -964,14 +1355,18 @@ class ThemisUniqueSramDequeueCountsUidOnceTestCase : public TestCase
         NS_TEST_ASSERT_MSG_EQ(voq->GetNDramUniqueDequeuedPackets(),
                               0u,
                               "A directly dequeued SRAM packet should not count on the DRAM side");
+        NS_TEST_ASSERT_MSG_EQ_TOL(voq->GetSramHitRate(),
+                                  1.0,
+                                  1e-12,
+                                  "A directly dequeued SRAM packet should have a 1.0 hit rate");
     }
 };
 
-class ThemisUniqueDramObservationWinsOverLaterSramDequeueTestCase : public TestCase
+class ThemisDramMissThenSramHitCountsBothTestCase : public TestCase
 {
   public:
-    ThemisUniqueDramObservationWinsOverLaterSramDequeueTestCase()
-        : TestCase("Themis counts a packet by its first DRAM dequeue observation and does not recount it after readback")
+    ThemisDramMissThenSramHitCountsBothTestCase()
+        : TestCase("Themis counts a DRAM miss and the later SRAM hit")
     {
     }
 
@@ -989,12 +1384,18 @@ class ThemisUniqueDramObservationWinsOverLaterSramDequeueTestCase : public TestC
 
         NS_TEST_ASSERT_MSG_EQ(blocked, true, "The DRAM queue head should trigger a readback sentinel");
         NS_TEST_ASSERT_MSG_EQ(items.empty(), true, "The DRAM sentinel should not return dequeued items yet");
+        NS_TEST_ASSERT_MSG_EQ(voq->GetNTotalDequeuedPackets(),
+                              0u,
+                              "The DRAM sentinel should not count as an actual packet dequeue");
         NS_TEST_ASSERT_MSG_EQ(voq->GetNSramUniqueDequeuedPackets(),
                               0u,
-                              "A packet first seen in DRAM should not be counted as an SRAM dequeue");
+                              "The DRAM miss should not count as an SRAM hit");
         NS_TEST_ASSERT_MSG_EQ(voq->GetNDramUniqueDequeuedPackets(),
                               1u,
-                              "A packet first seen in DRAM should count once on the DRAM side");
+                              "The first DRAM miss should count once");
+        NS_TEST_ASSERT_MSG_EQ(std::isnan(voq->GetSramHitRate()),
+                              true,
+                              "The in-flight DRAM miss should not produce a hit rate yet");
 
         fixture.GetTrafficManager()->OnThemisBundleReadComplete(dramBundle.bundle, dramBundle.items);
 
@@ -1005,11 +1406,120 @@ class ThemisUniqueDramObservationWinsOverLaterSramDequeueTestCase : public TestC
         NS_TEST_ASSERT_MSG_EQ(ok, true, "The read back packet should dequeue successfully from SRAM");
         NS_TEST_ASSERT_MSG_EQ(items.size(), 1u, "The read back packet should return as one dequeued item");
         NS_TEST_ASSERT_MSG_EQ(voq->GetNSramUniqueDequeuedPackets(),
-                              0u,
-                              "The same UID should not be recounted on the SRAM side after readback");
+                              1u,
+                              "The credit after readback should count as an SRAM hit");
         NS_TEST_ASSERT_MSG_EQ(voq->GetNDramUniqueDequeuedPackets(),
                               1u,
-                              "The first DRAM observation should remain the only unique dequeue count for that UID");
+                              "The original DRAM miss should remain counted once");
+        NS_TEST_ASSERT_MSG_EQ(voq->GetNTotalDequeuedPackets(),
+                              1u,
+                              "Only the actual SRAM removal should count as a packet dequeue");
+        NS_TEST_ASSERT_MSG_EQ_TOL(voq->GetSramHitRate(),
+                                  0.0,
+                                  1e-12,
+                                  "One DRAM miss followed by one SRAM dequeue should have a 0.0 hit rate");
+    }
+};
+
+class ThemisLowWatermarkReadbackCountsAsSramDequeueTestCase : public TestCase
+{
+  public:
+    ThemisLowWatermarkReadbackCountsAsSramDequeueTestCase()
+        : TestCase("Themis classifies low-watermark-prefetched items at SRAM credit dequeue")
+    {
+    }
+
+  private:
+    void DoRun() override
+    {
+        ThemisControlFixture fixture;
+        BundleData dramBundle = fixture.CreateBundle(33, {{128, 0, 0, 10}, {128, 0, 0, 20}}, false);
+        fixture.BufferDramBundleInVoqs(dramBundle);
+        Ptr<TrafficManager> tm = fixture.GetTrafficManager();
+        Ptr<ThemisVirtualOutputQueue> voq = fixture.GetVoq(0, 0);
+
+        tm->StartThemisSwapIn();
+        tm->OnThemisBundleReadComplete(dramBundle.bundle, dramBundle.items);
+
+        NS_TEST_ASSERT_MSG_EQ(voq->GetNDramUniqueDequeuedPackets(),
+                              0u,
+                              "Low-watermark readback should not count as a DRAM credit dequeue");
+
+        uint32_t credit = 4096;
+        std::vector<Ptr<QueueDiscItem>> items;
+        bool ok = voq->Dequeue(credit, items);
+
+        NS_TEST_ASSERT_MSG_EQ(ok, true, "The first prefetched packet should dequeue");
+        NS_TEST_ASSERT_MSG_EQ(voq->GetNSramUniqueDequeuedPackets(),
+                              1u,
+                              "Credit should classify the prefetched packet as an SRAM dequeue");
+        NS_TEST_ASSERT_MSG_EQ(voq->GetNDramUniqueDequeuedPackets(),
+                              0u,
+                              "Low-watermark history must not classify the packet as DRAM");
+
+        credit = 4096;
+        items.clear();
+        ok = voq->Dequeue(credit, items);
+
+        NS_TEST_ASSERT_MSG_EQ(ok, true, "The second prefetched packet should dequeue");
+        NS_TEST_ASSERT_MSG_EQ(voq->GetNSramUniqueDequeuedPackets(),
+                              2u,
+                              "Both prefetched packets should count as SRAM credit dequeues");
+        NS_TEST_ASSERT_MSG_EQ(voq->GetNDramUniqueDequeuedPackets(),
+                              0u,
+                              "No credit operation selected a DRAM head");
+        NS_TEST_ASSERT_MSG_EQ(voq->GetNTotalDequeuedPackets(),
+                              2u,
+                              "Both prefetched packets should count as actual dequeues");
+        NS_TEST_ASSERT_MSG_EQ_TOL(voq->GetSramHitRate(),
+                                  1.0,
+                                  1e-12,
+                                  "Low-watermark-prefetched packets should have a 1.0 hit rate");
+    }
+};
+
+class ThemisHeadReadbackDropKeepsDramCreditCountTestCase : public TestCase
+{
+  public:
+    ThemisHeadReadbackDropKeepsDramCreditCountTestCase()
+        : TestCase("Themis counts a DRAM head when credit triggers its readback")
+    {
+    }
+
+  private:
+    void DoRun() override
+    {
+        ThemisControlFixture fixture;
+        BundleData dramBundle = fixture.CreateBundle(34, {{128, 0, 0, 10}}, false);
+        fixture.BufferDramBundleInVoqs(dramBundle);
+        Ptr<TrafficManager> tm = fixture.GetTrafficManager();
+        Ptr<ThemisVirtualOutputQueue> voq = fixture.GetVoq(0, 0);
+
+        uint32_t credit = 4096;
+        std::vector<Ptr<QueueDiscItem>> items;
+        bool blocked = voq->Dequeue(credit, items);
+
+        NS_TEST_ASSERT_MSG_EQ(blocked, true, "The DRAM head should trigger readback");
+        NS_TEST_ASSERT_MSG_EQ(items.empty(), true, "The readback sentinel should return no item");
+        NS_TEST_ASSERT_MSG_EQ(voq->GetNDramUniqueDequeuedPackets(),
+                              1u,
+                              "The DRAM count should advance when credit selects the DRAM head");
+
+        tm->OnThemisBundleReadComplete(dramBundle.bundle, dramBundle.items);
+        tm->DropThemisBufferedSramItem(dramBundle.items.front());
+
+        NS_TEST_ASSERT_MSG_EQ(voq->GetNDramUniqueDequeuedPackets(),
+                              1u,
+                              "A later drop must not roll back the credit-triggered DRAM count");
+        NS_TEST_ASSERT_MSG_EQ(voq->GetNSramUniqueDequeuedPackets(),
+                              0u,
+                              "The read-back packet was never selected by credit from SRAM");
+        NS_TEST_ASSERT_MSG_EQ(voq->GetNTotalDequeuedPackets(),
+                              0u,
+                              "The readback sentinel is not an actual packet removal");
+        NS_TEST_ASSERT_MSG_EQ(std::isnan(voq->GetSramHitRate()),
+                              true,
+                              "A DRAM miss without an SRAM dequeue has no valid hit rate");
     }
 };
 
@@ -1026,6 +1536,7 @@ class ThemisUniqueDequeueCountsIgnoreFailedAttemptsAndTrackDistinctUidsTestCase
     void DoRun() override
     {
         ThemisControlFixture fixture;
+        Ptr<TrafficManager> tm = fixture.GetTrafficManager();
         Ptr<ThemisVirtualOutputQueue> voq = fixture.GetVoq(0, 0);
         fixture.BufferSramItemInVoq(fixture.CreateSramItem(128, 0, 0, 10));
 
@@ -1068,12 +1579,27 @@ class ThemisUniqueDequeueCountsIgnoreFailedAttemptsAndTrackDistinctUidsTestCase
                               1u,
                               "A distinct UID first seen in DRAM should add one DRAM unique dequeue");
 
-        double prob = static_cast<double>(voq->GetNSramUniqueDequeuedPackets()) /
-                      (voq->GetNSramUniqueDequeuedPackets() +
-                       voq->GetNDramUniqueDequeuedPackets());
-        NS_TEST_ASSERT_MSG_EQ(prob,
-                              0.5,
-                              "One unique SRAM dequeue and one unique DRAM dequeue should yield a 0.5 SRAM probability");
+        NS_TEST_ASSERT_MSG_EQ_TOL(voq->GetSramHitRate(),
+                                  0.0,
+                                  1e-12,
+                                  "One actual SRAM dequeue and one in-flight DRAM miss should yield 0.0");
+
+        tm->OnThemisBundleReadComplete(dramBundle.bundle, dramBundle.items);
+        credit = 4096;
+        items.clear();
+        ok = voq->Dequeue(credit, items);
+
+        NS_TEST_ASSERT_MSG_EQ(ok, true, "The readback packet should eventually dequeue from SRAM");
+        NS_TEST_ASSERT_MSG_EQ(voq->GetNSramUniqueDequeuedPackets(),
+                              2u,
+                              "The readback packet should add one actual SRAM dequeue");
+        NS_TEST_ASSERT_MSG_EQ(voq->GetNDramUniqueDequeuedPackets(),
+                              1u,
+                              "The readback packet should retain its one DRAM observation");
+        NS_TEST_ASSERT_MSG_EQ_TOL(voq->GetSramHitRate(),
+                                  0.5,
+                                  1e-12,
+                                  "Two actual SRAM dequeues and one DRAM observation should yield 0.5");
     }
 };
 
@@ -1296,6 +1822,8 @@ static class ThemisControlTestSuite : public TestSuite
         : TestSuite("themis-control", UNIT)
     {
         AddTestCase(new ThemisLegacyVariantIsDefaultTestCase(), TestCase::QUICK);
+        AddTestCase(new ThemisVariantNameConfigurationTestCase(), TestCase::QUICK);
+        AddTestCase(new ThemisVariantNameRejectionTestCase(), TestCase::QUICK);
         AddTestCase(new ThemisPortwiseThresholdAggregatesTrafficClassesTestCase(), TestCase::QUICK);
         AddTestCase(new ThemisPortwiseSwapOutSelectsTriggeredPortTestCase(), TestCase::QUICK);
         AddTestCase(new ThemisPortwiseSwapInSelectsLocalMinimumRankTestCase(), TestCase::QUICK);
@@ -1308,9 +1836,17 @@ static class ThemisControlTestSuite : public TestSuite
         AddTestCase(new ThemisSwapInInflightHeadRequestUnblocksPortTestCase(), TestCase::QUICK);
         AddTestCase(new ThemisSwapInPrefersClosedBundleTestCase(), TestCase::QUICK);
         AddTestCase(new ThemisSwapInFallsBackToOpenBundleTestCase(), TestCase::QUICK);
-        AddTestCase(new ThemisUniqueSramDequeueCountsUidOnceTestCase(), TestCase::QUICK);
-        AddTestCase(new ThemisUniqueDramObservationWinsOverLaterSramDequeueTestCase(),
+        AddTestCase(new ThemisHeadReadbackProtectsHeadFromOverflowTestCase(), TestCase::QUICK);
+        AddTestCase(new ThemisLowWatermarkReadbackDoesNotProtectHeadTestCase(), TestCase::QUICK);
+        AddTestCase(new ThemisPendingHeadSurvivesLaterReadbackAndSwapOutTestCase(),
                     TestCase::QUICK);
+        AddTestCase(new ThemisRepeatedHeadReadbackCountsOneDramObservationTestCase(),
+                    TestCase::QUICK);
+        AddTestCase(new ThemisSramHitRateUsesTotalSramDequeuesTestCase(), TestCase::QUICK);
+        AddTestCase(new ThemisUniqueSramDequeueCountsUidOnceTestCase(), TestCase::QUICK);
+        AddTestCase(new ThemisDramMissThenSramHitCountsBothTestCase(), TestCase::QUICK);
+        AddTestCase(new ThemisLowWatermarkReadbackCountsAsSramDequeueTestCase(), TestCase::QUICK);
+        AddTestCase(new ThemisHeadReadbackDropKeepsDramCreditCountTestCase(), TestCase::QUICK);
         AddTestCase(new ThemisUniqueDequeueCountsIgnoreFailedAttemptsAndTrackDistinctUidsTestCase(),
                     TestCase::QUICK);
         AddTestCase(new ThemisAdmissionDropsWhenOpenBundleCannotFitAndNoFreeBundleTestCase(),

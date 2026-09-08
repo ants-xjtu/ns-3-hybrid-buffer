@@ -10,7 +10,8 @@ and keeps plotting out of the worker processes.
 One process worker owns one ``(BM, load)`` pair.  Workers only read input and
 return pickle-friendly records; the coordinator sorts all records and is the
 only process that writes CSV files.  That makes repeated runs byte stable even
-when worker completion order changes.
+when worker completion order changes.  Unified output writes load-local CSVs
+below ``by-load/<load>/`` and a merged ``across-load/bm-summary.csv``.
 """
 
 from __future__ import annotations
@@ -18,18 +19,35 @@ from __future__ import annotations
 import argparse
 import csv
 import logging
+import math
 import os
 import re
 import shlex
+import sys
 import xml.etree.ElementTree as ET
 from concurrent.futures import ProcessPoolExecutor, as_completed
 from pathlib import Path
 from typing import Any, Iterable, NamedTuple
 
 
+SCRIPT_DIR = Path(__file__).resolve().parent
+if str(SCRIPT_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPT_DIR))
+
+from voq_hit_rate_summary import (  # noqa: E402
+    SUMMARY_FIELDS as HIT_RATE_SUMMARY_FIELDS,
+    VOQ_FIELDS as HIT_RATE_VOQ_FIELDS,
+    read_voq_hit_rates,
+    summarize_hit_rates,
+)
+
+
 LOGGER = logging.getLogger("traffic_matrix_summary_data")
 DEFAULT_PARALLEL = 2
 FLOW_CSV_NAME = "generated-traffic-flows.csv"
+LAYOUT_LEGACY = "legacy"
+LAYOUT_UNIFIED = "unified"
+LAYOUTS = (LAYOUT_LEGACY, LAYOUT_UNIFIED)
 
 # Keep these columns compatible with plot_traffic_matrix_summary.py.  The
 # additional load/source columns are useful when a per-load directory is
@@ -62,10 +80,12 @@ SUMMARY_FIELDS = (
     "peak_dram_buffered_bytes",
     "peak_total_buffered_bytes",
     "peak_wcache_bytes",
+    *HIT_RATE_SUMMARY_FIELDS,
 )
 EPOCH_FIELDS = SUMMARY_FIELDS
 USAGE_FIELDS = ("bm", "usage_key", "time", "value")
 VOQ_FIELDS = ("bm", "time", "congested_voq_count")
+VOQ_HIT_RATE_FIELDS = ("bm", "run_name", "epoch_label", *HIT_RATE_VOQ_FIELDS)
 FLOW_CDF_FIELDS = ("flow_size_bytes", "cdf_percent")
 FLOW_SUMMARY_FIELDS = (
     "rate_load",
@@ -96,8 +116,22 @@ HOTSPOT_FIELDS = (
 )
 
 # The canonical BM list is intentionally only a discovery aid.  Unknown BM
-# names are still accepted when they are explicitly requested or present on
-# disk; the simulation runner owns BM validation.
+# names are still accepted when explicitly requested; the simulation runner
+# owns general BM validation.  Removed Themis aliases are rejected explicitly.
+THEMIS_VARIANT_BMS = (
+    "themis-sbm-o8-i1",
+    "themis-sbm-o8-i0p5",
+    "themis-sbm-o8-i0p25",
+    "themis-sbm-o8-i0p125",
+    "themis-sbm-o4-i1",
+    "themis-sbm-o4-i0p5",
+    "themis-sbm-o4-i0p25",
+    "themis-sbm-o4-i0p125",
+    "themis-sbm-o2-i1",
+    "themis-sbm-o2-i0p5",
+    "themis-sbm-o2-i0p25",
+    "themis-sbm-o2-i0p125",
+)
 KNOWN_BMS = (
     "bbm",
     "bbm-bandwidth-agnostic",
@@ -112,7 +146,7 @@ KNOWN_BMS = (
     "occamy",
     "pushout",
     "themis",
-    "themis-portwise",
+    *THEMIS_VARIANT_BMS,
 )
 BM_ALIASES = {name.lower(): name.lower() for name in KNOWN_BMS}
 BM_ALIASES.update(
@@ -125,7 +159,14 @@ BM_ALIASES.update(
         "dt-sram": "dt-sram",
     }
 )
-SWEEP_CASE_RE = re.compile(r"^pw-o[0-9]+(?:p[0-9]+)?-i[0-9]+(?:p[0-9]+)?$", re.IGNORECASE)
+THEMIS_VARIANT_RE = re.compile(
+    r"^themis-sbm-o[0-9]+(?:p[0-9]+)?-i[0-9]+(?:p[0-9]+)?$",
+    re.IGNORECASE,
+)
+REMOVED_THEMIS_NAME_RE = re.compile(
+    r"^(?:themis-portwise|pw-o[0-9]+(?:p[0-9]+)?-i[0-9]+(?:p[0-9]+)?)$",
+    re.IGNORECASE,
+)
 
 LOAD_RE = re.compile(
     r"^(?P<rate>[0-9]+(?:\.[0-9]+)?)G-(?P<load>[0-9]+(?:\.[0-9]+)?)%(?:-.+)?$",
@@ -188,6 +229,7 @@ class RunResult(NamedTuple):
     voq_rows: list[dict[str, Any]]
     flow_csvs: tuple[str, ...]
     matrix_paths: tuple[str, ...]
+    hit_rate_rows: tuple[dict[str, Any], ...] = ()
 
 
 class TaskResult(NamedTuple):
@@ -202,6 +244,7 @@ class TaskResult(NamedTuple):
     voq_rows: list[dict[str, Any]]
     flow_csvs: tuple[str, ...]
     matrix_paths: tuple[str, ...]
+    hit_rate_rows: tuple[dict[str, Any], ...] = ()
 
 
 class MatrixRecord(NamedTuple):
@@ -228,7 +271,14 @@ def _flatten_bm_values(values: Iterable[Any] | None) -> list[str]:
             flattened.extend(_flatten_bm_values(value))
         else:
             flattened.extend(str(value).replace(",", " ").split())
-    return [_canonical_bm(value) for value in flattened if value.strip()]
+    normalized = [_canonical_bm(value) for value in flattened if value.strip()]
+    removed = [value for value in normalized if REMOVED_THEMIS_NAME_RE.fullmatch(value)]
+    if removed:
+        raise ValueError(
+            "legacy Themis BM names are not supported; use canonical "
+            "themis-sbm-o<swap-out>-i<swap-in> names: " + ", ".join(removed)
+        )
+    return normalized
 
 
 def _normalise_bms(values: Iterable[Any] | None, results_root: Path) -> list[str]:
@@ -242,7 +292,7 @@ def _normalise_bms(values: Iterable[Any] | None, results_root: Path) -> list[str
         if not path.is_dir():
             continue
         canonical = _canonical_bm(path.name)
-        if canonical in KNOWN_BMS or SWEEP_CASE_RE.fullmatch(path.name):
+        if canonical in KNOWN_BMS or THEMIS_VARIANT_RE.fullmatch(path.name):
             discovered.add(canonical)
     return sorted(discovered)
 
@@ -454,6 +504,7 @@ def _infer_test_name(run_dir: Path, explicit: str | None) -> str:
     prefixes = (
         ("flow-monitor-", ".xml"),
         ("tm-stats-", ".csv"),
+        ("voq-stats-", ".csv"),
         ("wcache-usage-", ".csv"),
         ("wbuffer-usage-", ".csv"),
     )
@@ -595,7 +646,7 @@ def _base_row(task: RunTask, epoch_label: str, run_dir: Path, status: str) -> di
         source_text = source_path.read_text(encoding="utf-8").strip()
         if source_text:
             source = Path(source_text).name
-    return {
+    row = {
         "bm": task.bm,
         "load": task.load,
         "load_label": task.load_label,
@@ -624,6 +675,8 @@ def _base_row(task: RunTask, epoch_label: str, run_dir: Path, status: str) -> di
         "peak_total_buffered_bytes": 0.0,
         "peak_wcache_bytes": 0.0,
     }
+    row.update(summarize_hit_rates((), task.bm))
+    return row
 
 
 def _summarize_run(task: RunTask, run_dir: Path, index: int) -> RunResult:
@@ -681,6 +734,19 @@ def _summarize_run(task: RunTask, run_dir: Path, index: int) -> RunResult:
             for time_value, value in total_series
         )
 
+    hit_rate_source_rows = read_voq_hit_rates(run_dir, test_name, task.bm)
+    row.update(summarize_hit_rates(hit_rate_source_rows, task.bm))
+    run_name = test_name or run_dir.name
+    hit_rate_rows = tuple(
+        {
+            "bm": task.bm,
+            "run_name": run_name,
+            "epoch_label": epoch_label,
+            **source_row,
+        }
+        for source_row in hit_rate_source_rows
+    )
+
     usage_path = _find_usage(run_dir, test_name)
     if usage_path is not None:
         usage_source = _read_csv(usage_path)
@@ -727,7 +793,7 @@ def _summarize_run(task: RunTask, run_dir: Path, index: int) -> RunResult:
             if path.is_file() and path.name in {"input-matrix.txt", "sampled-matrix.txt", "matrix.txt"}
         )
     )
-    return RunResult(row, usage_rows, voq_rows, flow_csvs, matrix_paths)
+    return RunResult(row, usage_rows, voq_rows, flow_csvs, matrix_paths, hit_rate_rows)
 
 
 def _aggregate_rows(task: RunTask, rows: list[dict[str, Any]]) -> dict[str, Any]:
@@ -745,6 +811,29 @@ def _aggregate_rows(task: RunTask, rows: list[dict[str, Any]]) -> dict[str, Any]
     result["sampled_epochs"] = " ".join(sorted(sampled))
     result["status"] = "OK" if all(str(row.get("status", "OK")) == "OK" for row in rows) else "PARTIAL"
     return result
+
+
+def _aggregate_hit_rates(task: RunTask, run_results: list[RunResult]) -> dict[str, Any]:
+    """Aggregate epoch counters without averaging their percentages."""
+
+    all_rows = [row for result in run_results for row in result.hit_rate_rows]
+    summary = summarize_hit_rates(all_rows, task.bm)
+    summary["observed_voq_count"] = len(
+        {
+            (row.get("port", ""), row.get("priority", ""))
+            for row in all_rows
+        }
+    )
+    run_statuses = [
+        str(result.row.get("hit_rate_status", "missing"))
+        for result in run_results
+    ]
+    if all_rows and any(status in {"missing", "missing_columns"} for status in run_statuses):
+        # Keep any available counters for diagnostics, but do not present a
+        # partial epoch set as a complete 100% (or otherwise valid) result.
+        summary["sram_hit_rate"] = math.nan
+        summary["hit_rate_status"] = "missing_columns"
+    return summary
 
 
 def _aggregate_usage(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -789,6 +878,13 @@ def _worker(task: RunTask) -> TaskResult:
         for index, run_dir in enumerate(task.run_dirs)
     ]
     epoch_rows = [result.row for result in run_results]
+    hit_rate_rows = tuple(
+        row
+        for result in run_results
+        for row in result.hit_rate_rows
+    )
+    summary_row = _aggregate_rows(task, epoch_rows)
+    summary_row.update(_aggregate_hit_rates(task, run_results))
     flow_csvs = tuple(sorted({path for result in run_results for path in result.flow_csvs}))
     matrix_paths = tuple(sorted({path for result in run_results for path in result.matrix_paths}))
     if task.manifest_entries:
@@ -799,12 +895,13 @@ def _worker(task: RunTask) -> TaskResult:
         task.load_label,
         task.load,
         task.bm,
-        _aggregate_rows(task, epoch_rows),
+        summary_row,
         epoch_rows,
         _aggregate_usage([row for result in run_results for row in result.usage_rows]),
         _aggregate_voq([row for result in run_results for row in result.voq_rows]),
         flow_csvs,
         matrix_paths,
+        hit_rate_rows,
     )
 
 
@@ -1203,6 +1300,17 @@ def _write_load_outputs(
         key=lambda row: (str(row["bm"]), float(row["time"])),
     )
     _write_csv_atomic(load_dir / "congested-voq-timeseries.csv", VOQ_FIELDS, voq_rows)
+    hit_rate_rows = sorted(
+        (row for result in ordered for row in result.hit_rate_rows),
+        key=lambda row: (
+            str(row.get("bm", "")),
+            str(row.get("run_name", "")),
+            str(row.get("epoch_label", "")),
+            int(row.get("port", 0)),
+            int(row.get("priority", 0)),
+        ),
+    )
+    _write_csv_atomic(load_dir / "voq-hit-rate-summary.csv", VOQ_HIT_RATE_FIELDS, hit_rate_rows)
 
     ordered_sizes = sorted(flow_sizes)
     cdf_rows = [
@@ -1274,12 +1382,32 @@ def _task_label(task: RunTask) -> str:
     return f"load={shlex.quote(task.load_label)} bm={shlex.quote(task.bm)}"
 
 
+def _load_output_sort_key(label: str) -> tuple[float, str]:
+    parsed = _parse_load_dir_name(label)
+    return (parsed[1], parsed[0]) if parsed is not None else (float("inf"), label)
+
+
+def _write_across_load_summary(
+    output_dir: Path,
+    results_by_load: dict[str, list[TaskResult]],
+) -> None:
+    """Write one stable BM summary containing every processed load."""
+
+    rows = [
+        result.summary_row
+        for load_label in sorted(results_by_load, key=_load_output_sort_key)
+        for result in sorted(results_by_load[load_label], key=lambda value: value.bm)
+    ]
+    _write_csv_atomic(output_dir / "across-load" / "bm-summary.csv", SUMMARY_FIELDS, rows)
+
+
 def run_data_stage(
     results_root: Path,
     output_dir: Path,
     bms: Iterable[Any] | None = None,
     test_name: str | None = None,
     parallel: int = DEFAULT_PARALLEL,
+    layout: str = LAYOUT_LEGACY,
 ) -> int:
     """Process one kind root and return a shell-style status code."""
 
@@ -1287,6 +1415,9 @@ def run_data_stage(
     output_dir = Path(output_dir)
     if parallel <= 0:
         raise ValueError("parallel must be positive")
+    if layout not in LAYOUTS:
+        raise ValueError(f"layout must be one of: {', '.join(LAYOUTS)}")
+    per_load_output_dir = output_dir / "by-load" if layout == LAYOUT_UNIFIED else output_dir
     tasks = discover_tasks(results_root, bms, test_name)
     if not tasks:
         print(
@@ -1327,16 +1458,12 @@ def run_data_stage(
             )
     merge_failures = 0
 
-    def load_output_key(label: str) -> tuple[float, str]:
-        parsed = _parse_load_dir_name(label)
-        return (parsed[1], parsed[0]) if parsed is not None else (float("inf"), label)
-
-    for load_label in sorted(results_by_load, key=load_output_key):
+    for load_label in sorted(results_by_load, key=_load_output_sort_key):
         if load_label in failed_loads:
             continue
         try:
             _write_load_outputs(
-                output_dir,
+                per_load_output_dir,
                 results_by_load[load_label],
                 manifest_by_load,
                 results_root,
@@ -1360,6 +1487,8 @@ def run_data_stage(
             flush=True,
         )
         return 1
+    if layout == LAYOUT_UNIFIED:
+        _write_across_load_summary(output_dir, results_by_load)
     print(
         f"[data-summary] status=done tasks={len(tasks)} loads={len(results_by_load)} "
         f"output={shlex.quote(str(output_dir))}",
@@ -1381,6 +1510,22 @@ def build_parser() -> argparse.ArgumentParser:
         help="BM names; repeat --bm or provide several names after one flag (commas are accepted).",
     )
     parser.add_argument("--parallel", type=int, default=DEFAULT_PARALLEL)
+    parser.add_argument(
+        "--layout",
+        choices=LAYOUTS,
+        default=LAYOUT_LEGACY,
+        help=(
+            "Output layout: legacy writes <output-dir>/<load>; unified writes "
+            "by-load/<load> and across-load/bm-summary.csv"
+        ),
+    )
+    parser.add_argument(
+        "--unified-layout",
+        dest="layout",
+        action="store_const",
+        const=LAYOUT_UNIFIED,
+        help="Shortcut for --layout unified",
+    )
     parser.add_argument("--log-level", choices=("DEBUG", "INFO", "WARNING", "ERROR"), default="INFO")
     return parser
 
@@ -1403,6 +1548,7 @@ def main(argv: list[str] | None = None) -> int:
             args.bm,
             args.test_name,
             args.parallel,
+            args.layout,
         )
     except Exception as exc:  # noqa: BLE001 - CLI returns a stable non-zero status
         message = str(exc).replace("\n", " ")

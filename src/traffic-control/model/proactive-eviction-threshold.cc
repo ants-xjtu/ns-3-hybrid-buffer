@@ -47,7 +47,7 @@ CalculateProactiveDTEvictAlpha(uint32_t encodedWeight)
     {
         return 1.0 / 4;
     }
-    if (encodedWeight < 96 && encodedWeight >= 32)
+    if (encodedWeight < 80 && encodedWeight >= 32)
     {
         return 1.0 / 2;
     }

@@ -13,12 +13,12 @@ the data stage, for example::
 The renderer never discovers simulator run directories and never writes CSV
 files.  Matplotlib work is performed in bounded worker processes.  A worker
 for a load renders every matrix epoch serially; independent loads, metrics,
-and ablation pairs are independent tasks.
+and ablation comparison groups are independent tasks.
 
 The command accepts either ``--stage NAME`` or the stage flags used by the
 backbone runners.  The supported stages are ``flow-size-cdf``, ``heatmap``
-(including hotspot output), ``drop-rate-by-bm``, ``across-load``,
-``ablation-groups``, and ``ablation-stacked-area``.
+(including hotspot output), ``drop-rate-by-bm``, ``across-load``, and
+``ablation-comparisons``.
 """
 
 from __future__ import annotations
@@ -49,13 +49,26 @@ DEFAULT_SCENARIO = "traffic-matrix"
 # Keep this metadata in lockstep with plot_traffic_matrix_summary.py.  It is
 # intentionally kept import-free in the coordinator so importing this stage
 # does not initialise pyplot before a worker starts.
+THEMIS_VARIANT_BMS = (
+    "themis-sbm-o8-i1",
+    "themis-sbm-o8-i0p5",
+    "themis-sbm-o8-i0p25",
+    "themis-sbm-o8-i0p125",
+    "themis-sbm-o4-i1",
+    "themis-sbm-o4-i0p5",
+    "themis-sbm-o4-i0p25",
+    "themis-sbm-o4-i0p125",
+    "themis-sbm-o2-i1",
+    "themis-sbm-o2-i0p5",
+    "themis-sbm-o2-i0p25",
+    "themis-sbm-o2-i0p125",
+)
 BMS = (
     "dt",
     "bbm",
     "occamy",
     "pushout",
     "themis",
-    "themis-portwise",
     "dt-sram",
     "dt-spill",
     "dt-bandwidth-aware",
@@ -63,8 +76,12 @@ BMS = (
     "bbm-reactive",
     "bbm-pushout",
     "bbm-bandwidth-agnostic",
+    *THEMIS_VARIANT_BMS,
 )
-SWEEP_CASE_RE = re.compile(r"^pw-o[0-9]+(?:p[0-9]+)?-i[0-9]+(?:p[0-9]+)?$", re.IGNORECASE)
+THEMIS_VARIANT_RE = re.compile(
+    r"^themis-sbm-o[0-9]+(?:p[0-9]+)?-i[0-9]+(?:p[0-9]+)?$",
+    re.IGNORECASE,
+)
 
 SUMMARY_PLOTS = (
     {
@@ -164,8 +181,7 @@ STAGES = (
     # Keep a descriptive alias for callers that name the stage by its scope.
     "per-load-drop-rate",
     "across-load",
-    "ablation-groups",
-    "ablation-stacked-area",
+    "ablation-comparisons",
 )
 
 
@@ -187,10 +203,12 @@ def parse_bm_filter(value: str | Sequence[str] | None) -> list[str]:
     if not requested:
         raise ValueError("--bm must list at least one BM")
     normalized = [item.lower() for item in requested]
-    invalid = [bm for bm in normalized if bm not in BMS and not SWEEP_CASE_RE.fullmatch(bm)]
+    invalid = [
+        bm for bm in normalized if bm not in BMS and not THEMIS_VARIANT_RE.fullmatch(bm)
+    ]
     if invalid:
         raise ValueError(
-            f"invalid BM(s): {invalid}; valid options: {list(BMS)} or a sweep case identifier"
+            f"invalid BM(s): {invalid}; valid options: {list(BMS)}"
         )
     return list(dict.fromkeys(normalized))
 
@@ -206,7 +224,7 @@ def discover_summary_bms(data_dir: Path) -> list[str]:
             continue
         for row in rows:
             value = str(row.get("bm", "")).strip().lower()
-            if value in BMS or SWEEP_CASE_RE.fullmatch(value):
+            if value in BMS or THEMIS_VARIANT_RE.fullmatch(value):
                 discovered.add(value)
     return [bm for bm in BMS if bm in discovered] + sorted(discovered - set(BMS))
 
@@ -261,10 +279,10 @@ def _find_named_file(load_dir: Path, name: str) -> Path | None:
 
 def _infer_bm(path: Path, row: Mapping[str, Any]) -> str | None:
     value = str(row.get("bm", "")).strip().lower()
-    if value in BMS or SWEEP_CASE_RE.fullmatch(value):
+    if value in BMS or THEMIS_VARIANT_RE.fullmatch(value):
         return value
     stem = path.stem.lower()
-    if stem in BMS or SWEEP_CASE_RE.fullmatch(stem):
+    if stem in BMS or THEMIS_VARIANT_RE.fullmatch(stem):
         return stem
     for bm in sorted(BMS, key=len, reverse=True):
         if stem in {f"{bm}-summary", f"{bm}_summary"}:
@@ -362,24 +380,6 @@ def _metric_task(task: Mapping[str, Any]) -> str:
     output = Path(task["output"])
     rows = _normalize_plot_rows(task["rows"])
     output.parent.mkdir(parents=True, exist_ok=True)
-    factor_order = task.get("factor_order")
-    if factor_order is not None:
-        plotted = ablation_plot_groups.plot_incremental_stacked_metric(
-            rows,
-            str(task["metric"]),
-            output,
-            str(task["title"]),
-            str(task["ylabel"]),
-            tuple(str(factor) for factor in factor_order),
-            float(task.get("scale", 1.0)),
-            str(task.get("scenario", DEFAULT_SCENARIO)),
-        )
-        if not plotted:
-            raise ValueError(
-                f"no complete per-load ablation path for {task['metric']!r} "
-                f"and order {tuple(factor_order)!r}"
-            )
-        return str(output)
     common.plot_metric(
         rows,
         str(task["metric"]),
@@ -388,6 +388,7 @@ def _metric_task(task: Mapping[str, Any]) -> str:
         str(task["ylabel"]),
         str(task.get("scenario", DEFAULT_SCENARIO)),
         float(task.get("scale", 1.0)),
+        task.get("bm_order"),
     )
     return str(output)
 
@@ -940,76 +941,45 @@ def _validate_ablation_rows(rows: Sequence[Mapping[str, Any]]) -> None:
         )
 
 
-def run_ablation_group_stage(
+def run_ablation_comparison_stage(
     rows: Sequence[Mapping[str, Any]],
     output_dir: Path,
     parallel: int,
     scenario: str = DEFAULT_SCENARIO,
 ) -> None:
-    """Render pairwise ablation-group tasks with bounded workers."""
-
-    _validate_ablation_rows(rows)
-    tasks: list[dict[str, Any]] = []
-    pairs_by_factor = ablation_plot_groups.build_factor_pairs()
-    for factor in ablation_plot_groups.FACTORS:
-        for context in ablation_plot_groups.CONTEXT_BITS:
-            pair = pairs_by_factor[factor][context]
-            pair_rows = [row for row in rows if str(row.get("bm", "")).lower() in pair]
-            pair_dir = output_dir / factor / ablation_plot_groups.pair_label(pair)
-            for spec in _metric_specs():
-                metric = str(spec["metric"])
-                metric_rows = [row for row in pair_rows if _metric_present(row, metric)]
-                if not metric_rows:
-                    continue
-                tasks.append(
-                    {
-                        "rows": metric_rows,
-                        "metric": metric,
-                        "output": str(pair_dir / str(spec["output_png"])),
-                        "title": f"{spec['title']} ({factor}, {pair[0]} vs {pair[1]})",
-                        "ylabel": str(spec["ylabel"]),
-                        "scale": float(spec.get("scale", 1.0)),
-                        "scenario": scenario,
-                    }
-                )
-    _run_process_tasks(tasks, _metric_task, parallel)
-
-
-def run_ablation_stacked_area_stage(
-    rows: Sequence[Mapping[str, Any]],
-    output_dir: Path,
-    parallel: int,
-    scenario: str = DEFAULT_SCENARIO,
-) -> None:
-    """Render the six incremental stacked-area orders with bounded workers."""
+    """Render six four-BM module-order comparisons as ordinary line plots."""
 
     _validate_ablation_rows(rows)
     tasks: list[dict[str, Any]] = []
     for order in ablation_plot_groups.factor_orders():
-        stacked_dir = output_dir / ablation_plot_groups.order_directory_name(order)
-        path = ablation_plot_groups.incremental_bm_path(order)
-        path_rows = [row for row in rows if str(row.get("bm", "")).lower() in path]
+        comparison_dir = output_dir / ablation_plot_groups.order_directory_name(order)
+        comparison_bms = ablation_plot_groups.comparison_bm_path(order)
+        comparison_rows = [
+            row
+            for row in rows
+            if str(row.get("bm", "")).lower() in comparison_bms
+        ]
         for spec in _metric_specs():
             metric = str(spec["metric"])
-            metric_rows = [row for row in path_rows if _metric_present(row, metric)]
+            metric_rows = [row for row in comparison_rows if _metric_present(row, metric)]
             if not metric_rows:
                 continue
             tasks.append(
                 {
                     "rows": metric_rows,
                     "metric": metric,
-                    "output": str(stacked_dir / str(spec["output_png"])),
-                    "title": str(spec["title"]),
+                    "output": str(comparison_dir / str(spec["output_png"])),
+                    "title": f"{spec['title']} ({' -> '.join(order)})",
                     "ylabel": str(spec["ylabel"]),
                     "scale": float(spec.get("scale", 1.0)),
                     "scenario": scenario,
-                    "factor_order": order,
+                    "bm_order": comparison_bms,
                 }
             )
     _run_process_tasks(tasks, _metric_task, parallel)
 
 
-run_ablation_stage = run_ablation_group_stage
+run_ablation_stage = run_ablation_comparison_stage
 
 
 def _stage_line(
@@ -1044,6 +1014,12 @@ def build_parser() -> argparse.ArgumentParser:
         required=True,
         help="Per-load summary-data root (one directory per load).",
     )
+    parser.add_argument(
+        "--image-root",
+        type=Path,
+        default=None,
+        help="Plot-only root; defaults to directories beside --data-dir.",
+    )
     parser.add_argument("--per-load-output-dir", type=Path, default=None)
     parser.add_argument("--across-load-output-dir", type=Path, default=None)
     parser.add_argument("--parallel", type=int, default=DEFAULT_PARALLEL)
@@ -1070,13 +1046,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="Render one across-load categorical drop-rate comparison.",
     )
     parser.add_argument("--across-load", action="store_true")
-    parser.add_argument(
-        "--ablation",
-        "--ablation-groups",
-        dest="ablation_groups",
-        action="store_true",
-    )
-    parser.add_argument("--ablation-stacked-area", action="store_true")
+    parser.add_argument("--ablation-comparisons", action="store_true")
     parser.add_argument("--group", default="summary")
     parser.add_argument("--scenario", default=DEFAULT_SCENARIO)
     parser.add_argument(
@@ -1094,9 +1064,17 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     if args.parallel <= 0:
         raise ValueError("--parallel must be positive")
     if args.per_load_output_dir is None:
-        args.per_load_output_dir = args.data_dir.parent / "per-load-summary-plot"
+        args.per_load_output_dir = (
+            args.image_root / "per-load"
+            if args.image_root is not None
+            else args.data_dir.parent / "per-load-summary-plot"
+        )
     if args.across_load_output_dir is None:
-        args.across_load_output_dir = args.data_dir.parent / "across-load-summary-plot"
+        args.across_load_output_dir = (
+            args.image_root / "across-load"
+            if args.image_root is not None
+            else args.data_dir.parent / "across-load-summary-plot"
+        )
     selected: list[str] = []
     if args.stage is not None:
         selected.append(args.stage)
@@ -1110,16 +1088,13 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         selected.append("drop-rate-by-bm")
     if args.across_load:
         selected.append("across-load")
-    if args.ablation_groups:
-        selected.append("ablation-groups")
-    if args.ablation_stacked_area:
-        selected.append("ablation-stacked-area")
+    if args.ablation_comparisons:
+        selected.append("ablation-comparisons")
     args.stages = list(dict.fromkeys(selected))
-    args.ablation_groups_output_dir = (
-        args.across_load_output_dir.parent / "ablation-groups"
-    )
-    args.ablation_stacked_area_output_dir = (
-        args.across_load_output_dir.parent / "stacked-area"
+    args.ablation_comparisons_output_dir = (
+        args.image_root / "ablation-comparisons"
+        if args.image_root is not None
+        else args.across_load_output_dir.parent / "ablation-comparisons"
     )
     return args
 
@@ -1155,8 +1130,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             "drop-rate-by-bm": args.across_load_output_dir,
             "per-load-drop-rate": args.across_load_output_dir,
             "across-load": args.across_load_output_dir,
-            "ablation-groups": args.ablation_groups_output_dir,
-            "ablation-stacked-area": args.ablation_stacked_area_output_dir,
+            "ablation-comparisons": args.ablation_comparisons_output_dir,
         }
         output = output_by_stage.get(stage, args.per_load_output_dir)
         _stage_line(stage, "start", args.group, args.scenario, output)
@@ -1179,12 +1153,9 @@ def main(argv: Sequence[str] | None = None) -> int:
                     args.parallel,
                     args.scenario,
                 )
-            elif stage == "ablation-groups":
+            elif stage == "ablation-comparisons":
                 rows = merge_summary_rows(args.data_dir, args.bms)
-                run_ablation_group_stage(rows, output, args.parallel, args.scenario)
-            elif stage == "ablation-stacked-area":
-                rows = merge_summary_rows(args.data_dir, args.bms)
-                run_ablation_stacked_area_stage(rows, output, args.parallel, args.scenario)
+                run_ablation_comparison_stage(rows, output, args.parallel, args.scenario)
         except Exception as error:  # noqa: BLE001 - stage boundary reports a stable status
             elapsed = f"{time.monotonic() - started:.3f}"
             _stage_line(stage, "failed", args.group, args.scenario, output, elapsed)

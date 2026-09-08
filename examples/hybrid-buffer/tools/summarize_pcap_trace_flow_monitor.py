@@ -11,7 +11,26 @@ REPO_ROOT = Path(__file__).resolve().parents[3]
 DEFAULT_RESULTS_ROOT = REPO_ROOT / "results" / "star-sim-backbone" / "pcap-trace" / "star-sim-backbone-trace"
 DEFAULT_OUTPUT_CSV = DEFAULT_RESULTS_ROOT / "summary" / "pcap-trace-flow-monitor-summary.csv"
 TEST_NAME = "star-sim-backbone-trace"
-BMS = ["dt-sram", "dt", "bbm", "occamy", "pushout", "themis", "themis-portwise", "dt-spill", "dt-bandwidth-aware", "dt-proactive", "bbm-reactive", "bbm-pushout", "bbm-bandwidth-agnostic"]
+THEMIS_SBM_BMS = [
+    f"themis-sbm-o{swap_out}-i{swap_in}"
+    for swap_out in (8, 4, 2)
+    for swap_in in ("1", "0p5", "0p25", "0p125")
+]
+BMS = [
+    "dt-sram",
+    "dt",
+    "bbm",
+    "occamy",
+    "pushout",
+    "themis",
+    *THEMIS_SBM_BMS,
+    "dt-spill",
+    "dt-bandwidth-aware",
+    "dt-proactive",
+    "bbm-reactive",
+    "bbm-pushout",
+    "bbm-bandwidth-agnostic",
+]
 DT_VARIANT_BMS = ("dt-spill", "dt-bandwidth-aware", "dt-proactive")
 BBM_VARIANT_BMS = ("bbm-reactive", "bbm-pushout", "bbm-bandwidth-agnostic")
 SUMMARY_BMS = [bm for bm in BMS if bm not in DT_VARIANT_BMS + BBM_VARIANT_BMS]

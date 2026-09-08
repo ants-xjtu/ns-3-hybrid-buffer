@@ -22,7 +22,7 @@ BM_ORDER = [
     "occamy",
     "pushout",
     "themis",
-    "themis-portwise",
+    "themis-sbm-o4-i0p125",
     "dt-spill",
     "dt-bandwidth-aware",
     "dt-proactive",
@@ -43,43 +43,44 @@ BM_LABELS = {
     "occamy": "OCCAMY",
     "pushout": "PUSHOUT",
     "themis": "THEMIS",
-    "themis-portwise": "THEMIS-Portwise",
+    "themis-sbm-o4-i0p125": "THEMIS-SBM o4-i0p125",
 }
 # Keep the Themis sweep identifiers and fixed swap-out groups aligned with the
-# backbone experiment scripts.  These are result-directory labels, rather than
-# simulator BM names, so they intentionally stay outside ``BM_ORDER``.
+# runner and backbone experiment scripts. These are result-directory labels,
+# rather than additional core BMs, so they intentionally stay outside
+# ``BM_ORDER``.
 THEMIS_SWEEP_CASE_ORDER = (
-    "pw-o8-i1",
-    "pw-o8-i0p5",
-    "pw-o8-i0p25",
-    "pw-o8-i0p125",
-    "pw-o4-i1",
-    "pw-o4-i0p5",
-    "pw-o4-i0p25",
-    "pw-o4-i0p125",
-    "pw-o2-i1",
-    "pw-o2-i0p5",
-    "pw-o2-i0p25",
-    "pw-o2-i0p125",
+    "themis-sbm-o8-i1",
+    "themis-sbm-o8-i0p5",
+    "themis-sbm-o8-i0p25",
+    "themis-sbm-o8-i0p125",
+    "themis-sbm-o4-i1",
+    "themis-sbm-o4-i0p5",
+    "themis-sbm-o4-i0p25",
+    "themis-sbm-o4-i0p125",
+    "themis-sbm-o2-i1",
+    "themis-sbm-o2-i0p5",
+    "themis-sbm-o2-i0p25",
+    "themis-sbm-o2-i0p125",
 )
 THEMIS_SWEEP_GROUPS = {
     "fixed-out-o8": (
-        "pw-o8-i1",
-        "pw-o8-i0p5",
-        "pw-o8-i0p25",
-        "pw-o8-i0p125",
+        "themis-sbm-o8-i1",
+        "themis-sbm-o8-i0p5",
+        "themis-sbm-o8-i0p25",
+        "themis-sbm-o8-i0p125",
     ),
     "fixed-out-o4": (
-        "pw-o4-i1",
-        "pw-o4-i0p5",
-        "pw-o4-i0p25",
-        "pw-o4-i0p125",
+        "themis-sbm-o4-i1",
+        "themis-sbm-o4-i0p5",
+        "themis-sbm-o4-i0p25",
+        "themis-sbm-o4-i0p125",
     ),
     "fixed-out-o2": (
-        "pw-o2-i1",
-        "pw-o2-i0p5",
-        "pw-o2-i0p25",
-        "pw-o2-i0p125",
+        "themis-sbm-o2-i1",
+        "themis-sbm-o2-i0p5",
+        "themis-sbm-o2-i0p25",
+        "themis-sbm-o2-i0p125",
     ),
 }
 # This is the same palette selection used by the backbone summary plot.  A
@@ -131,7 +132,7 @@ BM_STYLES = {
     "occamy": {"color": "#5060d0", "marker": ">"},
     "pushout": {"color": "#f25900", "marker": "+"},
     "themis": {"color": "#500050", "marker": "*"},
-    "themis-portwise": {"color": "#8c564b", "marker": "d"},
+    "themis-sbm-o4-i0p125": {"color": "#8c564b", "marker": "d"},
 }
 BM_BAR_STYLES = {
     "dt-sram": {"facecolor": "#808080", "edgecolor": "#808080", "hatch": ""},
@@ -140,7 +141,7 @@ BM_BAR_STYLES = {
     "occamy": {"facecolor": "white", "edgecolor": "#5060d0", "hatch": "xxxx"},
     "pushout": {"facecolor": "white", "edgecolor": "#f25900", "hatch": "---"},
     "themis": {"facecolor": "white", "edgecolor": "#500050", "hatch": "\\\\\\\\"},
-    "themis-portwise": {"facecolor": "white", "edgecolor": "#ffb700", "hatch": "////"},
+    "themis-sbm-o4-i0p125": {"facecolor": "white", "edgecolor": "#ffb700", "hatch": "////"},
     "dt-spill": {"facecolor": "white", "edgecolor": "#808080", "hatch": "++++"},
     "dt-bandwidth-aware": {"facecolor": "white", "edgecolor": "#f25900", "hatch": "\\\\"},
     "dt-proactive": {"facecolor": "white", "edgecolor": "#00a000", "hatch": "...."},
@@ -165,6 +166,15 @@ CCT_TRACE_PATTERN = re.compile(r"^ai-(?:cct|jct)-(?P<sim_name>.+)\.csv$")
 SCENARIO_SIZE_PATTERN = re.compile(r"^(?P<scenario>.+)-(?:rx|msg)(?P<message_size_mb>\d+)mb$", re.IGNORECASE)
 BBM_BASELINE_PATTERN = re.compile(
     r"^(?:bbm|leaf-bbm-spine-bbm)(?:-(?:dt-\d+|tc\d+))?$",
+    re.IGNORECASE,
+)
+REMOVED_THEMIS_ALIAS_PATTERN = re.compile(
+    r"^(?:themis-portwise|pw-o[0-9]+(?:p[0-9]+)?-i[0-9]+(?:p[0-9]+)?)(?:-.+)?$",
+    re.IGNORECASE,
+)
+THEMIS_SWEEP_CASE_PATTERN = re.compile(
+    r"^(?P<case>themis-sbm-o[0-9]+(?:p[0-9]+)?-i[0-9]+(?:p[0-9]+)?)"
+    r"(?:-(?P<profile>[a-z0-9](?:[a-z0-9-]*[a-z0-9])?))?$",
     re.IGNORECASE,
 )
 TIME_UNITS = {
@@ -328,6 +338,9 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         or Path("results/leaf-spine-ai-workload/leaf-spine-ai-workload-8x8x16-message-size-sweep")
     )
     args.bm = [bm.strip().lower() for entry in args.bm for bm in entry.split(",") if bm.strip()]
+    invalid_bms = [bm for bm in args.bm if bm_base_name(bm) is None]
+    if invalid_bms:
+        parser.error(f"invalid BM(s): {invalid_bms}")
     message_sizes: set[int] = set()
     for entry in args.message_size_mb:
         for value in re.split(r"[\s,]+", entry.strip()):
@@ -357,21 +370,14 @@ def natural_sort_key(value: str) -> list[int | str]:
 
 def themis_sweep_case_name(bm: str) -> str | None:
     """Return the canonical sweep case for a case or profile-suffixed label."""
-    value = bm.lower()
-    for case in THEMIS_SWEEP_CASE_ORDER:
-        if value == case or value.startswith(f"{case}-"):
-            return case
-    return None
+    match = THEMIS_SWEEP_CASE_PATTERN.fullmatch(bm.strip().lower())
+    return match.group("case") if match is not None else None
 
 
 def themis_sweep_profile(bm: str) -> str | None:
     """Return the optional profile suffix from a Themis sweep result label."""
-    case = themis_sweep_case_name(bm)
-    if case is None:
-        return None
-    value = bm.lower()
-    suffix = value[len(case) :]
-    return suffix[1:] if suffix.startswith("-") else None
+    match = THEMIS_SWEEP_CASE_PATTERN.fullmatch(bm.strip().lower())
+    return match.group("profile") if match is not None else None
 
 
 def themis_sweep_group_name(bm: str) -> str | None:
@@ -385,7 +391,13 @@ def themis_sweep_group_name(bm: str) -> str | None:
     return None
 
 
+def is_removed_themis_alias(bm: str) -> bool:
+    return REMOVED_THEMIS_ALIAS_PATTERN.fullmatch(bm.strip()) is not None
+
+
 def bm_base_name(bm: str) -> str | None:
+    if is_removed_themis_alias(bm):
+        return None
     sweep_case = themis_sweep_case_name(bm)
     if sweep_case is not None:
         return sweep_case
@@ -397,10 +409,12 @@ def bm_base_name(bm: str) -> str | None:
 
 def bm_sort_key(bm: str) -> tuple[int, str]:
     base = bm_base_name(bm)
-    if base in BM_ORDER:
-        return (BM_ORDER.index(base), bm)
     if base in THEMIS_SWEEP_CASE_ORDER:
         return (len(BM_ORDER) + THEMIS_SWEEP_CASE_ORDER.index(base), bm.lower())
+    if base is not None and themis_sweep_case_name(base) is not None:
+        return (len(BM_ORDER) + len(THEMIS_SWEEP_CASE_ORDER), bm.lower())
+    if base in BM_ORDER:
+        return (BM_ORDER.index(base), bm)
     return (len(BM_ORDER) + len(THEMIS_SWEEP_CASE_ORDER), bm.lower())
 
 
@@ -430,10 +444,10 @@ def is_bbm_baseline(bm: str) -> bool:
 def bm_style(bm: str) -> dict[str, str]:
     sweep_case = themis_sweep_case_name(bm)
     if sweep_case is not None:
-        case_index = THEMIS_SWEEP_CASE_ORDER.index(sweep_case)
+        case_index = _themis_sweep_case_style_index(sweep_case)
         style = {
-            "color": THEMIS_SWEEP_COLORS[case_index],
-            "marker": THEMIS_SWEEP_MARKERS[case_index],
+            "color": THEMIS_SWEEP_COLORS[case_index % len(THEMIS_SWEEP_COLORS)],
+            "marker": THEMIS_SWEEP_MARKERS[case_index % len(THEMIS_SWEEP_MARKERS)],
         }
         profile = themis_sweep_profile(bm)
         if profile:
@@ -463,15 +477,15 @@ def bm_style(bm: str) -> dict[str, str]:
 def bm_bar_style(bm: str) -> dict[str, str | float]:
     sweep_case = themis_sweep_case_name(bm)
     if sweep_case is not None:
-        case_index = THEMIS_SWEEP_CASE_ORDER.index(sweep_case)
+        case_index = _themis_sweep_case_style_index(sweep_case)
         profile = themis_sweep_profile(bm)
-        hatch = THEMIS_SWEEP_HATCHES[case_index]
+        hatch = THEMIS_SWEEP_HATCHES[case_index % len(THEMIS_SWEEP_HATCHES)]
         if profile:
             profile_index = _themis_profile_style_index(profile)
             hatch = THEMIS_PROFILE_HATCHES[profile_index % len(THEMIS_PROFILE_HATCHES)]
         return {
             "facecolor": "white",
-            "edgecolor": THEMIS_SWEEP_COLORS[case_index],
+            "edgecolor": THEMIS_SWEEP_COLORS[case_index % len(THEMIS_SWEEP_COLORS)],
             "hatch": hatch,
             "linewidth": 1.0,
         }
@@ -481,6 +495,15 @@ def bm_bar_style(bm: str) -> dict[str, str | float]:
 
     color = bm_style(bm)["color"]
     return {"facecolor": "white", "edgecolor": color, "hatch": "//", "linewidth": 1.0}
+
+
+def _themis_sweep_case_style_index(case: str) -> int:
+    """Return the fixed palette index or a stable index for custom cases."""
+    try:
+        return THEMIS_SWEEP_CASE_ORDER.index(case)
+    except ValueError:
+        digest = hashlib.sha256(case.lower().encode("utf-8")).digest()
+        return int.from_bytes(digest[:4], "big")
 
 
 def _themis_profile_style_index(profile: str) -> int:
@@ -522,6 +545,8 @@ def discover_sweep_traces(
             continue
 
         bm_dir = cct_path.parent
+        if is_removed_themis_alias(bm_dir.name):
+            continue
         if bm_filter and not bm_matches_filter(bm_dir.name, bm_filter):
             continue
 

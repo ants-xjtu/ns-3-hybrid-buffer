@@ -19,6 +19,7 @@ class ThemisVirtualOutputQueue : public VirtualOutputQueue
     ~ThemisVirtualOutputQueue() override;
 
     void SetHeadBundleReadRequestCallback(HeadBundleReadRequestCallback cb);
+    double GetSramHitRate() const override;
 
   protected:
     void DoDispose() override;
@@ -32,6 +33,7 @@ class ThemisVirtualOutputQueue : public VirtualOutputQueue
                  std::vector<Ptr<QueueDiscItem>>& items) override;
 
     HeadBundleReadRequestCallback m_headBundleReadRequest;
+    Ptr<QueueDiscItem> m_pendingDramHead;
 };
 
 } // namespace ns3

@@ -6,30 +6,17 @@ shopt -s nullglob
 REPO_ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 RUN_CWD=$(pwd -P)
 TEST_NAME="star-sim-backbone-matrix"
-GEANT22_TOPOLOGY_YAML="$REPO_ROOT/examples/hybrid-buffer/star-sim-backbone-tests/scenarios/topologyBackboneStarGeant22Port4MB.yaml"
-GERMANY17_TOPOLOGY_YAML="$REPO_ROOT/examples/hybrid-buffer/star-sim-backbone-tests/scenarios/topologyBackboneStarGermany17Port4MB.yaml"
-BRAIN_TOPOLOGY_YAML="$REPO_ROOT/examples/hybrid-buffer/star-sim-backbone-tests/scenarios/topologyBackboneStarBrain152Port4MB.yaml"
-GERMANY50_TOPOLOGY_YAML="$REPO_ROOT/examples/hybrid-buffer/star-sim-backbone-tests/scenarios/topologyBackboneStarGermany50Port8MB.yaml"
+TOPOLOGY_YAML="$REPO_ROOT/examples/hybrid-buffer/star-sim-backbone-tests/scenarios/topologyBackBoneStar128x50G.yaml"
 RESULT_BASE="$REPO_ROOT/results/star-sim-backbone/traffic-matrix"
 RUN_ROOT="$RESULT_BASE"
 MATRIX_BASE="$REPO_ROOT/examples/hybrid-buffer/star-sim-backbone-tests/traffic-matrix"
-OUTPUT_DIR=""
 KIND="all"
-COMPARISON_BMS="dt bbm occamy pushout themis themis-portwise"
+BASELINE_BMS="bbm dt occamy pushout themis-sbm-o4-i0p125"
 ABLATION_BMS="dt dt-spill dt-bandwidth-aware dt-proactive bbm bbm-reactive bbm-pushout bbm-bandwidth-agnostic"
-RUN_MODE="comparison"
-ACTIVE_RUN_GROUP=""
+THEMIS_VARIENTS_BMS="themis-sbm-o8-i1 themis-sbm-o8-i0p5 themis-sbm-o8-i0p25 themis-sbm-o8-i0p125 themis-sbm-o4-i1 themis-sbm-o4-i0p5 themis-sbm-o4-i0p25 themis-sbm-o4-i0p125 themis-sbm-o2-i1 themis-sbm-o2-i0p5 themis-sbm-o2-i0p25 themis-sbm-o2-i0p125"
+ACTIVE_RUN_GROUP="unified"
 TEST_BMS=""
-# The sweep labels are result-directory identifiers.  They are deliberately
-# kept separate from the simulator BM names: every portwise case runs the
-# same ``themis-portwise`` implementation with explicit threshold overrides.
-# The default sweep varies swap-in over {1, 0.5, 0.25, 0.125} for each
-# fixed-out group.
-THEMIS_FIXED_OUT_O8_CASES="8:1 8:0.5 8:0.25 8:0.125"
-THEMIS_FIXED_OUT_O4_CASES="4:1 4:0.5 4:0.25 4:0.125"
-THEMIS_FIXED_OUT_O2_CASES="2:1 2:0.5 2:0.25 2:0.125"
-THEMIS_INCLUDE_LEGACY="1"
-BM_PROFILES="dt-sram=dt-2,dt=dt-2,bbm=dt-2,bbm-reactive=dt-2,bbm-pushout=dt-2,bbm-bandwidth-agnostic=dt-2,bbm-no-bandwidth=dt-2,occamy=dt-8,pushout=dt-2,dt-spill=dt-2,dt-bandwidth-aware=dt-2,dt-proactive=dt-2,themis=dt-2,themis-portwise=dt-2"
+BM_PROFILES="dt-sram=dt-2,dt=dt-2,bbm=dt-2,bbm-reactive=dt-2,bbm-pushout=dt-2,bbm-bandwidth-agnostic=dt-2,occamy=dt-8,pushout=dt-2,dt-spill=dt-2,dt-bandwidth-aware=dt-2,dt-proactive=dt-2,themis=dt-2,themis-sbm-o8-i1=dt-2,themis-sbm-o8-i0p5=dt-2,themis-sbm-o8-i0p25=dt-2,themis-sbm-o8-i0p125=dt-2,themis-sbm-o4-i1=dt-2,themis-sbm-o4-i0p5=dt-2,themis-sbm-o4-i0p25=dt-2,themis-sbm-o4-i0p125=dt-2,themis-sbm-o2-i1=dt-2,themis-sbm-o2-i0p5=dt-2,themis-sbm-o2-i0p25=dt-2,themis-sbm-o2-i0p125=dt-2"
 LOADS="30 40 50 60 70 80 90"
 PORT_RATE_GBPS="100"
 PORT_COUNT="0"
@@ -50,7 +37,10 @@ MATRIX_MODE="oversubscribed_dst"
 ZIPF_ALPHA="0.8"
 GROUP_HASH_MODE="direct"
 GROUP_HASH_BUCKETS="256"
-GROUP_WEIGHTED_MAPPING_VERSION="raw-od-source-prefix-destination-hash-group-soft-cap-v5"
+GROUP_WEIGHTED_MAPPING_VERSION_DIRECT="raw-od-source-prefix-destination-hash-group-soft-cap-v5"
+GROUP_WEIGHTED_MAPPING_VERSION_DIRECT_NO_SOURCE_PREFIX="raw-od-destination-hash-group-soft-cap-v2"
+GROUP_WEIGHTED_MAPPING_VERSION_DIRECT_SOURCE_PREFIX="raw-od-source-prefix-source-destination-hash-group-soft-cap-v2"
+GROUP_WEIGHTED_MAPPING_VERSION="$GROUP_WEIGHTED_MAPPING_VERSION_DIRECT"
 SPLIT_ALPHA="0.8"
 SPLIT_SELECTION="heat"
 SPLIT_METHOD="recursive-row-column-v1"
@@ -66,14 +56,20 @@ MEASURE_WINDOW_US="1"
 TRACE_PORT_COUNT="auto"
 ENABLE_TRACING="1"
 PREPARE_ONLY="0"
-AUTO_SUMMARY="0"
-ABLATION_GROUPS="0"
-ABLATION_STACKED_AREA="0"
-AUTO_FLOW_SIZE_CDF="0"
-AUTO_HEATMAP="0"
+ENABLE_BASELINE="0"
+ENABLE_ABLATION="0"
+ENABLE_THEMIS_VARIENTS="0"
+ENABLE_BASELINE_PLOT="0"
+ENABLE_ABLATION_PLOT="0"
+ENABLE_THEMIS_VARIENTS_PLOT="0"
+ENABLE_TRAFFIC_ANALYSIS_PLOT="0"
+NO_SUMMARY_DATA="0"
+PLOT_ONLY="0"
+FORCE_RERUN="0"
 PARALLEL="2"
 MATRIX_PREPARE_PARALLEL="2"
 SUMMARY_PARALLEL="2"
+PLOT_PARALLEL="2"
 HOST_QUEUE_MB="64"
 OVERRIDE_HOST_QUEUE="0"
 DRAIN_GUARD_US="10000"
@@ -89,24 +85,20 @@ usage: $0 [options]
 
 Options:
   --kind KIND               all, brain, geant22, germany17, or germany50. Default: $KIND
-  --run-mode MODE           comparison, ablation, themis-sweep, or all. Default: $RUN_MODE
-  --comparison-bm "BM..."    BMs for the normal comparison run. Default: "$COMPARISON_BMS"
+  --enable-baseline         Run the BMs listed by --baseline-bm.
+  --enable-ablation         Run the BMs listed by --ablation-bm.
+  --enable-themis-varients  Run the BMs listed by --themis-varients-bm.
+  --baseline-bm "BM..."      BMs for the baseline run. Default: "$BASELINE_BMS"
   --ablation-bm "BM..."      BMs for the DT/BBM ablation run. Default: "$ABLATION_BMS"
-  --themis-fixed-out-o8-cases "OUT:IN..."
-                            Fixed-out-o8 sweep pairs. Default: "$THEMIS_FIXED_OUT_O8_CASES"
-  --themis-fixed-out-o4-cases "OUT:IN..."
-                            Fixed-out-o4 sweep pairs. Default: "$THEMIS_FIXED_OUT_O4_CASES"
-  --themis-fixed-out-o2-cases "OUT:IN..."
-                            Fixed-out-o2 sweep pairs. Default: "$THEMIS_FIXED_OUT_O2_CASES"
-  --themis-include-legacy 0|1
-                            Include the legacy themis reference in themis-sweep. Default: $THEMIS_INCLUDE_LEGACY
+  --themis-varients-bm "BM..."
+                            Themis SBM variants to run. Default: "$THEMIS_VARIENTS_BMS"
   --bm-profiles "MAP"       Per-BM traffic class profile map: bm=dt-8|dt-4|dt-2.
                             Default: "$BM_PROFILES"
   --loads "PERCENT..."      Space-separated target load percentages. Actual per-port bandwidth is port-rate-gbps × load / 100. Default: "$LOADS"
   --result-base DIR         Root for per-scenario outputs. Default: $RESULT_BASE
   --run-root DIR            Root for per-scenario simulation outputs. Default: $RUN_ROOT
-  --output-dir DIR          Exact output dir for a single kind/load/bm run. Default: derived from --run-root
   --matrix-base DIR         Matrix cache root. Default: $MATRIX_BASE
+  --topology-yaml FILE      Topology YAML passed to every selected scenario. Default: $TOPOLOGY_YAML
   --port-rate-gbps RATE     Matrix port rate. Default: $PORT_RATE_GBPS
   --port-count N            Target logical-port count. Smaller values use --reduction-method; larger values split hot nodes. 0 keeps all original ports. Default: $PORT_COUNT
   --reduction-method MODE   drop-coldest removes the lowest-heat nodes; aggregate preserves the legacy communication-aware merge. Default: $REDUCTION_METHOD
@@ -133,11 +125,15 @@ Options:
   --matrix-mode MODE        feasible, oversubscribed_dst, balanced_incast, demand_weighted,
                             demand_fitted, zipf_incast, or group_weighted. Default: $MATRIX_MODE
   --zipf-alpha A           Zipf alpha for zipf_incast. Default: $ZIPF_ALPHA
-  --group-hash-mode MODE    direct processes each epoch's raw ODs from small to large. For each source
-                            prefix group it uses the per-epoch soft cap T_g=group outgoing demand /
-                            assigned group ports: a hashed preferred port keeps an OD whole when its
-                            remaining T_g budget can hold it; otherwise traffic spills only within the
-                            same group in deterministic hash order. buckets uses virtual buckets.
+  --group-hash-mode MODE    direct, direct-no-source-prefix, direct-source-prefix, or buckets.
+                            The direct variants process each epoch's raw ODs from small to large
+                            with a per-epoch soft cap T_g=group outgoing demand / assigned group
+                            ports: a hashed preferred port keeps an OD whole when its remaining T_g
+                            budget can hold it; otherwise traffic spills only within the same group
+                            in deterministic hash order. direct includes sourcePrefix in the
+                            destination hash key; direct-no-source-prefix omits it; direct-source-prefix
+                            adds sourcePrefix to the source preferred-port hash while retaining the
+                            direct destination and spill hashes. buckets uses virtual buckets.
                             Default: $GROUP_HASH_MODE
   --group-hash-buckets N   Exact virtual bucket count per source-port/destination-group flow. Default: $GROUP_HASH_BUCKETS
   --split-alpha A          Top row/column share for each recursive split; the bottom pair receives the remainder. Must be in [0.5, 1]. Default: $SPLIT_ALPHA
@@ -150,26 +146,24 @@ Options:
   --link-delay-us US        One-way link delay. Default: $LINK_DELAY_US
   --measure-window-us US    Trace measure window. Default: $MEASURE_WINDOW_US
   --trace-port-count N|auto Number of initial switch ports to trace. Default: $TRACE_PORT_COUNT
-  --brain-topology-yaml FILE
-                            Topology YAML for brain. Default: $BRAIN_TOPOLOGY_YAML
-  --geant22-topology-yaml FILE
-                            Topology YAML for geant22. Default: $GEANT22_TOPOLOGY_YAML
-  --germany17-topology-yaml FILE
-                            Topology YAML for germany17. Default: $GERMANY17_TOPOLOGY_YAML
-  --germany50-topology-yaml FILE
-                            Topology YAML for germany50. Default: $GERMANY50_TOPOLOGY_YAML
   --enable-tracing 0|1      Enable trace generation and plotting. Default: $ENABLE_TRACING
   --prepare-only 0|1        Generate missing matrix files without running ns-3. Default: $PREPARE_ONLY
-  --auto-summary            Generate overall summary plots after successful runs.
-  --ablation-groups         Add controlled 2^3 ablation-group plots to summary output.
-  --ablation-stacked-area   Add incremental stacked-area ablation plots to summary output.
-  --auto-flow-size-cdf      Generate flow-size CDF plots after successful runs.
-  --auto-heatmap            Generate scenario traffic-matrix heatmaps and hotspot plots.
+  --enable-baseline-plot    Render plots for the baseline BM view.
+  --enable-ablation-plot    Render plots for the ablation BM view and its six four-BM comparisons.
+  --enable-themis-varients-plot
+                            Render plots for the Themis variant BM view.
+  --enable-traffic-analysis-plot
+                            Render flow-size CDF, traffic heatmap, and hotspot plots once under
+                            plots/traffic-analysis.
+  --no-summary-data         Skip the default summary CSV generation.
+  --plot-only               Re-render requested plots from existing summary CSVs only.
+  --force-rerun             Replace existing BM/load data instead of reusing a completed case.
   --parallel N              Maximum concurrent ns-3 cases for the current kind across loads,
-                            BMs, strategies, and run groups. Default: $PARALLEL
+                            BMs, and epoch-selection strategies. Default: $PARALLEL
   --matrix-prepare-parallel N
                             Concurrent load conversions during matrix preparation. Default: $MATRIX_PREPARE_PARALLEL
-  --summary-parallel N      Workers used inside summary data and plot tools. Default: $SUMMARY_PARALLEL
+  --summary-parallel N      Workers used for summary CSV data processing. Default: $SUMMARY_PARALLEL
+  --plot-parallel N         Workers inside each concurrent plot substage. Default: $PLOT_PARALLEL
   --host-queue-mb MB        Sender host queue size in MiB. Default: $HOST_QUEUE_MB
   --drain-guard-us US       Extra drain time after the last traffic epoch. Default: $DRAIN_GUARD_US
   -h, --help                Show this help.
@@ -182,32 +176,28 @@ while [[ $# -gt 0 ]]; do
       KIND="$2"
       shift 2
       ;;
-    --run-mode)
-      RUN_MODE="$2"
-      shift 2
+    --enable-baseline)
+      ENABLE_BASELINE="1"
+      shift
       ;;
-    --comparison-bm)
-      COMPARISON_BMS="$2"
+    --enable-ablation)
+      ENABLE_ABLATION="1"
+      shift
+      ;;
+    --enable-themis-varients)
+      ENABLE_THEMIS_VARIENTS="1"
+      shift
+      ;;
+    --baseline-bm)
+      BASELINE_BMS="$2"
       shift 2
       ;;
     --ablation-bm)
       ABLATION_BMS="$2"
       shift 2
       ;;
-    --themis-fixed-out-o8-cases)
-      THEMIS_FIXED_OUT_O8_CASES="$2"
-      shift 2
-      ;;
-    --themis-fixed-out-o4-cases)
-      THEMIS_FIXED_OUT_O4_CASES="$2"
-      shift 2
-      ;;
-    --themis-fixed-out-o2-cases)
-      THEMIS_FIXED_OUT_O2_CASES="$2"
-      shift 2
-      ;;
-    --themis-include-legacy)
-      THEMIS_INCLUDE_LEGACY="$2"
+    --themis-varients-bm)
+      THEMIS_VARIENTS_BMS="$2"
       shift 2
       ;;
     --bm-profiles)
@@ -227,12 +217,12 @@ while [[ $# -gt 0 ]]; do
       RUN_ROOT="$2"
       shift 2
       ;;
-    --output-dir)
-      OUTPUT_DIR="$2"
-      shift 2
-      ;;
     --matrix-base)
       MATRIX_BASE="$2"
+      shift 2
+      ;;
+    --topology-yaml)
+      TOPOLOGY_YAML="$2"
       shift 2
       ;;
     --port-rate-gbps)
@@ -353,22 +343,6 @@ while [[ $# -gt 0 ]]; do
       TRACE_PORT_COUNT="$2"
       shift 2
       ;;
-    --brain-topology-yaml)
-      BRAIN_TOPOLOGY_YAML="$2"
-      shift 2
-      ;;
-    --geant22-topology-yaml)
-      GEANT22_TOPOLOGY_YAML="$2"
-      shift 2
-      ;;
-    --germany17-topology-yaml)
-      GERMANY17_TOPOLOGY_YAML="$2"
-      shift 2
-      ;;
-    --germany50-topology-yaml)
-      GERMANY50_TOPOLOGY_YAML="$2"
-      shift 2
-      ;;
     --enable-tracing)
       ENABLE_TRACING="$2"
       shift 2
@@ -377,24 +351,32 @@ while [[ $# -gt 0 ]]; do
       PREPARE_ONLY="$2"
       shift 2
       ;;
-    --auto-summary)
-      AUTO_SUMMARY="1"
+    --enable-baseline-plot)
+      ENABLE_BASELINE_PLOT="1"
       shift
       ;;
-    --ablation-groups)
-      ABLATION_GROUPS="1"
+    --enable-ablation-plot)
+      ENABLE_ABLATION_PLOT="1"
       shift
       ;;
-    --ablation-stacked-area)
-      ABLATION_STACKED_AREA="1"
+    --enable-themis-varients-plot)
+      ENABLE_THEMIS_VARIENTS_PLOT="1"
       shift
       ;;
-    --auto-flow-size-cdf)
-      AUTO_FLOW_SIZE_CDF="1"
+    --enable-traffic-analysis-plot)
+      ENABLE_TRAFFIC_ANALYSIS_PLOT="1"
       shift
       ;;
-    --auto-heatmap)
-      AUTO_HEATMAP="1"
+    --no-summary-data)
+      NO_SUMMARY_DATA="1"
+      shift
+      ;;
+    --plot-only)
+      PLOT_ONLY="1"
+      shift
+      ;;
+    --force-rerun)
+      FORCE_RERUN="1"
       shift
       ;;
     --parallel)
@@ -407,6 +389,10 @@ while [[ $# -gt 0 ]]; do
       ;;
     --summary-parallel)
       SUMMARY_PARALLEL="$2"
+      shift 2
+      ;;
+    --plot-parallel)
+      PLOT_PARALLEL="$2"
       shift 2
       ;;
     --host-queue-mb)
@@ -430,41 +416,7 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
-case "$RUN_MODE" in
-  comparison)
-    run_groups=(comparison)
-    ;;
-  ablation)
-    run_groups=(ablation)
-    ;;
-  themis-sweep)
-    run_groups=(themis-sweep)
-    ;;
-  all)
-    run_groups=(comparison ablation)
-    ;;
-  *)
-    echo "--run-mode must be comparison, ablation, themis-sweep, or all" >&2
-    exit 1
-    ;;
-esac
-
-if [[ "$ABLATION_GROUPS" == "1" && "$AUTO_SUMMARY" != "1" ]]; then
-  echo "--ablation-groups requires --auto-summary" >&2
-  exit 1
-fi
-if [[ "$ABLATION_GROUPS" == "1" && "$RUN_MODE" == "comparison" ]]; then
-  echo "--ablation-groups requires --run-mode ablation or all" >&2
-  exit 1
-fi
-if [[ "$ABLATION_STACKED_AREA" == "1" && "$AUTO_SUMMARY" != "1" ]]; then
-  echo "--ablation-stacked-area requires --auto-summary" >&2
-  exit 1
-fi
-if [[ "$ABLATION_STACKED_AREA" == "1" && "$RUN_MODE" == "comparison" ]]; then
-  echo "--ablation-stacked-area requires --run-mode ablation or all" >&2
-  exit 1
-fi
+run_groups=(unified)
 
 case "$KIND" in
   all|brain|geant22|germany17|germany50) ;;
@@ -474,10 +426,24 @@ case "$KIND" in
     ;;
 esac
 
+is_themis_variant() {
+  case "$1" in
+    themis-sbm-o8-i1|themis-sbm-o8-i0p5|themis-sbm-o8-i0p25|themis-sbm-o8-i0p125|themis-sbm-o4-i1|themis-sbm-o4-i0p5|themis-sbm-o4-i0p25|themis-sbm-o4-i0p125|themis-sbm-o2-i1|themis-sbm-o2-i0p5|themis-sbm-o2-i0p25|themis-sbm-o2-i0p125)
+      return 0
+      ;;
+    *)
+      return 1
+      ;;
+  esac
+}
+
 validate_bm() {
   case "$1" in
-    dt-sram|dt|bbm|bbm-reactive|bbm-pushout|bbm-bandwidth-agnostic|bbm-no-bandwidth|occamy|pushout|dt-spill|dt-bandwidth-aware|dt-proactive|themis|themis-portwise) ;;
+    dt-sram|dt|bbm|bbm-reactive|bbm-pushout|bbm-bandwidth-agnostic|occamy|pushout|dt-spill|dt-bandwidth-aware|dt-proactive|themis) ;;
     *)
+      if is_themis_variant "$1"; then
+        return 0
+      fi
       echo "unsupported buffer manager: $1" >&2
       exit 1
       ;;
@@ -517,42 +483,68 @@ for entry in "${bm_profile_entries[@]}"; do
   BM_PROFILE["$bm_name"]="$bm_profile"
 done
 
-comparison_bms=()
-for bm in $COMPARISON_BMS; do
+append_unique_bm() {
+  local array_name="$1"
+  local candidate="$2"
+  local existing
+  local -n destination="$array_name"
+
+  for existing in "${destination[@]}"; do
+    [[ "$existing" == "$candidate" ]] && return 0
+  done
+  destination+=("$candidate")
+}
+
+baseline_bms=()
+for bm in $BASELINE_BMS; do
   validate_bm "$bm"
-  comparison_bms+=("$bm")
+  append_unique_bm baseline_bms "${bm,,}"
 done
 
 ablation_bms=()
 for bm in $ABLATION_BMS; do
   validate_bm "$bm"
-  ablation_bms+=("$bm")
+  append_unique_bm ablation_bms "${bm,,}"
 done
 
-if [[ ${#comparison_bms[@]} -eq 0 || ${#ablation_bms[@]} -eq 0 ]]; then
-  echo "comparison and ablation BM lists must not be empty" >&2
+themis_varients_bms=()
+for bm in $THEMIS_VARIENTS_BMS; do
+  validate_bm "$bm"
+  append_unique_bm themis_varients_bms "${bm,,}"
+done
+
+if [[ ${#baseline_bms[@]} -eq 0 || ${#ablation_bms[@]} -eq 0 ||
+      ${#themis_varients_bms[@]} -eq 0 ]]; then
+  echo "baseline, ablation, and Themis-varients BM lists must not be empty" >&2
   exit 1
 fi
 
-for bm in "${comparison_bms[@]}" "${ablation_bms[@]}"; do
-  if [[ -z "${BM_PROFILE[$bm]+x}" ]]; then
-    echo "--bm-profiles missing profile for selected BM: $bm" >&2
-    exit 1
-  fi
-done
+run_bms=()
+if [[ "$ENABLE_BASELINE" == "1" ]]; then
+  for bm in "${baseline_bms[@]}"; do append_unique_bm run_bms "$bm"; done
+fi
+if [[ "$ENABLE_ABLATION" == "1" ]]; then
+  for bm in "${ablation_bms[@]}"; do append_unique_bm run_bms "$bm"; done
+fi
+if [[ "$ENABLE_THEMIS_VARIENTS" == "1" ]]; then
+  for bm in "${themis_varients_bms[@]}"; do append_unique_bm run_bms "$bm"; done
+fi
+
+plot_bms=()
+if [[ "$ENABLE_BASELINE_PLOT" == "1" ]]; then
+  for bm in "${baseline_bms[@]}"; do append_unique_bm plot_bms "$bm"; done
+fi
+if [[ "$ENABLE_ABLATION_PLOT" == "1" ]]; then
+  for bm in "${ablation_bms[@]}"; do append_unique_bm plot_bms "$bm"; done
+fi
+if [[ "$ENABLE_THEMIS_VARIENTS_PLOT" == "1" ]]; then
+  for bm in "${themis_varients_bms[@]}"; do append_unique_bm plot_bms "$bm"; done
+fi
 
 case "$ENABLE_TRACING" in
   0|1) ;;
   *)
     echo "--enable-tracing must be 0 or 1" >&2
-    exit 1
-    ;;
-esac
-
-case "$THEMIS_INCLUDE_LEGACY" in
-  0|1) ;;
-  *)
-    echo "--themis-include-legacy must be 0 or 1" >&2
     exit 1
     ;;
 esac
@@ -565,34 +557,21 @@ case "$PREPARE_ONLY" in
     ;;
 esac
 
-case "$AUTO_SUMMARY" in
-  0|1) ;;
-  *)
-    echo "--auto-summary must be 0 or 1" >&2
-    exit 1
-    ;;
-esac
+for enable_name in ENABLE_BASELINE ENABLE_ABLATION ENABLE_THEMIS_VARIENTS \
+                   ENABLE_BASELINE_PLOT ENABLE_ABLATION_PLOT ENABLE_THEMIS_VARIENTS_PLOT \
+                   ENABLE_TRAFFIC_ANALYSIS_PLOT NO_SUMMARY_DATA PLOT_ONLY FORCE_RERUN; do
+  enable_value="${!enable_name}"
+  case "$enable_value" in
+    0|1) ;;
+    *)
+      echo "${enable_name,,} must be 0 or 1" >&2
+      exit 1
+      ;;
+  esac
+done
 
-case "$AUTO_FLOW_SIZE_CDF" in
-  0|1) ;;
-  *)
-    echo "--auto-flow-size-cdf must be 0 or 1" >&2
-    exit 1
-    ;;
-esac
-
-case "$AUTO_HEATMAP" in
-  0|1) ;;
-  *)
-    echo "--auto-heatmap must be 0 or 1" >&2
-    exit 1
-    ;;
-esac
-
-if [[ -n "$OUTPUT_DIR" &&
-      ( "$AUTO_SUMMARY" == "1" || "$AUTO_FLOW_SIZE_CDF" == "1" ||
-        "$AUTO_HEATMAP" == "1" ) ]]; then
-  echo "automatic summary, flow-size CDF, and heatmap plots cannot be used with --output-dir" >&2
+if [[ "$PLOT_ONLY" == "1" && "$PREPARE_ONLY" == "1" ]]; then
+  echo "--plot-only cannot be combined with --prepare-only" >&2
   exit 1
 fi
 
@@ -609,6 +588,11 @@ fi
 
 if ! [[ "$SUMMARY_PARALLEL" =~ ^[0-9]+$ ]] || [[ "$SUMMARY_PARALLEL" -lt 1 ]]; then
   echo "--summary-parallel must be a positive integer" >&2
+  exit 1
+fi
+
+if ! [[ "$PLOT_PARALLEL" =~ ^[0-9]+$ ]] || [[ "$PLOT_PARALLEL" -lt 1 ]]; then
+  echo "--plot-parallel must be a positive integer" >&2
   exit 1
 fi
 
@@ -729,10 +713,20 @@ case "$MATRIX_MODE" in
 esac
 
 case "$GROUP_HASH_MODE" in
-  direct|buckets)
+  direct)
+    GROUP_WEIGHTED_MAPPING_VERSION="$GROUP_WEIGHTED_MAPPING_VERSION_DIRECT"
+    ;;
+  direct-no-source-prefix)
+    GROUP_WEIGHTED_MAPPING_VERSION="$GROUP_WEIGHTED_MAPPING_VERSION_DIRECT_NO_SOURCE_PREFIX"
+    ;;
+  direct-source-prefix)
+    GROUP_WEIGHTED_MAPPING_VERSION="$GROUP_WEIGHTED_MAPPING_VERSION_DIRECT_SOURCE_PREFIX"
+    ;;
+  buckets)
+    GROUP_WEIGHTED_MAPPING_VERSION="$GROUP_WEIGHTED_MAPPING_VERSION_DIRECT"
     ;;
   *)
-    echo "--group-hash-mode must be direct or buckets" >&2
+    echo "--group-hash-mode must be direct, direct-no-source-prefix, direct-source-prefix, or buckets" >&2
     exit 1
     ;;
 esac
@@ -807,6 +801,32 @@ if [[ "${#EPOCH_XML_PATHS[@]}" -gt 0 && "${#kinds_to_run[@]}" -ne 1 ]]; then
   exit 1
 fi
 
+if [[ "$PLOT_ONLY" == "1" && ${#run_bms[@]} -eq 0 ]]; then
+  if [[ ${#plot_bms[@]} -gt 0 ]]; then
+    run_bms=("${plot_bms[@]}")
+  elif [[ "$ENABLE_TRAFFIC_ANALYSIS_PLOT" == "1" ]]; then
+    run_bms=("${baseline_bms[@]}")
+  fi
+fi
+if [[ ${#run_bms[@]} -eq 0 ]]; then
+  if [[ "$PLOT_ONLY" == "1" ]]; then
+    echo "--plot-only requires at least one --enable-*-plot option" >&2
+  else
+    echo "at least one of --enable-baseline, --enable-ablation, or --enable-themis-varients is required" >&2
+  fi
+  exit 1
+fi
+
+summary_bms=("${run_bms[@]}")
+for bm in "${plot_bms[@]}"; do append_unique_bm summary_bms "$bm"; done
+
+for bm in "${run_bms[@]}"; do
+  if [[ -z "${BM_PROFILE[$bm]+x}" ]]; then
+    echo "--bm-profiles missing profile for selected BM: $bm" >&2
+    exit 1
+  fi
+done
+
 test_name_for_kind() {
   echo "$TEST_NAME"
 }
@@ -818,130 +838,19 @@ format_number() {
 themis_sweep_value_for_case() {
   local case_id="$1"
   local component="$2"
+  local encoded="${case_id#themis-sbm-o}"
+  local value
+
   if [[ "$component" == "out" ]]; then
-    printf '%s\n' "${THEMIS_SWEEP_CASE_OUT[$case_id]-}"
+    value="${encoded%%-i*}"
   else
-    printf '%s\n' "${THEMIS_SWEEP_CASE_IN[$case_id]-}"
+    value="${encoded#*-i}"
   fi
+  printf '%s\n' "${value//p/.}"
 }
-
-themis_case_id() {
-  local swap_out="$1"
-  local swap_in="$2"
-  local normalized_out
-  local normalized_in
-
-  normalized_out=$(format_number "$swap_out")
-  normalized_in=$(format_number "$swap_in")
-  normalized_out=${normalized_out//./p}
-  normalized_in=${normalized_in//./p}
-  printf 'pw-o%s-i%s\n' "$normalized_out" "$normalized_in"
-}
-
-validate_themis_sweep_pair() {
-  local pair="$1"
-  local swap_out
-  local swap_in
-
-  if [[ "$pair" != *:* || "$pair" == *:*:* ]]; then
-    echo "Themis sweep pairs must use OUT:IN: $pair" >&2
-    exit 1
-  fi
-  swap_out=${pair%%:*}
-  swap_in=${pair#*:}
-  if [[ -z "$swap_out" || -z "$swap_in" ]] ||
-     ! [[ "$swap_out" =~ ^([0-9]+([.][0-9]*)?|[.][0-9]+)([eE][-+]?[0-9]+)?$ ]] ||
-     ! [[ "$swap_in" =~ ^([0-9]+([.][0-9]*)?|[.][0-9]+)([eE][-+]?[0-9]+)?$ ]] ||
-     ! awk -v swap_out="$swap_out" -v swap_in="$swap_in" \
-       'BEGIN { exit !(swap_out > 0 && swap_in > 0 && swap_out > swap_in) }'; then
-    echo "Themis sweep pairs require positive numeric OUT > IN values: $pair" >&2
-    exit 1
-  fi
-}
-
-add_themis_sweep_pair() {
-  local group="$1"
-  local pair="$2"
-  local swap_out
-  local swap_in
-  local case_id
-  local existing_group
-
-  validate_themis_sweep_pair "$pair"
-  swap_out=${pair%%:*}
-  swap_in=${pair#*:}
-  case_id=$(themis_case_id "$swap_out" "$swap_in")
-  if [[ -z "${THEMIS_SWEEP_CASE_OUT[$case_id]+x}" ]]; then
-    THEMIS_SWEEP_CASE_IDS+=("$case_id")
-    THEMIS_SWEEP_CASE_OUT["$case_id"]=$(format_number "$swap_out")
-    THEMIS_SWEEP_CASE_IN["$case_id"]=$(format_number "$swap_in")
-  else
-    existing_group="${THEMIS_SWEEP_CASE_GROUPS[$case_id]-}"
-    if [[ -n "$existing_group" && ",$existing_group," != *",$group,"* ]]; then
-      THEMIS_SWEEP_CASE_GROUPS["$case_id"]="$existing_group,$group"
-    fi
-    if [[ " ${THEMIS_SWEEP_GROUP_CASES[$group]-} " != *" $case_id "* ]]; then
-      THEMIS_SWEEP_GROUP_CASES["$group"]="${THEMIS_SWEEP_GROUP_CASES[$group]-}${THEMIS_SWEEP_GROUP_CASES[$group]:+ }$case_id"
-    fi
-    return 0
-  fi
-  THEMIS_SWEEP_CASE_GROUPS["$case_id"]="$group"
-  THEMIS_SWEEP_GROUP_CASES["$group"]="${THEMIS_SWEEP_GROUP_CASES[$group]-}${THEMIS_SWEEP_GROUP_CASES[$group]:+ }$case_id"
-}
-
-initialize_themis_sweep_cases() {
-  local group
-  local pair
-  local -a pairs=()
-
-  THEMIS_SWEEP_GROUP_NAMES=(fixed-out-o8 fixed-out-o4 fixed-out-o2)
-  THEMIS_SWEEP_CASE_IDS=()
-  THEMIS_SWEEP_CASE_OUT=()
-  THEMIS_SWEEP_CASE_IN=()
-  THEMIS_SWEEP_CASE_GROUPS=()
-  THEMIS_SWEEP_GROUP_CASES=()
-
-  for group in "${THEMIS_SWEEP_GROUP_NAMES[@]}"; do
-    THEMIS_SWEEP_GROUP_CASES["$group"]=""
-  done
-  for group in fixed-out-o8 fixed-out-o4 fixed-out-o2; do
-    case "$group" in
-      fixed-out-o8) pairs=( $THEMIS_FIXED_OUT_O8_CASES ) ;;
-      fixed-out-o4) pairs=( $THEMIS_FIXED_OUT_O4_CASES ) ;;
-      fixed-out-o2) pairs=( $THEMIS_FIXED_OUT_O2_CASES ) ;;
-    esac
-    if [[ "${#pairs[@]}" -eq 0 ]]; then
-      echo "Themis sweep group $group must contain at least one OUT:IN pair" >&2
-      exit 1
-    fi
-    for pair in "${pairs[@]}"; do
-      add_themis_sweep_pair "$group" "$pair"
-    done
-  done
-
-  if [[ "$THEMIS_INCLUDE_LEGACY" == "1" ]]; then
-    THEMIS_SWEEP_CASE_IDS+=(themis)
-  fi
-}
-
-declare -a THEMIS_SWEEP_GROUP_NAMES=()
-declare -a THEMIS_SWEEP_CASE_IDS=()
-declare -A THEMIS_SWEEP_CASE_OUT=()
-declare -A THEMIS_SWEEP_CASE_IN=()
-declare -A THEMIS_SWEEP_CASE_GROUPS=()
-declare -A THEMIS_SWEEP_GROUP_CASES=()
-initialize_themis_sweep_cases
 
 is_themis_portwise_case() {
-  [[ "$1" != "themis" && -n "${THEMIS_SWEEP_CASE_OUT[$1]+x}" ]]
-}
-
-themis_case_bm() {
-  if is_themis_portwise_case "$1"; then
-    printf 'themis-portwise\n'
-  else
-    printf '%s\n' "$1"
-  fi
+  is_themis_variant "$1"
 }
 
 stage_elapsed_s() {
@@ -978,16 +887,21 @@ print_terminal_stage() {
 }
 
 print_experiment_info() {
-  printf '[info] experiment=traffic-matrix run_mode=%s kinds=%s comparison_bms=%s ablation_bms=%s themis_fixed_out_o8_cases=%s themis_fixed_out_o4_cases=%s themis_fixed_out_o2_cases=%s themis_include_legacy=%s themis_sweep_cases=%s loads=%s port_rate_gbps=%s port_count=%s reduction_method=%s matrix_mode=%s group_hash_mode=%s group_hash_buckets=%s split_alpha=%s split_selection=%s epoch_duration_us=%s epochs_per_output=%s aggregate_epochs=%s aggregate_epoch_count=%s epoch_sample_count=%s epoch_selection_strategies=%s rng_seed=%s rng_run=%s flow_start_mode=%s flow_start_value_us=%s tracing=%s prepare_only=%s auto_summary=%s ablation_groups=%s ablation_stacked_area=%s auto_flow_size_cdf=%s auto_heatmap=%s parallel=%s matrix_prepare_parallel=%s summary_parallel=%s\n' \
-    "$RUN_MODE" \
+  printf '[info] experiment=traffic-matrix run_group=unified enable_baseline=%s enable_ablation=%s enable_themis_varients=%s enable_baseline_plot=%s enable_ablation_plot=%s enable_themis_varients_plot=%s enable_traffic_analysis_plot=%s kinds=%s topology_yaml=%s baseline_bms=%s ablation_bms=%s themis_varients_bms=%s run_bms=%s plot_bms=%s loads=%s port_rate_gbps=%s port_count=%s reduction_method=%s matrix_mode=%s group_hash_mode=%s group_hash_buckets=%s group_mapping_version=%s split_alpha=%s split_selection=%s epoch_duration_us=%s epochs_per_output=%s aggregate_epochs=%s aggregate_epoch_count=%s epoch_sample_count=%s epoch_selection_strategies=%s rng_seed=%s rng_run=%s flow_start_mode=%s flow_start_value_us=%s tracing=%s prepare_only=%s no_summary_data=%s plot_only=%s force_rerun=%s parallel=%s matrix_prepare_parallel=%s summary_parallel=%s plot_parallel=%s\n' \
+    "$ENABLE_BASELINE" \
+    "$ENABLE_ABLATION" \
+    "$ENABLE_THEMIS_VARIENTS" \
+    "$ENABLE_BASELINE_PLOT" \
+    "$ENABLE_ABLATION_PLOT" \
+    "$ENABLE_THEMIS_VARIENTS_PLOT" \
+    "$ENABLE_TRAFFIC_ANALYSIS_PLOT" \
     "$(join_csv "${kinds_to_run[@]}")" \
-    "$(join_csv "${comparison_bms[@]}")" \
+    "$TOPOLOGY_YAML" \
+    "$(join_csv "${baseline_bms[@]}")" \
     "$(join_csv "${ablation_bms[@]}")" \
-    "$THEMIS_FIXED_OUT_O8_CASES" \
-    "$THEMIS_FIXED_OUT_O4_CASES" \
-    "$THEMIS_FIXED_OUT_O2_CASES" \
-    "$THEMIS_INCLUDE_LEGACY" \
-    "$(join_csv "${THEMIS_SWEEP_CASE_IDS[@]}")" \
+    "$(join_csv "${themis_varients_bms[@]}")" \
+    "$(join_csv "${run_bms[@]}")" \
+    "$(join_csv "${plot_bms[@]}")" \
     "$(join_csv $LOADS)" \
     "$PORT_RATE_GBPS" \
     "$PORT_COUNT" \
@@ -995,6 +909,7 @@ print_experiment_info() {
     "$MATRIX_MODE" \
     "$GROUP_HASH_MODE" \
     "$GROUP_HASH_BUCKETS" \
+    "$GROUP_WEIGHTED_MAPPING_VERSION" \
     "$SPLIT_ALPHA" \
     "$SPLIT_SELECTION" \
     "$EPOCH_DURATION_US" \
@@ -1009,14 +924,13 @@ print_experiment_info() {
     "$FLOW_START_MEAN_US" \
     "$ENABLE_TRACING" \
     "$PREPARE_ONLY" \
-    "$AUTO_SUMMARY" \
-    "$ABLATION_GROUPS" \
-    "$ABLATION_STACKED_AREA" \
-    "$AUTO_FLOW_SIZE_CDF" \
-    "$AUTO_HEATMAP" \
+    "$NO_SUMMARY_DATA" \
+    "$PLOT_ONLY" \
+    "$FORCE_RERUN" \
     "$PARALLEL" \
     "$MATRIX_PREPARE_PARALLEL" \
-    "$SUMMARY_PARALLEL"
+    "$SUMMARY_PARALLEL" \
+    "$PLOT_PARALLEL"
 }
 
 load_ratio() {
@@ -1144,6 +1058,11 @@ matrix_transform_dir_name() {
   transform="ports-$target_port_count"
   if [[ "$MATRIX_MODE" == "group_weighted" ]]; then
     transform+="-grouped"
+    if [[ "$GROUP_HASH_MODE" == "direct-no-source-prefix" ]]; then
+      transform+="-direct-no-source-prefix"
+    elif [[ "$GROUP_HASH_MODE" == "direct-source-prefix" ]]; then
+      transform+="-direct-source-prefix"
+    fi
   elif (( target_port_count < original_port_count )); then
     transform+="-reduce-$REDUCTION_METHOD"
   elif (( target_port_count > original_port_count )); then
@@ -1178,7 +1097,13 @@ split_selection_suffix() {
 matrix_variant_suffix() {
   local suffix=""
   if [[ "$MATRIX_MODE" == "group_weighted" ]]; then
-    printf '%s\n' "-grouped"
+    suffix="-grouped"
+    if [[ "$GROUP_HASH_MODE" == "direct-no-source-prefix" ]]; then
+      suffix+="-direct-no-source-prefix"
+    elif [[ "$GROUP_HASH_MODE" == "direct-source-prefix" ]]; then
+      suffix+="-direct-source-prefix"
+    fi
+    printf '%s\n' "$suffix"
     return
   fi
   if [[ "$MATRIX_MODE" == "zipf_incast" ]]; then
@@ -1364,24 +1289,7 @@ trace_port_count_for_kind() {
 }
 
 topology_yaml_for_kind() {
-  case "$1" in
-    brain)
-      echo "$BRAIN_TOPOLOGY_YAML"
-      ;;
-    geant22)
-      echo "$GEANT22_TOPOLOGY_YAML"
-      ;;
-    germany17)
-      echo "$GERMANY17_TOPOLOGY_YAML"
-      ;;
-    germany50)
-      echo "$GERMANY50_TOPOLOGY_YAML"
-      ;;
-    *)
-      echo "unsupported kind: $1" >&2
-      exit 1
-      ;;
-  esac
+  printf '%s\n' "$TOPOLOGY_YAML"
 }
 
 resolve_binary() {
@@ -1603,9 +1511,7 @@ scenario_results_root() {
 strategy_results_root() {
   local kind="$1"
   local selection_strategy="$2"
-  local run_group="${3:-$ACTIVE_RUN_GROUP}"
-
-  echo "$(scenario_results_root "$kind" "$selection_strategy")/$run_group"
+  echo "$(scenario_results_root "$kind" "$selection_strategy")"
 }
 
 run_case() {
@@ -1628,11 +1534,12 @@ run_case() {
   if (( $(prefix_isolated_port_count_for_kind "$kind") > 0 )); then
     simulation_port_count=0
   fi
-  local bm_profile="${BM_PROFILE[$bm]}"
+  local bm_profile="${BM_PROFILE[$case_id]}"
   local default_traffic_class
   local resolved_flow_start_mode
   local resolved_flow_start_value_us
   local resolved_matrix_duration_us
+  local expected_config
 
   default_traffic_class=$(traffic_class_for_bm_profile "$bm_profile")
   resolve_flow_start_parameters "$matrix_file" "$load_percent"
@@ -1640,23 +1547,13 @@ run_case() {
   resolved_flow_start_value_us="$RESOLVED_FLOW_START_VALUE_US"
   resolved_matrix_duration_us="$RESOLVED_MATRIX_DURATION_US"
 
-  mkdir -p "$target_dir"
-  echo "RUNNING" > "$target_dir/case.status"
-  cp "$matrix_file" "$target_dir/input-matrix.txt"
-  printf "%s\n" "$matrix_file" > "$target_dir/input-matrix-source.txt"
-  if [[ -n "$sampled_parts_file" && -f "$sampled_parts_file" ]]; then
-    cp "$sampled_parts_file" "$target_dir/input-epochs.txt"
-    cp "$sampled_parts_file" "$target_dir/input-epochs-${selection_strategy}.txt"
-  fi
-  printf "%s\n" "$selection_strategy" > "$target_dir/epoch-selection-strategy.txt"
-  printf "%s\n" "$bm_profile" > "$target_dir/bm-profile.txt"
+  expected_config=$(mktemp "${TMPDIR:-/tmp}/traffic-matrix-case-config.XXXXXX")
   {
     echo "case_id=$case_id"
-    echo "base_bm=$bm"
+    echo "simulator_bm=$bm"
     if [[ -n "$themis_swap_out_alpha" ]]; then
       echo "themis_swap_out_alpha=$themis_swap_out_alpha"
       echo "themis_swap_in_alpha=$themis_swap_in_alpha"
-      echo "themis_groups=${THEMIS_SWEEP_CASE_GROUPS[$case_id]-}"
     fi
     echo "epoch_seed=$EPOCH_SEED"
     echo "epoch_selection_file=${EPOCH_SELECTION_FILE:-<none>}"
@@ -1673,13 +1570,63 @@ run_case() {
     echo "matrix_mode=$MATRIX_MODE"
     echo "group_hash_mode=$GROUP_HASH_MODE"
     echo "group_hash_buckets=$GROUP_HASH_BUCKETS"
+    if [[ "$MATRIX_MODE" == "group_weighted" ]]; then
+      echo "group_mapping_version=$GROUP_WEIGHTED_MAPPING_VERSION"
+    fi
     echo "reduction_method=$REDUCTION_METHOD"
     echo "split_alpha=$SPLIT_ALPHA"
     echo "split_selection=$SPLIT_SELECTION"
     echo "split_method=$SPLIT_METHOD"
     echo "rng_seed=$RNG_SEED"
     echo "rng_run=$RNG_RUN"
-  } > "$target_dir/reproducibility-config.txt"
+    echo "binary=$binary_path"
+    echo "matrix_file_sha256=$(sha256sum "$matrix_file" | cut -d' ' -f1)"
+    echo "topology_yaml=$topology_yaml"
+    echo "topology_yaml_sha256=$(sha256sum "$topology_yaml" | cut -d' ' -f1)"
+    echo "port_rate_gbps=$PORT_RATE_GBPS"
+    echo "port_count=$simulation_port_count"
+    echo "pkt_size=$PKT_SIZE"
+    echo "mtu_override=$OVERRIDE_MTU:$MTU"
+    echo "link_delay_override=$OVERRIDE_LINK_DELAY:$LINK_DELAY_US"
+    echo "host_queue_override=$OVERRIDE_HOST_QUEUE:$HOST_QUEUE_MB"
+    echo "default_traffic_class=$default_traffic_class"
+    echo "measure_window_us=$MEASURE_WINDOW_US"
+    echo "trace_port_count=$trace_port_count"
+    echo "enable_tracing=$ENABLE_TRACING"
+    echo "drain_guard_us=$DRAIN_GUARD_US"
+  } > "$expected_config"
+
+  if [[ -d "$target_dir" && -n "$(find "$target_dir" -mindepth 1 -print -quit)" ]]; then
+    if [[ -f "$target_dir/case.status" &&
+          "$(< "$target_dir/case.status")" == "OK" &&
+          -f "$target_dir/reproducibility-config.txt" ]]; then
+      if cmp -s "$expected_config" "$target_dir/reproducibility-config.txt" &&
+         [[ "$FORCE_RERUN" != "1" ]]; then
+        rm -f -- "$expected_config"
+        printf '[reused] group=%s scenario=%s kind=%s strategy=%s bm=%s load=%s%% output=%s\n' \
+          "$ACTIVE_RUN_GROUP" "$kind" "$kind" "$selection_strategy" "$case_id" \
+          "$load_percent" "$target_dir"
+        return 0
+      fi
+    elif [[ "$FORCE_RERUN" != "1" ]]; then
+      rm -f -- "$expected_config"
+      echo "existing run is incomplete or predates reproducibility metadata: $target_dir; use --force-rerun to replace it" >&2
+      return 1
+    fi
+    rm -rf -- "$target_dir"
+  fi
+
+  mkdir -p "$target_dir"
+  mv -- "$expected_config" "$target_dir/reproducibility-config.txt"
+  echo "RUNNING" > "$target_dir/case.status"
+  cp "$matrix_file" "$target_dir/input-matrix.txt"
+  printf "%s\n" "$matrix_file" > "$target_dir/input-matrix-source.txt"
+  if [[ -n "$sampled_parts_file" && -f "$sampled_parts_file" ]]; then
+    cp "$sampled_parts_file" "$target_dir/input-epochs.txt"
+    cp "$sampled_parts_file" "$target_dir/input-epochs-${selection_strategy}.txt"
+  fi
+  printf "%s\n" "$selection_strategy" > "$target_dir/epoch-selection-strategy.txt"
+  printf "%s\n" "$bm_profile" > "$target_dir/bm-profile.txt"
 
   local cmd=(
     "$binary_path"
@@ -1712,11 +1659,6 @@ run_case() {
   if [[ "$OVERRIDE_HOST_QUEUE" == "1" ]]; then
     cmd+=("--HostQueueMb=$HOST_QUEUE_MB")
   fi
-  if [[ -n "$themis_swap_out_alpha" ]]; then
-    cmd+=("--ThemisPortwiseSwapOutAlpha=$themis_swap_out_alpha")
-    cmd+=("--ThemisPortwiseSwapInAlpha=$themis_swap_in_alpha")
-  fi
-
   {
     printf '[run] group=%s scenario=%s kind=%s strategy=%s bm=%s load=%s%% target=%sGbps output=%s\n' \
       "$ACTIVE_RUN_GROUP" "$kind" "$kind" "$selection_strategy" "$bm" "$load_percent" \
@@ -1726,9 +1668,8 @@ run_case() {
       "$resolved_matrix_duration_us" "$(flow_start_value_label "$resolved_flow_start_mode")" \
       "$resolved_flow_start_value_us"
     if [[ -n "$themis_swap_out_alpha" ]]; then
-      printf '[themis] case_id=%s base_bm=%s swap_out_alpha=%s swap_in_alpha=%s groups=%s\n' \
-        "$case_id" "$bm" "$themis_swap_out_alpha" "$themis_swap_in_alpha" \
-        "${THEMIS_SWEEP_CASE_GROUPS[$case_id]-}"
+      printf '[themis] case_id=%s base_bm=%s swap_out_alpha=%s swap_in_alpha=%s\n' \
+        "$case_id" "$bm" "$themis_swap_out_alpha" "$themis_swap_in_alpha"
     fi
     printf '  %q' "${cmd[@]}"
     printf '\n'
@@ -2328,7 +2269,8 @@ prepare_shared_epoch_selection() {
   echo "matrix preparation parallelism: $MATRIX_PREPARE_PARALLEL"
 
   for load in $LOADS; do
-    load_log="$scenario_root/matrix-preparation-load-$(format_number "$load").log"
+    mkdir -p "$scenario_root/logs/matrix-preparation"
+    load_log="$scenario_root/logs/matrix-preparation/load-$(format_number "$load").log"
     printf '[run] stage=matrix-preparation-load kind=%s load=%s%% log=%s\n' \
       "$kind" "$load" "$load_log"
     (
@@ -2407,12 +2349,13 @@ plot_scenario_traffic_matrix_heatmaps() {
   local input_file_list="$5"
   local matrix_dir
   local output_dir
-  local heatmap_root="$scenario_root/traffic-matrix-heat-map"
-  local log_file="$heatmap_root/traffic-matrix-heat-map.log"
+  local data_dir
+  local heatmap_root="$scenario_root/plots/traffic-analysis/per-load"
+  local log_file="$scenario_root/logs/summary/plot-traffic-analysis-heatmap.log"
   local heatmap_cmd
   local hotspot_cmd
 
-  mkdir -p "$heatmap_root"
+  mkdir -p "$heatmap_root" "$(dirname "$log_file")"
   if (( $(prefix_isolated_port_count_for_kind "$kind") > 0 )); then
     printf '[stage:traffic-matrix-heat-map] group=%s scenario=%s status=skipped reason=prefix-isolated output=%s log=%s\n' \
       "$ACTIVE_RUN_GROUP" "$kind" "$heatmap_root" "$log_file"
@@ -2430,6 +2373,7 @@ plot_scenario_traffic_matrix_heatmaps() {
     for load in $LOADS; do
       matrix_dir=$(matrix_dir_for_kind_load "$kind" "$load" "$input_file_list")
       output_dir="$heatmap_root/$(rate_load_dir_name "$load")"
+      data_dir="$scenario_root/data/traffic-analysis/per-load/$(rate_load_dir_name "$load")"
       heatmap_cmd=(
         python3
         "$REPO_ROOT/examples/hybrid-buffer/tools/plot_traffic_matrix_heatmaps.py"
@@ -2455,6 +2399,7 @@ plot_scenario_traffic_matrix_heatmaps() {
         --matrix-dir "$matrix_dir"
         --selection-file "$selection_file"
         --output-dir "$output_dir"
+        --data-dir "$data_dir"
         --mode "$MATRIX_MODE"
       )
       printf '[run] group=%s scenario=%s stage=traffic-matrix-hotspot load=%s%%\n' \
@@ -2557,23 +2502,13 @@ target_root_dir_for_group() {
   local selection_strategy="$4"
   local run_group="$5"
 
-  if [[ -n "$OUTPUT_DIR" ]]; then
-    echo "$OUTPUT_DIR"
-  else
-    echo "$(strategy_results_root "$kind" "$selection_strategy" "$run_group")/${bm,,}/$(rate_load_dir_name "$load")"
-  fi
+  echo "$(strategy_results_root "$kind" "$selection_strategy" "$run_group")/data/runs/${bm,,}/$(rate_load_dir_name "$load")"
 }
 
 selected_bms_for_group() {
   case "$1" in
-    comparison)
-      printf '%s\n' "${comparison_bms[@]}"
-      ;;
-    ablation)
-      printf '%s\n' "${ablation_bms[@]}"
-      ;;
-    themis-sweep)
-      printf '%s\n' "${THEMIS_SWEEP_CASE_IDS[@]}"
+    unified)
+      printf '%s\n' "${run_bms[@]}"
       ;;
     *)
       echo "unsupported run group: $1" >&2
@@ -2588,18 +2523,8 @@ prepare_case_output_dirs_for_group() {
   local selection_file="$3"
   local selection_strategy="$4"
   local run_group="$5"
-  local bm
-  local target_root
-
-  while IFS= read -r bm; do
-    [[ -n "$bm" ]] || continue
-    target_root=$(target_root_dir_for_group "$kind" "$bm" "$load" "$selection_strategy" "$run_group")
-    rm -rf "$target_root"
-    mkdir -p "$target_root"
-    cp "$selection_file" "$target_root/selected-epochs.txt"
-    cp "$selection_file" "$target_root/selected-epochs-${selection_strategy}.txt"
-    printf '%s\n' "$selection_strategy" > "$target_root/epoch-selection-strategy.txt"
-  done < <(selected_bms_for_group "$run_group")
+  : "$load" "$selection_file"
+  mkdir -p "$(strategy_results_root "$kind" "$selection_strategy" "$run_group")/data/runs"
 }
 
 run_one_case() {
@@ -2624,7 +2549,7 @@ run_one_case() {
   local target_dir
   local sim_name
 
-  bm=$(themis_case_bm "$case_id")
+  bm="$case_id"
   if is_themis_portwise_case "$case_id"; then
     themis_swap_out_alpha=$(themis_sweep_value_for_case "$case_id" out)
     themis_swap_in_alpha=$(themis_sweep_value_for_case "$case_id" in)
@@ -2644,9 +2569,9 @@ run_one_case() {
   target_dir=$(target_root_dir_for_group "$kind" "$case_id" "$load" "$selection_strategy" "$run_group")
   sim_name="${test_name}-${selection_strategy}-${kind}-$(format_number "$PORT_RATE_GBPS")G-$(format_number "$load")pct-${case_id,,}"
   mkdir -p "$target_dir"
-  printf '[run] group=%s scenario=%s kind=%s strategy=%s bm=%s case_id=%s load=%s%% target=%sGbps epochs=%s output=%s log=%s\n' \
+  printf '[run] group=%s scenario=%s kind=%s strategy=%s bm=%s case_id=%s load=%s%% target=%sGbps epochs=%s output=%s\n' \
     "$run_group" "$kind" "$kind" "$selection_strategy" "$bm" "$case_id" "$load" \
-    "$(load_target_gbps "$load")" "${#SAMPLED_MATRIX_FILES[@]}" "$target_dir" "$target_dir/run.log"
+    "$(load_target_gbps "$load")" "${#SAMPLED_MATRIX_FILES[@]}" "$target_dir"
   run_case "$BINARY_PATH" "$sim_name" "$target_dir" "$matrix_file" "$matrix_kind" "$bm" \
     "$trace_port_count" "$selection_file" "$selection_strategy" "$topology_yaml" "$kind" "$load" \
     "$case_id" "$themis_swap_out_alpha" "$themis_swap_in_alpha"
@@ -2690,6 +2615,9 @@ write_scenario_epoch_manifests() {
     echo "matrix_mode=$MATRIX_MODE"
     echo "group_hash_mode=$GROUP_HASH_MODE"
     echo "group_hash_buckets=$GROUP_HASH_BUCKETS"
+    if [[ "$MATRIX_MODE" == "group_weighted" ]]; then
+      echo "group_mapping_version=$GROUP_WEIGHTED_MAPPING_VERSION"
+    fi
     echo "zipf_alpha=$ZIPF_ALPHA"
     echo "uniform_mix=$UNIFORM_MIX"
     echo "destination_uniform_mix=$DESTINATION_UNIFORM_MIX"
@@ -2697,16 +2625,6 @@ write_scenario_epoch_manifests() {
     echo "load_percentages=$LOADS"
     echo "bms=$TEST_BMS"
     echo "bm_profiles=$BM_PROFILES"
-    if [[ "$ACTIVE_RUN_GROUP" == "themis-sweep" ]]; then
-      echo "themis_sweep_cases=${THEMIS_SWEEP_CASE_IDS[*]}"
-      echo "themis_fixed_out_o8_cases=$THEMIS_FIXED_OUT_O8_CASES"
-      echo "themis_fixed_out_o4_cases=$THEMIS_FIXED_OUT_O4_CASES"
-      echo "themis_fixed_out_o2_cases=$THEMIS_FIXED_OUT_O2_CASES"
-      echo "themis_include_legacy=$THEMIS_INCLUDE_LEGACY"
-      echo "themis_group_fixed_out_o8=${THEMIS_SWEEP_GROUP_CASES[fixed-out-o8]}"
-      echo "themis_group_fixed_out_o4=${THEMIS_SWEEP_GROUP_CASES[fixed-out-o4]}"
-      echo "themis_group_fixed_out_o2=${THEMIS_SWEEP_GROUP_CASES[fixed-out-o2]}"
-    fi
     echo "epoch_count=$(grep -cve '^[[:space:]]*$' "$shared_selection_file")"
     echo "selected_epochs=$(tr '\n' ' ' < "$shared_selection_file" | sed 's/[[:space:]]*$//')"
     echo "selected_xml_files=$(tr '\n' ' ' < "$shared_xml_selection_file" | sed 's/[[:space:]]*$//')"
@@ -2741,24 +2659,16 @@ trap 'drain_running_jobs' INT TERM
 
 bm_csv_for_group() {
   local run_group="$1"
-  local -a selected_bms=()
   case "$run_group" in
-    comparison)
-      selected_bms=("${comparison_bms[@]}")
-      ;;
-    ablation)
-      selected_bms=("${ablation_bms[@]}")
-      ;;
-    themis-sweep)
-      selected_bms=("${THEMIS_SWEEP_CASE_IDS[@]}")
+    unified)
+      local joined="${summary_bms[*]}"
+      echo "${joined// /,}"
       ;;
     *)
       echo "unsupported run group: $run_group" >&2
       return 1
       ;;
   esac
-  local joined="${selected_bms[*]}"
-  echo "${joined// /,}"
 }
 
 initialize_strategy_pipeline() {
@@ -2771,20 +2681,10 @@ initialize_strategy_pipeline() {
   local shared_selection_file
   local shared_xml_selection_file
   local shared_xml_selection_source
-  local pipeline_log="$sim_output_root/pipeline.log"
+  local pipeline_log="$sim_output_root/logs/pipeline-unified.log"
 
   ACTIVE_RUN_GROUP="$run_group"
-  case "$run_group" in
-    comparison)
-      TEST_BMS="${comparison_bms[*]}"
-      ;;
-    ablation)
-      TEST_BMS="${ablation_bms[*]}"
-      ;;
-    themis-sweep)
-      TEST_BMS="${THEMIS_SWEEP_CASE_IDS[*]}"
-      ;;
-  esac
+  TEST_BMS="${run_bms[*]}"
   shared_selection_key=$(shared_epoch_selection_key "$kind" "$selection_strategy")
   shared_selection_file="${SHARED_EPOCH_SELECTION_FILES[$shared_selection_key]-}"
   shared_xml_selection_file="${SHARED_XML_SELECTION_FILES[$shared_selection_key]-}"
@@ -2798,9 +2698,9 @@ initialize_strategy_pipeline() {
     return 1
   fi
 
-  mkdir -p "$sim_output_root"
+  mkdir -p "$sim_output_root" "$(dirname "$pipeline_log")"
   write_scenario_epoch_manifests \
-    "$sim_output_root" \
+    "$sim_output_root/data/runs" \
     "$scenario" \
     "$kind" \
     "$selection_strategy" \
@@ -2818,14 +2718,6 @@ initialize_strategy_pipeline() {
   printf '[stage:simulation] group=%s scenario=%s status=start runs=%s parallel=%s output=%s\n' \
     "$run_group" "$scenario" \
     "$(( $(wc -w <<< "$LOADS") * $(wc -w <<< "$TEST_BMS") ))" "$PARALLEL" "$sim_output_root" >> "$pipeline_log"
-  if [[ "$run_group" == "themis-sweep" ]]; then
-    {
-      printf '[themis-sweep] cases=%s\n' "$TEST_BMS"
-      printf '[themis-sweep] fixed-out-o8=%s\n' "${THEMIS_SWEEP_GROUP_CASES[fixed-out-o8]}"
-      printf '[themis-sweep] fixed-out-o4=%s\n' "${THEMIS_SWEEP_GROUP_CASES[fixed-out-o4]}"
-      printf '[themis-sweep] fixed-out-o2=%s\n' "${THEMIS_SWEEP_GROUP_CASES[fixed-out-o2]}"
-    } >> "$pipeline_log"
-  fi
 }
 
 launch_case_job() {
@@ -2845,9 +2737,10 @@ launch_case_job() {
   local pipeline_log
 
   target_dir=$(target_root_dir_for_group "$kind" "$bm" "$load" "$selection_strategy" "$run_group")
-  case_log="$target_dir/run.log"
+  case_log="$(strategy_results_root "$kind" "$selection_strategy" "$run_group")/logs/simulation/${bm,,}/$(rate_load_dir_name "$load").log"
   label="$run_group/$kind/$selection_strategy/$bm/$(format_number "$load")pct"
-  pipeline_log="$(strategy_results_root "$kind" "$selection_strategy" "$run_group")/pipeline.log"
+  pipeline_log="$(strategy_results_root "$kind" "$selection_strategy" "$run_group")/logs/pipeline-unified.log"
+  mkdir -p "$(dirname "$case_log")"
   printf '[run] group=%s kind=%s strategy=%s bm=%s load=%s%% target=%sGbps output=%s log=%s\n' \
     "$run_group" "$kind" "$selection_strategy" "$bm" "$load" \
     "$(load_target_gbps "$load")" "$target_dir" "$case_log" >> "$pipeline_log"
@@ -2922,7 +2815,7 @@ run_kind_simulation() {
       scenario=$(scenario_name_for_kind "$kind")
       sim_output_root=$(strategy_results_root "$kind" "$selection_strategy" "$run_group")
       initialize_strategy_pipeline "$kind" "$scenario" "$selection_strategy" "$run_group" "$sim_output_root"
-      pipeline_log="$sim_output_root/pipeline.log"
+      pipeline_log="$sim_output_root/logs/pipeline-unified.log"
       shared_selection_key=$(shared_epoch_selection_key "$kind" "$selection_strategy")
       shared_selection_file="${SHARED_EPOCH_SELECTION_FILES[$shared_selection_key]-}"
       if [[ -z "$shared_selection_file" ]]; then
@@ -2965,7 +2858,7 @@ run_kind_simulation() {
   for selection_strategy in $EPOCH_SELECTION_STRATEGIES; do
     for run_group in "${run_groups[@]}"; do
       sim_output_root=$(strategy_results_root "$kind" "$selection_strategy" "$run_group")
-      pipeline_log="$sim_output_root/pipeline.log"
+      pipeline_log="$sim_output_root/logs/pipeline-unified.log"
       printf '[stage:simulation] group=%s scenario=%s status=done runs=%s output=%s\n' \
         "$run_group" "$scenario" \
         "$(( $(wc -w <<< "$LOADS") * $(wc -w <<< "$(selected_bms_for_group "$run_group")") ))" \
@@ -2989,8 +2882,8 @@ run_data_stage() {
   local -a cmd
 
   results_root=$(strategy_results_root "$kind" "$selection_strategy" "$run_group")
-  data_root="$results_root/per-load-summary-data"
-  log_dir="$results_root/summary-stage-logs"
+  data_root="$results_root/data/summary"
+  log_dir="$results_root/logs/summary"
   log_file="$log_dir/data-processing.log"
   bm_csv=$(bm_csv_for_group "$run_group")
   # This directory is owned by the data stage. Recreate it so a rerun with a
@@ -2999,8 +2892,9 @@ run_data_stage() {
   mkdir -p "$log_dir" "$data_root"
   cmd=(
     python3 "$REPO_ROOT/examples/hybrid-buffer/tools/process_traffic_matrix_summary_data.py"
-    --results-root "$results_root"
+    --results-root "$results_root/data/runs"
     --output-dir "$data_root"
+    --unified-layout
     --bm "$bm_csv"
     --parallel "$SUMMARY_PARALLEL"
   )
@@ -3044,7 +2938,7 @@ run_plot_stage() {
     --data-root "$data_root"
     --per-load-output-dir "$per_load_output_dir"
     --across-load-output-dir "$across_load_output_dir"
-    --parallel "$SUMMARY_PARALLEL"
+    --parallel "$PLOT_PARALLEL"
   )
   if [[ -n "$bm_filter" ]]; then
     cmd+=(--bm "$bm_filter")
@@ -3052,7 +2946,7 @@ run_plot_stage() {
   started_at="$EPOCHREALTIME"
   {
     printf '[stage:summary-plot] group=%s scenario=%s kind=%s strategy=%s stage=%s status=start workers=%s\n' \
-      "$run_group" "$kind" "$kind" "$selection_strategy" "$stage" "$SUMMARY_PARALLEL"
+      "$run_group" "$kind" "$kind" "$selection_strategy" "$stage" "$PLOT_PARALLEL"
     printf '  %q' "${cmd[@]}"
     printf '\n'
   } > "$log_file"
@@ -3081,7 +2975,7 @@ run_prepare_only_heatmaps() {
   local shared_xml_selection_file
   local scenario_root
 
-  [[ "$AUTO_HEATMAP" == "1" ]] || return 0
+  [[ "$ENABLE_TRAFFIC_ANALYSIS_PLOT" == "1" ]] || return 0
   for selection_strategy in $EPOCH_SELECTION_STRATEGIES; do
     for run_group in "${run_groups[@]}"; do
       key=$(shared_epoch_selection_key "$kind" "$selection_strategy")
@@ -3091,170 +2985,131 @@ run_prepare_only_heatmaps() {
       ACTIVE_RUN_GROUP="$run_group"
       plot_scenario_traffic_matrix_heatmaps "$input_dir" "$kind" "$scenario_root" \
         "$shared_selection_file" "$shared_xml_selection_file" \
-        >> "$scenario_root/pipeline.log" 2>&1
+        >> "$scenario_root/logs/pipeline-unified.log" 2>&1
     done
   done
 }
 
-run_kind_data_and_plots() {
+# Unified data and plotting pipeline.  Simulation sets are views over the same
+# run tree, so summary data is collected once and each requested view only
+# filters that shared CSV input when rendering its own plots.
+run_kind_data_and_plots_unified() {
   local kind="$1"
   local selection_strategy
-  local run_group
   local results_root
   local data_root
+  local log_dir
+  local view
+  local bm_filter
+  local stage
   local per_load_output_dir
   local across_load_output_dir
-  local ablation_groups_output_dir
-  local stacked_area_output_dir
-  local log_dir
-  local stage
-  local sweep_group
+  local index
+  local failed=0
+  local -a view_names=()
+  local -a view_bm_filters=()
   local -a plot_stages=()
-  local -a plot_kinds=()
-  local -a plot_strategies=()
-  local -a plot_groups=()
-  local -a plot_roots=()
+  local -a plot_views=()
+  local -a plot_bm_filters=()
+  local -a plot_results_roots=()
   local -a plot_data_roots=()
   local -a plot_per_load=()
   local -a plot_across_load=()
   local -a plot_logs=()
-  local -a plot_bm_filters=()
   local -a plot_pids=()
-  local failed=0
-  local index
 
   if [[ "$PREPARE_ONLY" == "1" ]]; then
     return 0
   fi
-  if [[ "$AUTO_SUMMARY" != "1" && "$AUTO_FLOW_SIZE_CDF" != "1" && "$AUTO_HEATMAP" != "1" ]]; then
-    return 0
+
+  if [[ "$ENABLE_BASELINE_PLOT" == "1" ]]; then
+    view_names+=(baseline)
+    view_bm_filters+=("$(join_csv "${baseline_bms[@]}")")
+  fi
+  if [[ "$ENABLE_ABLATION_PLOT" == "1" ]]; then
+    view_names+=(ablation)
+    view_bm_filters+=("$(join_csv "${ablation_bms[@]}")")
+  fi
+  if [[ "$ENABLE_THEMIS_VARIENTS_PLOT" == "1" ]]; then
+    view_names+=(themis-varients)
+    view_bm_filters+=("$(join_csv "${themis_varients_bms[@]}")")
   fi
 
   for selection_strategy in $EPOCH_SELECTION_STRATEGIES; do
-    for run_group in "${run_groups[@]}"; do
-      run_data_stage "$kind" "$selection_strategy" "$run_group" || return 1
-    done
-  done
+    results_root=$(strategy_results_root "$kind" "$selection_strategy" unified)
+    data_root="$results_root/data/summary/by-load"
+    log_dir="$results_root/logs/summary"
 
-  for selection_strategy in $EPOCH_SELECTION_STRATEGIES; do
-    for run_group in "${run_groups[@]}"; do
-      results_root=$(strategy_results_root "$kind" "$selection_strategy" "$run_group")
-      data_root="$results_root/per-load-summary-data"
-      per_load_output_dir="$results_root/per-load-summary-plot"
-      across_load_output_dir="$results_root/across-load-summary-plot"
-      ablation_groups_output_dir="$results_root/ablation-groups"
-      stacked_area_output_dir="$results_root/stacked-area"
-      log_dir="$results_root/summary-stage-logs"
-      # Plot outputs are stage-owned as well; remove obsolete load/metric
-      # files before concurrent plot workers create the current run's set.
-      rm -rf -- "$per_load_output_dir" "$across_load_output_dir"
-      if [[ "$ABLATION_GROUPS" == "1" && "$run_group" == "ablation" ]]; then
-        rm -rf -- "$ablation_groups_output_dir"
-      fi
-      if [[ "$ABLATION_STACKED_AREA" == "1" && "$run_group" == "ablation" ]]; then
-        rm -rf -- "$stacked_area_output_dir"
-      fi
-      mkdir -p "$per_load_output_dir" "$across_load_output_dir"
-      if [[ "$AUTO_SUMMARY" == "1" ]]; then
-        plot_stages+=(drop-rate-by-bm)
-        plot_kinds+=("$kind")
-        plot_strategies+=("$selection_strategy")
-        plot_groups+=("$run_group")
-        plot_roots+=("$results_root")
+    if [[ "$PLOT_ONLY" != "1" && "$NO_SUMMARY_DATA" != "1" ]]; then
+      run_data_stage "$kind" "$selection_strategy" unified || return 1
+    fi
+
+    if [[ ${#view_names[@]} -eq 0 && "$ENABLE_TRAFFIC_ANALYSIS_PLOT" != "1" ]]; then
+      continue
+    fi
+    if [[ ! -d "$data_root" ]]; then
+      echo "summary data directory does not exist: $data_root" >&2
+      return 1
+    fi
+
+    for index in "${!view_names[@]}"; do
+      view="${view_names[$index]}"
+      bm_filter="${view_bm_filters[$index]}"
+      per_load_output_dir="$results_root/plots/$view/per-load"
+      across_load_output_dir="$results_root/plots/$view/across-load"
+      rm -rf -- "$results_root/plots/$view"
+      mkdir -p "$per_load_output_dir" "$across_load_output_dir" "$log_dir"
+
+      for stage in drop-rate-by-bm across-load; do
+        plot_stages+=("$stage")
+        plot_views+=("$view")
+        plot_bm_filters+=("$bm_filter")
+        plot_results_roots+=("$results_root")
         plot_data_roots+=("$data_root")
         plot_per_load+=("$per_load_output_dir")
         plot_across_load+=("$across_load_output_dir")
-        plot_logs+=("$log_dir/plot-drop-rate-by-bm.log")
-        # No filter means the output tool discovers exactly the BMs written by
-        # this run's data stage, including every Themis sweep case and legacy
-        # themis once for the global per-load comparison.
-        plot_bm_filters+=("")
-      fi
-      if [[ "$AUTO_FLOW_SIZE_CDF" == "1" ]]; then
-        plot_stages+=(flow-size-cdf)
-        plot_kinds+=("$kind")
-        plot_strategies+=("$selection_strategy")
-        plot_groups+=("$run_group")
-        plot_roots+=("$results_root")
+        plot_logs+=("$log_dir/plot-$view-$stage.log")
+      done
+      if [[ "$view" == "ablation" ]]; then
+        plot_stages+=(ablation-comparisons)
+        plot_views+=("$view")
+        plot_bm_filters+=("$bm_filter")
+        plot_results_roots+=("$results_root")
         plot_data_roots+=("$data_root")
         plot_per_load+=("$per_load_output_dir")
         plot_across_load+=("$across_load_output_dir")
-        plot_logs+=("$log_dir/plot-flow-size-cdf.log")
-        plot_bm_filters+=("")
-      fi
-      if [[ "$AUTO_HEATMAP" == "1" ]]; then
-        plot_stages+=(heatmap)
-        plot_kinds+=("$kind")
-        plot_strategies+=("$selection_strategy")
-        plot_groups+=("$run_group")
-        plot_roots+=("$results_root")
-        plot_data_roots+=("$data_root")
-        plot_per_load+=("$per_load_output_dir")
-        plot_across_load+=("$across_load_output_dir")
-        plot_logs+=("$log_dir/plot-heatmap.log")
-        plot_bm_filters+=("")
-      fi
-      if [[ "$AUTO_SUMMARY" == "1" ]]; then
-        if [[ "$run_group" == "themis-sweep" ]]; then
-          for sweep_group in "${THEMIS_SWEEP_GROUP_NAMES[@]}"; do
-            plot_stages+=(across-load)
-            plot_kinds+=("$kind")
-            plot_strategies+=("$selection_strategy")
-            plot_groups+=("$run_group")
-            plot_roots+=("$results_root")
-            plot_data_roots+=("$data_root")
-            plot_per_load+=("$per_load_output_dir")
-            plot_across_load+=("$across_load_output_dir/$sweep_group")
-            plot_logs+=("$log_dir/plot-across-load-$sweep_group.log")
-            plot_bm_filters+=("${THEMIS_SWEEP_GROUP_CASES[$sweep_group]},themis")
-          done
-        else
-          plot_stages+=(across-load)
-          plot_kinds+=("$kind")
-          plot_strategies+=("$selection_strategy")
-          plot_groups+=("$run_group")
-          plot_roots+=("$results_root")
-          plot_data_roots+=("$data_root")
-          plot_per_load+=("$per_load_output_dir")
-          plot_across_load+=("$across_load_output_dir")
-          plot_logs+=("$log_dir/plot-across-load.log")
-          plot_bm_filters+=("")
-        fi
-      fi
-      if [[ "$ABLATION_GROUPS" == "1" && "$run_group" == "ablation" ]]; then
-        plot_stages+=(ablation-groups)
-        plot_kinds+=("$kind")
-        plot_strategies+=("$selection_strategy")
-        plot_groups+=("$run_group")
-        plot_roots+=("$results_root")
-        plot_data_roots+=("$data_root")
-        plot_per_load+=("$per_load_output_dir")
-        plot_across_load+=("$across_load_output_dir")
-        plot_logs+=("$log_dir/plot-ablation-groups.log")
-        plot_bm_filters+=("")
-      fi
-      if [[ "$ABLATION_STACKED_AREA" == "1" && "$run_group" == "ablation" ]]; then
-        plot_stages+=(ablation-stacked-area)
-        plot_kinds+=("$kind")
-        plot_strategies+=("$selection_strategy")
-        plot_groups+=("$run_group")
-        plot_roots+=("$results_root")
-        plot_data_roots+=("$data_root")
-        plot_per_load+=("$per_load_output_dir")
-        plot_across_load+=("$across_load_output_dir")
-        plot_logs+=("$log_dir/plot-ablation-stacked-area.log")
-        plot_bm_filters+=("")
+        plot_logs+=("$log_dir/plot-$view-ablation-comparisons.log")
       fi
     done
+
+    if [[ "$ENABLE_TRAFFIC_ANALYSIS_PLOT" == "1" ]]; then
+      view="traffic-analysis"
+      bm_filter="$(join_csv "${summary_bms[@]}")"
+      per_load_output_dir="$results_root/plots/$view/per-load"
+      across_load_output_dir="$results_root/plots/$view/across-load"
+      rm -rf -- "$results_root/plots/$view"
+      mkdir -p "$per_load_output_dir" "$across_load_output_dir" "$log_dir"
+      for stage in flow-size-cdf heatmap; do
+        plot_stages+=("$stage")
+        plot_views+=("$view")
+        plot_bm_filters+=("$bm_filter")
+        plot_results_roots+=("$results_root")
+        plot_data_roots+=("$data_root")
+        plot_per_load+=("$per_load_output_dir")
+        plot_across_load+=("$across_load_output_dir")
+        plot_logs+=("$log_dir/plot-$view-$stage.log")
+      done
+    fi
   done
 
-  # Launch every selected plot substage before waiting so stage-level execution is unbounded.
+  # Plot substages are independent.  Each tool bounds its own workers with
+  # --plot-parallel while all selected substages run concurrently.
   for index in "${!plot_stages[@]}"; do
-    stage="${plot_stages[$index]}"
     (
-      run_plot_stage "$stage" "${plot_kinds[$index]}" "${plot_strategies[$index]}" \
-        "${plot_groups[$index]}" "${plot_roots[$index]}" "${plot_data_roots[$index]}" \
-        "${plot_per_load[$index]}" "${plot_across_load[$index]}" "${plot_logs[$index]}" \
+      run_plot_stage "${plot_stages[$index]}" "$kind" "summary" \
+        "${plot_views[$index]}" "${plot_results_roots[$index]}" \
+        "${plot_data_roots[$index]}" "${plot_per_load[$index]}" \
+        "${plot_across_load[$index]}" "${plot_logs[$index]}" \
         "${plot_bm_filters[$index]}"
     ) &
     plot_pids+=("$!")
@@ -3284,7 +3139,7 @@ record_prepare_only_simulation() {
       scenario=$(scenario_name_for_kind "$kind")
       sim_output_root=$(strategy_results_root "$kind" "$selection_strategy" "$run_group")
       initialize_strategy_pipeline "$kind" "$scenario" "$selection_strategy" "$run_group" "$sim_output_root"
-      pipeline_log="$sim_output_root/pipeline.log"
+      pipeline_log="$sim_output_root/logs/pipeline-unified.log"
       key=$(shared_epoch_selection_key "$kind" "$selection_strategy")
       shared_xml_selection_file="${SHARED_XML_SELECTION_FILES[$key]-}"
       for load in $LOADS; do
@@ -3314,26 +3169,24 @@ write_run_configuration() {
   {
     echo "[configuration]"
     echo "test=$TEST_NAME"
-    echo "brain_topology=$BRAIN_TOPOLOGY_YAML"
-    echo "geant22_topology=$GEANT22_TOPOLOGY_YAML"
-    echo "germany17_topology=$GERMANY17_TOPOLOGY_YAML"
-    echo "germany50_topology=$GERMANY50_TOPOLOGY_YAML"
+    echo "topology_yaml=$TOPOLOGY_YAML"
     echo "kind=$KIND"
-    echo "run_mode=$RUN_MODE"
-    echo "comparison_bm=$COMPARISON_BMS"
+    echo "run_group=unified"
+    echo "enable_baseline=$ENABLE_BASELINE"
+    echo "enable_ablation=$ENABLE_ABLATION"
+    echo "enable_themis_varients=$ENABLE_THEMIS_VARIENTS"
+    echo "enable_baseline_plot=$ENABLE_BASELINE_PLOT"
+    echo "enable_ablation_plot=$ENABLE_ABLATION_PLOT"
+    echo "enable_themis_varients_plot=$ENABLE_THEMIS_VARIENTS_PLOT"
+    echo "enable_traffic_analysis_plot=$ENABLE_TRAFFIC_ANALYSIS_PLOT"
+    echo "baseline_bm=$BASELINE_BMS"
     echo "ablation_bm=$ABLATION_BMS"
-    echo "themis_fixed_out_o8_cases=$THEMIS_FIXED_OUT_O8_CASES"
-    echo "themis_fixed_out_o4_cases=$THEMIS_FIXED_OUT_O4_CASES"
-    echo "themis_fixed_out_o2_cases=$THEMIS_FIXED_OUT_O2_CASES"
-    echo "themis_include_legacy=$THEMIS_INCLUDE_LEGACY"
-    echo "themis_sweep_cases=${THEMIS_SWEEP_CASE_IDS[*]}"
-    echo "themis_group_fixed_out_o8=${THEMIS_SWEEP_GROUP_CASES[fixed-out-o8]}"
-    echo "themis_group_fixed_out_o4=${THEMIS_SWEEP_GROUP_CASES[fixed-out-o4]}"
-    echo "themis_group_fixed_out_o2=${THEMIS_SWEEP_GROUP_CASES[fixed-out-o2]}"
+    echo "themis_varients_bm=$THEMIS_VARIENTS_BMS"
+    echo "run_bms=${run_bms[*]}"
+    echo "plot_bms=${plot_bms[*]}"
     echo "bm_profiles=$BM_PROFILES"
     echo "result_base=$RESULT_BASE"
     echo "run_root=$RUN_ROOT"
-    echo "output_dir=${OUTPUT_DIR:-<derived>}"
     echo "flow_start_mean_us=$FLOW_START_MEAN_US"
     echo "matrix_base=$MATRIX_BASE"
     echo "port_count=$PORT_COUNT"
@@ -3355,6 +3208,9 @@ write_run_configuration() {
     echo "matrix_mode=$MATRIX_MODE"
     echo "group_hash_mode=$GROUP_HASH_MODE"
     echo "group_hash_buckets=$GROUP_HASH_BUCKETS"
+    if [[ "$MATRIX_MODE" == "group_weighted" ]]; then
+      echo "group_mapping_version=$GROUP_WEIGHTED_MAPPING_VERSION"
+    fi
     echo "zipf_alpha=$ZIPF_ALPHA"
     echo "reduction_method=$REDUCTION_METHOD"
     echo "split_alpha=$SPLIT_ALPHA"
@@ -3366,14 +3222,13 @@ write_run_configuration() {
     echo "drain_guard_us=$DRAIN_GUARD_US"
     echo "trace_port_count=$TRACE_PORT_COUNT"
     echo "prepare_only=$PREPARE_ONLY"
-    echo "auto_summary=$AUTO_SUMMARY"
-    echo "ablation_groups=$ABLATION_GROUPS"
-    echo "ablation_stacked_area=$ABLATION_STACKED_AREA"
-    echo "auto_flow_size_cdf=$AUTO_FLOW_SIZE_CDF"
-    echo "auto_heatmap=$AUTO_HEATMAP"
+    echo "no_summary_data=$NO_SUMMARY_DATA"
+    echo "plot_only=$PLOT_ONLY"
+    echo "force_rerun=$FORCE_RERUN"
     echo "parallel_scenario_pipelines=$PARALLEL"
     echo "matrix_prepare_parallel=$MATRIX_PREPARE_PARALLEL"
     echo "summary_parallel=$SUMMARY_PARALLEL"
+    echo "plot_parallel=$PLOT_PARALLEL"
   } > "$log_file"
 }
 
@@ -3410,15 +3265,15 @@ for selection_strategy in $EPOCH_SELECTION_STRATEGIES; do
     fi
     seen_scenario_roots["$scenario_root"]=1
     scenario_roots+=("$scenario_root")
-    mkdir -p "$scenario_root"
-    write_run_configuration "$scenario_root/matrix-preparation.log"
+    mkdir -p "$scenario_root/logs"
+    write_run_configuration "$scenario_root/logs/matrix-preparation.log"
   done
 done
 
-if [[ "$PREPARE_ONLY" == "0" ]]; then
+if [[ "$PREPARE_ONLY" == "0" && "$PLOT_ONLY" == "0" ]]; then
   declare -a build_log_paths=()
   for scenario_root in "${scenario_roots[@]}"; do
-    build_log_paths+=("$scenario_root/build.log")
+    build_log_paths+=("$scenario_root/logs/build.log")
   done
 
   build_log="${build_log_paths[0]}"
@@ -3447,29 +3302,9 @@ if [[ "$PREPARE_ONLY" == "0" ]]; then
   BINARY_PATH="$(resolve_binary "$TEST_NAME")"
 fi
 
-if [[ -n "$OUTPUT_DIR" ]]; then
-  if [[ ${#run_groups[@]} -ne 1 ]]; then
-    echo "--output-dir cannot be used with --run-mode all" >&2
-    exit 1
-  fi
-  case "${run_groups[0]}" in
-    comparison)
-      output_bms="$COMPARISON_BMS"
-      ;;
-    ablation)
-      output_bms="$ABLATION_BMS"
-      ;;
-    themis-sweep)
-      echo "--output-dir cannot be used with --run-mode themis-sweep; use --run-root" >&2
-      exit 1
-      ;;
-  esac
-  if [[ "${#kinds_to_run[@]}" -ne 1 || "$(wc -w <<< "$output_bms")" -ne 1 ||
-        "$(wc -w <<< "$LOADS")" -ne 1 ||
-        "$(wc -w <<< "$EPOCH_SELECTION_STRATEGIES")" -ne 1 ]]; then
-    echo "--output-dir requires one --kind, one mode-specific BM, one --loads value, and one --epoch-selection-strategy" >&2
-    exit 1
-  fi
+if [[ ! -f "$TOPOLOGY_YAML" ]]; then
+  echo "topology YAML does not exist: $TOPOLOGY_YAML" >&2
+  exit 1
 fi
 
 shared_epoch_selection_strategy=$(first_configured_epoch_selection_strategy)
@@ -3478,10 +3313,25 @@ for kind in "${kinds_to_run[@]}"; do
   topology_yaml=$(topology_yaml_for_kind "$kind")
   scenario_root=$(scenario_results_root "$kind" "$shared_epoch_selection_strategy")
   scenario_label="$kind/$(feature_name_for_strategy "$shared_epoch_selection_strategy")"
-  preparation_log="$scenario_root/matrix-preparation.log"
+  preparation_log="$scenario_root/logs/matrix-preparation.log"
   if [[ "$PORT_COUNT" != "0" ]] && (( PORT_COUNT < 2 )); then
     echo "--port-count must be at least 2 or 0" >&2
     exit 1
+  fi
+
+  if [[ "$PLOT_ONLY" == "1" ]]; then
+    kind_summary_started_at="$EPOCHREALTIME"
+    print_terminal_stage "summary" "$kind" "start"
+    if ! run_kind_data_and_plots_unified "$kind"; then
+      print_terminal_stage "summary" "$kind" "failed" \
+        "$(stage_elapsed_s "$kind_summary_started_at")" >&2
+      print_terminal_stage "all-pipelines" "unified" "failed" \
+        "$(stage_elapsed_s "$pipeline_started_at")" >&2
+      exit 1
+    fi
+    print_terminal_stage "summary" "$kind" "done" \
+      "$(stage_elapsed_s "$kind_summary_started_at")"
+    continue
   fi
 
   if [[ -z "$EPOCH_SELECTION_FILE" && ! -d "$input_dir" ]]; then
@@ -3526,18 +3376,20 @@ for kind in "${kinds_to_run[@]}"; do
     if ! run_kind_simulation "$kind" "$input_dir" "$input_test_name" "$input_matrix_kind" \
       "$input_trace_port_count" "$topology_yaml"; then
       print_terminal_stage "simulation" "$kind" "failed" "$(stage_elapsed_s "$kind_simulation_started_at")" >&2
-      print_terminal_stage "all-pipelines" "$RUN_MODE" "failed" \
+      print_terminal_stage "all-pipelines" "unified" "failed" \
         "$(stage_elapsed_s "$pipeline_started_at")" >&2
       exit 1
     fi
     print_terminal_stage "simulation" "$kind" "done" "$(stage_elapsed_s "$kind_simulation_started_at")"
-    if [[ "$AUTO_SUMMARY" == "1" || "$AUTO_FLOW_SIZE_CDF" == "1" || "$AUTO_HEATMAP" == "1" ]]; then
+    if [[ "$NO_SUMMARY_DATA" != "1" || "$ENABLE_BASELINE_PLOT" == "1" ||
+          "$ENABLE_ABLATION_PLOT" == "1" || "$ENABLE_THEMIS_VARIENTS_PLOT" == "1" ||
+          "$ENABLE_TRAFFIC_ANALYSIS_PLOT" == "1" ]]; then
       kind_summary_started_at="$EPOCHREALTIME"
       print_terminal_stage "summary" "$kind" "start"
-      if ! run_kind_data_and_plots "$kind"; then
+      if ! run_kind_data_and_plots_unified "$kind"; then
         print_terminal_stage "summary" "$kind" "failed" \
           "$(stage_elapsed_s "$kind_summary_started_at")" >&2
-        print_terminal_stage "all-pipelines" "$RUN_MODE" "failed" \
+        print_terminal_stage "all-pipelines" "unified" "failed" \
           "$(stage_elapsed_s "$pipeline_started_at")" >&2
         exit 1
       fi
@@ -3547,5 +3399,5 @@ for kind in "${kinds_to_run[@]}"; do
   fi
 done
 
-print_terminal_stage "all-pipelines" "$RUN_MODE" "done" \
+print_terminal_stage "all-pipelines" "unified" "done" \
   "$(stage_elapsed_s "$pipeline_started_at")"

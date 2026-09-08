@@ -140,4 +140,5 @@ build_lib(
     test/pushout-control-test-suite.cc
     test/themis-control-test-suite.cc
     test/tc-flow-control-test-suite.cc
+    test/traffic-manager-helper-test-suite.cc
 )

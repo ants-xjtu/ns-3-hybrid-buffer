@@ -98,7 +98,7 @@ Build and run:
 
 Useful options:
 
-- `--TopologyYaml=<path>` defaults to `examples/hybrid-buffer/leaf-spine-ai-workload/scenarios/topology100GLeafSpine16x16x16.yaml`
+- `--TopologyYaml=<path>` defaults to `examples/hybrid-buffer/leaf-spine-ai-workload/scenarios/topology400GLeafSpine8x16x8.yaml`
 - `--Workload=alltoall|alltoallv|ring`
 - `--GroupMode=stride|stride16|contiguous<N>|leaf-balanced<N>` where `leaf-balanced<N>` creates groups of size `N` with the same number of servers from every leaf
 - `--bm=dt-sram|dt|bbm|occamy|pushout|dt-spill|themis` sets the default scheme for both leaf and spine
@@ -113,14 +113,10 @@ Useful options:
 Examples:
 
 ```shell
-./run-leaf-spine-ai-workload-16x16x16-100g.sh
-WORKLOADS=alltoallv BMS=dt-sram GROUP_MODE_LIST="leaf-balanced16 leaf-balanced32 leaf-balanced64" MESSAGE_SIZE_MB="2 4" ./run-leaf-spine-ai-workload-16x16x16-400g.sh
-LEAF_BMS=dt-sram SPINE_BMS="dt-spill themis" WORKLOADS=alltoallv GROUP_MODE=leaf-balanced16 MESSAGE_SIZE_MB="2" ./run-leaf-spine-ai-workload-16x16x16-400g.sh
+./run-leaf-spine-ai-workload-16x8x16-400g.sh
+WORKLOADS=alltoallv BMS=dt-sram GROUP_MODE_LIST="leaf-balanced16 leaf-balanced32 leaf-balanced64" MESSAGE_SIZE_MB="2 4" ./run-leaf-spine-ai-workload-16x8x16-400g.sh
+LEAF_BMS=dt-sram SPINE_BMS="dt-spill themis" WORKLOADS=alltoallv GROUP_MODE=leaf-balanced16 MESSAGE_SIZE_MB="2" ./run-leaf-spine-ai-workload-16x8x16-400g.sh
 WORKLOADS=alltoallv BMS=dt-sram GROUP_MODE=leaf-balanced16 MESSAGE_SIZE_MB="2" ./run-leaf-spine-ai-workload-8x16x8-400g.sh
-WORKLOADS=alltoall BMS=dt-sram GROUP_MODE=leaf-balanced9 MESSAGE_SIZE_MB="2" ./run-leaf-spine-ai-workload-8x9x16-400g-800g.sh
-WORKLOADS=alltoallv BMS=dt-sram GROUP_MODE=leaf-balanced9 MESSAGE_SIZE_MB="2" ./run-leaf-spine-ai-workload-16x9x16-400g.sh
-WORKLOADS=alltoallv BMS=dt-sram GROUP_MODE=leaf-balanced18 MESSAGE_SIZE_MB="2" ./run-leaf-spine-ai-workload-16x18x16-400g.sh
-WORKLOADS=ring BMS=dt-sram MESSAGE_SIZE_MB="256" ./run-leaf-spine-ai-workload-4x8x16.sh
 ```
 
 The root leaf-spine AI workload scripts sweep every

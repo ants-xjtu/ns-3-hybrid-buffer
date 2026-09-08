@@ -317,11 +317,8 @@ TraceVOQStats(Ptr<OutputStreamWrapper> stream, uint32_t id, Ptr<const Node> node
     uint64_t nTotalDroppedPackets = voqManager->GetNTotalDroppedPackets(id);
     uint64_t nSramUniqueDequeuedPackets = voqManager->GetNSramUniqueDequeuedPackets(id);
     uint64_t nDramUniqueDequeuedPackets = voqManager->GetNDramUniqueDequeuedPackets(id);
-    uint64_t nUniqueDequeuedPackets = nSramUniqueDequeuedPackets + nDramUniqueDequeuedPackets;
-    double sramUniqueDequeueProb =
-        nUniqueDequeuedPackets > 0
-            ? static_cast<double>(nSramUniqueDequeuedPackets) / nUniqueDequeuedPackets
-            : 0.0;
+    // Themis counts every actual departure as SRAM, including demand readbacks.
+    double sramUniqueDequeueProb = voqManager->GetInternalQueue(id)->GetSramHitRate();
 
     VirtualOutputQueue::State state = voqManager->GetState(id);
 

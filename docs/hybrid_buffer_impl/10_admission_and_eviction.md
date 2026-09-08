@@ -248,16 +248,17 @@ Themis eviction 的特殊之处在于：
   - `ShouldStartThemisSwapOut()`
   - `ShouldStartThemisSwapIn()`
   - SRAM/HBM rank 索引
-- `themis-portwise` 则为每个目的端口维护独立的 SRAM/HBM rank 索引和 open bundle，
+- `themis-sbm-o<out>-i<in>` 则为每个目的端口维护独立的 SRAM/HBM rank 索引和 open bundle，
   `ShouldStartThemisMigration()` 逐端口检查迁出与迁入条件。
 
-当前 `TrafficManagerConfig` 中 portwise 门限的默认值是：
+BM 名称中的 `out` 和 `in` 分别设置 swap-out 和 swap-in alpha，小数点以 `p` 编码，
+且必须满足 `0 < in < out`。默认组合 `themis-sbm-o4-i0p125` 的门限是：
 
 - swap-out：`Qp > 4 * freeSram`
-- swap-in：`Qp < 0.5 * freeSram`
+- swap-in：`Qp < 0.125 * freeSram`
 
 其中 `Qp` 是该目的端口下所有 traffic class 的 SRAM 占用之和；迁移调度以轮转端口作为
-下一次搜索起点。`themis` 仍是 legacy 全局策略，只有显式选择 `themis-portwise` 才启用
+下一次搜索起点。`themis` 仍是 legacy 全局策略，只有显式选择参数化的 `themis-sbm-*` 才启用
 上述 per-port 状态。
 
 因此，在 Themis 路径里，policy 与 `TrafficManager` 的耦合度要明显高于普通 DT 路径。

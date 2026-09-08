@@ -109,12 +109,14 @@ class PlotTrafficMatrixSummaryTest(unittest.TestCase):
         module = load_script_module()
         self.assertEqual(module.parse_load_dir_name("100G-90%"), ("90", 90.0))
         self.assertEqual(module.parse_load_dir_name("100.5G-37.5%"), ("37.5", 37.5))
-        self.assertIn("themis-portwise", module.BMS)
-        self.assertEqual(module.BM_DIR_NAMES["themis-portwise"], "THEMIS-Portwise")
-        self.assertEqual(module.parse_bm_filter("themis-portwise"), ["themis-portwise"])
+        self.assertIn("themis-sbm-o4-i0p125", module.BMS)
+        self.assertEqual(module.BM_DIR_NAMES["themis-sbm-o4-i0p125"], "THEMIS-SBM-O4-I0P125")
+        self.assertEqual(
+            module.parse_bm_filter("themis-sbm-o4-i0p125"), ["themis-sbm-o4-i0p125"]
+        )
         self.assertNotEqual(
             module.get_bm_plot_args("themis")["marker"],
-            module.get_bm_plot_args("themis-portwise")["marker"],
+            module.get_bm_plot_args("themis-sbm-o4-i0p125")["marker"],
         )
         themis_color = module.get_bm_plot_args("themis")["color"]
         sweep_colors = {
@@ -132,14 +134,42 @@ class PlotTrafficMatrixSummaryTest(unittest.TestCase):
                 root
                 / "germany50-scenario"
                 / "themis-sweep"
-                / "pw-o4-i0p5"
+                / "themis-sbm-o4-i0p5"
             )
             (case_dir / "100G-30%").mkdir(parents=True)
 
             layouts = module.discover_bm_layouts(root)
 
-            self.assertIn(("germany50", "pw-o4-i0p5", case_dir), layouts)
-            self.assertEqual(module.parse_bm_filter("pw-o4-i0p5"), ["pw-o4-i0p5"])
+            self.assertIn(("germany50", "themis-sbm-o4-i0p5", case_dir), layouts)
+            self.assertEqual(module.parse_bm_filter("themis-sbm-o4-i0p5"), ["themis-sbm-o4-i0p5"])
+
+    def test_rejects_removed_themis_names(self):
+        module = load_script_module()
+        for bm in ("themis-portwise", "pw-o4-i0p5"):
+            with self.subTest(bm=bm):
+                with self.assertRaises(module.argparse.ArgumentTypeError):
+                    module.parse_bm_filter(bm)
+
+    def test_themis_sbm_legend_does_not_overlap_axis_label(self):
+        module = load_script_module()
+        plot = module.LinePointPlot()
+        try:
+            for case_id in module.THEMIS_SWEEP_CASE_ORDER:
+                plot.plot([30, 90], [1, 2], label=case_id)
+            plot.ax.set_xlabel("Target Load")
+            plot.ax.set_ylabel("Synthetic Packets")
+            module.add_compact_legend(plot.fig, plot.ax)
+            plot.fig.canvas.draw()
+            legend_bbox = plot.fig.legends[0].get_window_extent()
+            label_bbox = plot.ax.xaxis.label.get_window_extent()
+            self.assertLess(legend_bbox.y1, label_bbox.y0)
+            self.assertGreaterEqual(legend_bbox.x0, plot.fig.bbox.x0)
+            self.assertLessEqual(legend_bbox.x1, plot.fig.bbox.x1)
+            ylabel_bbox = plot.ax.yaxis.label.get_window_extent()
+            self.assertGreaterEqual(ylabel_bbox.y0, plot.fig.bbox.y0)
+            self.assertLessEqual(ylabel_bbox.y1, plot.fig.bbox.y1)
+        finally:
+            module.plt.close(plot.fig)
 
     def test_parse_args_ablation_groups_is_explicit_boolean(self):
         module = load_script_module()

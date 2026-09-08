@@ -12,6 +12,7 @@ import sys
 import xml.etree.ElementTree as ET
 from collections import defaultdict
 from pathlib import Path
+from typing import Sequence
 
 import matplotlib
 
@@ -35,7 +36,7 @@ DEFAULT_RESULTS_ROOT = (
 DEFAULT_OUTPUT_DIR = DEFAULT_RESULTS_ROOT / "summary"
 TEST_NAME = "star-sim-backbone-matrix"
 TOPOLOGY_KINDS = ("brain", "geant22", "germany17", "germany50")
-BMS = ["dt", "bbm", "occamy", "pushout", "themis", "themis-portwise", "dt-spill", "dt-bandwidth-aware", "dt-proactive", "bbm-reactive", "bbm-pushout", "bbm-bandwidth-agnostic"]
+BMS = ["dt", "bbm", "occamy", "pushout", "themis", "themis-sbm-o4-i0p125", "dt-spill", "dt-bandwidth-aware", "dt-proactive", "bbm-reactive", "bbm-pushout", "bbm-bandwidth-agnostic"]
 DT_VARIANT_BMS = ("dt-spill", "dt-bandwidth-aware", "dt-proactive")
 BBM_VARIANT_BMS = ("bbm-reactive", "bbm-pushout", "bbm-bandwidth-agnostic")
 SUMMARY_BMS = [bm for bm in BMS if bm not in DT_VARIANT_BMS + BBM_VARIANT_BMS]
@@ -51,25 +52,25 @@ BM_DIR_NAMES = {
     "occamy": "OCCAMY",
     "pushout": "PUSHOUT",
     "themis": "THEMIS",
-    "themis-portwise": "THEMIS-Portwise",
+    "themis-sbm-o4-i0p125": "THEMIS-SBM-O4-I0P125",
 }
 SWEEP_CASE_RE = re.compile(
-    r"^pw-o[0-9]+(?:p[0-9]+)?-i[0-9]+(?:p[0-9]+)?$",
+    r"^themis-sbm-o[0-9]+(?:p[0-9]+)?-i[0-9]+(?:p[0-9]+)?$",
     re.IGNORECASE,
 )
 THEMIS_SWEEP_CASE_ORDER = (
-    "pw-o8-i1",
-    "pw-o8-i0p5",
-    "pw-o8-i0p25",
-    "pw-o8-i0p125",
-    "pw-o4-i1",
-    "pw-o4-i0p5",
-    "pw-o4-i0p25",
-    "pw-o4-i0p125",
-    "pw-o2-i1",
-    "pw-o2-i0p5",
-    "pw-o2-i0p25",
-    "pw-o2-i0p125",
+    "themis-sbm-o8-i1",
+    "themis-sbm-o8-i0p5",
+    "themis-sbm-o8-i0p25",
+    "themis-sbm-o8-i0p125",
+    "themis-sbm-o4-i1",
+    "themis-sbm-o4-i0p5",
+    "themis-sbm-o4-i0p25",
+    "themis-sbm-o4-i0p125",
+    "themis-sbm-o2-i1",
+    "themis-sbm-o2-i0p5",
+    "themis-sbm-o2-i0p25",
+    "themis-sbm-o2-i0p125",
 )
 markers = ("o", "x", ">", "+", "*", "d", "v", "h", "<", "^", "D", "P")
 mstyles = []
@@ -159,16 +160,28 @@ def add_compact_legend(fig, ax) -> None:
             return
         legend.remove()
 
-    fig.legend(
-        handles,
-        labels,
-        loc="lower center",
-        bbox_to_anchor=(0.5, 0.01),
-        ncol=min(3, len(handles)),
-        frameon=True,
-        fontsize="x-small",
-    )
-    fig.tight_layout(rect=(0, 0.17, 1, 1), pad=1.4)
+    for columns in range(min(3, len(handles)), 0, -1):
+        legend = fig.legend(
+            handles,
+            labels,
+            loc="lower center",
+            bbox_to_anchor=(0.5, 0.01),
+            ncol=columns,
+            frameon=True,
+            fontsize="x-small",
+        )
+        fig.canvas.draw()
+        legend_bbox = legend.get_window_extent()
+        if legend_bbox.width <= fig.bbox.width * 0.96 or columns == 1:
+            fig.set_size_inches(
+                fig.get_figwidth(), fig.get_figheight() + legend_bbox.height / fig.dpi + 0.2
+            )
+            fig.canvas.draw()
+            legend_bbox = legend.get_window_extent()
+            bottom = fig.transFigure.inverted().transform((0, legend_bbox.y1))[1] + 0.02
+            fig.tight_layout(rect=(0, bottom, 1, 1), pad=1.4)
+            return
+        legend.remove()
 
 
 USAGE_SPECS = {
@@ -367,15 +380,9 @@ class LinePointPlot(LinePlot):
 
 
 def get_bm_plot_args(bm: str, markevery: int = 1) -> dict[str, object]:
-    """Return a stable style for a core BM or a sweep case identifier.
+    """Return a stable style for a core BM or a parameterized Themis SBM case."""
 
-    The sweep runner stores threshold combinations as result-directory labels
-    (for example ``pw-o4-i0p5``), so they must not be added to the core BM
-    registry.  Hashing unknown labels gives every such case a deterministic
-    colour/marker while retaining the existing styles for registered BMs.
-    """
-
-    if bm in BM_STYLES:
+    if bm in BM_STYLES and bm not in THEMIS_SWEEP_CASE_ORDER:
         plot_args = copy.deepcopy(BM_STYLES[bm])
     else:
         if bm in THEMIS_SWEEP_CASE_ORDER:
@@ -395,10 +402,14 @@ def get_bm_plot_args(bm: str, markevery: int = 1) -> dict[str, object]:
     return plot_args
 
 
-def ordered_bm_names(rows: list[dict[str, object]]) -> list[str]:
+def ordered_bm_names(
+    rows: list[dict[str, object]], bm_order: Sequence[str] | None = None
+) -> list[str]:
     """Order known BMs first and dynamically discovered case labels after them."""
 
     present = {str(row.get("bm", "")).lower() for row in rows}
+    if bm_order is not None:
+        return [str(bm).lower() for bm in bm_order if str(bm).lower() in present]
     return [bm for bm in BMS if bm in present] + sorted(present - set(BMS) - {""})
 
 
@@ -1081,6 +1092,7 @@ def plot_metric(
     ylabel: str,
     scenario: str,
     scale: float = 1.0,
+    bm_order: Sequence[str] | None = None,
 ) -> None:
     LOGGER.info("Plotting summary metric %s to %s", metric, output_png)
     plot = LinePointPlot()
@@ -1090,7 +1102,7 @@ def plot_metric(
 
     for kind in (kinds if split_by_kind else [None]):
         kind_rows = rows if kind is None else [row for row in rows if str(row["kind"]) == kind]
-        for bm in ordered_bm_names(kind_rows):
+        for bm in ordered_bm_names(kind_rows, bm_order):
             bm_rows = [
                 row
                 for row in rows

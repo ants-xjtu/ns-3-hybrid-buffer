@@ -28,7 +28,7 @@ Options:
   --run-mode VALUE              comparison, ablation, or themis-sweep. Default: ${DEFAULT_RUN_MODE}
   --bms VALUE                   Algorithms/cases to run, e.g. "dt-sram dt"; in ablation,
                                 accepts configured DT/BBM variants; in themis-sweep, accepts
-                                pw-o*-i* case IDs, themis, and themis-portwise
+                                themis-sbm-o*-i* case IDs and themis
   --bm-profiles VALUE           Per-BM threshold profile map, e.g. "dt=dt-2,occamy=dt-8"
   --rdma-data-tc VALUE          Override RDMA data traffic class for all BMs, e.g. 7
   --leaf-bms VALUE              Leaf buffer managers for layered BM runs
@@ -329,14 +329,25 @@ if (( LIST_ABLATION_BMS )); then
 fi
 
 format_number() {
-  awk -v value="$1" 'BEGIN { printf "%g", value }'
+  python3 - "$1" <<'PY'
+from decimal import Decimal
+import sys
+
+value = Decimal(sys.argv[1])
+if not value.is_finite():
+    raise SystemExit("Themis sweep values must be finite")
+text = format(value, "f")
+if "." in text:
+    text = text.rstrip("0").rstrip(".")
+print(text or "0")
+PY
 }
 
 themis_case_id() {
   local normalized_out normalized_in
   normalized_out="$(format_number "$1")"
   normalized_in="$(format_number "$2")"
-  printf 'pw-o%s-i%s\n' "${normalized_out//./p}" "${normalized_in//./p}"
+  printf 'themis-sbm-o%s-i%s\n' "${normalized_out//./p}" "${normalized_in//./p}"
 }
 
 validate_themis_sweep_pair() {
@@ -404,9 +415,10 @@ if (( LIST_THEMIS_CASES )); then
     if [[ "${case_id}" == "themis" ]]; then
       printf 'themis\tthemis\t<legacy>\t<legacy>\tlegacy\n'
     else
-      printf '%s\tthemis-portwise\t%s\t%s\t%s\n' \
-        "${case_id}" "${THEMIS_SWEEP_CASE_OUT[${case_id}]}" \
-        "${THEMIS_SWEEP_CASE_IN[${case_id}]}" "${THEMIS_SWEEP_CASE_GROUP[${case_id}]}"
+      printf '%s\t%s\t%s\t%s\t%s\n' \
+        "${case_id}" "${case_id}" "${THEMIS_SWEEP_CASE_OUT[${case_id}]}" \
+        "${THEMIS_SWEEP_CASE_IN[${case_id}]}" \
+        "${THEMIS_SWEEP_CASE_GROUP[${case_id}]}"
     fi
   done
   exit 0
@@ -447,10 +459,10 @@ else
     for bm_index in "${!BMS[@]}"; do
       case_id="${BMS[bm_index],,}"
       BMS[bm_index]="${case_id}"
-      if [[ "${case_id}" != "themis" && "${case_id}" != "themis-portwise" &&
+      if [[ "${case_id}" != "themis" &&
             -z "${THEMIS_SWEEP_CASE_OUT[${case_id}]+x}" ]]; then
         echo "Unsupported --bms entry for themis-sweep: ${case_id}" >&2
-        echo "Use --list-themis-cases to show configured case IDs; themis-portwise is also accepted." >&2
+        echo "Use --list-themis-cases to show configured case IDs." >&2
         exit 1
       fi
       if [[ -n "${seen_themis_sweep_bms[${case_id}]+x}" ]]; then
@@ -510,7 +522,7 @@ MEASURE_WINDOW_US="${MEASURE_WINDOW_US:-1}"
 PROGRESS_INTERVAL_US="${PROGRESS_INTERVAL_US:-0}"
 RDMA_WINDOW_BDPS="${RDMA_WINDOW_BDPS:-2}"
 ALLTOALLV_SKEW="${ALLTOALLV_SKEW:-0.8}"
-BM_PROFILES_STR="${BM_PROFILES:-dt-sram=dt-2,dt=dt-2,bbm=dt-2,bbm-reactive=dt-2,bbm-pushout=dt-2,bbm-bandwidth-agnostic=dt-2,bbm-no-bandwidth=dt-2,occamy=dt-8,pushout=dt-2,dt-spill=dt-2,dt-bandwidth-aware=dt-2,dt-proactive=dt-2,themis=dt-2,themis-portwise=dt-2}"
+BM_PROFILES_STR="${BM_PROFILES:-dt-sram=dt-2,dt=dt-2,bbm=dt-2,bbm-reactive=dt-2,bbm-pushout=dt-2,bbm-bandwidth-agnostic=dt-2,bbm-no-bandwidth=dt-2,occamy=dt-8,pushout=dt-2,dt-spill=dt-2,dt-bandwidth-aware=dt-2,dt-proactive=dt-2,themis=dt-2,themis-sbm-o8-i1=dt-2,themis-sbm-o8-i0p5=dt-2,themis-sbm-o8-i0p25=dt-2,themis-sbm-o8-i0p125=dt-2,themis-sbm-o4-i1=dt-2,themis-sbm-o4-i0p5=dt-2,themis-sbm-o4-i0p25=dt-2,themis-sbm-o4-i0p125=dt-2,themis-sbm-o2-i1=dt-2,themis-sbm-o2-i0p5=dt-2,themis-sbm-o2-i0p25=dt-2,themis-sbm-o2-i0p125=dt-2}"
 RDMA_DATA_TC_STR="${RDMA_DATA_TC:-}"
 BM_PROFILE_LABELS="${BM_PROFILE_LABELS:-1}"
 RDMA_INITIAL_RATE="${RDMA_INITIAL_RATE:-}"
@@ -659,11 +671,6 @@ run_case() {
   if [[ -n "${RDMA_INITIAL_RATE}" ]]; then
     cmd+=("--RdmaInitialRate=${RDMA_INITIAL_RATE}")
   fi
-  if [[ -n "${themis_swap_out_alpha}" ]]; then
-    cmd+=("--ThemisPortwiseSwapOutAlpha=${themis_swap_out_alpha}")
-    cmd+=("--ThemisPortwiseSwapInAlpha=${themis_swap_in_alpha}")
-  fi
-
   {
     echo "case_id=${case_id}"
     echo "leaf_bm=${leaf_bm}"
@@ -707,7 +714,6 @@ for workload in "${WORKLOADS[@]}"; do
       themis_swap_out_alpha=""
       themis_swap_in_alpha=""
       if [[ -n "${THEMIS_SWEEP_CASE_OUT[${case_id}]+x}" ]]; then
-        actual_bm="themis-portwise"
         themis_swap_out_alpha="${THEMIS_SWEEP_CASE_OUT[${case_id}]}"
         themis_swap_in_alpha="${THEMIS_SWEEP_CASE_IN[${case_id}]}"
       fi

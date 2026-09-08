@@ -26,9 +26,8 @@ TrafficManager:
     wcacheChunkNum: 2048
     downlinkEgressBufferSize: 131072
     uplinkEgressBufferSize: 131072
-    downlinkVoqMaxQueueSize: 500000000
-    uplinkVoqMaxQueueSize: 500000000
-    hostQueueDiscBytes: 1536000
+    downlinkVoqMaxQueueSize: 512000000
+    uplinkVoqMaxQueueSize: 512000000
 
   spine:
     nTrafficClass: 8
@@ -43,4 +42,4 @@ TrafficManager:
     wcacheChunkSize: 512
     wcacheChunkNum: 2048
     egressBufferSize: 131072
-    voqMaxQueueSize: 500000000
+    voqMaxQueueSize: 512000000

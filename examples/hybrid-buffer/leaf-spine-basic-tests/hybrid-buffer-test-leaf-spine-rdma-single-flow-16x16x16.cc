@@ -171,7 +171,10 @@ main(int argc, char* argv[])
     CommandLine cmd(__FILE__);
     cmd.AddValue("SelfTest", "Run local script self-tests only.", selfTest);
     cmd.AddValue("SimName", "Simulation name used for the trace files.", simName);
-    cmd.AddValue("bm", "Buffer model: dt, bbm, occamy, dt-spill, themis, themis-portwise.", bm);
+    cmd.AddValue("bm",
+                 "Buffer model: dt, bbm, occamy, dt-spill, themis, "
+                 "themis-sbm-o<out>-i<in>.",
+                 bm);
     cmd.AddValue("OutputDir", "Directory for generated trace outputs.", outputDir);
     cmd.AddValue("SrcHost", "Source host id in [0,255].", srcHost);
     cmd.AddValue("DstHost", "Destination host id in [0,255].", dstHost);

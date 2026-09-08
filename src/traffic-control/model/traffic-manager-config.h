@@ -11,6 +11,7 @@
 #include "ns3/traced-value.h"
 
 #include <cstdint>
+#include <vector>
 
 namespace ns3
 {
@@ -88,8 +89,9 @@ struct TrafficManagerConfig
     // wcache
     uint32_t wcacheChunckSize;
     uint32_t wcacheChunckNum;
-    // egress buffer
+    // configured egress capacity; the installed size also includes one DRAM-sized credit
     uint64_t egressBufferSize;
+    std::vector<uint64_t> egressBufferSizePerPort;
     // bm
     BufferManagerPolicy bmPolicy;
     AdmissionPolicy admissionPolicy;
@@ -107,6 +109,9 @@ struct TrafficManagerConfig
     std::vector<std::pair<uint32_t, uint32_t>> m_protectedMap;
 
     TrafficManagerConfig();
+
+    uint64_t GetEgressBufferSizeWithCredit(uint64_t configuredSize) const;
+    uint64_t GetEgressBufferSize(uint32_t port) const;
 
     void Print(std::ostream& os) const;
 

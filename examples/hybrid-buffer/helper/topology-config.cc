@@ -22,6 +22,8 @@ namespace fs = std::filesystem;
 
 using Type = TopologyYamlConfig::Type;
 
+constexpr uint64_t DEFAULT_HOST_QUEUE_DISC_BYTES = 64ULL * 1024 * 1024;
+
 std::string
 NodePath(const std::string& parent, const std::string& key)
 {
@@ -305,8 +307,11 @@ ParseStarTrafficManager(const YAML::Node& node, const std::string& sourcePath)
                       tm.dramConfigPath);
     tm.egressBufferSize = Require<uint64_t>(node, "egressBufferSize", "TrafficManager", sourcePath);
     tm.maxVOQSize = Optional<uint64_t>(node, "maxVOQSize", "TrafficManager", sourcePath, 0);
-    tm.hostQueueDiscBytes =
-        Require<uint64_t>(node, "hostQueueDiscBytes", "TrafficManager", sourcePath);
+    tm.hostQueueDiscBytes = Optional<uint64_t>(node,
+                                               "hostQueueDiscBytes",
+                                               "TrafficManager",
+                                               sourcePath,
+                                               DEFAULT_HOST_QUEUE_DISC_BYTES);
     return tm;
 }
 
@@ -344,8 +349,11 @@ ParseLeafTrafficManager(const YAML::Node& node, const std::string& sourcePath)
         Require<uint64_t>(node, "downlinkVoqMaxQueueSize", "TrafficManager.leaf", sourcePath);
     tm.uplinkVoqMaxQueueSize =
         Require<uint64_t>(node, "uplinkVoqMaxQueueSize", "TrafficManager.leaf", sourcePath);
-    tm.hostQueueDiscBytes =
-        Require<uint64_t>(node, "hostQueueDiscBytes", "TrafficManager.leaf", sourcePath);
+    tm.hostQueueDiscBytes = Optional<uint64_t>(node,
+                                               "hostQueueDiscBytes",
+                                               "TrafficManager.leaf",
+                                               sourcePath,
+                                               DEFAULT_HOST_QUEUE_DISC_BYTES);
     return tm;
 }
 

@@ -230,8 +230,9 @@ by the alphabetic node-name prefix, assigns independent logical ports to each pr
 hashes raw OD flows onto the source and destination groups' logical ports:
 
 ```bash
-./run-star-sim-backbone-traffic-matrix.sh --kind brain --port-count 128 \
-  --matrix-mode group_weighted
+./run-star-sim-backbone-traffic-matrix.sh --kind brain \
+  --topology-yaml examples/hybrid-buffer/star-sim-backbone-tests/scenarios/topologyBackBoneStar128x50G.yaml \
+  --enable-baseline --port-count 128 --matrix-mode group_weighted
 ```
 
 Group-to-group and group-internal totals are preserved, every source port remains at or below its
@@ -256,8 +257,40 @@ candidates to keep the matrix diagonal zero. This makes source-port totals withi
 equal up to numeric rounding; it does not promise equal totals across different groups.
 Destination ports remain deliberately uncapped. Use `--group-hash-mode buckets
 --group-hash-buckets N` for the optional smoothing mode; `N` is the exact bucket count for each
-source-port/destination-group flow. Both modes are deterministic from their structural keys and do
-not use a configurable hash seed.
+source-port/destination-group flow. The bucket mode and all direct variants are deterministic from
+their structural keys and do not use a configurable hash seed. The existing `direct`,
+`direct-no-source-prefix`, and `buckets` modes remain unchanged; this adds another
+source-prefix-aware direct variant.
+
+Use `--group-hash-mode direct-no-source-prefix` to keep the complete `direct` source-port
+assignment, per-group soft caps, and deterministic spill behavior while changing only the
+destination-port hash key. The existing `direct` key is
+`source_prefix|source_node_id|destination_node_id`; the new mode uses
+`source_node_id|destination_node_id`. Its spill ordering uses
+`sourceNode|destinationNode|sourcePort`, with neither the literal `spill` label nor
+`sourcePrefix`; the existing `direct` mode continues to use
+`spill|sourceNode|destinationNode|sourcePort`. BRAIN source node IDs already contain their
+alphabetic prefix, so the new mode remains source-aware, but it deliberately produces a different
+concrete destination-port permutation. The changed spill key is recorded as mapping version v2,
+with its own matrix-cache identity. Its cache and result feature directories also carry a
+`direct-no-source-prefix` suffix, so running it does not replace the existing `direct` artifacts.
+
+Use `--group-hash-mode direct-source-prefix` to keep the `direct` OD processing order, per-group
+soft caps, and same-group spill behavior while also including the source prefix in the preferred
+source-port hash. The preferred source-port key is
+`sourcePrefix|sourceNode|destinationNode`. Its spill ordering uses
+`sourcePrefix|sourceNode|destinationNode|sourcePort`, deliberately omitting only the literal
+`spill` purpose label. The existing `direct` mode continues to use
+`spill|sourceNode|destinationNode|sourcePort`; `direct-no-source-prefix` uses its separate
+no-prefix, no-label spill key, so neither existing mode's spill behavior is changed. The
+destination-port key in the new mode is the same as `direct`,
+`sourcePrefix|sourceNode|destinationNode`. Thus this mode changes the deterministic source-port
+permutation without allowing an OD to spill across source groups or providing a stronger
+load-balancing guarantee. BRAIN source node IDs already include their alphabetic prefix, so the
+added field is primarily an explicit group-aware input rather than new node identity. The changed
+spill key is recorded as mapping version v2, with its own matrix-cache identity and
+`direct-source-prefix` suffix in cache and result feature directories; the three existing modes
+and their artifacts are not replaced.
 
 `demand_fitted` uses iterative proportional fitting (IPF/RAS). It fixes every source port's
 outgoing traffic at `target_switch_load * port_rate_gbps`, preserves the original demand's
@@ -316,19 +349,32 @@ mean. This is a single-batch model; it does not generate the repeated batch arri
 CDF symmetric helper.
 
 ```bash
-./run-star-sim-backbone-traffic-matrix.sh --loads 80 \
+./run-star-sim-backbone-traffic-matrix.sh --enable-baseline --loads 80 \
   --epoch-duration-us 400 --epoch-sample-count 1 --flow-start-mode load-aware
 ```
 
-Pass `--auto-summary` to make the backbone traffic-matrix runner write plots below
-`<results-root>/<kind>/<feature>/traffic-matrix-heat-map/<rate-load>/`, where `feature` identifies
-the epoch-selection strategy, matrix mode, port rate, and any logical-port override. This directory contains a matched
-raw-versus-converted heatmap for each selected epoch (`part-XXX-raw-vs-fitted.png`) and an
-all-port destination-hotspot distribution (`hotspot-share-distribution.png`). The latter keeps
-destination ports in logical-port order; its matching CSV uses the same row order and contains the
-hotspot rank, port index, average ingress, and share. Both heatmap panels use percentage of
-total OD demand with a shared color scale, so their distributions remain comparable despite
-different absolute bandwidth scales.
+Pass `--enable-baseline-plot` (or the corresponding ablation/Themis-varients
+plot switch) to render summary figures for that BM view. Add
+`--enable-traffic-analysis-plot` to generate flow-size CDF, traffic-demand
+heatmap, and destination-hotspot figures. The output is kept separate from
+the simulation data:
+
+```text
+<scenario-output>/
+  data/runs/<bm>/<load>/
+  data/summary/by-load/<load>/*.csv
+  data/summary/across-load/*.csv
+  plots/<algorithm-view>/*.{png,pdf}
+  plots/traffic-analysis/per-load/<load>/*.{png,pdf}
+  logs/summary/
+```
+
+Traffic-analysis figures are generated once below
+`plots/traffic-analysis/per-load/`, independently of the enabled algorithm
+views. Their stage logs are `logs/summary/plot-traffic-analysis-flow-size-cdf.log`
+and `logs/summary/plot-traffic-analysis-heatmap.log`. The plot switches can be
+used with `--plot-only` to regenerate figures from existing summary CSVs;
+there are no `--auto-*` or manual ablation-group switches.
 
 Example for GEANT:
 
@@ -346,10 +392,14 @@ Example outputs:
 - `/tmp/germany50-scaled/part-001.txt`
 - `/tmp/germany50-scaled/part-002.txt`
 
+Each completed traffic-matrix case records its effective configuration in
+`reproducibility-config.txt`. A matching case is reused automatically. A
+completed case with a different configuration is removed and rerun in place;
+an incomplete case still requires `--force-rerun` before it is replaced.
+
 ## PCAP Summary And Plot Outputs
 
-The PCAP workflow is launched with `run-star-sim-backbone-pcap-trace.sh`. Its
-`--auto-*` flags retain independent meanings:
+The PCAP workflow is launched with `run-star-sim-backbone-pcap-trace.sh`.
 
 Flow start offsets are selected with `--flow-start-mode`:
 
@@ -384,63 +434,120 @@ Flow start offsets are selected with `--flow-start-mode`:
   single-batch model, not the repeated-batch CDF symmetric generator.
 - `zero` disables randomized start offsets.
 
-- `--auto-summary` enables the PCAP summary data and plots.
-- `--auto-flow-size-cdf` enables flow-size CDF data and plots.
-- `--auto-heatmap` enables traffic-heatmap data and plots.
+- Summary CSV data is generated by default after simulation. Use
+  `--no-summary-data` only when this processing must be skipped.
+- `--topology-yaml FILE` directly selects the topology description passed to
+  the scenario. Its default is
+  `scenarios/topologyBackBoneStar128x50G.yaml`. For the default profile,
+  configuration directories are created directly below `--run-root` without
+  an additional topology-named scenario directory.
+- `--enable-baseline`, `--enable-ablation`, and
+  `--enable-themis-varients` select the BM sets to simulate. Their lists are
+  configured with `--baseline-bm`, `--ablation-bm`, and
+  `--themis-varients-bm`, respectively.
+- `--enable-baseline-plot`, `--enable-ablation-plot`, and
+  `--enable-themis-varients-plot` independently enable the regular plots for
+  those three BM sets. Enabling the ablation view also generates the six
+  four-BM module-order comparison groups described below.
+- `--enable-traffic-analysis-plot` enables flow-size CDF, traffic-heatmap,
+  and hotspot-distribution plots below the independent
+  `plots/traffic-analysis/` tree. These stages run once rather than being
+  duplicated into each algorithm comparison view.
+- `--plot-only` skips all simulation and renders the enabled plot views from
+  existing `data/summary/by-load` CSVs.
 
-For the complete three-module ablation cube, `--ablation-groups` writes only
-the controlled off/on comparisons below `<scenario-output>/ablation-groups/`.
-`--ablation-stacked-area` independently writes the overlaid filled-area plots
-below `<scenario-output>/stacked-area/<module-order>/`.  Both roots are siblings
-of `<scenario-output>/across-load-summary-plot/`.  The module-order directory
-uses concrete names, such as `spill-bandwidth-aware-proactive`.  Every stacked
-figure keeps load on the x-axis and the original metric and units on the y-axis.
-For every metric, each original BM curve is filled independently from zero with
-a translucent area. Its upper boundary therefore remains the original metric
-curve, no BM is hard-coded as the bottom layer, and crossing curves remain
-visible in the same overlaid-area form.
+For the complete three-module ablation cube, `--enable-ablation-plot`
+automatically writes six module-order comparisons below
+`<scenario-output>/plots/ablation/ablation-comparisons/<module-order>/`.
+Each group follows one complete module-addition path: the zero-module `dt`,
+the corresponding one-module BM, the corresponding two-module BM, and the
+three-module `bbm`. For example, `spill-bandwidth-aware-proactive` compares
+`dt`, `dt-spill`, `bbm-reactive`, and `bbm` in that order. Every figure is an
+ordinary four-line chart with load on the x-axis and the original metric and
+units on the y-axis. Pairwise off/on groups and filled stacked-area figures
+are no longer generated.
 
-These flags request post-simulation analysis; they do not change which BM/load
-simulations run. After all selected BM/load simulations finish, the runner uses
-separate summary phases:
+Baseline, ablation, and Themis-varients are plotting views rather than
+simulation namespaces. When multiple `--enable-*` data sets are selected,
+their ordered BM union runs each `(BM, load)` only once. Shared output uses
+this layout:
+
+```text
+<scenario-output>/
+  data/runs/<bm>/<load>/
+  data/summary/by-load/<load>/*.csv
+  data/summary/across-load/bm-summary.csv
+  plots/<algorithm-view>/per-load/<load>/*.{png,pdf}
+  plots/<algorithm-view>/across-load/*.{png,pdf}
+  plots/traffic-analysis/per-load/<load>/*.{png,pdf}
+  plots/ablation/ablation-comparisons/<module-order>/*.{png,pdf}
+  logs/simulation/<bm>/<load>.log
+  logs/summary/*.log
+```
+
+The runner-facing name for the portwise Themis SBM variant includes both DT
+thresholds: `themis-sbm-o<swap-out-alpha>-i<swap-in-alpha>`. Decimal points use
+`p` so the value is safe in directory names; for example, the default portwise
+configuration is `themis-sbm-o4-i0p125`. The C++ scenario receives this same BM
+name and reads both alpha values directly from it. Explicit alpha arguments,
+when supplied, must match the values encoded in the BM name.
+User-facing BM lists, result directories, summary CSVs, and plot labels accept
+only the canonical `themis-sbm-*` names; the earlier `themis-portwise` and
+`pw-o*-i*` names are not accepted as aliases.
+
+The default baseline set is `bbm`, `dt`, `occamy`, `pushout`, and
+`themis-sbm-o4-i0p125`. The default ablation set contains the eight DT/BBM
+ablation modes. The default Themis-varients set contains all 12 parameterized
+`themis-sbm-*` cases. Because all three sets share `data/runs/`, the default
+portwise case is reused when baseline and Themis-varients are enabled together
+or in separate invocations with the same configuration signature.
+
+After all selected BM/load simulations finish, the runner uses separate summary phases:
 
 1. The parallel per-load data phase processes `(load, BM)` pairs, bounded by
-   `--summary-parallel` (default `2`). It writes CSV files only below
-   `<scenario-output>/per-load-summary-data/<load>/`.
+   `--summary-parallel` (default `2`). It writes by-load and across-load CSV
+   files below `<scenario-output>/data/summary/`.
 2. After every data worker finishes, all requested plot substages start
-   concurrently: flow-size CDF, traffic heatmap/hotspot, congested VOQ,
-   across-load metrics, optional ablation groups, and optional stacked-area
-   ablation plots. Each substage uses
-   `--summary-parallel` for its own load/metric workers.
-3. Per-load plots contain PNG/PDF files only below
-   `<scenario-output>/per-load-summary-plot/<load>/`. Buffer usage remains in
-   the data CSVs and is not plotted per load. Across-load plots contain PNG/PDF
-   files only below `<scenario-output>/across-load-summary-plot/`.
+   concurrently: flow-size CDF, traffic heatmap/hotspot, drop rate by BM,
+   congested VOQ, across-load metrics, and (when the ablation view is enabled) the six
+   four-BM module-order comparisons. Each substage uses `--plot-parallel`
+   (default `2`) for its own load/metric workers.
+3. Each `<scenario-output>/plots/<view>/` tree contains PNG/PDF files only.
+   Buffer usage remains in the data CSVs and is not plotted per load.
 
 Each plot substage writes a separate log below
-`<scenario-output>/summary-stage-logs/`:
+`<scenario-output>/logs/summary/`:
 
-- `plot-flow-size-cdf.log`
-- `plot-heatmap.log`
-- `plot-congested-voq.log`
-- `plot-across-load.log`
-- `plot-ablation-groups.log` when requested
-- `plot-ablation-stacked-area.log` when requested
+- `plot-traffic-analysis-flow-size-cdf.log`
+- `plot-traffic-analysis-heatmap.log`
+- `plot-<view>-drop-rate.log`
+- `plot-<view>-congested-voq.log`
+- `plot-<view>-across-load.log`
+- `plot-ablation-comparisons.log` when the ablation view is enabled
 
 Every completed or failed stage prints its wall-clock duration to the terminal
 as `elapsed_s=<seconds>`, with millisecond precision. Concurrent plot
 substages report their own durations independently.
 
+Each completed run records a configuration signature in `run-complete.json`.
+Matching runs are reused automatically. A completed run with a mismatched
+configuration is removed and rerun in place. An incomplete directory or one
+with an invalid completion marker is rejected unless `--force-rerun` is supplied.
+
 `--parallel` continues to control simulation (and per-run postprocess) workers;
-`--summary-parallel` controls the data workers and the internal workers of
-each concurrently running plot substage. For example:
+`--summary-parallel` controls summary CSV data workers; and `--plot-parallel`
+controls the internal workers of each concurrently running plot substage.
+For example:
 
 ```bash
 ./run-star-sim-backbone-pcap-trace.sh \
-  --auto-summary \
-  --auto-flow-size-cdf \
-  --auto-heatmap \
-  --summary-parallel 2
+  --enable-baseline \
+  --enable-ablation \
+  --enable-baseline-plot \
+  --enable-ablation-plot \
+  --enable-traffic-analysis-plot \
+  --summary-parallel 8 \
+  --plot-parallel 2
 ```
 
 ## How To Run A Backbone Experiment

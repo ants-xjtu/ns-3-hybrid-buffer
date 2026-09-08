@@ -9,7 +9,25 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 
 NS = {"n": "http://sndlib.zib.de/network"}
-GROUP_WEIGHTED_MAPPING_VERSION = "raw-od-source-prefix-destination-hash-group-soft-cap-v5"
+GROUP_WEIGHTED_MAPPING_VERSION_DIRECT = (
+    "raw-od-source-prefix-destination-hash-group-soft-cap-v5"
+)
+GROUP_WEIGHTED_MAPPING_VERSION_DIRECT_NO_SOURCE_PREFIX = (
+    "raw-od-destination-hash-group-soft-cap-v2"
+)
+GROUP_WEIGHTED_MAPPING_VERSION_DIRECT_SOURCE_PREFIX = (
+    "raw-od-source-prefix-source-destination-hash-group-soft-cap-v2"
+)
+# Keep the historical name as an alias for callers that used the direct-mode
+# mapping version before group-hash modes had distinct versions.  Buckets also
+# retain this version so its existing output remains unchanged.
+GROUP_WEIGHTED_MAPPING_VERSION = GROUP_WEIGHTED_MAPPING_VERSION_DIRECT
+GROUP_WEIGHTED_MAPPING_VERSIONS = {
+    "direct": GROUP_WEIGHTED_MAPPING_VERSION_DIRECT,
+    "direct-no-source-prefix": GROUP_WEIGHTED_MAPPING_VERSION_DIRECT_NO_SOURCE_PREFIX,
+    "direct-source-prefix": GROUP_WEIGHTED_MAPPING_VERSION_DIRECT_SOURCE_PREFIX,
+    "buckets": GROUP_WEIGHTED_MAPPING_VERSION_DIRECT,
+}
 
 # Keep this in Gbps to match the traffic-matrix validator in the C++
 # application. It is intentionally independent from the tolerances used to
@@ -195,14 +213,24 @@ def parse_args() -> argparse.Namespace:
     )
     parser.add_argument(
         "--group-hash-mode",
-        choices=["direct", "buckets"],
+        choices=[
+            "direct",
+            "direct-no-source-prefix",
+            "direct-source-prefix",
+            "buckets",
+        ],
         default="direct",
         help=(
             "group_weighted mapping: direct processes raw ODs from small to large, keeps "
             "an OD whole when its preferred source-group hash port can carry it, and "
             "otherwise spills it in a deterministic hash-derived port order within the "
             "source group; each source-group port has an equal per-epoch soft capacity; "
-            "buckets uses virtual bucket hashing. Default: direct"
+            "direct-no-source-prefix uses the legacy source preferred-port hash, omits "
+            "sourcePrefix from the destination hash, and uses a no-label spill hash; "
+            "direct-source-prefix adds sourcePrefix to the source preferred-port and "
+            "destination hashes and uses a source-prefix-aware spill hash without the "
+            "spill label; buckets uses virtual bucket hashing. "
+            "Default: direct"
         ),
     )
     parser.add_argument(
@@ -313,8 +341,10 @@ def validate_args(args: argparse.Namespace) -> None:
     require(args.zipf_alpha >= 0.0, "--zipf-alpha must be non-negative")
     require(args.group_hash_buckets > 0, "--group-hash-buckets must be positive")
     require(
-        args.group_hash_mode in {"direct", "buckets"},
-        "--group-hash-mode must be direct or buckets",
+        args.group_hash_mode
+        in {"direct", "direct-no-source-prefix", "direct-source-prefix", "buckets"},
+        "--group-hash-mode must be direct, direct-no-source-prefix, "
+        "direct-source-prefix, or buckets",
     )
     require(0.0 <= args.uniform_mix <= 1.0, "--uniform-mix must be in [0, 1]")
     require(
@@ -956,6 +986,22 @@ def direct_hash_destination_port(
     return candidate_ports[hash_value % len(candidate_ports)]
 
 
+def direct_hash_destination_port_no_source_prefix(
+    source_node_id: str,
+    destination_node_id: str,
+    candidate_ports: list[int],
+) -> int:
+    """Map a raw OD to one destination port without source-prefix salt."""
+    require(
+        candidate_ports,
+        "group_weighted direct hash has no destination candidates",
+    )
+    key = f"{source_node_id}|{destination_node_id}".encode("utf-8")
+    digest = hashlib.sha256(key).digest()
+    hash_value = int.from_bytes(digest[:8], byteorder="big", signed=False)
+    return candidate_ports[hash_value % len(candidate_ports)]
+
+
 def direct_hash_source_port_order(
     source_node_id: str,
     destination_node_id: str,
@@ -964,6 +1010,21 @@ def direct_hash_source_port_order(
     """Return a stable raw-OD-specific preference order for logical source ports."""
     require(candidate_ports, "group_weighted direct hash has no source candidates")
     key = f"{source_node_id}|{destination_node_id}".encode("utf-8")
+    digest = hashlib.sha256(key).digest()
+    hash_value = int.from_bytes(digest[:8], byteorder="big", signed=False)
+    start = hash_value % len(candidate_ports)
+    return candidate_ports[start:] + candidate_ports[:start]
+
+
+def direct_hash_source_port_order_with_source_prefix(
+    source_prefix: str,
+    source_node_id: str,
+    destination_node_id: str,
+    candidate_ports: list[int],
+) -> list[int]:
+    """Return a stable source-prefix-aware raw-OD port preference order."""
+    require(candidate_ports, "group_weighted direct hash has no source candidates")
+    key = f"{source_prefix}|{source_node_id}|{destination_node_id}".encode("utf-8")
     digest = hashlib.sha256(key).digest()
     hash_value = int.from_bytes(digest[:8], byteorder="big", signed=False)
     start = hash_value % len(candidate_ports)
@@ -992,6 +1053,41 @@ def direct_hash_spill_port_order(
     return sorted(candidate_ports, key=spill_key)
 
 
+def direct_hash_spill_port_order_no_source_prefix(
+    source_node_id: str,
+    destination_node_id: str,
+    candidate_ports: list[int],
+) -> list[int]:
+    """Return spill order without a spill label or source-prefix component."""
+    require(candidate_ports, "group_weighted direct hash has no spill candidates")
+
+    def spill_key(source_port: int) -> bytes:
+        key = f"{source_node_id}|{destination_node_id}|{source_port}".encode(
+            "utf-8"
+        )
+        return hashlib.sha256(key).digest()
+
+    return sorted(candidate_ports, key=spill_key)
+
+
+def direct_hash_spill_port_order_with_source_prefix(
+    source_prefix: str,
+    source_node_id: str,
+    destination_node_id: str,
+    candidate_ports: list[int],
+) -> list[int]:
+    """Return spill order for direct-source-prefix without a spill label."""
+    require(candidate_ports, "group_weighted direct hash has no spill candidates")
+
+    def spill_key(source_port: int) -> bytes:
+        key = f"{source_prefix}|{source_node_id}|{destination_node_id}|{source_port}".encode(
+            "utf-8"
+        )
+        return hashlib.sha256(key).digest()
+
+    return sorted(candidate_ports, key=spill_key)
+
+
 def allocate_direct_source_chunks(
     source_node_id: str,
     destination_node_id: str,
@@ -999,14 +1095,29 @@ def allocate_direct_source_chunks(
     candidate_ports: list[int],
     remaining_capacity: dict[int, float],
     tolerance: float,
+    source_prefix: str | None = None,
+    spill_hash_mode: str = "direct",
 ) -> list[tuple[int, float]]:
     """Assign one raw OD, preferring its hash port and spilling if it cannot fit."""
     require(demand > 0.0, "group_weighted direct source assignment requires positive demand")
-    preferred_ports = direct_hash_source_port_order(
-        source_node_id,
-        destination_node_id,
-        candidate_ports,
+    require(
+        spill_hash_mode in {"direct", "direct-no-source-prefix", "direct-source-prefix"},
+        "group_weighted direct spill hash mode must be direct, direct-no-source-prefix, "
+        "or direct-source-prefix",
     )
+    if source_prefix is None:
+        preferred_ports = direct_hash_source_port_order(
+            source_node_id,
+            destination_node_id,
+            candidate_ports,
+        )
+    else:
+        preferred_ports = direct_hash_source_port_order_with_source_prefix(
+            source_prefix,
+            source_node_id,
+            destination_node_id,
+            candidate_ports,
+        )
     preferred_port = preferred_ports[0]
 
     # A complete placement is allowed only on the raw-OD hash preference.  In
@@ -1016,11 +1127,29 @@ def allocate_direct_source_chunks(
         remaining_capacity[preferred_port] -= demand
         return [(preferred_port, demand)]
 
-    spill_ports = direct_hash_spill_port_order(
-        source_node_id,
-        destination_node_id,
-        candidate_ports,
-    )
+    if spill_hash_mode == "direct-source-prefix":
+        require(
+            source_prefix is not None,
+            "source-prefix-aware spill hashing requires source_prefix",
+        )
+        spill_ports = direct_hash_spill_port_order_with_source_prefix(
+            source_prefix,
+            source_node_id,
+            destination_node_id,
+            candidate_ports,
+        )
+    elif spill_hash_mode == "direct-no-source-prefix":
+        spill_ports = direct_hash_spill_port_order_no_source_prefix(
+            source_node_id,
+            destination_node_id,
+            candidate_ports,
+        )
+    else:
+        spill_ports = direct_hash_spill_port_order(
+            source_node_id,
+            destination_node_id,
+            candidate_ports,
+        )
     chunks: list[tuple[int, float]] = []
     remaining_demand = demand
     for source_port in spill_ports:
@@ -1057,8 +1186,10 @@ def generate_group_weighted_matrix(
     """Scale node OD to target load, then hash each group flow across group ports."""
     require(group_hash_buckets > 0, "--group-hash-buckets must be positive")
     require(
-        group_hash_mode in {"direct", "buckets"},
-        "--group-hash-mode must be direct or buckets",
+        group_hash_mode
+        in {"direct", "direct-no-source-prefix", "direct-source-prefix", "buckets"},
+        "--group-hash-mode must be direct, direct-no-source-prefix, "
+        "direct-source-prefix, or buckets",
     )
     require(port_rate_gbps > 0.0, "group_weighted port rate must be positive")
     require(0.0 < target_switch_load <= 1.0, "group_weighted target load must be in (0, 1]")
@@ -1120,7 +1251,11 @@ def generate_group_weighted_matrix(
         )
         group_soft_cap[source_prefix] = soft_cap
 
-    if group_hash_mode == "direct":
+    if group_hash_mode in {
+        "direct",
+        "direct-no-source-prefix",
+        "direct-source-prefix",
+    }:
         # Process smaller ODs first so they can populate the source-port hash
         # preferences before larger ODs consume the remaining capacity.  Each
         # OD still stays intact when its preferred hash port can carry it; only
@@ -1146,6 +1281,10 @@ def generate_group_weighted_matrix(
                 group_ports[source_prefix],
                 remaining_capacity,
                 capacity_tolerance_gbps,
+                source_prefix=(
+                    source_prefix if group_hash_mode == "direct-source-prefix" else None
+                ),
+                spill_hash_mode=group_hash_mode,
             )
             destination_prefix = node_prefixes[destination_index]
             candidates = group_ports[destination_prefix]
@@ -1160,12 +1299,19 @@ def generate_group_weighted_matrix(
                     "group_weighted cannot hash positive intra-group traffic with "
                     "only one destination port",
                 )
-                destination_port = direct_hash_destination_port(
-                    source_prefix,
-                    node_ids[source_index],
-                    node_ids[destination_index],
-                    source_candidates,
-                )
+                if group_hash_mode in {"direct", "direct-source-prefix"}:
+                    destination_port = direct_hash_destination_port(
+                        source_prefix,
+                        node_ids[source_index],
+                        node_ids[destination_index],
+                        source_candidates,
+                    )
+                else:
+                    destination_port = direct_hash_destination_port_no_source_prefix(
+                        node_ids[source_index],
+                        node_ids[destination_index],
+                        source_candidates,
+                    )
                 output[source_port][destination_port] += source_demand
     else:
         for source_prefix in ordered_prefixes:
@@ -1949,7 +2095,10 @@ def main() -> int:
     print(f"group_hash_buckets={args.group_hash_buckets}")
     print(f"group_hash_mode={args.group_hash_mode}")
     if args.mode == "group_weighted":
-        print(f"group_mapping_version={GROUP_WEIGHTED_MAPPING_VERSION}")
+        print(
+            "group_mapping_version="
+            f"{GROUP_WEIGHTED_MAPPING_VERSIONS[args.group_hash_mode]}"
+        )
     print(f"mode={args.mode}")
     print(f"reduction_method={args.reduction_method}")
     print(f"aggregate_epochs={int(args.aggregate_epochs)}")

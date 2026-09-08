@@ -7,6 +7,7 @@ import tempfile
 import unittest
 import xml.etree.ElementTree as ET
 from pathlib import Path
+from unittest import mock
 
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
@@ -31,16 +32,34 @@ def load_scenario_script_module():
 
 
 class PlotRelativeUdpDropSummaryTest(unittest.TestCase):
+    def test_removed_ablation_plot_options_are_rejected(self):
+        module = load_script_module()
+        for option in ("--ablation-groups", "--ablation-stacked-area"):
+            with self.subTest(option=option), mock.patch.object(
+                module.sys, "argv", ["plot_pcap_trace_drop_summary.py", option]
+            ):
+                with self.assertRaises(SystemExit):
+                    module.parse_args()
+
     def test_bm_styles_are_registered(self):
         module = load_script_module()
-        for bm in ("bbm-reactive", "bbm-pushout", "bbm-bandwidth-agnostic", "pushout", "dt-sram", "themis-portwise"):
+        for bm in (
+            "bbm-reactive",
+            "bbm-pushout",
+            "bbm-bandwidth-agnostic",
+            "pushout",
+            "dt-sram",
+        ):
             self.assertIn(bm, module.BMS)
             plot_args = module.get_bm_plot_args(bm)
             self.assertIn("color", plot_args)
             self.assertIn("marker", plot_args)
+        sweep_args = module.get_bm_plot_args("themis-sbm-o4-i0p5")
+        self.assertIn("color", sweep_args)
+        self.assertIn("marker", sweep_args)
         self.assertNotEqual(
             module.get_bm_plot_args("themis")["marker"],
-            module.get_bm_plot_args("themis-portwise")["marker"],
+            module.get_bm_plot_args("themis-sbm-o4-i0p5")["marker"],
         )
         themis_color = module.get_bm_plot_args("themis")["color"]
         sweep_colors = {
@@ -49,6 +68,54 @@ class PlotRelativeUdpDropSummaryTest(unittest.TestCase):
         }
         self.assertNotIn(themis_color, sweep_colors)
         self.assertEqual(len(sweep_colors), len(module.THEMIS_SWEEP_CASES))
+
+    def test_themis_sweep_labels_require_canonical_names(self):
+        module = load_script_module()
+        self.assertNotIn("themis-portwise", module.BMS)
+        self.assertEqual(
+            list(module.THEMIS_SWEEP_CASES),
+            [
+                "themis-sbm-o8-i1",
+                "themis-sbm-o8-i0p5",
+                "themis-sbm-o8-i0p25",
+                "themis-sbm-o8-i0p125",
+                "themis-sbm-o4-i1",
+                "themis-sbm-o4-i0p5",
+                "themis-sbm-o4-i0p25",
+                "themis-sbm-o4-i0p125",
+                "themis-sbm-o2-i1",
+                "themis-sbm-o2-i0p5",
+                "themis-sbm-o2-i0p25",
+                "themis-sbm-o2-i0p125",
+            ],
+        )
+        self.assertEqual(
+            module.canonical_bm_name("themis-sbm-o4-i0p5"),
+            "themis-sbm-o4-i0p5",
+        )
+        self.assertFalse(module.is_themis_sweep_case("pw-o8-i1"))
+        self.assertFalse(module.is_themis_sweep_case("themis-portwise"))
+        with self.assertRaises(module.argparse.ArgumentTypeError):
+            module.parse_bm_filter("pw-o4-i0p5")
+        with self.assertRaises(module.argparse.ArgumentTypeError):
+            module.parse_bm_filter("themis-portwise")
+
+    def test_plot_groups_choose_defaults_without_filtering_explicit_bms(self):
+        module = load_script_module()
+        self.assertEqual(module.bm_filter_for_group(None, "baseline"), list(module.BASELINE_BMS))
+        self.assertEqual(module.bm_filter_for_group(None, "ablation"), list(module.ABLATION_BMS))
+        variants = module.bm_filter_for_group(None, "themis-varients")
+        self.assertEqual(variants, list(module.THEMIS_VARIANT_BMS))
+        self.assertEqual(len(variants), 12)
+        self.assertNotIn("themis", variants)
+        self.assertEqual(
+            module.bm_filter_for_group(
+                "themis-sbm-o4-i1,themis-sbm-o2-i1", "themis-varients"
+            ),
+            ["themis-sbm-o4-i1", "themis-sbm-o2-i1"],
+        )
+        # Group names are labels, not the old comparison/themis-sweep filter.
+        self.assertEqual(module.bm_filter_for_group("bbm", "themis-varients"), ["bbm"])
 
     def test_parse_run_scenario_supports_new_and_legacy_names(self):
         module = load_script_module()
@@ -347,13 +414,13 @@ class PlotRelativeUdpDropSummaryTest(unittest.TestCase):
             ),
             Path("/tmp/results/100G-100us-100us-aggregate-ablation/summary"),
         )
-        for run_group in ("comparison", "ablation"):
+        for run_group in ("comparison", "themis-sweep", "baseline", "ablation", "themis-varients"):
             grouped_summary = Path(
                 f"/tmp/results/100G-100us-100us/{run_group}/summary"
             )
             self.assertEqual(
                 module.resolve_output_dir(grouped_summary, 100.0, 100, 100),
-                grouped_summary,
+                grouped_summary.parent / "summary-100G-100us-100us",
             )
 
     def test_resolve_output_dir_keeps_destination_nested_timeslice_summary(self):
@@ -365,11 +432,11 @@ class PlotRelativeUdpDropSummaryTest(unittest.TestCase):
                 module.resolve_output_dir(standalone_summary, 40.0, 400, 400),
                 standalone_summary,
             )
-            for run_group in ("comparison", "ablation"):
+            for run_group in ("comparison", "themis-sweep", "baseline", "ablation", "themis-varients"):
                 grouped_summary = scenario_root / destination / run_group / "summary"
                 self.assertEqual(
                     module.resolve_output_dir(grouped_summary, 40.0, 400, 400),
-                    grouped_summary,
+                    grouped_summary.parent / "summary-40G-400us-400us",
                 )
 
     def test_parse_bm_filter_accepts_commas_spaces_and_dedupes(self):
@@ -395,6 +462,29 @@ class PlotRelativeUdpDropSummaryTest(unittest.TestCase):
 
             self.assertEqual(len(rows), 1)
             self.assertEqual(rows[0]["bm"], "bbm")
+
+    def test_collect_rows_ignores_legacy_sweep_directory(self):
+        module = load_script_module()
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            run_dir = root / "pw-o4-i0p5" / "100G-80%-10ms"
+            run_dir.mkdir(parents=True)
+            self.write_tm_stats_csv(
+                run_dir / f"tm-stats-{module.TEST_NAME}.csv",
+                [(0.1, 100)],
+                [(0.1, 200)],
+            )
+
+            rows, _ = module.collect_rows(
+                root,
+                10000,
+                module.TEST_NAME,
+                bms=["themis-sbm-o4-i0p5"],
+            )
+
+            self.assertEqual(rows, [])
+            self.assertIsNone(module.find_bm_result_dir(root, "pw-o4-i0p5"))
+            self.assertIsNone(module.find_bm_result_dir(root, "themis-portwise"))
 
     def test_collect_rows_supports_load_only_run_dirs(self):
         module = load_script_module()
@@ -544,6 +634,7 @@ class PlotRelativeUdpDropSummaryTest(unittest.TestCase):
                 input_bin_us=None,
                 link_gbps=None,
                 bm=list(module.BMS),
+                group="baseline",
                 test_name=module.TEST_NAME,
             )
             self.assertEqual(module.main(), 0)

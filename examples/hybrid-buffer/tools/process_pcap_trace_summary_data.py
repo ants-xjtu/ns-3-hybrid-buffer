@@ -6,6 +6,13 @@ matplotlib rendering.  This stage keeps the expensive, independent
 ``(load, BM)`` reads in worker processes and leaves all CSV writing to the
 parent process.  Consequently no worker shares a matplotlib figure, cache, or
 output file with another worker.
+The default ``legacy`` layout writes the per-load CSV files directly
+under ``output-dir/<load>/``.  The ``unified`` layout is intended for the
+shared simulation/plotting pipeline and writes the same files under
+``output-dir/by-load/<load>/`` plus one merged BM summary at
+``output-dir/across-load/bm-summary.csv``.  The latter is generated only from
+the successfully processed loads and is kept deterministic by sorting loads
+numerically when load metadata is available.
 """
 
 from __future__ import annotations
@@ -26,11 +33,15 @@ if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
 import plot_pcap_trace_drop_summary as common
+import voq_hit_rate_summary as hit_rate
 
 
 LOGGER = logging.getLogger("pcap_trace_summary_data")
 DEFAULT_PARALLEL = 2
 FLOW_CSV_NAME = "generated-traffic-flows.csv"
+LAYOUT_LEGACY = "legacy"
+LAYOUT_UNIFIED = "unified"
+LAYOUTS = (LAYOUT_LEGACY, LAYOUT_UNIFIED)
 
 SUMMARY_FIELDS = (
     "bm",
@@ -58,9 +69,11 @@ SUMMARY_FIELDS = (
     "peak_dram_buffered_bytes",
     "peak_total_buffered_bytes",
     "peak_wcache_bytes",
+    *hit_rate.SUMMARY_FIELDS,
 )
 USAGE_FIELDS = ("bm", "usage_key", "time", "value")
 VOQ_FIELDS = ("bm", "time", "congested_voq_count")
+HIT_RATE_VOQ_FIELDS = ("bm", "run_name", *hit_rate.VOQ_FIELDS)
 FLOW_CDF_FIELDS = ("flow_size_bytes", "cdf_percent")
 FLOW_SUMMARY_FIELDS = (
     "rate_load",
@@ -112,6 +125,7 @@ class TaskResult(NamedTuple):
     voq_rows: list[dict[str, Any]]
     demand_matrix: list[list[int]]
     port_rate_gbps: float
+    hit_rate_rows: list[dict[str, Any]] = []
 
 
 def _parse_number(value: str) -> float:
@@ -282,6 +296,12 @@ def _worker(task: RunTask) -> TaskResult:
         # Generated-flow-only runs still provide CDF/matrix data even when no
         # simulator statistic identifies a test name.
         run_test_name = task.test_name or ""
+    hit_rate_rows = hit_rate.read_voq_hit_rates(
+        task.run_dir,
+        run_test_name or task.test_name,
+        task.bm,
+    )
+    hit_rate_summary = hit_rate.summarize_hit_rates(hit_rate_rows, task.bm)
     tm_stats_path = task.run_dir / f"tm-stats-{run_test_name}.csv"
     tm_stats_rows: list[dict[str, str]] = []
     if tm_stats_path.is_file():
@@ -308,8 +328,15 @@ def _worker(task: RunTask) -> TaskResult:
         }
     elif not tm_stats_rows:
         # Match collect_rows: a run without either source is skipped rather
-        # than turning an otherwise valid multi-load batch into a failure.
+        # than turning an otherwise valid multi-load batch into a failure. A
+        # VOQ-only run is still retained so its hit-rate data is not lost.
         summary_row = None
+        if hit_rate_rows:
+            summary_row = {
+                "bm": task.bm,
+                "run_name": task.run_name,
+                **hit_rate_summary,
+            }
         flow_csv, demand_matrix = _read_flow_data(task.run_dir, task.port_count)
         port_rate = task.link_gbps if task.link_gbps is not None else task.gbps
         return TaskResult(
@@ -321,6 +348,7 @@ def _worker(task: RunTask) -> TaskResult:
             [],
             demand_matrix,
             port_rate,
+            hit_rate_rows,
         )
     else:
         raise AssertionError("unreachable source selection")
@@ -343,6 +371,7 @@ def _worker(task: RunTask) -> TaskResult:
         "avg_dram_buffered_bytes": 0.0,
         "avg_total_buffered_bytes": 0.0,
         "avg_wcache_usage_bytes": 0.0,
+        **hit_rate_summary,
     }
     if tm_stats_rows:
         row["sram_dropped_pkts"] = common.read_last_counter(
@@ -405,6 +434,7 @@ def _worker(task: RunTask) -> TaskResult:
         voq_rows,
         demand_matrix,
         port_rate,
+        hit_rate_rows,
     )
 
 
@@ -482,6 +512,35 @@ def _write_hotspot_csv(
     _write_dict_csv(path, HOTSPOT_FIELDS, rows)
 
 
+def _write_hit_rate_csv(
+    path: Path,
+    load_label: str,
+    results: list[TaskResult],
+) -> None:
+    rows = [
+        {
+            "bm": result.bm,
+            "run_name": (
+                result.summary_row.get("run_name", load_label)
+                if result.summary_row is not None
+                else load_label
+            ),
+            **row,
+        }
+        for result in sorted(results, key=lambda value: value.bm)
+        for row in result.hit_rate_rows
+    ]
+    rows.sort(
+        key=lambda row: (
+            str(row["bm"]),
+            int(row["port"]),
+            int(row["priority"]),
+            str(row["voq_id"]),
+        )
+    )
+    _write_dict_csv(path, HIT_RATE_VOQ_FIELDS, rows)
+
+
 def _write_load_outputs(
     output_dir: Path,
     load_label: str,
@@ -505,6 +564,7 @@ def _write_load_outputs(
         key=lambda row: (str(row["bm"]), float(row["time"])),
     )
     _write_dict_csv(load_dir / "congested-voq-timeseries.csv", VOQ_FIELDS, voq_rows)
+    _write_hit_rate_csv(load_dir / "voq-hit-rate-summary.csv", load_label, ordered)
 
     representatives = [result for result in ordered if result.flow_csv is not None]
     representative = min(representatives, key=lambda result: str(
@@ -546,6 +606,65 @@ def _write_load_outputs(
     )
 
 
+def _load_sort_key(load_label: str) -> tuple[int, float, str]:
+    """Return a deterministic numeric-first key for a load directory label."""
+
+    match = re.search(r"(?P<load>[0-9]+(?:\.[0-9]+)?)%", load_label)
+    if match is None:
+        return (1, float("inf"), load_label)
+    return (0, float(match.group("load")), load_label)
+
+
+def _summary_row_sort_key(
+    item: tuple[str, dict[str, Any]],
+) -> tuple[int, float, str, str, str]:
+    """Sort an across-load row by load, then BM and stable row metadata."""
+
+    load_label, row = item
+    raw_load = row.get("load_percent", "")
+    try:
+        load = float(raw_load)
+    except (TypeError, ValueError):
+        load = None
+    if load is None:
+        load_key = _load_sort_key(load_label)
+        load_rank, load_value, load_name = load_key
+    else:
+        load_rank, load_value, load_name = 0, load, load_label
+    return (
+        load_rank,
+        load_value,
+        load_name,
+        str(row.get("bm", "")),
+        str(row.get("run_name", "")),
+    )
+
+
+def _write_across_load_summary(
+    output_dir: Path,
+    results_by_load: dict[str, list[TaskResult]],
+) -> None:
+    """Write all BM summary rows in stable load/BM order.
+
+    The rows intentionally use ``SUMMARY_FIELDS`` unchanged from each
+    per-load ``bm-summary.csv``.  ``load_percent`` and ``run_name`` retain the
+    load identity for consumers that read this merged file directly.
+    """
+
+    rows_with_load = [
+        (load_label, result.summary_row)
+        for load_label in sorted(results_by_load, key=_load_sort_key)
+        for result in sorted(results_by_load[load_label], key=lambda value: value.bm)
+        if result.summary_row is not None
+    ]
+    rows_with_load.sort(key=_summary_row_sort_key)
+    _write_dict_csv(
+        output_dir / "across-load" / "bm-summary.csv",
+        SUMMARY_FIELDS,
+        (row for _, row in rows_with_load),
+    )
+
+
 def _task_label(task: RunTask) -> str:
     return f"load={shlex.quote(task.load_label)} bm={shlex.quote(task.bm)}"
 
@@ -560,6 +679,7 @@ def run_data_stage(
     test_name: str | None = None,
     port_count: int | None = None,
     parallel: int = DEFAULT_PARALLEL,
+    layout: str = LAYOUT_LEGACY,
 ) -> int:
     """Run the data stage and return a shell-style status code."""
 
@@ -575,6 +695,10 @@ def run_data_stage(
         raise ValueError("port-count must be positive")
     if parallel <= 0:
         raise ValueError("parallel must be positive")
+    if layout not in LAYOUTS:
+        raise ValueError(f"layout must be one of: {', '.join(LAYOUTS)}")
+
+    per_load_output_dir = output_dir / "by-load" if layout == LAYOUT_UNIFIED else output_dir
 
     tasks = discover_tasks(
         results_root,
@@ -617,11 +741,16 @@ def run_data_stage(
 
     failed_loads = {task.load_label for task, _ in failed_tasks}
     merge_failures = 0
-    for load_label in sorted(results_by_load):
+    for load_label in sorted(results_by_load, key=_load_sort_key):
         if load_label in failed_loads:
             continue
         try:
-            _write_load_outputs(output_dir, load_label, results_by_load[load_label], total_us)
+            _write_load_outputs(
+                per_load_output_dir,
+                load_label,
+                results_by_load[load_label],
+                total_us,
+            )
         except Exception as exc:  # noqa: BLE001 - report merge failures uniformly
             merge_failures += 1
             message = str(exc).replace("\n", " ")
@@ -643,6 +772,9 @@ def run_data_stage(
             flush=True,
         )
         return 1
+
+    if layout == LAYOUT_UNIFIED:
+        _write_across_load_summary(output_dir, results_by_load)
 
     written_loads = len(results_by_load)
     print(
@@ -674,6 +806,22 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--port-count", type=int, default=None)
     parser.add_argument("--parallel", type=int, default=DEFAULT_PARALLEL)
     parser.add_argument(
+        "--layout",
+        choices=LAYOUTS,
+        default=LAYOUT_LEGACY,
+        help=(
+            "Output layout: legacy writes <output-dir>/<load>; unified writes "
+            "by-load/<load> and across-load/bm-summary.csv"
+        ),
+    )
+    parser.add_argument(
+        "--unified-layout",
+        dest="layout",
+        action="store_const",
+        const=LAYOUT_UNIFIED,
+        help="Shortcut for --layout unified",
+    )
+    parser.add_argument(
         "--log-level",
         choices=("DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"),
         default="INFO",
@@ -704,6 +852,7 @@ def main(argv: list[str] | None = None) -> int:
             test_name=args.test_name,
             port_count=args.port_count,
             parallel=args.parallel,
+            layout=args.layout,
         )
     except Exception as exc:  # noqa: BLE001 - CLI must return a nonzero aggregate status
         message = str(exc).replace("\n", " ")

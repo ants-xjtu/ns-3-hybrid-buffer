@@ -68,9 +68,8 @@
 常用批处理脚本：
 
 ```bash
-./run-leaf-spine-ai-workload-4x8x16.sh
-./run-leaf-spine-ai-workload-16x16x16-100g.sh
-./run-leaf-spine-ai-workload-16x16x16-400g.sh
+./run-leaf-spine-ai-workload-8x16x8-400g.sh
+./run-leaf-spine-ai-workload-16x8x16-400g.sh
 ```
 
 ## 5. 常用目录

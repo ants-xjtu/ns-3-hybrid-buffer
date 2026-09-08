@@ -142,6 +142,198 @@ class SummaryPlotOutputsTest(unittest.TestCase):
             result = summary.main(argv)
         return result, output.getvalue()
 
+    def test_themis_sweep_labels_require_canonical_names(self) -> None:
+        self.assertNotIn("themis-portwise", summary.BMS)
+        self.assertEqual(
+            summary.canonical_bm_name("themis-sbm-o8-i0p25"),
+            "themis-sbm-o8-i0p25",
+        )
+        self.assertEqual(
+            summary.canonical_bm_name("themis-portwise"),
+            "themis-portwise",
+        )
+        with self.assertRaises(ValueError):
+            summary.parse_bm_filter("themis-portwise")
+        with self.assertRaises(ValueError):
+            summary.parse_bm_filter("pw-o8-i0p25")
+        self.assertEqual(
+            summary.plot_bm_order(("themis-sbm-o8-i0p25", "themis")),
+            ["themis", "themis-sbm-o8-i0p25"],
+        )
+
+    def test_plot_groups_choose_defaults_without_filtering_explicit_bms(self) -> None:
+        self.assertEqual(
+            summary.bm_filter_for_group(None, "baseline"),
+            list(summary.BASELINE_BMS),
+        )
+        self.assertEqual(
+            summary.bm_filter_for_group(None, "ablation"),
+            list(summary.ABLATION_BMS),
+        )
+        self.assertEqual(
+            summary.bm_filter_for_group(None, "themis-varients"),
+            list(summary.THEMIS_VARIANT_BMS),
+        )
+        self.assertNotIn("themis", summary.bm_filter_for_group(None, "themis-varients"))
+        self.assertEqual(
+            summary.bm_filter_for_group("themis-sbm-o4-i1,themis-sbm-o2-i1", "themis-varients"),
+            ["themis-sbm-o4-i1", "themis-sbm-o2-i1"],
+        )
+        # Group names are labels, not the old comparison/themis-sweep filter.
+        self.assertEqual(
+            summary.bm_filter_for_group("bbm", "themis-varients"),
+            ["bbm"],
+        )
+
+    def test_infer_bm_rejects_legacy_directory_and_row_labels(self) -> None:
+        self.assertEqual(
+            summary.infer_bm(
+                Path("/tmp/pw-o4-i0p5/bm-summary.csv"),
+                Path("/tmp/pw-o4-i0p5"),
+            ),
+            None,
+        )
+        self.assertEqual(
+            summary.infer_bm(
+                Path("/tmp/load/bm-summary.csv"),
+                Path("/tmp/load"),
+                {"bm": "themis-portwise"},
+            ),
+            None,
+        )
+        self.assertEqual(
+            summary.infer_bm(
+                Path("/tmp/themis-sbm-o4-i0p5/bm-summary.csv"),
+                Path("/tmp/themis-sbm-o4-i0p5"),
+            ),
+            "themis-sbm-o4-i0p5",
+        )
+
+    def invoke_image_root(
+        self, data_dir: Path, image_root: Path, *flags: str
+    ) -> tuple[int, str]:
+        argv = [
+            "--data-dir",
+            str(data_dir),
+            "--image-root",
+            str(image_root),
+            "--parallel",
+            "2",
+            "--bm",
+            "bbm,occamy",
+            *flags,
+        ]
+        output = io.StringIO()
+        with redirect_stdout(output):
+            result = summary.main(argv)
+        return result, output.getvalue()
+
+    def test_image_root_creates_only_selected_stage_directories(self) -> None:
+        with TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            image_root = root / "plots"
+            expected = {
+                name: image_root / name for name in summary.IMAGE_OUTPUT_DIRS
+            }
+
+            self.assertEqual(summary.derive_image_output_dirs(image_root), expected)
+
+            data_dir = root / "data"
+            write_load_fixture(data_dir, LOADS[0])
+            result, _ = self.invoke_image_root(
+                data_dir, image_root, "--flow-size-cdf"
+            )
+
+            self.assertEqual(result, 0)
+            self.assertTrue(expected["per-load"].is_dir())
+            self.assertFalse(expected["across-load"].exists())
+            self.assertFalse(expected["ablation-comparisons"].exists())
+            self.assertTrue(
+                (expected["per-load"] / LOADS[0] / "flow-size-cdf.png").is_file()
+            )
+            self.assertFalse(list(image_root.rglob("*.csv")))
+            self.assertFalse(list(image_root.rglob("*.json")))
+            self.assertFalse(list(image_root.rglob("*.log")))
+
+    def test_ablation_output_dir_is_created_only_for_ablation_stage(self) -> None:
+        with TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            image_root = root / "plots"
+            expected = summary.derive_image_output_dirs(image_root)
+            data_dir = root / "data"
+            write_load_fixture(data_dir, LOADS[0], with_plot_inputs=False)
+
+            with mock.patch.object(
+                summary, "run_ablation_comparison_stage"
+            ) as run_ablation:
+                result, _ = self.invoke_image_root(
+                    data_dir, image_root, "--ablation-comparisons"
+                )
+
+            self.assertEqual(result, 0)
+            self.assertFalse(expected["per-load"].exists())
+            self.assertFalse(expected["across-load"].exists())
+            self.assertTrue(expected["ablation-comparisons"].is_dir())
+            run_ablation.assert_called_once()
+
+    def test_legacy_output_dirs_remain_a_compatible_layout(self) -> None:
+        parser = summary.build_parser()
+        args = parser.parse_args(
+            [
+                "--data-dir",
+                "/tmp/input",
+                "--per-load-output-dir",
+                "/tmp/per-load",
+                "--across-load-output-dir",
+                "/tmp/across-load",
+            ]
+        )
+
+        self.assertEqual(
+            summary.resolve_output_dirs(args),
+            {
+                "image-root": None,
+                "per-load": Path("/tmp/per-load"),
+                "across-load": Path("/tmp/across-load"),
+                "ablation-comparisons": Path("/tmp/ablation-comparisons"),
+            },
+        )
+
+    def test_image_root_cannot_be_mixed_with_legacy_output_dirs(self) -> None:
+        with TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            data_dir = root / "data"
+            write_load_fixture(data_dir, LOADS[0], with_plot_inputs=False)
+            with self.assertRaises(SystemExit) as raised:
+                summary.main(
+                    [
+                        "--data-dir",
+                        str(data_dir),
+                        "--image-root",
+                        str(root / "plots"),
+                        "--per-load-output-dir",
+                        str(root / "per-load"),
+                        "--across-load-output-dir",
+                        str(root / "across-load"),
+                    ]
+                )
+            self.assertEqual(raised.exception.code, 2)
+
+    def test_ablation_stage_reports_missing_algorithm_rows_before_workers(self) -> None:
+        with self.assertRaisesRegex(ValueError, r"complete 2\^3 row cube.*missing BM rows"):
+            summary.run_ablation_comparison_stage(
+                [{"bm": "dt", "load_percent": "20", "drop_rate": "0"}],
+                Path("/tmp/unused-ablation-output"),
+                2,
+            )
+
+    def test_removed_ablation_stage_flags_are_rejected(self) -> None:
+        parser = summary.build_parser()
+        for flag in ("--ablation-groups", "--ablation-stacked-area"):
+            with self.subTest(flag=flag), self.assertRaises(SystemExit) as raised:
+                parser.parse_args(["--data-dir", "/tmp/input", flag])
+            self.assertEqual(raised.exception.code, 2)
+
     def test_hotspot_line_connects_ports_in_numeric_order(self) -> None:
         pyplot = mock.Mock()
         figure = mock.Mock()
@@ -211,6 +403,34 @@ class SummaryPlotOutputsTest(unittest.TestCase):
         )
         self.assertEqual(axis.set_xticklabels.call_args.args[0], list(bms))
         self.assertEqual(axis.legend.call_args.kwargs["title"], "Load")
+
+    def test_drop_rate_legend_uses_canonical_labels(self) -> None:
+        figure = mock.Mock()
+        axis = mock.Mock()
+        task = {
+            "values_by_load": {
+                "20%": {
+                    "themis-sbm-o4-i0p125": 0.1,
+                    "themis-sbm-o8-i0p5": 0.2,
+                }
+            },
+            "bms": ["themis-sbm-o4-i0p125", "themis-sbm-o8-i0p5"],
+            "output": "drop-rate-by-bm.png",
+        }
+
+        with mock.patch("matplotlib.pyplot.subplots", return_value=(figure, axis)):
+            with mock.patch("matplotlib.pyplot.close"):
+                with mock.patch("matplotlib.use"):
+                    with mock.patch.object(summary, "_write_png_pdf") as write_png_pdf:
+                        write_png_pdf.side_effect = lambda plotter, _output: plotter(
+                            Path("drop-rate-by-bm.png")
+                        )
+                        summary._drop_rate_task(task)
+
+        self.assertEqual(
+            axis.set_xticklabels.call_args.args[0],
+            ["themis-sbm-o8-i0p5", "themis-sbm-o4-i0p125"],
+        )
 
     def test_drop_rate_stage_uses_one_task_for_all_loads(self) -> None:
         with TemporaryDirectory() as temporary:
@@ -317,7 +537,7 @@ class SummaryPlotOutputsTest(unittest.TestCase):
                 logs, r"\[stage:summary-plot-across-load\].*status=done elapsed_s=\d+\.\d{3}"
             )
 
-    def test_ablation_flags_run_independent_sibling_stages(self) -> None:
+    def test_ablation_comparison_stage_runs_as_one_sibling_stage(self) -> None:
         with TemporaryDirectory() as temporary:
             root = Path(temporary)
             data_dir, per_dir, across_dir = root / "data", root / "per", root / "across"
@@ -325,46 +545,33 @@ class SummaryPlotOutputsTest(unittest.TestCase):
                 write_load_fixture(data_dir, load, with_plot_inputs=False)
 
             with mock.patch.object(summary, "run_across_load_stage") as across_stage, mock.patch.object(
-                summary, "run_ablation_group_stage"
-            ) as group_stage, mock.patch.object(
-                summary, "run_ablation_stacked_area_stage"
-            ) as stacked_stage:
-                result, logs = self.invoke(data_dir, per_dir, across_dir, "--ablation-groups")
+                summary, "run_ablation_comparison_stage"
+            ) as comparison_stage:
+                result, logs = self.invoke(
+                    data_dir, per_dir, across_dir, "--ablation-comparisons"
+                )
 
             self.assertEqual(result, 0)
             self.assertEqual(sorted(path.name for path in per_dir.iterdir()), sorted(LOADS))
             self.assertTrue(across_dir.is_dir())
             self.assertFalse(list(across_dir.rglob("*.csv")))
             across_stage.assert_not_called()
-            group_stage.assert_called_once()
-            self.assertEqual(group_stage.call_args.args[1], root / "ablation-groups")
-            stacked_stage.assert_not_called()
+            comparison_stage.assert_called_once()
+            self.assertEqual(
+                comparison_stage.call_args.args[1], root / "ablation-comparisons"
+            )
+            self.assertEqual(comparison_stage.call_args.args[2], 2)
             self.assertFalse(
                 any((across_dir / spec["output_png"]).exists() for spec in summary.SUMMARY_PLOTS)
             )
             self.assertNotIn("[stage:summary-plot-across-load]", logs)
-            self.assertIn("[stage:summary-plot-ablation-groups]", logs)
+            self.assertIn("[stage:summary-plot-ablation-comparisons]", logs)
             self.assertIn("status=done", logs)
 
             self.assertRegex(
                 logs,
-                r"\[stage:summary-plot-ablation-groups\].*status=done elapsed_s=\d+\.\d{3}",
+                r"\[stage:summary-plot-ablation-comparisons\].*status=done elapsed_s=\d+\.\d{3}",
             )
-
-            with mock.patch.object(
-                summary, "run_ablation_group_stage"
-            ) as second_group_stage, mock.patch.object(
-                summary, "run_ablation_stacked_area_stage"
-            ) as second_stacked_stage:
-                result, logs = self.invoke(
-                    data_dir, per_dir, across_dir, "--ablation-stacked-area"
-                )
-            self.assertEqual(result, 0)
-            second_group_stage.assert_not_called()
-            second_stacked_stage.assert_called_once()
-            self.assertEqual(second_stacked_stage.call_args.args[1], root / "stacked-area")
-            self.assertNotIn("[stage:summary-plot-ablation-groups]", logs)
-            self.assertIn("[stage:summary-plot-ablation-stacked-area]", logs)
 
 if __name__ == "__main__":
     unittest.main()

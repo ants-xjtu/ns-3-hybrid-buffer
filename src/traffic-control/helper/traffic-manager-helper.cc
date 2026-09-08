@@ -359,8 +359,22 @@ TrafficManagerHelper::Install(Ptr<Node> node)
         Ptr<NetDevice> dev = node->GetDevice(port);
         Ptr<TrafficControlLayer> tc = node->GetObject<TrafficControlLayer>();
         Ptr<QueueDisc> qd = tc->GetRootQueueDiscOnDevice(dev);
+        const uint64_t egressBufferSize = m_tmConfig.GetEgressBufferSize(port);
+        const QueueSize queueSize(QueueSizeUnit::BYTES, egressBufferSize);
+
+        NS_ABORT_MSG_UNLESS(qd->SetMaxSize(queueSize),
+                            "TrafficManagerHelper::Install: failed to set root queue size for port "
+                                << port);
+        for (std::size_t index = 0; index < qd->GetNQueueDiscClasses(); ++index)
+        {
+            Ptr<QueueDisc> child = qd->GetQueueDiscClass(index)->GetQueueDisc();
+            NS_ABORT_MSG_UNLESS(
+                child->SetMaxSize(queueSize),
+                "TrafficManagerHelper::Install: failed to set child queue size for port " << port);
+        }
 
         m_oqManagerFactory.Set("Port", UintegerValue(port));
+        m_oqManagerFactory.Set("EgressBufferSize", UintegerValue(egressBufferSize));
         Ptr<OutputQueueManager> oqManager = m_oqManagerFactory.Create<OutputQueueManager>();
         NS_ASSERT_MSG(oqManager, "TrafficManagerHelper::Install: create oq manager failed");
 

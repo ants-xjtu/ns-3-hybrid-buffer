@@ -5,6 +5,7 @@ set -euo pipefail
 SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 REPO_ROOT=$(cd "$SCRIPT_DIR/../../.." && pwd)
 RUNNER="$REPO_ROOT/run-star-sim-backbone-pcap-trace.sh"
+TOPOLOGY_YAML="$REPO_ROOT/examples/hybrid-buffer/star-sim-backbone-tests/scenarios/topologyBackBoneStar128x50G.yaml"
 TEST_ROOT=$(mktemp -d "${TMPDIR:-/tmp}/pcap-trace-shell-test.XXXXXX")
 trap 'rm -rf -- "$TEST_ROOT"' EXIT
 
@@ -14,11 +15,14 @@ ln -s /bin/true "$TEST_ROOT/bin/ns3.37-star-sim-backbone-trace-optimized"
 bash "$RUNNER" \
   --run-root "$TEST_ROOT/results" \
   --binary-dir "$TEST_ROOT/bin" \
-  --run-mode all \
-  --capacities sram32MB-dram8GB \
+  --enable-baseline \
+  --enable-ablation \
+  --topology-yaml "$TOPOLOGY_YAML" \
   --profiles default \
-  --comparison-bm "dt themis-portwise" \
-  --ablation-bm dt-spill \
+  --baseline-bm "dt themis-sbm-o4-i0p125" \
+  --ablation-bm "dt bbm dt-spill" \
+  --enable-baseline-plot \
+  --enable-ablation-plot \
   --start-load-percent 20 \
   --end-load-percent 20 \
   --step-load-percent 10 \
@@ -30,11 +34,8 @@ bash "$RUNNER" \
   --flow-start-mode load-aware \
   --flow-start-mean-us auto \
   --summary-parallel 3 \
-  --auto-summary \
-  --ablation-groups \
-  --ablation-stacked-area \
-  --auto-flow-size-cdf \
-  --auto-heatmap \
+  --plot-parallel 5 \
+  --enable-traffic-analysis-plot \
   --dry-run \
   > "$TEST_ROOT/stdout.log" \
   2> "$TEST_ROOT/stderr.log"
@@ -65,11 +66,13 @@ else
   exit 1
 fi
 
-grep -Eq '^\[info\] experiment=pcap-trace run_mode=all .*comparison_bms=dt,themis-portwise ablation_bms=dt-spill ' \
+grep -Fq "[info] experiment=pcap-trace run_group=unified enable_baseline=1 enable_ablation=1 enable_themis_varients=0 enable_baseline_plot=1 enable_ablation_plot=1 enable_themis_varients_plot=0 topology_yaml=$TOPOLOGY_YAML profiles=default baseline_bms=dt,themis-sbm-o4-i0p125 ablation_bms=dt,bbm,dt-spill " \
   "$TEST_ROOT/stdout.log"
 grep -Fq 'flow_start_mode=load-aware flow_start_mean_us=auto' "$TEST_ROOT/stdout.log"
 grep -Fq 'summary_parallel=3' "$TEST_ROOT/stdout.log"
-grep -Eq '^\[stage:all-pipelines\] group=all status=done elapsed_s=[0-9]+[.][0-9][0-9][0-9]$' \
+grep -Fq 'plot_parallel=5' "$TEST_ROOT/stdout.log"
+grep -Fq 'enable_traffic_analysis_plot=1' "$TEST_ROOT/stdout.log"
+grep -Eq '^\[stage:all-pipelines\] group=unified status=done elapsed_s=[0-9]+[.][0-9][0-9][0-9]$' \
   "$TEST_ROOT/stdout.log"
 grep -Fq "destination_key=prefix-ecmp ecmp_width=8 result_base=$TEST_ROOT/results destination_dir=prefix-ecmp-8way" \
   "$TEST_ROOT/stdout.log"
@@ -86,7 +89,7 @@ if grep -Eq '^\[stage:(pipeline|scenario-pipeline)\]' "$TEST_ROOT/stdout.log"; t
   exit 1
 fi
 
-scenario_config_root="$TEST_ROOT/results/star-sim-backbone-trace-sram32MB-dram8GB-default/100G-100us-100us-timeslice-100us"
+scenario_config_root="$TEST_ROOT/results/100G-100us-100us-timeslice-100us"
 destination_root="$scenario_config_root/prefix-ecmp-8way"
 if [[ ! -d "$destination_root" ]]; then
   echo "missing destination-specific PCAP result root" >&2
@@ -97,40 +100,64 @@ if [[ -n "$unexpected_root" ]]; then
   echo "PCAP output escaped destination-specific result root: $unexpected_root" >&2
   exit 1
 fi
-
-comparison_log=$(find "$destination_root" -type f -path '*/comparison/pipeline.log' -print -quit)
-ablation_log=$(find "$destination_root" -type f -path '*/ablation/pipeline.log' -print -quit)
-for log_file in "$comparison_log" "$ablation_log"; do
-  if [[ -z "$log_file" || ! -s "$log_file" ]]; then
-    echo "missing PCAP pipeline log" >&2
-    exit 1
-  fi
-  grep -Fq '[mode]' "$log_file"
-  grep -Fq 'run_pcap_trace_pipeline.py' "$log_file"
-  grep -Fq -- '--auto-summary' "$log_file"
-  grep -Fq -- '--auto-flow-size-cdf' "$log_file"
-  grep -Fq -- '--auto-heatmap' "$log_file"
-  grep -Eq -- '--destination-key +prefix-ecmp' "$log_file"
-  grep -Eq -- '--ecmp-width +8' "$log_file"
-  grep -Eq -- '--hash-time-slice-us +100' "$log_file"
-  grep -Eq -- '--flow-start-mode +load-aware' "$log_file"
-  grep -Eq -- '--flow-start-mean-us +auto' "$log_file"
-  grep -Eq -- '--summary-parallel +3' "$log_file"
-  grep -Fq '[planned]' "$log_file"
-done
-
-if grep -Fq -- "--ablation-groups" "$comparison_log"; then
-  echo "ablation grouping leaked into the comparison pipeline" >&2
+if find "$TEST_ROOT/results" -mindepth 1 -maxdepth 1 -type d \
+    -name 'star-sim-backbone-trace-*' -print -quit | grep -q .; then
+  echo "legacy PCAP scenario directory was created below run root" >&2
   exit 1
 fi
-grep -Fq -- "--ablation-groups" "$ablation_log"
-if grep -Fq -- "--ablation-stacked-area" "$comparison_log"; then
-  echo "comparison pipeline unexpectedly received --ablation-stacked-area" >&2
+
+all_log=$(find "$destination_root" -type f -path '*/logs/pipeline-unified.log' -print -quit)
+if [[ -z "$all_log" || ! -s "$all_log" ]]; then
+  echo "missing unified PCAP pipeline log" >&2
   exit 1
 fi
-grep -Fq -- "--ablation-stacked-area" "$ablation_log"
+if find "$destination_root" -type f -path '*/logs/pipeline-comparison.log' -print -quit | grep -q .; then
+  echo "comparison pipeline was duplicated beside the unified run" >&2
+  exit 1
+fi
+if find "$destination_root" -type f -path '*/logs/pipeline-ablation.log' -print -quit | grep -q .; then
+  echo "ablation pipeline was duplicated beside the unified run" >&2
+  exit 1
+fi
+grep -Fq '[mode] group=unified' "$all_log"
+grep -Fq 'run_pcap_trace_pipeline.py' "$all_log"
+if grep -Fq -- '--auto-summary' "$all_log"; then
+  echo "removed --auto-summary option leaked into pipeline command" >&2
+  exit 1
+fi
+grep -Fq -- '--enable-traffic-analysis-plot' "$all_log"
+grep -Eq -- '--destination-key +prefix-ecmp' "$all_log"
+grep -Eq -- '--ecmp-width +8' "$all_log"
+grep -Eq -- '--hash-time-slice-us +100' "$all_log"
+grep -Eq -- '--flow-start-mode +load-aware' "$all_log"
+grep -Eq -- '--flow-start-mean-us +auto' "$all_log"
+grep -Eq -- '--summary-parallel +3' "$all_log"
+grep -Eq -- '--plot-parallel +5' "$all_log"
+grep -Eq -- "--topology-yaml +$TOPOLOGY_YAML" "$all_log"
+grep -Fq -- '--plot-view  baseline=dt\,themis-sbm-o4-i0p125' "$all_log"
+grep -Fq -- '--plot-view  ablation=dt\,bbm\,dt-spill' "$all_log"
+grep -Fq -- '--enable-baseline-plot' "$all_log"
+grep -Fq -- '--enable-ablation-plot' "$all_log"
+if grep -Eq -- '--ablation-(groups|stacked-area)' "$all_log"; then
+  echo "removed manual ablation plot option leaked into pipeline command" >&2
+  exit 1
+fi
+grep -Fq '[planned]' "$all_log"
+mode_bms=$(sed -n 's/.* bms=\([^ ]*\) parallel=.*/\1/p' "$all_log")
+if [[ "$mode_bms" != "dt,themis-sbm-o4-i0p125,bbm,dt-spill" ]]; then
+  echo "unexpected unified BM list: $mode_bms" >&2
+  exit 1
+fi
+if [[ "$(tr ',' '\n' <<< "$mode_bms" | grep -cx 'dt')" -ne 1 ]]; then
+  echo "dt was scheduled more than once" >&2
+  exit 1
+fi
+if [[ "$(tr ',' '\n' <<< "$mode_bms" | grep -cx 'bbm')" -ne 1 ]]; then
+  echo "bbm was scheduled more than once" >&2
+  exit 1
+fi
 
-build_log="$destination_root/build.log"
+build_log="$destination_root/logs/build.log"
 if [[ ! -s "$build_log" ]]; then
   echo "missing build log in final PCAP scenario directory" >&2
   exit 1
@@ -141,12 +168,37 @@ if [[ -e "$scenario_config_root/build.log" ]]; then
   exit 1
 fi
 
-sweep_root="$TEST_ROOT/themis-sweep-results"
+traffic_only_root="$TEST_ROOT/traffic-analysis-only-results"
+bash "$RUNNER" \
+  --run-root "$traffic_only_root" \
+  --binary-dir "$TEST_ROOT/bin" \
+  --topology-yaml "$TOPOLOGY_YAML" \
+  --profiles default \
+  --plot-only \
+  --enable-traffic-analysis-plot \
+  --dry-run \
+  >"$TEST_ROOT/traffic-analysis-only.stdout.log" \
+  2>"$TEST_ROOT/traffic-analysis-only.stderr.log"
+if [[ -s "$TEST_ROOT/traffic-analysis-only.stderr.log" ]]; then
+  cat "$TEST_ROOT/traffic-analysis-only.stderr.log" >&2
+  exit 1
+fi
+traffic_only_log=$(find "$traffic_only_root" -type f -path '*/logs/pipeline-unified.log' -print -quit)
+if [[ -z "$traffic_only_log" || ! -s "$traffic_only_log" ]]; then
+  echo "missing traffic-analysis-only PCAP pipeline log" >&2
+  exit 1
+fi
+grep -Fq -- '--enable-traffic-analysis-plot' "$traffic_only_log"
+grep -Fq -- '--plot-only' "$traffic_only_log"
+grep -Fq -- 'bms=bbm,dt,occamy,pushout,themis-sbm-o4-i0p125' "$traffic_only_log"
+
+sweep_root="$TEST_ROOT/themis-varients-results"
 bash "$RUNNER" \
   --run-root "$sweep_root" \
   --binary-dir "$TEST_ROOT/bin" \
-  --run-mode themis-sweep \
-  --capacities sram32MB-dram8GB \
+  --enable-themis-varients \
+  --enable-themis-varients-plot \
+  --topology-yaml "$TOPOLOGY_YAML" \
   --profiles default \
   --start-load-percent 20 \
   --end-load-percent 20 \
@@ -160,19 +212,24 @@ if [[ -s "$TEST_ROOT/themis-sweep.stderr.log" ]]; then
   cat "$TEST_ROOT/themis-sweep.stderr.log" >&2
   exit 1
 fi
-grep -Fq 'run_mode=themis-sweep' "$TEST_ROOT/themis-sweep.stdout.log"
-grep -Fq 'themis_sweep_bms=pw-o8-i1,pw-o8-i0p5,pw-o8-i0p25,pw-o8-i0p125,pw-o4-i1,pw-o4-i0p5,pw-o4-i0p25,pw-o4-i0p125,pw-o2-i1,pw-o2-i0p5,pw-o2-i0p25,pw-o2-i0p125,themis' \
+grep -Fq 'enable_themis_varients=1' "$TEST_ROOT/themis-sweep.stdout.log"
+grep -Fq 'themis_varients_bms=themis-sbm-o8-i1,themis-sbm-o8-i0p5,themis-sbm-o8-i0p25,themis-sbm-o8-i0p125,themis-sbm-o4-i1,themis-sbm-o4-i0p5,themis-sbm-o4-i0p25,themis-sbm-o4-i0p125,themis-sbm-o2-i1,themis-sbm-o2-i0p5,themis-sbm-o2-i0p25,themis-sbm-o2-i0p125' \
   "$TEST_ROOT/themis-sweep.stdout.log"
-grep -Fq 'themis_sweep_groups=fixed-out-o8,fixed-out-o4,fixed-out-o2' \
+grep -Fq 'run_bms=themis-sbm-o8-i1,themis-sbm-o8-i0p5,themis-sbm-o8-i0p25,themis-sbm-o8-i0p125,themis-sbm-o4-i1,themis-sbm-o4-i0p5,themis-sbm-o4-i0p25,themis-sbm-o4-i0p125,themis-sbm-o2-i1,themis-sbm-o2-i0p5,themis-sbm-o2-i0p25,themis-sbm-o2-i0p125' \
   "$TEST_ROOT/themis-sweep.stdout.log"
-sweep_log=$(find "$sweep_root" -type f -path '*/themis-sweep/pipeline.log' -print -quit)
+sweep_log=$(find "$sweep_root" -type f -path '*/logs/pipeline-unified.log' -print -quit)
 if [[ -z "$sweep_log" || ! -s "$sweep_log" ]]; then
   echo "missing Themis sweep PCAP pipeline log" >&2
   exit 1
 fi
-grep -Fq 'bms=pw-o8-i1,pw-o8-i0p5,pw-o8-i0p25,pw-o8-i0p125,pw-o4-i1,pw-o4-i0p5,pw-o4-i0p25,pw-o4-i0p125,pw-o2-i1,pw-o2-i0p5,pw-o2-i0p25,pw-o2-i0p125,themis' \
+grep -Fq 'bms=themis-sbm-o8-i1,themis-sbm-o8-i0p5,themis-sbm-o8-i0p25,themis-sbm-o8-i0p125,themis-sbm-o4-i1,themis-sbm-o4-i0p5,themis-sbm-o4-i0p25,themis-sbm-o4-i0p125,themis-sbm-o2-i1,themis-sbm-o2-i0p5,themis-sbm-o2-i0p25,themis-sbm-o2-i0p125' \
   "$sweep_log"
-grep -Eq -- '--run-group +themis-sweep' "$sweep_log"
+if grep -Fq -- '--run-group' "$sweep_log"; then
+  echo "removed --run-group option leaked into pipeline command" >&2
+  exit 1
+fi
+grep -Fq -- '--plot-view  themis-varients=themis-sbm-o8-i1\,themis-sbm-o8-i0p5' "$sweep_log"
+grep -Fq -- '--enable-themis-varients-plot' "$sweep_log"
 
 help_output=$(bash "$RUNNER" --help)
 grep -Fq -- '--destination-key' <<< "$help_output"
@@ -185,6 +242,83 @@ grep -Fq -- '--flow-start-mode' <<< "$help_output"
 grep -Fq -- '--flow-start-mean-us' <<< "$help_output"
 grep -Fq -- '95% completion target' <<< "$help_output"
 grep -Fq -- '--summary-parallel' <<< "$help_output"
+grep -Fq -- '--plot-parallel' <<< "$help_output"
+grep -Fq -- '--no-summary-data' <<< "$help_output"
+grep -Fq -- '--plot-only' <<< "$help_output"
+grep -Fq -- '--force-rerun' <<< "$help_output"
+grep -Fq -- '--enable-baseline' <<< "$help_output"
+grep -Fq -- '--enable-ablation' <<< "$help_output"
+grep -Fq -- '--enable-themis-varients' <<< "$help_output"
+grep -Fq -- '--baseline-bm' <<< "$help_output"
+grep -Fq -- '--ablation-bm' <<< "$help_output"
+grep -Fq -- '--themis-varients-bm' <<< "$help_output"
+grep -Fq -- '--enable-baseline-plot' <<< "$help_output"
+grep -Fq -- '--enable-ablation-plot' <<< "$help_output"
+grep -Fq -- '--enable-themis-varients-plot' <<< "$help_output"
+grep -Fq -- '--enable-traffic-analysis-plot' <<< "$help_output"
+for removed_option in \
+    --auto-flow-size-cdf \
+    --auto-heatmap \
+    --enable-flow-size-cdf-plot \
+    --enable-heatmap-plot \
+    --ablation-groups \
+    --ablation-stacked-area; do
+  if grep -Fq -- "$removed_option" <<< "$help_output"; then
+    echo "removed plot option is still advertised: $removed_option" >&2
+    exit 1
+  fi
+  if bash "$RUNNER" "$removed_option" \
+      >"$TEST_ROOT/removed-option.stdout" \
+      2>"$TEST_ROOT/removed-option.stderr"; then
+    echo "PCAP runner accepted removed option: $removed_option" >&2
+    exit 1
+  fi
+  grep -Fq -- "unknown parameter: $removed_option" "$TEST_ROOT/removed-option.stderr"
+done
+grep -Fq -- '--topology-yaml' <<< "$help_output"
+grep -Fq -- 'bbm dt occamy pushout themis-sbm-o4-i0p125' <<< "$help_output"
+if grep -Eq -- '--(run-mode|comparison-bm|auto-summary|capacities|topology-sram)' <<< "$help_output"; then
+  echo "removed PCAP option is still advertised" >&2
+  exit 1
+fi
+
+for old_bm in bbm-no-bandwidth dt-evict themis-portwise pw-o8-i1; do
+  if bash "$RUNNER" \
+      --run-root "$TEST_ROOT/rejected-$old_bm" \
+      --binary-dir "$TEST_ROOT/bin" \
+      --baseline-bm "$old_bm" \
+      --enable-baseline \
+      --dry-run \
+      >"$TEST_ROOT/rejected-$old_bm.stdout" \
+      2>"$TEST_ROOT/rejected-$old_bm.stderr"; then
+    echo "old BM name was accepted: $old_bm" >&2
+    exit 1
+  fi
+  grep -Fq -- "unsupported bm: $old_bm" "$TEST_ROOT/rejected-$old_bm.stderr"
+done
+
+for old_option in --run-mode --comparison-bm --auto-summary --capacities \
+    --topology-sram256mb --topology-sram32mb-dram8gb; do
+  if bash "$RUNNER" "$old_option" all --dry-run \
+      >"$TEST_ROOT/rejected-option.stdout" \
+      2>"$TEST_ROOT/rejected-option.stderr"; then
+    echo "removed option was accepted: $old_option" >&2
+    exit 1
+  fi
+  grep -Fq -- "unknown parameter: $old_option" "$TEST_ROOT/rejected-option.stderr"
+done
+
+if bash "$RUNNER" \
+    --topology-yaml "$TEST_ROOT/missing-topology.yaml" \
+    --enable-baseline \
+    --dry-run \
+    >"$TEST_ROOT/missing-topology.stdout" \
+    2>"$TEST_ROOT/missing-topology.stderr"; then
+  echo "missing topology YAML was accepted" >&2
+  exit 1
+fi
+grep -Fq -- "topology YAML does not exist: $TEST_ROOT/missing-topology.yaml" \
+  "$TEST_ROOT/missing-topology.stderr"
 
 if bash "$RUNNER" --destination-key ip-port >"$TEST_ROOT/invalid-key.stdout" 2>"$TEST_ROOT/invalid-key.stderr"; then
   echo "invalid destination key was accepted" >&2
@@ -226,6 +360,7 @@ grep -Fq -- '--flow-start-mode load-aware requires load percentages below 100' \
 if ! bash "$RUNNER" \
     --run-root "$TEST_ROOT/incast-full-load-results" \
     --binary-dir "$TEST_ROOT/bin" \
+    --enable-baseline \
     --flow-start-mode load-aware-incast \
     --start-load-percent 100 \
     --end-load-percent 100 \
@@ -248,6 +383,48 @@ if bash "$RUNNER" --flow-start-mode load-aware-incast --end-load-percent 101 \
 fi
 grep -Fq -- '--flow-start-mode load-aware-incast requires load percentages at most 100' \
   "$TEST_ROOT/load-aware-incast-overfull.stderr"
+
+if bash "$RUNNER" \
+    --run-root "$TEST_ROOT/plot-only-results" \
+    --binary-dir "$TEST_ROOT/bin" \
+    --plot-only \
+    --enable-baseline-plot \
+    --topology-yaml "$TOPOLOGY_YAML" \
+    --profiles default \
+    --start-load-percent 20 \
+    --end-load-percent 20 \
+    --step-load-percent 10 \
+    --segment-us 100 \
+    --input-bin-us 100 \
+    --dry-run \
+    >"$TEST_ROOT/plot-only.stdout" \
+    2>"$TEST_ROOT/plot-only.stderr"; then
+  :
+else
+  echo "plot-only did not accept plot selection without simulation enable" >&2
+  cat "$TEST_ROOT/plot-only.stderr" >&2
+  exit 1
+fi
+if [[ -s "$TEST_ROOT/plot-only.stderr" ]]; then
+  cat "$TEST_ROOT/plot-only.stderr" >&2
+  exit 1
+fi
+grep -Fq 'enable_baseline=0 enable_ablation=0 enable_themis_varients=0 enable_baseline_plot=1' \
+  "$TEST_ROOT/plot-only.stdout"
+grep -Fq 'run_bms=bbm,dt,occamy,pushout,themis-sbm-o4-i0p125' \
+  "$TEST_ROOT/plot-only.stdout"
+
+if bash "$RUNNER" \
+    --run-root "$TEST_ROOT/no-enable-results" \
+    --binary-dir "$TEST_ROOT/bin" \
+    --dry-run \
+    >"$TEST_ROOT/no-enable.stdout" \
+    2>"$TEST_ROOT/no-enable.stderr"; then
+  echo "PCAP runner accepted a non-plot invocation without an enabled data set" >&2
+  exit 1
+fi
+grep -Fq -- 'at least one of --enable-baseline, --enable-ablation, or --enable-themis-varients is required' \
+  "$TEST_ROOT/no-enable.stderr"
 
 for value in 0 -1 nan inf bad; do
   if bash "$RUNNER" --flow-start-mean-us "$value" \

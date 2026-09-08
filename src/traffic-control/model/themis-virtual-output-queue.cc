@@ -10,6 +10,7 @@
 
 #include <cstdlib>
 #include <iostream>
+#include <limits>
 
 namespace
 {
@@ -80,7 +81,24 @@ ThemisVirtualOutputQueue::DoDispose()
 {
     NS_LOG_FUNCTION(this);
     m_headBundleReadRequest = HeadBundleReadRequestCallback();
+    m_pendingDramHead = nullptr;
     VirtualOutputQueue::DoDispose();
+}
+
+double
+ThemisVirtualOutputQueue::GetSramHitRate() const
+{
+    NS_LOG_FUNCTION(this);
+
+    uint64_t sramDequeued = GetNSramUniqueDequeuedPackets();
+    uint64_t dramDequeued = GetNDramUniqueDequeuedPackets();
+    // A DRAM departure is counted when credit triggers readback, before its
+    // eventual SRAM dequeue, so an in-flight readback can temporarily make the ratio undefined.
+    if (sramDequeued == 0 || dramDequeued > sramDequeued)
+    {
+        return std::numeric_limits<double>::quiet_NaN();
+    }
+    return 1.0 - static_cast<double>(dramDequeued) / static_cast<double>(sramDequeued);
 }
 
 bool
@@ -152,7 +170,12 @@ ThemisVirtualOutputQueue::DoDequeue(uint32_t& credit, std::vector<Ptr<QueueDiscI
         }
 
         credit -= head->GetSize();
-        items.emplace_back(queue->Dequeue());
+        Ptr<QueueDiscItem> dequeued = queue->Dequeue();
+        items.emplace_back(dequeued);
+        if (m_pendingDramHead == dequeued)
+        {
+            m_pendingDramHead = nullptr;
+        }
         logResult("sram_head_dequeued", true, head);
         return true;
     }
@@ -160,7 +183,13 @@ ThemisVirtualOutputQueue::DoDequeue(uint32_t& credit, std::vector<Ptr<QueueDiscI
     if (head->GetPacket()->GetLocation() == Packet::Location::DRAM) {
         NS_ASSERT_MSG(!m_headBundleReadRequest.IsNull(),
                       "ThemisVirtualOutputQueue::DoDequeue: head read request callback not set");
+        bool alreadyPending = m_pendingDramHead == head;
         bool blocked = m_headBundleReadRequest(ConstCast<QueueDiscItem>(head));
+        if (blocked && !alreadyPending)
+        {
+            m_pendingDramHead = ConstCast<QueueDiscItem>(head);
+            m_stats.nDramUniqueDequeuedPackets += 1;
+        }
         logResult(blocked ? "dram_head_read_requested" : "dram_head_read_request_failed",
                   blocked,
                   head);

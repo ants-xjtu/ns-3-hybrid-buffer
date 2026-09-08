@@ -46,7 +46,6 @@ BMS = (
     "occamy",
     "pushout",
     "themis",
-    "themis-portwise",
     "dt-sram",
     "dt-spill",
     "dt-bandwidth-aware",
@@ -55,27 +54,50 @@ BMS = (
     "bbm-pushout",
     "bbm-bandwidth-agnostic",
 )
-# Result-directory labels for the Themis portwise sweep. They are accepted by
-# this plotting coordinator but intentionally are not added to the core BM
-# list above.
+# Public PCAP plotting groups.  A group is only a convenient default BM
+# selection; an explicit ``--bm`` always wins.  In particular, the Themis
+# variant group is intentionally just the twelve canonical SBM labels and
+# does not pull in the ordinary ``themis`` result.
+BASELINE_BMS = (
+    "bbm",
+    "dt",
+    "occamy",
+    "pushout",
+    "themis-sbm-o4-i0p125",
+)
+ABLATION_BMS = (
+    "dt",
+    "dt-spill",
+    "dt-bandwidth-aware",
+    "dt-proactive",
+    "bbm",
+    "bbm-reactive",
+    "bbm-pushout",
+    "bbm-bandwidth-agnostic",
+)
+# Result-directory labels for the Themis portwise sweep. They are deliberately
+# separate from the core BM list: each case is Themis-SBM with a concrete pair
+# of swap-out/swap-in thresholds.  ``p`` is used in place of a decimal point so
+# the labels remain safe as directory names and CLI values.
 THEMIS_SWEEP_CASES = {
-    "pw-o8-i1": (8.0, 1.0),
-    "pw-o8-i0p5": (8.0, 0.5),
-    "pw-o8-i0p25": (8.0, 0.25),
-    "pw-o8-i0p125": (8.0, 0.125),
-    "pw-o4-i1": (4.0, 1.0),
-    "pw-o4-i0p5": (4.0, 0.5),
-    "pw-o4-i0p25": (4.0, 0.25),
-    "pw-o4-i0p125": (4.0, 0.125),
-    "pw-o2-i1": (2.0, 1.0),
-    "pw-o2-i0p5": (2.0, 0.5),
-    "pw-o2-i0p25": (2.0, 0.25),
-    "pw-o2-i0p125": (2.0, 0.125),
+    "themis-sbm-o8-i1": (8.0, 1.0),
+    "themis-sbm-o8-i0p5": (8.0, 0.5),
+    "themis-sbm-o8-i0p25": (8.0, 0.25),
+    "themis-sbm-o8-i0p125": (8.0, 0.125),
+    "themis-sbm-o4-i1": (4.0, 1.0),
+    "themis-sbm-o4-i0p5": (4.0, 0.5),
+    "themis-sbm-o4-i0p25": (4.0, 0.25),
+    "themis-sbm-o4-i0p125": (4.0, 0.125),
+    "themis-sbm-o2-i1": (2.0, 1.0),
+    "themis-sbm-o2-i0p5": (2.0, 0.5),
+    "themis-sbm-o2-i0p25": (2.0, 0.25),
+    "themis-sbm-o2-i0p125": (2.0, 0.125),
 }
-THEMIS_SWEEP_GROUPS = {
-    "fixed-out-o8": ("pw-o8-i1", "pw-o8-i0p5", "pw-o8-i0p25", "pw-o8-i0p125"),
-    "fixed-out-o4": ("pw-o4-i1", "pw-o4-i0p5", "pw-o4-i0p25", "pw-o4-i0p125"),
-    "fixed-out-o2": ("pw-o2-i1", "pw-o2-i0p5", "pw-o2-i0p25", "pw-o2-i0p125"),
+THEMIS_VARIANT_BMS = tuple(THEMIS_SWEEP_CASES)
+PLOT_GROUP_BMS = {
+    "baseline": BASELINE_BMS,
+    "ablation": ABLATION_BMS,
+    "themis-varients": THEMIS_VARIANT_BMS,
 }
 # Keep summary metric metadata local to this coordinator.  The existing plotting
 # module imports pyplot at module import time; importing it here would defeat the
@@ -190,15 +212,26 @@ RATE_LOAD_RE = re.compile(
     re.IGNORECASE,
 )
 
+# A single image root keeps every plotting view together while retaining a
+# stable, discoverable layout.  These names are intentionally independent of
+# the legacy output-directory names, which may have been chosen by callers.
+IMAGE_OUTPUT_DIRS = ("per-load", "across-load", "ablation-comparisons")
+
+
+def canonical_bm_name(value: str) -> str:
+    """Return the canonical PCAP BM/result label for *value*."""
+
+    return str(value).strip().lower()
+
 
 def is_themis_sweep_case(value: str) -> bool:
-    return value in THEMIS_SWEEP_CASES
+    return canonical_bm_name(value) in THEMIS_SWEEP_CASES
 
 
 def plot_bm_order(values: Iterable[str] | Mapping[str, Any]) -> list[str]:
     """Return stable core-BM then sweep-case order for plotting."""
 
-    requested = set(values)
+    requested = {canonical_bm_name(str(value)) for value in values}
     return [
         *[bm for bm in BMS if bm in requested],
         *[bm for bm in THEMIS_SWEEP_CASES if bm in requested],
@@ -209,38 +242,39 @@ def format_number(value: float) -> str:
     return f"{value:g}"
 
 
-def parse_bm_filter(value: str | Sequence[str] | None) -> list[str]:
+def parse_bm_filter(
+    value: str | Sequence[str] | None,
+    group: str | None = None,
+) -> list[str]:
     if value is None:
-        return list(BMS)
+        if group in PLOT_GROUP_BMS:
+            return list(PLOT_GROUP_BMS[group])
+        return list(BASELINE_BMS)
     if isinstance(value, str):
         requested = [item for part in value.split(",") for item in part.split() if item]
     else:
         requested = [item for part in value for item in part.split(",") for item in part.split()]
     if not requested:
         raise ValueError("--bm must list at least one BM")
-    invalid = [bm for bm in requested if bm not in BMS and not is_themis_sweep_case(bm)]
+    canonical = [canonical_bm_name(bm) for bm in requested]
+    invalid = [bm for bm in canonical if bm not in BMS and not is_themis_sweep_case(bm)]
     if invalid:
-        raise ValueError(f"invalid BM(s): {invalid}; valid options: {list(BMS)}")
-    return list(dict.fromkeys(requested))
+        valid = [*BMS, *THEMIS_SWEEP_CASES]
+        raise ValueError(f"invalid BM(s): {invalid}; valid options: {valid}")
+    return list(dict.fromkeys(canonical))
 
 
-def bm_filter_for_themis_group(
+def bm_filter_for_group(
     value: str | Sequence[str] | None, group: str | None
 ) -> list[str]:
-    """Apply an optional controlled Themis group filter to a BM selection."""
+    """Resolve a named plotting group's default without filtering explicit BMs.
 
-    if group is not None and group not in THEMIS_SWEEP_GROUPS:
-        raise ValueError(f"unknown Themis sweep group: {group}")
-    if value is None and group is not None:
-        return [*THEMIS_SWEEP_GROUPS[group], "themis"]
-    selected = parse_bm_filter(value)
-    if group is None:
-        return selected
-    allowed = set(THEMIS_SWEEP_GROUPS[group]) | {"themis"}
-    filtered = [bm for bm in selected if bm in allowed]
-    if not filtered:
-        raise ValueError(f"no selected BMs belong to Themis sweep group: {group}")
-    return filtered
+    ``--group`` is a view/output label, not a legacy comparison or sweep mode.
+    Thus an explicit BM list is preserved exactly, including a list containing
+    only Themis-SBM variants.
+    """
+
+    return parse_bm_filter(value, group=group)
 
 
 def parse_load_value(name: str) -> float | None:
@@ -289,24 +323,30 @@ def _relative_parts(path: Path, root: Path) -> list[str]:
 
 def infer_bm(path: Path, load_dir: Path, row: Mapping[str, Any] | None = None) -> str | None:
     if row is not None:
-        value = str(row.get("bm", "")).strip().lower()
+        value = canonical_bm_name(str(row.get("bm", "")))
         if value in BMS or is_themis_sweep_case(value):
             return value
 
     relative_parts = _relative_parts(path, load_dir)
     for component in relative_parts[:-1]:
-        candidate = component.lower()
+        candidate = canonical_bm_name(component)
         if candidate in BMS or is_themis_sweep_case(candidate):
             return candidate
 
+    load_candidate = canonical_bm_name(load_dir.name)
+    if load_candidate in BMS or is_themis_sweep_case(load_candidate):
+        return load_candidate
+
     stem = path.stem.lower()
-    for bm in sorted((*BMS, *THEMIS_SWEEP_CASES), key=len, reverse=True):
+    labels = {*BMS, *THEMIS_SWEEP_CASES}
+    for bm in sorted(labels, key=len, reverse=True):
         if stem == bm or stem.startswith(f"{bm}-") or stem.endswith(f"-{bm}"):
-            return bm
+            return canonical_bm_name(bm)
     if stem == "bm-summary":
         return None
     if stem.endswith("-summary"):
         candidate = stem[: -len("-summary")]
+        candidate = canonical_bm_name(candidate)
         if candidate in BMS or is_themis_sweep_case(candidate):
             return candidate
     return None
@@ -433,6 +473,7 @@ def _usage_value_key(usage_key: str, fieldnames: Sequence[str]) -> str | None:
 def collect_usage(load_dir: Path, bms: Sequence[str]) -> dict[str, dict[str, list[tuple[float, float]]]]:
     """Collect aggregate buffer usage rows grouped by usage key and BM."""
 
+    selected_bms = set(parse_bm_filter(bms))
     usage: dict[str, dict[str, list[tuple[float, float]]]] = {
         key: {} for key in USAGE_OUTPUT_STEMS
     }
@@ -446,8 +487,8 @@ def collect_usage(load_dir: Path, bms: Sequence[str]) -> dict[str, dict[str, lis
 
     for row in rows:
         usage_key = str(row.get("usage_key", "")).strip().lower()
-        bm = str(row.get("bm", "")).strip().lower()
-        if usage_key not in usage or bm not in bms:
+        bm = canonical_bm_name(str(row.get("bm", "")))
+        if usage_key not in usage or bm not in selected_bms:
             continue
         try:
             time_value = float(row["time"])
@@ -465,6 +506,7 @@ def collect_usage(load_dir: Path, bms: Sequence[str]) -> dict[str, dict[str, lis
 def collect_congested(load_dir: Path, bms: Sequence[str]) -> dict[str, list[tuple[float, int]]]:
     """Collect aggregate congested-VOQ rows grouped by the row BM column."""
 
+    selected_bms = set(parse_bm_filter(bms))
     collected: dict[str, list[tuple[float, int]]] = {}
     for path in find_congested_files(load_dir):
         try:
@@ -473,7 +515,7 @@ def collect_congested(load_dir: Path, bms: Sequence[str]) -> dict[str, list[tupl
             continue
         for row in rows:
             bm = infer_bm(path, load_dir, row)
-            if bm not in bms:
+            if bm not in selected_bms:
                 continue
             try:
                 time_value = float(row["time"])
@@ -490,6 +532,7 @@ def collect_congested(load_dir: Path, bms: Sequence[str]) -> dict[str, list[tupl
 def merge_summary_rows(data_dir: Path, bms: Sequence[str]) -> list[dict[str, Any]]:
     """Read all per-load BM summaries without writing a merged CSV."""
 
+    selected_bms = set(parse_bm_filter(bms))
     merged: list[dict[str, Any]] = []
     for load_dir in discover_load_dirs(data_dir):
         load_value = parse_load_value(load_dir.name)
@@ -505,7 +548,7 @@ def merge_summary_rows(data_dir: Path, bms: Sequence[str]) -> list[dict[str, Any
                     if isinstance(value, str):
                         row[field] = value.strip().removesuffix("%")
                 bm = infer_bm(path, load_dir, row)
-                if bm not in bms:
+                if bm not in selected_bms:
                     continue
                 row["bm"] = bm
                 if row.get("load_percent", "") == "" and load_value is not None:
@@ -659,10 +702,14 @@ def _heatmap_task(task: Mapping[str, Any]) -> str | None:
 
 
 def _congested_task(task: Mapping[str, Any]) -> str | None:
-    series_by_bm = task["series"]
+    import plot_pcap_trace_drop_summary as common
+
+    series_by_bm = {
+        common.canonical_bm_name(str(bm)): series
+        for bm, series in task["series"].items()
+    }
     if not series_by_bm:
         return None
-    import plot_pcap_trace_drop_summary as common
 
     output = Path(task["output"])
     output.parent.mkdir(parents=True, exist_ok=True)
@@ -727,6 +774,8 @@ def _metric_task(task: Mapping[str, Any]) -> str:
 def _drop_rate_task(task: Mapping[str, Any]) -> str | None:
     """Render one drop-rate-by-BM plot containing all available loads."""
 
+    import plot_pcap_trace_drop_summary as common
+
     values_by_load = task.get("values_by_load")
     if values_by_load is None:
         # Keep direct callers of the old worker contract working while the
@@ -745,16 +794,20 @@ def _drop_rate_task(task: Mapping[str, Any]) -> str | None:
         ),
     )
     values_by_load = {
-        load: values_by_load[load]
+        load: {
+            common.canonical_bm_name(str(bm)): value
+            for bm, value in values_by_load[load].items()
+        }
         for load in ordered_loads
         if isinstance(values_by_load[load], Mapping) and values_by_load[load]
     }
     if not values_by_load:
         return None
 
+    requested_bms = [common.canonical_bm_name(str(bm)) for bm in task["bms"]]
     bms = [
         bm
-        for bm in task["bms"]
+        for bm in common.plot_bm_order(requested_bms)
         if any(bm in values for values in values_by_load.values())
     ]
     if not bms:
@@ -764,8 +817,6 @@ def _drop_rate_task(task: Mapping[str, Any]) -> str | None:
 
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
-    import plot_pcap_trace_drop_summary as common
-
     output = Path(task["output"])
 
     def plot(path_out: Path) -> None:
@@ -806,31 +857,17 @@ def _drop_rate_task(task: Mapping[str, Any]) -> str | None:
     return str(output)
 
 
-def _ablation_group_task(task: Mapping[str, Any]) -> list[str]:
+def _ablation_comparison_task(task: Mapping[str, Any]) -> list[str]:
     import ablation_plot_groups
     import plot_pcap_trace_drop_summary as common
 
     return [
         str(path)
-        for path in ablation_plot_groups.write_ablation_group_plots(
+        for path in ablation_plot_groups.write_ablation_comparison_line_plots(
             task["rows"],
             Path(task["output"]),
             common.SUMMARY_PLOTS,
             common.plot_metric,
-        )
-    ]
-
-
-def _ablation_stacked_area_task(task: Mapping[str, Any]) -> list[str]:
-    import ablation_plot_groups
-    import plot_pcap_trace_drop_summary as common
-
-    return [
-        str(path)
-        for path in ablation_plot_groups.write_ablation_stacked_area_plots(
-            task["rows"],
-            Path(task["output"]),
-            common.SUMMARY_PLOTS,
         )
     ]
 
@@ -946,6 +983,7 @@ def run_buffer_stage(data_dir: Path, output_dir: Path, bms: Sequence[str], paral
 def collect_drop_rates(load_dir: Path, bms: Sequence[str]) -> dict[str, float]:
     """Read one drop-rate value per selected BM from a per-load summary."""
 
+    selected_bms = set(parse_bm_filter(bms))
     values: dict[str, float] = {}
     for path in find_summary_files(load_dir):
         try:
@@ -954,7 +992,7 @@ def collect_drop_rates(load_dir: Path, bms: Sequence[str]) -> dict[str, float]:
             continue
         for row in rows:
             bm = infer_bm(path, load_dir, row)
-            if bm not in bms:
+            if bm not in selected_bms:
                 continue
             try:
                 value = float(row["drop_rate"])
@@ -1026,75 +1064,172 @@ def run_across_load_stage(
     return rows
 
 
-def run_ablation_group_stage(rows: Sequence[Mapping[str, Any]], output_dir: Path) -> None:
-    if not rows:
-        return
-    _run_process_tasks(
-        [{"rows": list(rows), "output": str(output_dir)}],
-        _ablation_group_task,
-        1,
-    )
-
-
-def run_ablation_stacked_area_stage(
-    rows: Sequence[Mapping[str, Any]], output_dir: Path
+def run_ablation_comparison_stage(
+    rows: Sequence[Mapping[str, Any]], output_dir: Path, parallel: int
 ) -> None:
+    _validate_ablation_rows(rows)
     if not rows:
         return
     _run_process_tasks(
         [{"rows": list(rows), "output": str(output_dir)}],
-        _ablation_stacked_area_task,
-        1,
+        _ablation_comparison_task,
+        parallel,
     )
 
 
-run_ablation_stage = run_ablation_group_stage
+def _validate_ablation_rows(rows: Sequence[Mapping[str, Any]]) -> None:
+    """Reject an incomplete ablation cube before starting a worker process.
+
+    The lower-level ablation writer performs the same validation, but doing it
+    at the coordinator boundary makes the command-line failure deterministic
+    and keeps the actionable missing-BM list out of a process-pool wrapper.
+    """
+
+    import ablation_plot_groups
+
+    available_bms = {
+        str(row.get("bm", "")).strip().lower()
+        for row in rows
+        if str(row.get("bm", "")).strip()
+    }
+    required_bms = {bm.lower() for bm in ablation_plot_groups.BM_FACTOR}
+    missing_bms = sorted(required_bms - available_bms)
+    if missing_bms:
+        raise ValueError(
+            "ablation plots require a complete 2^3 row cube; "
+            f"missing BM rows: {', '.join(missing_bms)}"
+        )
+
+
+def derive_image_output_dirs(image_root: Path) -> dict[str, Path]:
+    """Return the three plotting directories below a unified image root."""
+
+    root = Path(image_root)
+    return {name: root / name for name in IMAGE_OUTPUT_DIRS}
+
+
+def resolve_output_dirs(args: argparse.Namespace) -> dict[str, Path | None]:
+    """Resolve unified or legacy output arguments into one stable layout.
+
+    ``--image-root`` is deliberately exclusive with the two legacy options:
+    accepting a mixture would make it unclear which directory receives a
+    stage's images.  Legacy callers must continue to provide both output
+    directories together.
+    """
+
+    image_root = getattr(args, "image_root", None)
+    per_load = getattr(args, "per_load_output_dir", None)
+    across_load = getattr(args, "across_load_output_dir", None)
+    legacy_count = sum(path is not None for path in (per_load, across_load))
+
+    if image_root is not None:
+        if legacy_count:
+            raise ValueError(
+                "--image-root cannot be combined with "
+                "--per-load-output-dir or --across-load-output-dir"
+            )
+        derived = derive_image_output_dirs(image_root)
+        return {
+            "image-root": Path(image_root),
+            **derived,
+        }
+
+    if legacy_count == 1:
+        raise ValueError(
+            "--per-load-output-dir and --across-load-output-dir must be provided together"
+        )
+    if legacy_count == 0:
+        raise ValueError(
+            "provide --image-root, or provide both "
+            "--per-load-output-dir and --across-load-output-dir"
+        )
+
+    assert per_load is not None and across_load is not None
+    return {
+        "image-root": None,
+        "per-load": per_load,
+        "across-load": across_load,
+        "ablation-comparisons": across_load.parent / "ablation-comparisons",
+    }
 
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        description="Render PCAP per-load and across-load summary plots without writing CSV outputs."
+        description=(
+            "Render PCAP per-load and across-load summary plots without "
+            "writing CSV outputs."
+        )
     )
     parser.add_argument("--data-dir", type=Path, required=True)
-    parser.add_argument("--per-load-output-dir", type=Path, required=True)
-    parser.add_argument("--across-load-output-dir", type=Path, required=True)
+    parser.add_argument(
+        "--image-root",
+        type=Path,
+        default=None,
+        help=(
+            "Unified image-only root. Stages write below its per-load, "
+            "across-load, and ablation-comparisons subdirectories."
+        ),
+    )
+    parser.add_argument(
+        "--per-load-output-dir",
+        type=Path,
+        default=None,
+        help=(
+            "Legacy per-load image directory (must be paired with "
+            "--across-load-output-dir)."
+        ),
+    )
+    parser.add_argument(
+        "--across-load-output-dir",
+        type=Path,
+        default=None,
+        help=(
+            "Legacy across-load image directory (must be paired with "
+            "--per-load-output-dir)."
+        ),
+    )
     parser.add_argument("--parallel", type=int, default=2)
     parser.add_argument("--bm", default=None, help="Comma- or space-separated BM filter")
     parser.add_argument("--flow-size-cdf", action="store_true")
-    parser.add_argument("--heatmap", "--traffic-demand-heatmap", dest="heatmap", action="store_true")
+    parser.add_argument(
+        "--heatmap",
+        "--traffic-demand-heatmap",
+        dest="heatmap",
+        action="store_true",
+    )
     parser.add_argument("--drop-rate", action="store_true")
     parser.add_argument("--congested-voq", action="store_true")
     parser.add_argument("--buffer-usage", action="store_true")
     parser.add_argument("--across-load", action="store_true")
-    parser.add_argument("--ablation-groups", action="store_true")
-    parser.add_argument("--ablation-stacked-area", action="store_true")
-    parser.add_argument("--group", default="summary")
     parser.add_argument(
-        "--themis-group",
-        choices=tuple(THEMIS_SWEEP_GROUPS),
-        default=None,
-        help="Optional controlled Themis sweep group label for this plot output.",
+        "--ablation-comparisons",
+        action="store_true",
+        help="Render six four-BM incremental ablation comparisons as line plots.",
+    )
+    parser.add_argument(
+        "--group",
+        default="baseline",
+        help=(
+            "Named plot view (baseline, ablation, or themis-varients). The "
+            "value labels output/stage messages and does not restrict an "
+            "explicit --bm list."
+        ),
     )
     parser.add_argument("--scenario", default="pcap-trace")
     return parser
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    args = build_parser().parse_args(argv)
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    try:
+        output_dirs = resolve_output_dirs(args)
+    except ValueError as error:
+        parser.error(str(error))
     if args.parallel <= 0:
         raise SystemExit("--parallel must be positive")
     if not args.data_dir.is_dir():
         raise SystemExit(f"data directory does not exist: {args.data_dir}")
-    bms = bm_filter_for_themis_group(args.bm, getattr(args, "themis_group", None))
-    args.per_load_output_dir.mkdir(parents=True, exist_ok=True)
-    args.across_load_output_dir.mkdir(parents=True, exist_ok=True)
-    ablation_groups_output_dir = args.across_load_output_dir.parent / "ablation-groups"
-    stacked_area_output_dir = args.across_load_output_dir.parent / "stacked-area"
-    # Preserve one stable directory per discovered load even when an input
-    # load has no optional trace/usage file to render.
-    for load_dir in discover_load_dirs(args.data_dir):
-        (args.per_load_output_dir / load_dir.name).mkdir(parents=True, exist_ok=True)
-
     selected = any(
         (
             args.flow_size_cdf,
@@ -1103,21 +1238,77 @@ def main(argv: Sequence[str] | None = None) -> int:
             args.congested_voq,
             args.buffer_usage,
             args.across_load,
-            args.ablation_groups,
-            args.ablation_stacked_area,
+            args.ablation_comparisons,
         )
     )
     if not selected:
         LOGGER.info("No summary plot flags selected")
         return 0
 
+    bms = bm_filter_for_group(args.bm, args.group)
+    if output_dirs["image-root"] is not None:
+        required_output_names: list[str] = []
+        if any(
+            (
+                args.flow_size_cdf,
+                args.heatmap,
+                args.congested_voq,
+                args.buffer_usage,
+            )
+        ):
+            required_output_names.append("per-load")
+        if args.drop_rate or args.across_load:
+            required_output_names.append("across-load")
+        if args.ablation_comparisons:
+            required_output_names.append("ablation-comparisons")
+        for name in required_output_names:
+            output_dir = output_dirs[name]
+            assert output_dir is not None
+            output_dir.mkdir(parents=True, exist_ok=True)
+    else:
+        # Preserve the old command's behavior and directory locations when
+        # callers have not opted into the unified image root.
+        assert output_dirs["per-load"] is not None
+        assert output_dirs["across-load"] is not None
+        output_dirs["per-load"].mkdir(parents=True, exist_ok=True)
+        output_dirs["across-load"].mkdir(parents=True, exist_ok=True)
+    per_load_output_dir = output_dirs["per-load"]
+    across_load_output_dir = output_dirs["across-load"]
+    ablation_comparisons_output_dir = output_dirs["ablation-comparisons"]
+    assert per_load_output_dir is not None
+    assert across_load_output_dir is not None
+    assert ablation_comparisons_output_dir is not None
+    if output_dirs["image-root"] is None or any(
+        (
+            args.flow_size_cdf,
+            args.heatmap,
+            args.congested_voq,
+            args.buffer_usage,
+        )
+    ):
+        # Preserve one stable directory per discovered load whenever a
+        # per-load plot stage is selected, even if a load has no optional
+        # trace/usage file to render.
+        for load_dir in discover_load_dirs(args.data_dir):
+            (per_load_output_dir / load_dir.name).mkdir(parents=True, exist_ok=True)
+
     rows: list[dict[str, Any]] = []
     stages = (
-        ("flow-size-cdf", args.flow_size_cdf, run_flow_size_stage, args.per_load_output_dir),
-        ("heatmap", args.heatmap, run_heatmap_stage, args.per_load_output_dir),
-        ("drop-rate", args.drop_rate, run_drop_rate_stage, args.across_load_output_dir),
-        ("congested-voq", args.congested_voq, run_congested_stage, args.per_load_output_dir),
-        ("buffer-usage", args.buffer_usage, run_buffer_stage, args.per_load_output_dir),
+        (
+            "flow-size-cdf",
+            args.flow_size_cdf,
+            run_flow_size_stage,
+            per_load_output_dir,
+        ),
+        ("heatmap", args.heatmap, run_heatmap_stage, per_load_output_dir),
+        ("drop-rate", args.drop_rate, run_drop_rate_stage, across_load_output_dir),
+        (
+            "congested-voq",
+            args.congested_voq,
+            run_congested_stage,
+            per_load_output_dir,
+        ),
+        ("buffer-usage", args.buffer_usage, run_buffer_stage, per_load_output_dir),
     )
     for name, enabled, function, output in stages:
         if not enabled:
@@ -1136,11 +1327,13 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     if args.across_load:
         started_at = time.monotonic()
-        _stage_line("across-load", "start", args.group, args.scenario, args.across_load_output_dir)
+        _stage_line(
+            "across-load", "start", args.group, args.scenario, across_load_output_dir
+        )
         try:
             rows = run_across_load_stage(
                 args.data_dir,
-                args.across_load_output_dir,
+                across_load_output_dir,
                 bms,
                 args.parallel,
             )
@@ -1151,7 +1344,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 "failed",
                 args.group,
                 args.scenario,
-                args.across_load_output_dir,
+                across_load_output_dir,
                 elapsed_s,
             )
             LOGGER.error("summary plot stage across-load failed: %s", error)
@@ -1162,74 +1355,50 @@ def main(argv: Sequence[str] | None = None) -> int:
             "done",
             args.group,
             args.scenario,
-            args.across_load_output_dir,
+            across_load_output_dir,
             elapsed_s,
         )
-    elif args.ablation_groups or args.ablation_stacked_area:
+    elif args.ablation_comparisons:
         # Ablation is a separate pipeline stage.  It needs the merged rows as
         # input, but must not render the regular across-load metric plots here:
         # the parent pipeline may run those stages independently and would
         # otherwise make both processes write the same output files.
         rows = merge_summary_rows(args.data_dir, bms)
 
-    if args.ablation_groups:
+    if args.ablation_comparisons:
         started_at = time.monotonic()
         _stage_line(
-            "ablation-groups", "start", args.group, args.scenario, ablation_groups_output_dir
-        )
-        try:
-            run_ablation_group_stage(rows, ablation_groups_output_dir)
-        except Exception as error:  # noqa: BLE001 - stage boundary must report failure
-            elapsed_s = f"{time.monotonic() - started_at:.3f}"
-            _stage_line(
-                "ablation-groups",
-                "failed",
-                args.group,
-                args.scenario,
-                ablation_groups_output_dir,
-                elapsed_s,
-            )
-            LOGGER.error("summary plot stage ablation-groups failed: %s", error)
-            return 1
-        elapsed_s = f"{time.monotonic() - started_at:.3f}"
-        _stage_line(
-            "ablation-groups",
-            "done",
-            args.group,
-            args.scenario,
-            ablation_groups_output_dir,
-            elapsed_s,
-        )
-    if args.ablation_stacked_area:
-        started_at = time.monotonic()
-        _stage_line(
-            "ablation-stacked-area",
+            "ablation-comparisons",
             "start",
             args.group,
             args.scenario,
-            stacked_area_output_dir,
+            ablation_comparisons_output_dir,
         )
         try:
-            run_ablation_stacked_area_stage(rows, stacked_area_output_dir)
+            run_ablation_comparison_stage(
+                rows,
+                ablation_comparisons_output_dir,
+                args.parallel,
+            )
         except Exception as error:  # noqa: BLE001 - stage boundary must report failure
             elapsed_s = f"{time.monotonic() - started_at:.3f}"
             _stage_line(
-                "ablation-stacked-area",
+                "ablation-comparisons",
                 "failed",
                 args.group,
                 args.scenario,
-                stacked_area_output_dir,
+                ablation_comparisons_output_dir,
                 elapsed_s,
             )
-            LOGGER.error("summary plot stage ablation-stacked-area failed: %s", error)
+            LOGGER.error("summary plot stage ablation-comparisons failed: %s", error)
             return 1
         elapsed_s = f"{time.monotonic() - started_at:.3f}"
         _stage_line(
-            "ablation-stacked-area",
+            "ablation-comparisons",
             "done",
             args.group,
             args.scenario,
-            stacked_area_output_dir,
+            ablation_comparisons_output_dir,
             elapsed_s,
         )
     return 0

@@ -235,6 +235,7 @@ class TrafficManager : public Object
     {
         ThemisReadReason reason;
         std::set<uint32_t> waitingPorts;
+        std::set<Ptr<QueueDiscItem>> protectedHeadItems;
     };
 
     struct ThemisPortBlockState
@@ -288,7 +289,8 @@ class TrafficManager : public Object
     void StartThemisSwapIn();
     void StartThemisSwapIn(uint32_t port);
     ThemisOverflowSelection SelectThemisOverflowVictims(
-        const std::vector<Ptr<QueueDiscItem>>& incoming) const;
+        const std::vector<Ptr<QueueDiscItem>>& incoming,
+        const std::set<Ptr<QueueDiscItem>>& protectedIncoming = {}) const;
     void DropThemisBufferedSramItem(Ptr<QueueDiscItem> item);
     void DropThemisBufferedDramItem(Ptr<QueueDiscItem> item,
                                     Ptr<DramBundle> bundle,
@@ -343,6 +345,7 @@ class TrafficManager : public Object
     std::vector<ThemisPortwiseState> m_themisPortwiseStates;
     uint32_t m_themisPortwiseNextPort{0};
     std::unordered_map<uint32_t, ThemisReadbackContext> m_themisReadbackBundles;
+    std::set<Ptr<QueueDiscItem>> m_themisPendingHeadItems;
     std::vector<ThemisPortBlockState> m_themisPortBlocks;
 
     // trace global status

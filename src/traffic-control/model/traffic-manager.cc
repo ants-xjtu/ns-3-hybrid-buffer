@@ -205,6 +205,7 @@ TrafficManager::DoDispose()
     }
     m_themisPortwiseStates.clear();
     m_themisReadbackBundles.clear();
+    m_themisPendingHeadItems.clear();
     m_offChipBuffer = nullptr;
     m_onChipBuffer = nullptr;
     m_admissionControl = nullptr;
@@ -796,6 +797,10 @@ TrafficManager::ShouldStartThemisSwapOut() const
         {
             continue;
         }
+        if (m_themisPendingHeadItems.count(item) != 0)
+        {
+            continue;
+        }
 
         uint32_t voqId =
             MapVOQId(item->GetPacket()->GetTmDstPort(), item->GetPacket()->GetTmTrafficClass());
@@ -852,6 +857,7 @@ TrafficManager::ShouldStartThemisSwapOut(uint32_t port) const
     {
         uint32_t voqId = MapVOQId(port, item->GetPacket()->GetTmTrafficClass());
         if (item->GetPacket()->GetLocation() == Packet::Location::SRAM &&
+            m_themisPendingHeadItems.count(item) == 0 &&
             !m_voqManager->GetSramOnlyFlag(voqId))
         {
             return true;
@@ -1314,6 +1320,11 @@ TrafficManager::PacketDequeued(std::vector<Ptr<QueueDiscItem>>& items)
 
     for (auto& item : items)
     {
+        if (m_config.bmPolicy == TrafficManagerConfig::BufferManagerPolicy::THEMIS)
+        {
+            m_themisPendingHeadItems.erase(item);
+        }
+
         if (item->GetPacket()->GetLocation() == Packet::Location::SRAM)
         {
             // dequeue from sram
@@ -1733,6 +1744,10 @@ TrafficManager::StartThemisSwapOut(uint32_t port)
         {
             continue;
         }
+        if (m_themisPendingHeadItems.count(item) != 0)
+        {
+            continue;
+        }
         if (portScoped)
         {
             NS_ASSERT_MSG(item->GetPacket()->GetTmDstPort() == port,
@@ -1893,6 +1908,8 @@ TrafficManager::RequestThemisHeadBundleRead(Ptr<QueueDiscItem> head)
     if (inflight != m_themisReadbackBundles.end())
     {
         inflight->second.waitingPorts.insert(port);
+        inflight->second.protectedHeadItems.insert(head);
+        m_themisPendingHeadItems.insert(head);
         BlockThemisPort(port, bundleId);
         return true;
     }
@@ -1911,6 +1928,11 @@ TrafficManager::RequestThemisHeadBundleRead(Ptr<QueueDiscItem> head)
         StartThemisBundleReadback(bundle, ThemisReadReason::HEAD_DEQUEUE_READBACK, {port});
     if (started)
     {
+        auto context = m_themisReadbackBundles.find(bundleId);
+        NS_ASSERT_MSG(context != m_themisReadbackBundles.end(),
+                      "TrafficManager::RequestThemisHeadBundleRead: readback context not found");
+        context->second.protectedHeadItems.insert(head);
+        m_themisPendingHeadItems.insert(head);
         BlockThemisPort(port, bundleId);
     }
     return started;
@@ -1939,7 +1961,7 @@ TrafficManager::StartThemisBundleReadback(Ptr<DramBundle> bundle,
 
     RemoveThemisHbmBundle(bundle);
 
-    ThemisReadbackContext ctx{reason, waitingPorts};
+    ThemisReadbackContext ctx{reason, waitingPorts, {}};
     m_themisReadbackBundles[bundleId] = ctx;
 
     m_offChipBuffer->RegisterThemisReadbackBundle(bundleId);
@@ -1974,7 +1996,7 @@ TrafficManager::OnThemisBundleReadComplete(Ptr<DramBundle> bundle,
         item->GetPacket()->SetSramBufferOccupy(sramBufferOccupy);
     }
 
-    ThemisOverflowSelection selection = SelectThemisOverflowVictims(items);
+    ThemisOverflowSelection selection = SelectThemisOverflowVictims(items, ctx.protectedHeadItems);
     for (const auto& victim : selection.residentVictims)
     {
         DropThemisBufferedSramItem(victim);
@@ -2065,7 +2087,9 @@ TrafficManager::OnThemisBundleReadComplete(Ptr<DramBundle> bundle,
 }
 
 TrafficManager::ThemisOverflowSelection
-TrafficManager::SelectThemisOverflowVictims(const std::vector<Ptr<QueueDiscItem>>& incoming) const
+TrafficManager::SelectThemisOverflowVictims(
+    const std::vector<Ptr<QueueDiscItem>>& incoming,
+    const std::set<Ptr<QueueDiscItem>>& protectedIncoming) const
 {
     NS_LOG_FUNCTION(this);
 
@@ -2083,11 +2107,19 @@ TrafficManager::SelectThemisOverflowVictims(const std::vector<Ptr<QueueDiscItem>
         return lhs < rhs;
     };
 
-    std::vector<Ptr<QueueDiscItem>> incomingSorted = incoming;
+    std::vector<Ptr<QueueDiscItem>> incomingSorted;
+    incomingSorted.reserve(incoming.size());
+    for (const auto& item : incoming)
+    {
+        if (!protectedIncoming.count(item))
+        {
+            incomingSorted.push_back(item);
+        }
+    }
     std::sort(incomingSorted.begin(), incomingSorted.end(), worseRank);
 
     uint32_t projectedBuffers = GetNAllocatedOnChipBuffer();
-    for (const auto& item : incomingSorted)
+    for (const auto& item : incoming)
     {
         projectedBuffers += item->GetPacket()->GetSramBufferOccupy();
     }
@@ -2099,7 +2131,8 @@ TrafficManager::SelectThemisOverflowVictims(const std::vector<Ptr<QueueDiscItem>
     while (projectedBuffers > totalBuffers)
     {
         while (residentIt != m_themisSramIndex.end() &&
-               (*residentIt)->GetPacket()->GetLocation() != Packet::Location::SRAM)
+               ((*residentIt)->GetPacket()->GetLocation() != Packet::Location::SRAM ||
+                m_themisPendingHeadItems.count(*residentIt) != 0))
         {
             ++residentIt;
         }

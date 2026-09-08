@@ -187,6 +187,21 @@ VirtualOutputQueue::GetNDramUniqueDequeuedPackets() const
     return m_stats.nDramUniqueDequeuedPackets;
 }
 
+double
+VirtualOutputQueue::GetSramHitRate() const
+{
+    NS_LOG_FUNCTION(this);
+
+    uint64_t sramDequeued = m_stats.nSramUniqueDequeuedPackets;
+    uint64_t dramDequeued = m_stats.nDramUniqueDequeuedPackets;
+    uint64_t totalDequeued = sramDequeued + dramDequeued;
+    if (totalDequeued == 0)
+    {
+        return 0.0;
+    }
+    return static_cast<double>(sramDequeued) / static_cast<double>(totalDequeued);
+}
+
 uint64_t
 VirtualOutputQueue::GetNTotalArrivalBytes() const
 {

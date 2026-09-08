@@ -72,6 +72,37 @@ class TrafficMatrixHotspotDistributionTest(unittest.TestCase):
             self.assertEqual(rows[1]["average_ingress_gbps"], "100")
             self.assertEqual(rows[1]["egress_load_percent"], "100")
 
+    def test_can_separate_csv_data_from_plot_images(self):
+        module = load_module()
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            matrix = root / "epoch-000-first.txt"
+            write_matrix(matrix, 100.0, [[0.0, 80.0], [20.0, 0.0]])
+            selection = root / "selected-epochs.txt"
+            selection.write_text(f"{matrix.name}\n", encoding="ascii")
+            output_dir = root / "plots"
+            data_dir = root / "data"
+
+            with patch(
+                "sys.argv",
+                [
+                    str(SCRIPT),
+                    "--matrix-dir",
+                    str(root),
+                    "--selection-file",
+                    str(selection),
+                    "--output-dir",
+                    str(output_dir),
+                    "--data-dir",
+                    str(data_dir),
+                ],
+            ):
+                self.assertEqual(module.main(), 0)
+
+            self.assertTrue((data_dir / "hotspot-share-distribution.csv").is_file())
+            self.assertTrue((output_dir / "hotspot-share-distribution.png").is_file())
+            self.assertFalse((output_dir / "hotspot-share-distribution.csv").exists())
+
 
 if __name__ == "__main__":
     unittest.main()

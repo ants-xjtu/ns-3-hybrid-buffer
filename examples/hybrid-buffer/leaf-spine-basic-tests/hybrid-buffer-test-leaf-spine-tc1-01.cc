@@ -92,7 +92,10 @@ ConfigureBufferModel(ns3::hb::LeafSpineSimHelper& simHelper, const std::string& 
     }
     else
     {
-        NS_FATAL_ERROR("Unsupported bm '" << bm << "'. Use dt, bbm, occamy, pushout, or dt-spill.");
+        NS_FATAL_ERROR("Unsupported bm '"
+                       << bm
+                       << "'. Use dt, bbm, occamy, pushout, dt-spill, themis, or "
+                          "themis-sbm-o<out>-i<in>.");
     }
 
     leafConfig.sramBufferNum = 64 << 10;
@@ -220,7 +223,8 @@ main(int argc, char* argv[])
     cmd.AddValue("CDFFilePath", "CDFFilePath.", csvFile);
     cmd.AddValue("RdmaFlowFile", "Path to RDMA flow CSV.", rdmaFlowFile);
     cmd.AddValue("bm",
-                 "Buffer model: dt, bbm, occamy, pushout, dt-spill, themis, themis-portwise.",
+                 "Buffer model: dt, bbm, occamy, pushout, dt-spill, themis, "
+                 "themis-sbm-o<out>-i<in>.",
                  bm);
     cmd.AddValue("OutputDir", "Directory for generated trace outputs.", outputDir);
     cmd.AddValue("CDFload", "CDFload.", load);

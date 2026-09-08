@@ -23,6 +23,12 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--matrix-dir", type=Path, required=True)
     parser.add_argument("--selection-file", type=Path, required=True)
     parser.add_argument("--output-dir", type=Path, required=True)
+    parser.add_argument(
+        "--data-dir",
+        type=Path,
+        default=None,
+        help="CSV output directory; defaults to --output-dir for compatibility.",
+    )
     parser.add_argument("--mode", default="converted")
     return parser.parse_args()
 
@@ -177,9 +183,11 @@ def main() -> int:
     if destination_totals is None or port_rate_gbps is None or destination_totals.sum() <= 0.0:
         raise SystemExit("selected matrices have no traffic")
 
+    data_dir = args.data_dir if args.data_dir is not None else args.output_dir
     args.output_dir.mkdir(parents=True, exist_ok=True)
+    data_dir.mkdir(parents=True, exist_ok=True)
     write_csv(
-        args.output_dir / "hotspot-share-distribution.csv",
+        data_dir / "hotspot-share-distribution.csv",
         destination_totals,
         len(part_names),
         port_rate_gbps,

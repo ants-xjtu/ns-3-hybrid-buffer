@@ -143,7 +143,7 @@ README 中已经说明，AI workload 路径会额外生成：
 
 ```bash
 ./run-basic.sh
-./run-leaf-spine-ai-workload-16x16x16-100g.sh
+./run-leaf-spine-ai-workload-8x16x8-400g.sh
 ```
 
 ## 5. 观察结果时的最小检查表
