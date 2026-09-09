@@ -45,9 +45,8 @@
 常用脚本包括：
 
 ```bash
-./run-basic.sh
+./run-star-sim-basic.sh
 ./run-motivation.sh
-./run-and-plot.sh -t star-sim-test-01 -b star-sim-test --bm DT
 ```
 
 ## 4. leaf-spine AI workload

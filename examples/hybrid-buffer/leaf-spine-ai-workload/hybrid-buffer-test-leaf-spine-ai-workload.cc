@@ -610,6 +610,7 @@ main(int argc, char* argv[])
     uint64_t messageSizeBytes = kDefaultMessageSizeBytes;
     uint32_t stopTimeMs = 1000;
     uint32_t measureWindowUs = 1;
+    bool enableTracing = true;
     uint32_t progressIntervalUs = 0;
     uint32_t rdmaWindowBdps = 1;
     uint32_t rdmaRtoUs = 40000;
@@ -652,6 +653,9 @@ main(int argc, char* argv[])
                  messageSizeBytes);
     cmd.AddValue("StopTimeMs", "Simulation stop time in milliseconds.", stopTimeMs);
     cmd.AddValue("MeasureWindowUs", "Tracing measure window in microseconds.", measureWindowUs);
+    cmd.AddValue("EnableTracing",
+                 "Enable per-MMU statistics tracing; FCT/JCT and drop diagnostics remain enabled.",
+                 enableTracing);
     cmd.AddValue("ProgressIntervalUs",
                  "Print simulation progress every N microseconds. Set to 0 to disable.",
                  progressIntervalUs);
@@ -792,7 +796,10 @@ main(int argc, char* argv[])
         NS_ABORT_MSG("Unsupported workload type: " << workload);
     }
 
-    simHelper.EnableGlobalStatsTracing();
+    if (enableTracing)
+    {
+        simHelper.EnableGlobalStatsTracing();
+    }
     simHelper.Run();
 
     const std::string fctPath = !outputDir.empty()

@@ -106,6 +106,7 @@ Useful options:
 - `--NumRounds=<round count>`
 - `--MessageSizeBytes=<bytes>`
 - `--StopTimeMs=<simulation stop time in ms>`
+- `--EnableTracing=0|1` controls per-MMU statistics tracing and defaults to `1`
 - `--RdmaWindowBdps=<positive integer>` defaults to `1`; `2` means a `2 * BDP` RDMA window
 - `--RdmaInitialRate=<rate string>` such as `1Gbps`
 - `--RdmaRtoUs=<microseconds>` defaults to `40000`
@@ -113,11 +114,28 @@ Useful options:
 Examples:
 
 ```shell
-./run-leaf-spine-ai-workload-16x8x16-400g.sh
-WORKLOADS=alltoallv BMS=dt-sram GROUP_MODE_LIST="leaf-balanced16 leaf-balanced32 leaf-balanced64" MESSAGE_SIZE_MB="2 4" ./run-leaf-spine-ai-workload-16x8x16-400g.sh
-LEAF_BMS=dt-sram SPINE_BMS="dt-spill themis" WORKLOADS=alltoallv GROUP_MODE=leaf-balanced16 MESSAGE_SIZE_MB="2" ./run-leaf-spine-ai-workload-16x8x16-400g.sh
-WORKLOADS=alltoallv BMS=dt-sram GROUP_MODE=leaf-balanced16 MESSAGE_SIZE_MB="2" ./run-leaf-spine-ai-workload-8x16x8-400g.sh
+./run-leaf-spine-ai-workload-16x8x16-400g.sh --list-bms
+./run-leaf-spine-ai-workload-16x8x16-400g.sh \
+  --bms "dt bbm-reactive themis-sbm-o4-i0p125" --workloads alltoallv \
+  --group-mode-list "leaf-balanced16 leaf-balanced32 leaf-balanced64" --message-size-mb "2 4"
+./run-leaf-spine-ai-workload-16x8x16-400g.sh \
+  --leaf-bms dt-sram --spine-bms "dt-spill themis-sbm-o8-i0p5" \
+  --workloads alltoallv --group-mode leaf-balanced16 --message-size-mb 2
+./run-leaf-spine-ai-workload-8x16x8-400g.sh \
+  --bms "dt-sram themis" --workloads alltoallv --group-mode leaf-balanced16 --message-size-mb 2
 ```
+
+Select algorithms directly with `--bms`; omitting it and the `BMS` environment
+variable runs `dt-sram`. The list can mix base algorithms, DT/BBM variants, and
+`themis-sbm-o<out>-i<in>` names, where `p` represents a decimal point and
+`out > in > 0` (for example, `themis-sbm-o8-i0p75`). Use `--list-bms` to see the
+supported names. Command-line options override their environment variables.
+
+Both scripts accept `--enable-tracing 0` to disable per-MMU statistics CSV output,
+or `--enable-tracing 1` to enable it (the default). `ENABLE_TRACING` is the matching
+environment variable. FCT/JCT results, AI flow descriptions, and drop diagnostics
+are still written when MMU tracing is disabled. Existing trace files in reused
+output directories are not deleted.
 
 The root leaf-spine AI workload scripts sweep every
 `WORKLOADS x BMS x GROUP_MODE_LIST x MESSAGE_SIZE_MB` combination by default, where `BMS`

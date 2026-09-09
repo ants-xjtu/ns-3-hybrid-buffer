@@ -90,9 +90,8 @@ README 中已经说明，AI workload 路径会额外生成：
 当前仓库提供了多组分析和批处理脚本：
 
 - 根目录
-  - `run-basic.sh`
+  - `run-star-sim-basic.sh`
   - `run-motivation.sh`
-  - `run-and-plot.sh`
   - `run-leaf-spine-ai-workload-*.sh`
 - `examples/hybrid-buffer/tools/`
   - traffic matrix 生成与转换
@@ -142,7 +141,7 @@ README 中已经说明，AI workload 路径会额外生成：
 如果要做更真实的回归，应至少跑一个批处理脚本，例如：
 
 ```bash
-./run-basic.sh
+./run-star-sim-basic.sh
 ./run-leaf-spine-ai-workload-8x16x8-400g.sh
 ```
 

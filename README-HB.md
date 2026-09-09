@@ -409,17 +409,12 @@ simHelper.Run();
 ./ns3 run "star-sim-test-01 --bm=BBM"
 ```
 
-## 8.4 一键运行并画图
+## 8.4 统计拆分与绘图
 
-```bash
-./run-and-plot.sh -t star-sim-test-01 -b star-sim-test --bm DT
-```
+运行仿真后，可使用以下工具处理生成的统计文件：
 
-这个脚本会：
-
-1. 调用 `./ns3 run`
-2. 用 `scripts/split-stats.py` 按端口/优先级拆分统计文件
-3. 用 `scripts/plot-stats.py` 生成 PNG 图
+1. 用 `scripts/split-stats.py` 按端口/优先级拆分统计文件
+2. 用 `scripts/plot-stats.py` 生成 PNG 图
 
 常见输出包括：
 
@@ -440,14 +435,14 @@ simHelper.Run();
 ## 8.5 批量运行
 
 ```bash
-./run-basic.sh
+./run-star-sim-basic.sh
 ```
 
 它会批量运行：
 
-- `star-sim-test-01`
-- `star-sim-test-02`
-- `star-sim-test-03`
+- `star-sim-basic-01`
+- `star-sim-basic-02`
+- `star-sim-basic-03`
 
 并遍历：
 

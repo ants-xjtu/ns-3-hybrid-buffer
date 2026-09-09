@@ -10,13 +10,8 @@ PROGRAM="hybrid-buffer-test-leaf-spine-ai-workload"
 BINARY_PATH_OPTIMIZED="${ROOT_DIR}/build/examples/hybrid-buffer/ns3.37-${PROGRAM}-optimized"
 BINARY_PATH_DEFAULT="${ROOT_DIR}/build/examples/hybrid-buffer/ns3.37-${PROGRAM}-default"
 DEFAULT_GROUP_MODE_LIST="leaf-balanced8 leaf-balanced16 leaf-balanced32 leaf-balanced64 leaf-balanced128"
-DEFAULT_RUN_MODE="comparison"
-DEFAULT_ABLATION_BMS="dt dt-spill dt-bandwidth-aware dt-proactive bbm bbm-reactive bbm-pushout bbm-bandwidth-agnostic"
-DEFAULT_THEMIS_FIXED_OUT_O8_CASES="8:1 8:0.5 8:0.25 8:0.125"
-DEFAULT_THEMIS_FIXED_OUT_O4_CASES="4:1 4:0.5 4:0.25 4:0.125"
-DEFAULT_THEMIS_FIXED_OUT_O2_CASES="2:1 2:0.5 2:0.25 2:0.125"
-LIST_THEMIS_CASES=0
-LIST_ABLATION_BMS=0
+SUPPORTED_BASE_BMS="dt-sram dt dt-evict dt-spill dt-bandwidth-aware dt-proactive bbm bbm-reactive bbm-pushout bbm-bandwidth-agnostic bbm-no-bandwidth occamy pushout themis"
+LIST_BMS=0
 
 usage() {
   cat <<EOF
@@ -24,11 +19,10 @@ Usage: $(basename "$0") [options]
 
 Options:
   --workloads VALUE             Workloads to run, e.g. "alltoall alltoallv"
-  --message-size-mb VALUE                 Message sizes in MB, e.g. "32 64 128 256"
-  --run-mode VALUE              comparison, ablation, or themis-sweep. Default: ${DEFAULT_RUN_MODE}
-  --bms VALUE                   Algorithms/cases to run, e.g. "dt-sram dt"; in ablation,
-                                accepts configured DT/BBM variants; in themis-sweep, accepts
-                                themis-sbm-o*-i* case IDs and themis
+  --message-size-mb VALUE       Message sizes in MB, e.g. "32 64 128 256"
+  --bms VALUE                   Space-separated BMs to run, e.g. "dt bbm-reactive themis-sbm-o8-i0p75".
+                                Default: dt-sram. Themis SBM uses themis-sbm-o<OUT>-i<IN>,
+                                with p for decimal points and OUT > IN > 0.
   --bm-profiles VALUE           Per-BM threshold profile map, e.g. "dt=dt-2,occamy=dt-8"
   --rdma-data-tc VALUE          Override RDMA data traffic class for all BMs, e.g. 7
   --leaf-bms VALUE              Leaf buffer managers for layered BM runs
@@ -41,17 +35,11 @@ Options:
   --progress-interval-us VALUE  Progress log interval in us
   --rdma-window-bdps VALUE      RDMA window in BDPs
   --alltoallv-skew VALUE        AllToAllV Zipfian skew alpha
-  --bm-profile-labels VALUE     Append threshold profile/TC to output BM labels, 0 or 1
+  --enable-tracing VALUE        Enable MMU statistics tracing, 0 or 1. Default: 1
+                                FCT/JCT and drop diagnostics stay enabled.
+  --bm-profile-labels VALUE     Append threshold profile/TC to output BM labels, 0 or 1. Default: 0
   --rdma-initial-rate VALUE     Optional RDMA initial rate, e.g. 400Gbps
-  --themis-fixed-out-o8-cases VALUE
-                                Themis OUT:IN pairs for fixed-out-o8. Default: "${DEFAULT_THEMIS_FIXED_OUT_O8_CASES}"
-  --themis-fixed-out-o4-cases VALUE
-                                Themis OUT:IN pairs for fixed-out-o4. Default: "${DEFAULT_THEMIS_FIXED_OUT_O4_CASES}"
-  --themis-fixed-out-o2-cases VALUE
-                                Themis OUT:IN pairs for fixed-out-o2. Default: "${DEFAULT_THEMIS_FIXED_OUT_O2_CASES}"
-  --themis-include-legacy VALUE Include legacy themis in themis-sweep, 0 or 1. Default: 1
-  --list-ablation-bms           Print default ablation algorithms and exit
-  --list-themis-cases           Print resolved sweep cases and exit
+  --list-bms                    Print supported base BMs and Themis SBM syntax, then exit
   --max-parallel VALUE          Maximum parallel simulations
   -h, --help                    Show this help
 
@@ -86,15 +74,6 @@ while (($#)); do
       ;;
     --message-size-mb=*)
       MESSAGE_SIZE_MB="${1#*=}"
-      shift
-      ;;
-    --run-mode)
-      require_value "$1" "${2:-}"
-      RUN_MODE="$2"
-      shift 2
-      ;;
-    --run-mode=*)
-      RUN_MODE="${1#*=}"
       shift
       ;;
     --bms)
@@ -214,6 +193,15 @@ while (($#)); do
       ALLTOALLV_SKEW="${1#*=}"
       shift
       ;;
+    --enable-tracing)
+      require_value "$1" "${2:-}"
+      ENABLE_TRACING="$2"
+      shift 2
+      ;;
+    --enable-tracing=*)
+      ENABLE_TRACING="${1#*=}"
+      shift
+      ;;
     --bm-profile-labels)
       require_value "$1" "${2:-}"
       BM_PROFILE_LABELS="$2"
@@ -232,48 +220,8 @@ while (($#)); do
       RDMA_INITIAL_RATE="${1#*=}"
       shift
       ;;
-    --themis-fixed-out-o8-cases)
-      require_value "$1" "${2:-}"
-      THEMIS_FIXED_OUT_O8_CASES="$2"
-      shift 2
-      ;;
-    --themis-fixed-out-o8-cases=*)
-      THEMIS_FIXED_OUT_O8_CASES="${1#*=}"
-      shift
-      ;;
-    --themis-fixed-out-o4-cases)
-      require_value "$1" "${2:-}"
-      THEMIS_FIXED_OUT_O4_CASES="$2"
-      shift 2
-      ;;
-    --themis-fixed-out-o4-cases=*)
-      THEMIS_FIXED_OUT_O4_CASES="${1#*=}"
-      shift
-      ;;
-    --themis-fixed-out-o2-cases)
-      require_value "$1" "${2:-}"
-      THEMIS_FIXED_OUT_O2_CASES="$2"
-      shift 2
-      ;;
-    --themis-fixed-out-o2-cases=*)
-      THEMIS_FIXED_OUT_O2_CASES="${1#*=}"
-      shift
-      ;;
-    --themis-include-legacy)
-      require_value "$1" "${2:-}"
-      THEMIS_INCLUDE_LEGACY="$2"
-      shift 2
-      ;;
-    --themis-include-legacy=*)
-      THEMIS_INCLUDE_LEGACY="${1#*=}"
-      shift
-      ;;
-    --list-themis-cases)
-      LIST_THEMIS_CASES=1
-      shift
-      ;;
-    --list-ablation-bms)
-      LIST_ABLATION_BMS=1
+    --list-bms)
+      LIST_BMS=1
       shift
       ;;
     --max-parallel)
@@ -297,206 +245,144 @@ while (($#)); do
   esac
 done
 
-RUN_MODE="${RUN_MODE:-${DEFAULT_RUN_MODE}}"
-THEMIS_FIXED_OUT_O8_CASES="${THEMIS_FIXED_OUT_O8_CASES:-${DEFAULT_THEMIS_FIXED_OUT_O8_CASES}}"
-THEMIS_FIXED_OUT_O4_CASES="${THEMIS_FIXED_OUT_O4_CASES:-${DEFAULT_THEMIS_FIXED_OUT_O4_CASES}}"
-THEMIS_FIXED_OUT_O2_CASES="${THEMIS_FIXED_OUT_O2_CASES:-${DEFAULT_THEMIS_FIXED_OUT_O2_CASES}}"
-THEMIS_INCLUDE_LEGACY="${THEMIS_INCLUDE_LEGACY:-1}"
-
-case "${RUN_MODE}" in
-  comparison|ablation|themis-sweep) ;;
-  *)
-    echo "--run-mode must be comparison, ablation, or themis-sweep, got ${RUN_MODE}" >&2
-    exit 1
-    ;;
-esac
-
-if [[ ! "${THEMIS_INCLUDE_LEGACY}" =~ ^[01]$ ]]; then
-  echo "--themis-include-legacy must be 0 or 1, got ${THEMIS_INCLUDE_LEGACY}" >&2
-  exit 1
-fi
-
-read -r -a DEFAULT_ABLATION_BM_LIST <<< "${DEFAULT_ABLATION_BMS}"
-declare -A ALLOWED_ABLATION_BMS=()
-for bm in "${DEFAULT_ABLATION_BM_LIST[@]}"; do
-  ALLOWED_ABLATION_BMS["${bm}"]=1
+read -r -a SUPPORTED_BASE_BM_LIST <<< "${SUPPORTED_BASE_BMS}"
+declare -A SUPPORTED_BASE_BM_SET=()
+for bm in "${SUPPORTED_BASE_BM_LIST[@]}"; do
+  SUPPORTED_BASE_BM_SET["${bm}"]=1
 done
 
-if (( LIST_ABLATION_BMS )); then
-  printf 'algorithm\n'
-  printf '%s\n' "${DEFAULT_ABLATION_BM_LIST[@]}"
+if (( LIST_BMS )); then
+  printf 'supported base BMs:\n'
+  printf '%s\n' "${SUPPORTED_BASE_BM_LIST[@]}"
+  printf 'parameterized Themis BM: themis-sbm-o<OUT>-i<IN>\n'
+  printf '  use p for decimal points; values must satisfy OUT > IN > 0\n'
   exit 0
 fi
 
-format_number() {
-  python3 - "$1" <<'PY'
-from decimal import Decimal
+validate_themis_bm() {
+  local bm="$1"
+  local swap_out swap_in
+  if [[ ! "${bm}" =~ ^themis-sbm-o([0-9]+([p][0-9]+)?)-i([0-9]+([p][0-9]+)?)$ ]]; then
+    return 1
+  fi
+  swap_out="${BASH_REMATCH[1]//p/.}"
+  swap_in="${BASH_REMATCH[3]//p/.}"
+  python3 - "${swap_out}" "${swap_in}" >/dev/null 2>&1 <<'PY'
+import math
 import sys
 
-value = Decimal(sys.argv[1])
-if not value.is_finite():
-    raise SystemExit("Themis sweep values must be finite")
-text = format(value, "f")
-if "." in text:
-    text = text.rstrip("0").rstrip(".")
-print(text or "0")
+try:
+    swap_out = float(sys.argv[1])
+    swap_in = float(sys.argv[2])
+except (ValueError, OverflowError):
+    raise SystemExit(1)
+
+if not math.isfinite(swap_out) or not math.isfinite(swap_in):
+    raise SystemExit(1)
+if swap_out <= 0 or swap_in <= 0 or swap_in >= swap_out:
+    raise SystemExit(1)
 PY
 }
 
-themis_case_id() {
-  local normalized_out normalized_in
-  normalized_out="$(format_number "$1")"
-  normalized_in="$(format_number "$2")"
-  printf 'themis-sbm-o%s-i%s\n' "${normalized_out//./p}" "${normalized_in//./p}"
+validate_bm_name() {
+  local bm="${1,,}"
+  if [[ -n "${SUPPORTED_BASE_BM_SET[${bm}]+x}" ]]; then
+    return 0
+  fi
+  validate_themis_bm "${bm}"
 }
 
-validate_themis_sweep_pair() {
-  local pair="$1"
-  local swap_out swap_in
-  if [[ "${pair}" != *:* || "${pair}" == *:*:* ]]; then
-    echo "Themis sweep pairs must use OUT:IN: ${pair}" >&2
+parse_bm_list() {
+  local option="$1"
+  local value="$2"
+  local output_array_name="$3"
+  local -n output_array="${output_array_name}"
+  local -a entries=()
+
+  if [[ -z "${value//[[:space:]]/}" ]]; then
+    echo "${option} must contain at least one BM" >&2
     exit 1
   fi
-  swap_out="${pair%%:*}"
-  swap_in="${pair#*:}"
-  if [[ -z "${swap_out}" || -z "${swap_in}" ]] ||
-     ! [[ "${swap_out}" =~ ^([0-9]+([.][0-9]*)?|[.][0-9]+)([eE][-+]?[0-9]+)?$ ]] ||
-     ! [[ "${swap_in}" =~ ^([0-9]+([.][0-9]*)?|[.][0-9]+)([eE][-+]?[0-9]+)?$ ]] ||
-     ! awk -v swap_out="${swap_out}" -v swap_in="${swap_in}" \
-       'BEGIN { exit !(swap_out > 0 && swap_in > 0 && swap_out > swap_in) }'; then
-    echo "Themis sweep pairs require positive numeric OUT > IN values: ${pair}" >&2
+  read -r -a entries <<< "${value}"
+  if [[ "${#entries[@]}" -eq 0 ]]; then
+    echo "${option} must contain at least one BM" >&2
     exit 1
   fi
-}
 
-declare -a THEMIS_SWEEP_CASE_IDS=()
-declare -A THEMIS_SWEEP_CASE_OUT=()
-declare -A THEMIS_SWEEP_CASE_IN=()
-declare -A THEMIS_SWEEP_CASE_GROUP=()
-
-initialize_themis_sweep_cases() {
-  local group pair swap_out swap_in case_id
-  local pairs_string
-  local -a pairs=()
-  for group in fixed-out-o8 fixed-out-o4 fixed-out-o2; do
-    case "${group}" in
-      fixed-out-o8) pairs_string="${THEMIS_FIXED_OUT_O8_CASES}" ;;
-      fixed-out-o4) pairs_string="${THEMIS_FIXED_OUT_O4_CASES}" ;;
-      fixed-out-o2) pairs_string="${THEMIS_FIXED_OUT_O2_CASES}" ;;
-    esac
-    read -r -a pairs <<< "${pairs_string}"
-    if [[ "${#pairs[@]}" -eq 0 ]]; then
-      echo "Themis sweep group ${group} must contain at least one OUT:IN pair" >&2
+  declare -A seen=()
+  output_array=()
+  for bm_index in "${!entries[@]}"; do
+    local bm="${entries[bm_index],,}"
+    if ! validate_bm_name "${bm}"; then
+      echo "Unsupported BM in ${option}: ${bm}" >&2
+      echo "Use --list-bms to show supported base names and Themis syntax." >&2
       exit 1
     fi
-    for pair in "${pairs[@]}"; do
-      validate_themis_sweep_pair "${pair}"
-      swap_out="${pair%%:*}"
-      swap_in="${pair#*:}"
-      case_id="$(themis_case_id "${swap_out}" "${swap_in}")"
-      if [[ -z "${THEMIS_SWEEP_CASE_OUT[${case_id}]+x}" ]]; then
-        THEMIS_SWEEP_CASE_IDS+=("${case_id}")
-        THEMIS_SWEEP_CASE_OUT["${case_id}"]="$(format_number "${swap_out}")"
-        THEMIS_SWEEP_CASE_IN["${case_id}"]="$(format_number "${swap_in}")"
-        THEMIS_SWEEP_CASE_GROUP["${case_id}"]="${group}"
-      fi
-    done
+    if [[ -n "${seen[${bm}]+x}" ]]; then
+      echo "Duplicate BM in ${option}: ${bm}" >&2
+      exit 1
+    fi
+    seen["${bm}"]=1
+    output_array+=("${bm}")
   done
-  if [[ "${THEMIS_INCLUDE_LEGACY}" == "1" ]]; then
-    THEMIS_SWEEP_CASE_IDS+=(themis)
-  fi
 }
 
-initialize_themis_sweep_cases
-
-if (( LIST_THEMIS_CASES )); then
-  printf 'case_id\tbase_bm\tswap_out_alpha\tswap_in_alpha\tgroup\n'
-  for case_id in "${THEMIS_SWEEP_CASE_IDS[@]}"; do
-    if [[ "${case_id}" == "themis" ]]; then
-      printf 'themis\tthemis\t<legacy>\t<legacy>\tlegacy\n'
+themis_alpha_for_bm() {
+  local bm="$1"
+  local side="$2"
+  if [[ "${bm}" =~ ^themis-sbm-o([0-9]+([p][0-9]+)?)-i([0-9]+([p][0-9]+)?)$ ]]; then
+    if [[ "${side}" == "out" ]]; then
+      printf '%s\n' "${BASH_REMATCH[1]//p/.}"
     else
-      printf '%s\t%s\t%s\t%s\t%s\n' \
-        "${case_id}" "${case_id}" "${THEMIS_SWEEP_CASE_OUT[${case_id}]}" \
-        "${THEMIS_SWEEP_CASE_IN[${case_id}]}" \
-        "${THEMIS_SWEEP_CASE_GROUP[${case_id}]}"
+      printf '%s\n' "${BASH_REMATCH[3]//p/.}"
     fi
-  done
-  exit 0
-fi
+  else
+    printf '<default>\n'
+  fi
+}
 
 WORKLOADS_STR="${WORKLOADS:-alltoall alltoallv}"
 MESSAGE_SIZE_MB_STR="${MESSAGE_SIZE_MB:-2 4 8 16 32 64 128 256 512}"
 read -r -a WORKLOADS <<< "${WORKLOADS_STR}"
 read -r -a MESSAGE_SIZE_MB <<< "${MESSAGE_SIZE_MB_STR}"
 
-REQUESTED_BMS_STR="${BMS:-}"
-BASE_BMS_STR="${REQUESTED_BMS_STR:-dt-sram}"
-LEAF_BMS_STR="${LEAF_BMS:-}"
-SPINE_BMS_STR="${SPINE_BMS:-}"
+if [[ -v BMS ]]; then
+  BASE_BMS_STR="${BMS}"
+else
+  BASE_BMS_STR="dt-sram"
+fi
+HAS_LEAF_BMS=0
+HAS_SPINE_BMS=0
+LEAF_BMS_STR=""
+SPINE_BMS_STR=""
+if [[ -v LEAF_BMS ]]; then
+  HAS_LEAF_BMS=1
+  LEAF_BMS_STR="${LEAF_BMS}"
+fi
+if [[ -v SPINE_BMS ]]; then
+  HAS_SPINE_BMS=1
+  SPINE_BMS_STR="${SPINE_BMS}"
+fi
 USE_LAYER_BMS=0
 BMS=()
 LEAF_BMS=()
 SPINE_BMS=()
-if [[ "${RUN_MODE}" != "comparison" &&
-      ( -n "${LEAF_BMS_STR}" || -n "${SPINE_BMS_STR}" ) ]]; then
-  echo "--leaf-bms and --spine-bms can only be used with --run-mode comparison" >&2
-  exit 1
-fi
-if [[ -n "${LEAF_BMS_STR}" || -n "${SPINE_BMS_STR}" ]]; then
+BASE_BMS_LIST=()
+parse_bm_list "--bms" "${BASE_BMS_STR}" BASE_BMS_LIST
+if (( HAS_LEAF_BMS || HAS_SPINE_BMS )); then
   USE_LAYER_BMS=1
-  LEAF_BMS_STR="${LEAF_BMS_STR:-${BASE_BMS_STR}}"
-  SPINE_BMS_STR="${SPINE_BMS_STR:-${BASE_BMS_STR}}"
-  read -r -a LEAF_BMS <<< "${LEAF_BMS_STR}"
-  read -r -a SPINE_BMS <<< "${SPINE_BMS_STR}"
-else
-  if [[ "${RUN_MODE}" == "themis-sweep" ]]; then
-    if [[ -n "${REQUESTED_BMS_STR}" ]]; then
-      read -r -a BMS <<< "${REQUESTED_BMS_STR}"
-    else
-      BMS=("${THEMIS_SWEEP_CASE_IDS[@]}")
-    fi
-    declare -A seen_themis_sweep_bms=()
-    for bm_index in "${!BMS[@]}"; do
-      case_id="${BMS[bm_index],,}"
-      BMS[bm_index]="${case_id}"
-      if [[ "${case_id}" != "themis" &&
-            -z "${THEMIS_SWEEP_CASE_OUT[${case_id}]+x}" ]]; then
-        echo "Unsupported --bms entry for themis-sweep: ${case_id}" >&2
-        echo "Use --list-themis-cases to show configured case IDs." >&2
-        exit 1
-      fi
-      if [[ -n "${seen_themis_sweep_bms[${case_id}]+x}" ]]; then
-        echo "Duplicate --bms entry for themis-sweep: ${case_id}" >&2
-        exit 1
-      fi
-      seen_themis_sweep_bms["${case_id}"]=1
-    done
-    unset seen_themis_sweep_bms
-  elif [[ "${RUN_MODE}" == "ablation" ]]; then
-    if [[ -n "${REQUESTED_BMS_STR}" ]]; then
-      read -r -a BMS <<< "${REQUESTED_BMS_STR}"
-    else
-      BMS=("${DEFAULT_ABLATION_BM_LIST[@]}")
-    fi
-    declare -A seen_ablation_bms=()
-    for bm_index in "${!BMS[@]}"; do
-      bm="${BMS[bm_index],,}"
-      BMS[bm_index]="${bm}"
-      if [[ -z "${ALLOWED_ABLATION_BMS[${bm}]+x}" ]]; then
-        echo "Unsupported --bms entry for ablation: ${bm}" >&2
-        echo "Use --list-ablation-bms to show supported algorithms." >&2
-        exit 1
-      fi
-      if [[ -n "${seen_ablation_bms[${bm}]+x}" ]]; then
-        echo "Duplicate --bms entry for ablation: ${bm}" >&2
-        exit 1
-      fi
-      seen_ablation_bms["${bm}"]=1
-    done
-    unset seen_ablation_bms
+  if (( HAS_LEAF_BMS )); then
+    parse_bm_list "--leaf-bms" "${LEAF_BMS_STR}" LEAF_BMS
   else
-    read -r -a BMS <<< "${BASE_BMS_STR}"
+    LEAF_BMS=("${BASE_BMS_LIST[@]}")
   fi
+  if (( HAS_SPINE_BMS )); then
+    parse_bm_list "--spine-bms" "${SPINE_BMS_STR}" SPINE_BMS
+  else
+    SPINE_BMS=("${BASE_BMS_LIST[@]}")
+  fi
+else
+  BMS=("${BASE_BMS_LIST[@]}")
 fi
 
 GROUP_MODES=()
@@ -524,7 +410,8 @@ RDMA_WINDOW_BDPS="${RDMA_WINDOW_BDPS:-2}"
 ALLTOALLV_SKEW="${ALLTOALLV_SKEW:-0.8}"
 BM_PROFILES_STR="${BM_PROFILES:-dt-sram=dt-2,dt=dt-2,bbm=dt-2,bbm-reactive=dt-2,bbm-pushout=dt-2,bbm-bandwidth-agnostic=dt-2,bbm-no-bandwidth=dt-2,occamy=dt-8,pushout=dt-2,dt-spill=dt-2,dt-bandwidth-aware=dt-2,dt-proactive=dt-2,themis=dt-2,themis-sbm-o8-i1=dt-2,themis-sbm-o8-i0p5=dt-2,themis-sbm-o8-i0p25=dt-2,themis-sbm-o8-i0p125=dt-2,themis-sbm-o4-i1=dt-2,themis-sbm-o4-i0p5=dt-2,themis-sbm-o4-i0p25=dt-2,themis-sbm-o4-i0p125=dt-2,themis-sbm-o2-i1=dt-2,themis-sbm-o2-i0p5=dt-2,themis-sbm-o2-i0p25=dt-2,themis-sbm-o2-i0p125=dt-2}"
 RDMA_DATA_TC_STR="${RDMA_DATA_TC:-}"
-BM_PROFILE_LABELS="${BM_PROFILE_LABELS:-1}"
+ENABLE_TRACING="${ENABLE_TRACING-1}"
+BM_PROFILE_LABELS="${BM_PROFILE_LABELS:-0}"
 RDMA_INITIAL_RATE="${RDMA_INITIAL_RATE:-}"
 MAX_PARALLEL="${MAX_PARALLEL:-35}"
 
@@ -594,6 +481,11 @@ if [[ ! "${BM_PROFILE_LABELS}" =~ ^[01]$ ]]; then
   exit 1
 fi
 
+if [[ ! "${ENABLE_TRACING}" =~ ^[01]$ ]]; then
+  echo "--enable-tracing must be 0 or 1, got ${ENABLE_TRACING}" >&2
+  exit 1
+fi
+
 ./ns3 build "${PROGRAM}"
 
 if [[ -x "${BINARY_PATH_OPTIMIZED}" ]]; then
@@ -612,9 +504,6 @@ run_case() {
   local message_size_mb="$4"
   local group_mode="$5"
   local group_label="$6"
-  local case_id="$7"
-  local themis_swap_out_alpha="$8"
-  local themis_swap_in_alpha="$9"
   local message_size_bytes=$((message_size_mb * 1024 * 1024))
   local tag="${workload}-${group_label}-msg${message_size_mb}mb"
   if [[ "${workload}" == "alltoallv" ]]; then
@@ -631,10 +520,11 @@ run_case() {
     profile_label="${bm_profile}"
   fi
 
-  local bm_label="${case_id}"
+  local case_id="${leaf_bm}"
   if [[ "${leaf_bm}" != "${spine_bm}" ]]; then
-    bm_label="leaf-${leaf_bm}-spine-${spine_bm}"
+    case_id="leaf-${leaf_bm}-spine-${spine_bm}"
   fi
+  local bm_label="${case_id}"
   if (( BM_PROFILE_LABELS )); then
     bm_label="${bm_label}-${profile_label}"
   fi
@@ -666,18 +556,29 @@ run_case() {
     "--RdmaWindowBdps=${RDMA_WINDOW_BDPS}"
     "--RdmaDataTrafficClass=${rdma_data_tc}"
     "--AllToAllVSkew=${ALLTOALLV_SKEW}"
+    "--EnableTracing=${ENABLE_TRACING}"
   )
 
   if [[ -n "${RDMA_INITIAL_RATE}" ]]; then
     cmd+=("--RdmaInitialRate=${RDMA_INITIAL_RATE}")
   fi
+  local leaf_themis_swap_out_alpha
+  local leaf_themis_swap_in_alpha
+  local spine_themis_swap_out_alpha
+  local spine_themis_swap_in_alpha
+  leaf_themis_swap_out_alpha="$(themis_alpha_for_bm "${leaf_bm}" out)"
+  leaf_themis_swap_in_alpha="$(themis_alpha_for_bm "${leaf_bm}" in)"
+  spine_themis_swap_out_alpha="$(themis_alpha_for_bm "${spine_bm}" out)"
+  spine_themis_swap_in_alpha="$(themis_alpha_for_bm "${spine_bm}" in)"
   {
     echo "case_id=${case_id}"
     echo "leaf_bm=${leaf_bm}"
     echo "spine_bm=${spine_bm}"
-    echo "themis_swap_out_alpha=${themis_swap_out_alpha:-<default>}"
-    echo "themis_swap_in_alpha=${themis_swap_in_alpha:-<default>}"
-    echo "themis_group=${THEMIS_SWEEP_CASE_GROUP[${case_id}]-<none>}"
+    echo "leaf_themis_swap_out_alpha=${leaf_themis_swap_out_alpha}"
+    echo "leaf_themis_swap_in_alpha=${leaf_themis_swap_in_alpha}"
+    echo "spine_themis_swap_out_alpha=${spine_themis_swap_out_alpha}"
+    echo "spine_themis_swap_in_alpha=${spine_themis_swap_in_alpha}"
+    echo "enable_tracing=${ENABLE_TRACING}"
   } > "${case_dir}/reproducibility-config.txt"
 
   "${cmd[@]}" >"${run_log}" 2>&1
@@ -701,27 +602,17 @@ for workload in "${WORKLOADS[@]}"; do
         for group_index in "${!GROUP_MODES[@]}"; do
           for message_size_mb in "${MESSAGE_SIZE_MB[@]}"; do
             launch_case "${workload}" "${leaf_bm}" "${spine_bm}" "${message_size_mb}" \
-              "${GROUP_MODES[group_index]}" "${GROUP_LABELS[group_index]}" \
-              "${leaf_bm}" "" ""
+              "${GROUP_MODES[group_index]}" "${GROUP_LABELS[group_index]}"
           done
         done
       done
     done
   else
     for bm in "${BMS[@]}"; do
-      case_id="${bm}"
-      actual_bm="${bm}"
-      themis_swap_out_alpha=""
-      themis_swap_in_alpha=""
-      if [[ -n "${THEMIS_SWEEP_CASE_OUT[${case_id}]+x}" ]]; then
-        themis_swap_out_alpha="${THEMIS_SWEEP_CASE_OUT[${case_id}]}"
-        themis_swap_in_alpha="${THEMIS_SWEEP_CASE_IN[${case_id}]}"
-      fi
       for group_index in "${!GROUP_MODES[@]}"; do
         for message_size_mb in "${MESSAGE_SIZE_MB[@]}"; do
-          launch_case "${workload}" "${actual_bm}" "${actual_bm}" "${message_size_mb}" \
-            "${GROUP_MODES[group_index]}" "${GROUP_LABELS[group_index]}" "${case_id}" \
-            "${themis_swap_out_alpha}" "${themis_swap_in_alpha}"
+          launch_case "${workload}" "${bm}" "${bm}" "${message_size_mb}" \
+            "${GROUP_MODES[group_index]}" "${GROUP_LABELS[group_index]}"
         done
       done
     done

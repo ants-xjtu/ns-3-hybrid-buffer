@@ -1,45 +1,76 @@
+# Leaf-spine topology: 8 spines, 16 leaves, and 8 servers per leaf (128 hosts).
 Topology:
   type: leafSpine
   numSpines: 8
   numLeaves: 16
   serversPerLeaf: 8
 
+# Both leaf/spine and server/leaf links run at 400 Gbps with 1 us propagation delay.
 Links:
   coreRate: 400Gbps
   edgeRate: 400Gbps
   coreDelayUs: 1
   edgeDelayUs: 1
+  # Link MTU: 4 KiB.
   mtu: 4096
 
+# Buffer capacities below apply independently to each switch.
 TrafficManager:
+  # Each leaf has 8 server-facing downlinks and 8 spine-facing uplinks (16 ports).
   leaf:
+    # Eight traffic classes per port.
     nTrafficClass: 8
+    # Shared SRAM: 512-byte cells * 65,536 cells = 32 MiB.
     sramBufferSize: 512
     sramBufferNum: 65536
+    # Shared DRAM: 16 KiB chunks * 524,288 chunks = 8 GiB.
     dramBufferSize: 16384
     dramBufferNum: 524288
+    # Each channel transfers one 32-byte burst over two clock cycles.
     dramAtomicOpsize: 32
+    # 32 HBM channels; 1000 ps = 1 ns per clock, corresponding to a 1 GHz clock.
     dramChannelNum: 32
+    # Ideal peak bandwidth: 32 channels * 32 B / (2 clocks * 1 ns/clock) = 512 GB/s
+    # (0.512 TB/s or 4.096 Tb/s), before DRAM timing, refresh, and controller overhead.
     dramClockPeriodPs: 1000
+    # HBM timing/organization file, relative to this topology YAML.
     dramConfigPath: hbm8GB32ch.yaml
+    # Write cache: 512-byte chunks * 2,048 chunks = 1 MiB.
     wcacheChunkSize: 512
     wcacheChunkNum: 2048
+    # Configured egress capacity per downlink/uplink: 128 KiB.
+    # Installation adds one 16 KiB DRAM-sized credit, giving 144 KiB per port.
     downlinkEgressBufferSize: 131072
     uplinkEgressBufferSize: 131072
+    # Per-VOQ capacity limit on both downlinks and uplinks: 512,000,000 bytes.
     downlinkVoqMaxQueueSize: 512000000
     uplinkVoqMaxQueueSize: 512000000
+    # hostQueueDiscBytes is omitted: each host queue disc defaults to 64 MiB.
 
+  # Each spine has one link to each of the 16 leaves (16 ports).
   spine:
+    # Eight traffic classes per port.
     nTrafficClass: 8
+    # Shared SRAM: 512-byte cells * 65,536 cells = 32 MiB.
     sramBufferSize: 512
     sramBufferNum: 65536
+    # Shared DRAM: 16 KiB chunks * 524,288 chunks = 8 GiB.
     dramBufferSize: 16384
     dramBufferNum: 524288
+    # Each channel transfers one 32-byte burst over two clock cycles.
     dramAtomicOpsize: 32
+    # 32 HBM channels; 1000 ps = 1 ns per clock, corresponding to a 1 GHz clock.
     dramChannelNum: 32
+    # Ideal peak bandwidth: 32 channels * 32 B / (2 clocks * 1 ns/clock) = 512 GB/s
+    # (0.512 TB/s or 4.096 Tb/s), before DRAM timing, refresh, and controller overhead.
     dramClockPeriodPs: 1000
+    # HBM timing/organization file, relative to this topology YAML.
     dramConfigPath: hbm8GB32ch.yaml
+    # Write cache: 512-byte chunks * 2,048 chunks = 1 MiB.
     wcacheChunkSize: 512
     wcacheChunkNum: 2048
+    # Configured egress capacity per port: 128 KiB.
+    # Installation adds one 16 KiB DRAM-sized credit, giving 144 KiB per port.
     egressBufferSize: 131072
+    # Per-VOQ capacity limit: 512,000,000 bytes.
     voqMaxQueueSize: 512000000
