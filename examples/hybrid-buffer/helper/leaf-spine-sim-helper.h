@@ -72,6 +72,7 @@ class LeafSpineSimHelper : public MultiNodeBase
     void TracePort() override;
    
     void Finish() override;
+    void SetEnableSwitchSummary(bool enable);
 
     void AttachMemorySystem() override;    
  
@@ -263,6 +264,8 @@ class LeafSpineSimHelper : public MultiNodeBase
     TrafficManagerConfig::BufferManagerPolicy GetEvictionPolicyLeaf() const;
 
   protected:
+    bool m_enableSwitchSummary = false;
+
     struct RdmaFlowSpec
     {
         uint32_t srcServerId;

@@ -64,7 +64,7 @@ VALID_BMS = (
     "bbm-pushout",
     "bbm-bandwidth-agnostic",
 )
-BASELINE_BMS = ("bbm", "dt", "occamy", "pushout", THEMIS_DEFAULT_CASE)
+BASELINE_BMS = ("bbm", "dt", "occamy", "pushout", "themis", THEMIS_DEFAULT_CASE)
 ABLATION_BMS = (
     "dt",
     "dt-spill",
@@ -75,7 +75,7 @@ ABLATION_BMS = (
     "bbm-pushout",
     "bbm-bandwidth-agnostic",
 )
-THEMIS_VARIANTS_BMS = tuple(THEMIS_SWEEP_CASES)
+THEMIS_VARIANTS_BMS = ("themis", *THEMIS_SWEEP_CASES)
 PLOT_VIEW_BM_SETS = {
     "baseline": BASELINE_BMS,
     "ablation": ABLATION_BMS,

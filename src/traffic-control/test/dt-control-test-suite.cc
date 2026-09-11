@@ -22,8 +22,10 @@
 #include "ns3/mac48-address.h"
 #include "ns3/off-chip-buffer.h"
 #include "ns3/on-chip-buffer.h"
+#include "ns3/output-queue-manager.h"
 #include "ns3/packet.h"
 #include "ns3/queue-item.h"
+#include "ns3/simulator.h"
 #include "ns3/test.h"
 #include "ns3/traffic-manager-config.h"
 #include "ns3/traffic-manager.h"
@@ -238,6 +240,11 @@ class DtControlFixture
     uint64_t GetStep(uint32_t port = 0, uint32_t tc = 0) const
     {
         return m_voqManager->GetStep(m_tm->MapVOQId(port, tc));
+    }
+
+    Ptr<TrafficManager> GetTrafficManager() const
+    {
+        return m_tm;
     }
 
   private:
@@ -805,6 +812,65 @@ class DtAdmissionProtectedQueueStaysInSramTestCase : public TestCase
     }
 };
 
+class DtTrafficManagerArrivalStatsTestCase : public TestCase
+{
+  public:
+    DtTrafficManagerArrivalStatsTestCase()
+        : TestCase("TrafficManager counts accepted and rejected ingress packets once")
+    {
+    }
+
+  private:
+    void DoRun() override
+    {
+        DtControlFixture fixture(TrafficManagerConfig::BufferModel::DRAM_DIRECT,
+                                 TrafficManagerConfig::AdmissionPolicy::HYBRID);
+        Ptr<TrafficManager> tm = fixture.GetTrafficManager();
+
+        // CheckAdmission's successful path requests credits, so provide an output manager
+        // whose zero-sized egress buffer prevents a scheduler callback in this unit test.
+        Ptr<OutputQueueManager> oqManager = CreateObject<OutputQueueManager>();
+        oqManager->SetPortId(0);
+        oqManager->SetEgressBufferSize(0);
+        tm->AddOQManager(oqManager);
+
+        tm->CheckAdmission(fixture.CreateItem(256));
+
+        const TrafficManager::Stats& afterAccept = tm->GetStats();
+        NS_TEST_ASSERT_MSG_EQ(afterAccept.nTotalArrivedPackets,
+                              1u,
+                              "An accepted ingress packet should increment arrival packets");
+        NS_TEST_ASSERT_MSG_EQ(afterAccept.nTotalArrivedBytes,
+                              256u,
+                              "An accepted ingress packet should increment arrival bytes");
+        NS_TEST_ASSERT_MSG_EQ(afterAccept.nTotalDroppedPackets,
+                              0u,
+                              "The accepted ingress packet should not be counted as dropped");
+
+        tm->GetVOQManager()->SetMaxQueueSize(tm->MapVOQId(0, 0), 256);
+        tm->CheckAdmission(fixture.CreateItem(128));
+
+        const TrafficManager::Stats& afterReject = tm->GetStats();
+        NS_TEST_ASSERT_MSG_EQ(afterReject.nTotalArrivedPackets,
+                              2u,
+                              "A rejected ingress packet should be counted once at arrival");
+        NS_TEST_ASSERT_MSG_EQ(afterReject.nTotalArrivedBytes,
+                              384u,
+                              "Arrival bytes should include accepted and rejected packets once");
+        NS_TEST_ASSERT_MSG_EQ(afterReject.nTotalDroppedPackets,
+                              1u,
+                              "The second packet should be rejected by the VOQ limit");
+        NS_TEST_ASSERT_MSG_EQ(afterReject.nTotalDroppedBytes,
+                              128u,
+                              "The rejected packet should contribute its dropped bytes");
+        NS_TEST_ASSERT_MSG_EQ(afterReject.nTotalBufferedPackets,
+                              1u,
+                              "Rejecting a packet should leave only the accepted packet buffered");
+
+        Simulator::Destroy();
+    }
+};
+
 class DtVariantConfigurationTestCase : public TestCase
 {
   public:
@@ -1007,3 +1073,13 @@ static class DtControlTestSuite : public TestSuite
         AddTestCase(new DtAdmissionProtectedQueueStaysInSramTestCase(), TestCase::QUICK);
     }
 } g_dtControlTestSuite; ///< the test suite
+
+static class TrafficManagerArrivalStatsTestSuite : public TestSuite
+{
+  public:
+    TrafficManagerArrivalStatsTestSuite()
+        : TestSuite("traffic-manager-arrival-stats", UNIT)
+    {
+        AddTestCase(new DtTrafficManagerArrivalStatsTestCase(), TestCase::QUICK);
+    }
+} g_trafficManagerArrivalStatsTestSuite; ///< the TrafficManager arrival stats test suite

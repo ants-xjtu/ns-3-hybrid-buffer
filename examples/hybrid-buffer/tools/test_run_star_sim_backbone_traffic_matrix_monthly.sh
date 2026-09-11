@@ -49,11 +49,11 @@ for index in "${!expected_months[@]}"; do
   grep -Fq "month=${expected_months[$index]} status=dry-run index=$((index + 1))/10" \
     "$default_output"
 done
-grep -Fq -- '--baseline-bm bbm\ dt\ occamy\ pushout\ themis-sbm-o4-i0p125' "$default_output"
+grep -Fq -- '--baseline-bm bbm\ dt\ occamy\ pushout\ themis\ themis-sbm-o4-i0p125' "$default_output"
 expected_ablation='--ablation-bm dt\ dt-spill\ dt-bandwidth-aware\ dt-proactive'
 expected_ablation+='\ bbm\ bbm-reactive\ bbm-pushout\ bbm-bandwidth-agnostic'
 grep -Fq -- "$expected_ablation" "$default_output"
-grep -Fq -- '--themis-varients-bm themis-sbm-o8-i1' "$default_output"
+grep -Fq -- '--themis-varients-bm themis\ themis-sbm-o8-i1' "$default_output"
 grep -Fq -- '--loads 20\ 30\ 40\ 50\ 60\ 70\ 80\ 90' "$default_output"
 grep -Fq -- '--enable-baseline --enable-ablation' "$default_output"
 if grep -Fq -- '--enable-themis-varients' "$default_output"; then

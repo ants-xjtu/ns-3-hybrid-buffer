@@ -89,7 +89,9 @@ NS_LOG_COMPONENT_DEFINE("TrafficManager");
 NS_OBJECT_ENSURE_REGISTERED(TrafficManager);
 
 TrafficManager::Stats::Stats()
-    : nTotalBufferedPackets(0),
+    : nTotalArrivedPackets(0),
+      nTotalArrivedBytes(0),
+      nTotalBufferedPackets(0),
       nTotalBufferedBytes(0),
       nTotalSramBufferedPackets(0),
       nTotalSramBufferedBytes(0),
@@ -975,6 +977,10 @@ void
 TrafficManager::CheckAdmission(Ptr<QueueDiscItem> item)
 {
     NS_LOG_FUNCTION(this);
+
+    // Count each packet once at the external ingress boundary, before admission can reject it.
+    m_stats.nTotalArrivedPackets += 1;
+    m_stats.nTotalArrivedBytes += item->GetSize();
 
     // do admission control
     AdmissionControl::AdmissionDecision decision = m_admissionControl->CheckAdmission(item);

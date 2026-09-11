@@ -11,10 +11,10 @@ END_MONTH="2013-01"
 ENABLE_BASELINE="1"
 ENABLE_ABLATION="1"
 ENABLE_THEMIS_VARIENTS="0"
-BASELINE_BMS="bbm dt occamy pushout themis-sbm-o4-i0p125"
+BASELINE_BMS="bbm dt occamy pushout themis themis-sbm-o4-i0p125"
 ABLATION_BMS="dt dt-spill dt-bandwidth-aware dt-proactive bbm bbm-reactive"
 ABLATION_BMS+=" bbm-pushout bbm-bandwidth-agnostic"
-THEMIS_VARIENTS_BMS="themis-sbm-o8-i1 themis-sbm-o8-i0p5 themis-sbm-o8-i0p25 themis-sbm-o8-i0p125"
+THEMIS_VARIENTS_BMS="themis themis-sbm-o8-i1 themis-sbm-o8-i0p5 themis-sbm-o8-i0p25 themis-sbm-o8-i0p125"
 THEMIS_VARIENTS_BMS+=" themis-sbm-o4-i1 themis-sbm-o4-i0p5 themis-sbm-o4-i0p25 themis-sbm-o4-i0p125"
 THEMIS_VARIENTS_BMS+=" themis-sbm-o2-i1 themis-sbm-o2-i0p5 themis-sbm-o2-i0p25 themis-sbm-o2-i0p125"
 LOADS="20 30 40 50 60 70 80 90"
@@ -60,7 +60,7 @@ Options:
   --baseline-bm "BM..."    Baseline buffer managers. Default: "$BASELINE_BMS"
   --ablation-bm "BM..."    Ablation buffer managers. Default: "$ABLATION_BMS"
   --themis-varients-bm "BM..."
-                            Themis SBM variants. Default: "$THEMIS_VARIENTS_BMS"
+                            Themis reference and SBM variants. Default: "$THEMIS_VARIENTS_BMS"
   --loads "PERCENT..."      Common load percentages. Default: "$LOADS"
   --port-rate-gbps RATE     Common logical-port rate. Default: $PORT_RATE_GBPS
   --port-count N            Common logical-port count. Default: $PORT_COUNT
@@ -86,7 +86,7 @@ Options:
   --enable-baseline-plot    Render baseline summary plots.
   --enable-ablation-plot    Render ablation summary and module-order plots.
   --enable-themis-varients-plot
-                            Render Themis SBM variant summary plots.
+                            Render Themis reference and SBM variant summary plots.
   --enable-traffic-analysis-plot
                             Render flow-size CDF, heatmap, and hotspot plots.
   --dry-run                 Validate month inputs and print the child commands only.

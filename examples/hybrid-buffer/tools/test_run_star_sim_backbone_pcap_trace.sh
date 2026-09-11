@@ -190,7 +190,7 @@ if [[ -z "$traffic_only_log" || ! -s "$traffic_only_log" ]]; then
 fi
 grep -Fq -- '--enable-traffic-analysis-plot' "$traffic_only_log"
 grep -Fq -- '--plot-only' "$traffic_only_log"
-grep -Fq -- 'bms=bbm,dt,occamy,pushout,themis-sbm-o4-i0p125' "$traffic_only_log"
+grep -Fq -- 'bms=bbm,dt,occamy,pushout,themis,themis-sbm-o4-i0p125' "$traffic_only_log"
 
 sweep_root="$TEST_ROOT/themis-varients-results"
 bash "$RUNNER" \
@@ -213,22 +213,22 @@ if [[ -s "$TEST_ROOT/themis-sweep.stderr.log" ]]; then
   exit 1
 fi
 grep -Fq 'enable_themis_varients=1' "$TEST_ROOT/themis-sweep.stdout.log"
-grep -Fq 'themis_varients_bms=themis-sbm-o8-i1,themis-sbm-o8-i0p5,themis-sbm-o8-i0p25,themis-sbm-o8-i0p125,themis-sbm-o4-i1,themis-sbm-o4-i0p5,themis-sbm-o4-i0p25,themis-sbm-o4-i0p125,themis-sbm-o2-i1,themis-sbm-o2-i0p5,themis-sbm-o2-i0p25,themis-sbm-o2-i0p125' \
+grep -Fq 'themis_varients_bms=themis,themis-sbm-o8-i1,themis-sbm-o8-i0p5,themis-sbm-o8-i0p25,themis-sbm-o8-i0p125,themis-sbm-o4-i1,themis-sbm-o4-i0p5,themis-sbm-o4-i0p25,themis-sbm-o4-i0p125,themis-sbm-o2-i1,themis-sbm-o2-i0p5,themis-sbm-o2-i0p25,themis-sbm-o2-i0p125' \
   "$TEST_ROOT/themis-sweep.stdout.log"
-grep -Fq 'run_bms=themis-sbm-o8-i1,themis-sbm-o8-i0p5,themis-sbm-o8-i0p25,themis-sbm-o8-i0p125,themis-sbm-o4-i1,themis-sbm-o4-i0p5,themis-sbm-o4-i0p25,themis-sbm-o4-i0p125,themis-sbm-o2-i1,themis-sbm-o2-i0p5,themis-sbm-o2-i0p25,themis-sbm-o2-i0p125' \
+grep -Fq 'run_bms=themis,themis-sbm-o8-i1,themis-sbm-o8-i0p5,themis-sbm-o8-i0p25,themis-sbm-o8-i0p125,themis-sbm-o4-i1,themis-sbm-o4-i0p5,themis-sbm-o4-i0p25,themis-sbm-o4-i0p125,themis-sbm-o2-i1,themis-sbm-o2-i0p5,themis-sbm-o2-i0p25,themis-sbm-o2-i0p125' \
   "$TEST_ROOT/themis-sweep.stdout.log"
 sweep_log=$(find "$sweep_root" -type f -path '*/logs/pipeline-unified.log' -print -quit)
 if [[ -z "$sweep_log" || ! -s "$sweep_log" ]]; then
   echo "missing Themis sweep PCAP pipeline log" >&2
   exit 1
 fi
-grep -Fq 'bms=themis-sbm-o8-i1,themis-sbm-o8-i0p5,themis-sbm-o8-i0p25,themis-sbm-o8-i0p125,themis-sbm-o4-i1,themis-sbm-o4-i0p5,themis-sbm-o4-i0p25,themis-sbm-o4-i0p125,themis-sbm-o2-i1,themis-sbm-o2-i0p5,themis-sbm-o2-i0p25,themis-sbm-o2-i0p125' \
+grep -Fq 'bms=themis,themis-sbm-o8-i1,themis-sbm-o8-i0p5,themis-sbm-o8-i0p25,themis-sbm-o8-i0p125,themis-sbm-o4-i1,themis-sbm-o4-i0p5,themis-sbm-o4-i0p25,themis-sbm-o4-i0p125,themis-sbm-o2-i1,themis-sbm-o2-i0p5,themis-sbm-o2-i0p25,themis-sbm-o2-i0p125' \
   "$sweep_log"
 if grep -Fq -- '--run-group' "$sweep_log"; then
   echo "removed --run-group option leaked into pipeline command" >&2
   exit 1
 fi
-grep -Fq -- '--plot-view  themis-varients=themis-sbm-o8-i1\,themis-sbm-o8-i0p5' "$sweep_log"
+grep -Fq -- '--plot-view  themis-varients=themis\,themis-sbm-o8-i1\,themis-sbm-o8-i0p5' "$sweep_log"
 grep -Fq -- '--enable-themis-varients-plot' "$sweep_log"
 
 help_output=$(bash "$RUNNER" --help)
@@ -276,7 +276,7 @@ for removed_option in \
   grep -Fq -- "unknown parameter: $removed_option" "$TEST_ROOT/removed-option.stderr"
 done
 grep -Fq -- '--topology-yaml' <<< "$help_output"
-grep -Fq -- 'bbm dt occamy pushout themis-sbm-o4-i0p125' <<< "$help_output"
+grep -Fq -- 'bbm dt occamy pushout themis themis-sbm-o4-i0p125' <<< "$help_output"
 if grep -Eq -- '--(run-mode|comparison-bm|auto-summary|capacities|topology-sram)' <<< "$help_output"; then
   echo "removed PCAP option is still advertised" >&2
   exit 1
@@ -411,7 +411,7 @@ if [[ -s "$TEST_ROOT/plot-only.stderr" ]]; then
 fi
 grep -Fq 'enable_baseline=0 enable_ablation=0 enable_themis_varients=0 enable_baseline_plot=1' \
   "$TEST_ROOT/plot-only.stdout"
-grep -Fq 'run_bms=bbm,dt,occamy,pushout,themis-sbm-o4-i0p125' \
+grep -Fq 'run_bms=bbm,dt,occamy,pushout,themis,themis-sbm-o4-i0p125' \
   "$TEST_ROOT/plot-only.stdout"
 
 if bash "$RUNNER" \

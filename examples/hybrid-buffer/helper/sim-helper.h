@@ -89,6 +89,7 @@ class SimHelper : public Object
     void SetTCPHeaderBytes(uint32_t byte);
     void SetIPHeaderBytes(uint32_t byte);
     void SetEnableFlowMonitor(bool enable);
+    void SetEnableDropTracing(bool enable);
     void SetOutputDir(const std::string& path);
     void SetProgressInterval(Time interval);
 
@@ -186,6 +187,7 @@ class SimHelper : public Object
     std::vector<ApplicationContainer> m_sinkApps;
     std::vector<FlowInfo> m_flows;
     bool m_enableFlowMonitor;
+    bool m_enableDropTracing = true;
     Time m_progressInterval;
     FlowMonitorHelper m_flowMonitorHelper;
     Ptr<OutputStreamWrapper> m_dropEventTraceStream;

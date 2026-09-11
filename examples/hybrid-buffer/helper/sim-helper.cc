@@ -98,6 +98,10 @@ void
 SimHelper::TraceDrops()
 {
     NS_LOG_FUNCTION(this);
+    if (!m_enableDropTracing)
+    {
+        return;
+    }
 
     AsciiTraceHelper ascii;
     std::stringstream traceFname;
@@ -209,6 +213,12 @@ SimHelper::SetEnableFlowMonitor(bool enable)
 {
     NS_LOG_FUNCTION(this << enable);
     m_enableFlowMonitor = enable;
+}
+
+void
+SimHelper::SetEnableDropTracing(bool enable)
+{
+    m_enableDropTracing = enable;
 }
 
 void
@@ -352,7 +362,10 @@ void
 SimHelper::Finish()
 {
     NS_LOG_FUNCTION(this);
-    WriteDropSummary();
+    if (m_enableDropTracing)
+    {
+        WriteDropSummary();
+    }
     if (!m_enableFlowMonitor)
     {
         return;

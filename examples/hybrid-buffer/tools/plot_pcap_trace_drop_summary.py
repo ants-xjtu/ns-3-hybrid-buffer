@@ -54,12 +54,13 @@ THEMIS_SWEEP_CASES = {
 }
 DT_VARIANT_BMS = ("dt-spill", "dt-bandwidth-aware", "dt-proactive")
 BBM_VARIANT_BMS = ("bbm-reactive", "bbm-pushout", "bbm-bandwidth-agnostic")
-THEMIS_VARIANT_BMS = tuple(THEMIS_SWEEP_CASES)
+THEMIS_VARIANT_BMS = ("themis", *THEMIS_SWEEP_CASES)
 BASELINE_BMS = (
     "bbm",
     "dt",
     "occamy",
     "pushout",
+    "themis",
     "themis-sbm-o4-i0p125",
 )
 ABLATION_BMS = (
@@ -77,9 +78,8 @@ PLOT_GROUP_BMS = {
     "ablation": ABLATION_BMS,
     "themis-varients": THEMIS_VARIANT_BMS,
 }
-# Keep the no-filter behavior aligned with the new baseline view.  The
-# ordinary ``themis`` result remains readable when explicitly requested, but
-# is never implicitly added to the Themis-SBM variant view.
+# Keep the no-filter behavior aligned with the baseline view. Ordinary
+# ``themis`` is also the reference algorithm in the Themis-SBM variant view.
 SUMMARY_BMS = list(BASELINE_BMS)
 markers = ("o", "x", ">", "+", "*", "d", "s", "v", "h", "<", "^", "D", "P")
 mstyles = []

@@ -610,7 +610,8 @@ main(int argc, char* argv[])
     uint64_t messageSizeBytes = kDefaultMessageSizeBytes;
     uint32_t stopTimeMs = 1000;
     uint32_t measureWindowUs = 1;
-    bool enableTracing = true;
+    bool enableTracing = false;
+    bool enableDropTracing = false;
     uint32_t progressIntervalUs = 0;
     uint32_t rdmaWindowBdps = 1;
     uint32_t rdmaRtoUs = 40000;
@@ -654,8 +655,11 @@ main(int argc, char* argv[])
     cmd.AddValue("StopTimeMs", "Simulation stop time in milliseconds.", stopTimeMs);
     cmd.AddValue("MeasureWindowUs", "Tracing measure window in microseconds.", measureWindowUs);
     cmd.AddValue("EnableTracing",
-                 "Enable per-MMU statistics tracing; FCT/JCT and drop diagnostics remain enabled.",
+                 "Enable per-MMU statistics tracing; final switch summary and FCT/JCT stay enabled.",
                  enableTracing);
+    cmd.AddValue("EnableDropTracing",
+                 "Enable detailed device/queue-disc drop CSVs and per-drop console logs.",
+                 enableDropTracing);
     cmd.AddValue("ProgressIntervalUs",
                  "Print simulation progress every N microseconds. Set to 0 to disable.",
                  progressIntervalUs);
@@ -732,6 +736,8 @@ main(int argc, char* argv[])
         simHelper.SetOutputDir(outputDir);
     }
     simHelper.SetEnableFlowMonitor(false);
+    simHelper.SetEnableSwitchSummary(true);
+    simHelper.SetEnableDropTracing(enableDropTracing);
     if (progressIntervalUs > 0)
     {
         simHelper.SetProgressInterval(MicroSeconds(progressIntervalUs));

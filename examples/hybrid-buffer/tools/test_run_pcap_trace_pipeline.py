@@ -94,12 +94,21 @@ class RunPcapTracePipelineTest(unittest.TestCase):
         module = load_script_module()
 
         self.assertEqual(len(module.THEMIS_SWEEP_CASES), 12)
-        self.assertEqual(module.THEMIS_VARIANTS_BMS, tuple(module.THEMIS_SWEEP_CASES))
-        self.assertEqual(len(module.THEMIS_VARIANTS_BMS), 12)
-        self.assertNotIn("themis", module.THEMIS_VARIANTS_BMS)
+        self.assertEqual(
+            module.THEMIS_VARIANTS_BMS,
+            ("themis", *module.THEMIS_SWEEP_CASES),
+        )
+        self.assertEqual(len(module.THEMIS_VARIANTS_BMS), 13)
         self.assertEqual(
             module.BASELINE_BMS,
-            ("bbm", "dt", "occamy", "pushout", "themis-sbm-o4-i0p125"),
+            (
+                "bbm",
+                "dt",
+                "occamy",
+                "pushout",
+                "themis",
+                "themis-sbm-o4-i0p125",
+            ),
         )
         self.assertEqual(len(module.ABLATION_BMS), 8)
 
@@ -210,7 +219,7 @@ class RunPcapTracePipelineTest(unittest.TestCase):
             "themis-portwise",
             *[
                 "pw-" + case.removeprefix("themis-sbm-")
-                for case in module.THEMIS_VARIANTS_BMS
+                for case in module.THEMIS_SWEEP_CASES
             ],
         ]
         for old_name in old_names:
@@ -390,6 +399,7 @@ class RunPcapTracePipelineTest(unittest.TestCase):
                 module.BASELINE_BMS, module.ABLATION_BMS, module.THEMIS_VARIANTS_BMS
             ),
         )
+        self.assertEqual(args.bm.count("themis"), 1)
         self.assertEqual(
             args.plot_view,
             [
@@ -429,7 +439,14 @@ class RunPcapTracePipelineTest(unittest.TestCase):
                 plot_view=[
                     (
                         "baseline",
-                        ["bbm", "dt", "occamy", "pushout", module.THEMIS_DEFAULT_CASE],
+                        [
+                            "bbm",
+                            "dt",
+                            "occamy",
+                            "pushout",
+                            "themis",
+                            module.THEMIS_DEFAULT_CASE,
+                        ],
                     )
                 ],
             )
@@ -787,7 +804,14 @@ class RunPcapTracePipelineTest(unittest.TestCase):
         self.assertEqual(module.parse_bm_list("dt-sram,dt,bbm"), ["dt-sram", "dt", "bbm"])
         self.assertEqual(
             module.BASELINE_BMS,
-            ("bbm", "dt", "occamy", "pushout", "themis-sbm-o4-i0p125"),
+            (
+                "bbm",
+                "dt",
+                "occamy",
+                "pushout",
+                "themis",
+                "themis-sbm-o4-i0p125",
+            ),
         )
         self.assertEqual(module.parse_bm_list("BBM, bbm , Occamy, PUSHOUT"), ["bbm", "occamy", "pushout"])
         with self.assertRaises(module.argparse.ArgumentTypeError):

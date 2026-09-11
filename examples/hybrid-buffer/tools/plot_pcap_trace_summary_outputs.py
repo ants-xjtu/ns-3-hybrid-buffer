@@ -54,15 +54,15 @@ BMS = (
     "bbm-pushout",
     "bbm-bandwidth-agnostic",
 )
-# Public PCAP plotting groups.  A group is only a convenient default BM
-# selection; an explicit ``--bm`` always wins.  In particular, the Themis
-# variant group is intentionally just the twelve canonical SBM labels and
-# does not pull in the ordinary ``themis`` result.
+# Public PCAP plotting groups. A group is only a convenient default BM
+# selection; an explicit ``--bm`` always wins. The Themis variant group also
+# includes ordinary ``themis`` as its reference algorithm.
 BASELINE_BMS = (
     "bbm",
     "dt",
     "occamy",
     "pushout",
+    "themis",
     "themis-sbm-o4-i0p125",
 )
 ABLATION_BMS = (
@@ -93,7 +93,7 @@ THEMIS_SWEEP_CASES = {
     "themis-sbm-o2-i0p25": (2.0, 0.25),
     "themis-sbm-o2-i0p125": (2.0, 0.125),
 }
-THEMIS_VARIANT_BMS = tuple(THEMIS_SWEEP_CASES)
+THEMIS_VARIANT_BMS = ("themis", *THEMIS_SWEEP_CASES)
 PLOT_GROUP_BMS = {
     "baseline": BASELINE_BMS,
     "ablation": ABLATION_BMS,

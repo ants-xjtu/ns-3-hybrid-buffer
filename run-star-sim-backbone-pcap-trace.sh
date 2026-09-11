@@ -15,17 +15,16 @@ PROGRAM="star-sim-backbone-trace"
 TOPOLOGY_YAML="$REPO_ROOT/examples/hybrid-buffer/star-sim-backbone-tests/scenarios/topologyBackBoneStar128x50G.yaml"
 INPUT="$DEFAULT_INPUT"
 PROFILES="default"
-BASELINE_BMS="bbm dt occamy pushout themis-sbm-o4-i0p125"
+BASELINE_BMS="bbm dt occamy pushout themis themis-sbm-o4-i0p125"
 PACKET_INPUT=""
 TRAFFIC_MODE="destination-only"
 DESTINATION_KEY="ip"
 ECMP_WIDTH="8"
 HASH_TIME_SLICE_US="0"
 ABLATION_BMS="dt dt-spill dt-bandwidth-aware dt-proactive bbm bbm-reactive bbm-pushout bbm-bandwidth-agnostic"
-# These canonical result labels identify the Themis SBM family and its exact
-# DT swap-out/swap-in alpha pair. The simulator backend receives its internal
-# portwise BM name from the Python pipeline.
-THEMIS_VARIENTS_BMS="themis-sbm-o8-i1 themis-sbm-o8-i0p5 themis-sbm-o8-i0p25 themis-sbm-o8-i0p125 themis-sbm-o4-i1 themis-sbm-o4-i0p5 themis-sbm-o4-i0p25 themis-sbm-o4-i0p125 themis-sbm-o2-i1 themis-sbm-o2-i0p5 themis-sbm-o2-i0p25 themis-sbm-o2-i0p125"
+# Ordinary Themis is the reference case. The parameterized result labels
+# identify the Themis SBM family and its exact DT swap-out/swap-in alpha pair.
+THEMIS_VARIENTS_BMS="themis themis-sbm-o8-i1 themis-sbm-o8-i0p5 themis-sbm-o8-i0p25 themis-sbm-o8-i0p125 themis-sbm-o4-i1 themis-sbm-o4-i0p5 themis-sbm-o4-i0p25 themis-sbm-o4-i0p125 themis-sbm-o2-i1 themis-sbm-o2-i0p5 themis-sbm-o2-i0p25 themis-sbm-o2-i0p125"
 BM_PROFILES="dt-sram=dt-2,dt=dt-2,bbm=dt-2,bbm-reactive=dt-2,bbm-pushout=dt-2,bbm-bandwidth-agnostic=dt-2,occamy=dt-8,pushout=dt-2,dt-spill=dt-2,dt-bandwidth-aware=dt-2,dt-proactive=dt-2,themis=dt-2,themis-sbm-o8-i1=dt-2,themis-sbm-o8-i0p5=dt-2,themis-sbm-o8-i0p25=dt-2,themis-sbm-o8-i0p125=dt-2,themis-sbm-o4-i1=dt-2,themis-sbm-o4-i0p5=dt-2,themis-sbm-o4-i0p25=dt-2,themis-sbm-o4-i0p125=dt-2,themis-sbm-o2-i1=dt-2,themis-sbm-o2-i0p5=dt-2,themis-sbm-o2-i0p25=dt-2,themis-sbm-o2-i0p125=dt-2"
 LINK_GBPS="100"
 START_LOAD_PERCENT="20"
@@ -92,7 +91,7 @@ Options:
   --baseline-bm "LIST"      BMs for the baseline run. Default: "$BASELINE_BMS"
   --ablation-bm "LIST"      BMs for the ablation run. Default: "$ABLATION_BMS"
   --themis-varients-bm "LIST"
-                            Themis SBM variants to run. Default: "$THEMIS_VARIENTS_BMS"
+                            Themis reference and SBM variants to run. Default: "$THEMIS_VARIENTS_BMS"
   --bm-profiles "MAP"       Per-BM default profile map used by --profiles default.
                             Default: "$BM_PROFILES"
   --link-gbps N             Fixed link rate in Gbps. Default: $LINK_GBPS

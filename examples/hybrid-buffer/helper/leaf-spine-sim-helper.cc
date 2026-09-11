@@ -19,6 +19,7 @@
 
 #include <cstdint>
 #include <fstream>
+#include <iomanip>
 #include <limits>
 #include <sstream>
 #include <stdexcept>
@@ -124,6 +125,41 @@ LeafSpineSimHelper::Finish()
 {
     NS_LOG_FUNCTION(this);
     SimHelper::Finish();
+    if (!m_enableSwitchSummary)
+    {
+        return;
+    }
+
+    AsciiTraceHelper ascii;
+    auto stream = ascii.CreateFileStream(ResolveOutputPath("switch-summary-" + m_simName + ".csv"));
+    auto& output = *stream->GetStream();
+    output << "role,index,arrived_pkts,arrived_bytes,dropped_pkts,dropped_bytes,drop_rate,"
+              "sram_dropped_pkts,dram_dropped_pkts,aqm_dropped_pkts\n";
+    output << std::setprecision(17);
+    const auto writeSwitches = [&output](const NodeContainer& nodes, const char* role) {
+        for (uint32_t i = 0; i < nodes.GetN(); ++i)
+        {
+            const auto& stats = nodes.Get(i)->GetObject<TrafficManager>()->GetStats();
+            output << role << ',' << i << ',' << stats.nTotalArrivedPackets << ','
+                   << stats.nTotalArrivedBytes << ',' << stats.nTotalDroppedPackets << ','
+                   << stats.nTotalDroppedBytes << ',';
+            if (stats.nTotalArrivedPackets != 0)
+            {
+                output << static_cast<double>(stats.nTotalDroppedPackets) /
+                              stats.nTotalArrivedPackets;
+            }
+            output << ',' << stats.nTotalSramDroppedPackets << ',' << stats.nTotalDramDroppedPackets
+                   << ',' << stats.nTotalAqmDroppedPackets << '\n';
+        }
+    };
+    writeSwitches(m_spines, "spine");
+    writeSwitches(m_leaves, "leaf");
+}
+
+void
+LeafSpineSimHelper::SetEnableSwitchSummary(bool enable)
+{
+    m_enableSwitchSummary = enable;
 }
 
 void

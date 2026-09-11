@@ -97,6 +97,9 @@ class TrafficManager : public Object
   public:
     struct Stats
     {
+        uint64_t nTotalArrivedPackets;
+        uint64_t nTotalArrivedBytes;
+
         uint64_t nTotalBufferedPackets; 
         uint64_t nTotalBufferedBytes;
         

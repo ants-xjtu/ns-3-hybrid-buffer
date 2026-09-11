@@ -106,8 +106,8 @@ class PlotRelativeUdpDropSummaryTest(unittest.TestCase):
         self.assertEqual(module.bm_filter_for_group(None, "ablation"), list(module.ABLATION_BMS))
         variants = module.bm_filter_for_group(None, "themis-varients")
         self.assertEqual(variants, list(module.THEMIS_VARIANT_BMS))
-        self.assertEqual(len(variants), 12)
-        self.assertNotIn("themis", variants)
+        self.assertEqual(len(variants), 13)
+        self.assertIn("themis", variants)
         self.assertEqual(
             module.bm_filter_for_group(
                 "themis-sbm-o4-i1,themis-sbm-o2-i1", "themis-varients"

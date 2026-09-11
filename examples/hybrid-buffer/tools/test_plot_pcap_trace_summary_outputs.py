@@ -174,7 +174,7 @@ class SummaryPlotOutputsTest(unittest.TestCase):
             summary.bm_filter_for_group(None, "themis-varients"),
             list(summary.THEMIS_VARIANT_BMS),
         )
-        self.assertNotIn("themis", summary.bm_filter_for_group(None, "themis-varients"))
+        self.assertIn("themis", summary.bm_filter_for_group(None, "themis-varients"))
         self.assertEqual(
             summary.bm_filter_for_group("themis-sbm-o4-i1,themis-sbm-o2-i1", "themis-varients"),
             ["themis-sbm-o4-i1", "themis-sbm-o2-i1"],
