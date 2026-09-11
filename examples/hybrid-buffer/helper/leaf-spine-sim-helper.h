@@ -265,6 +265,7 @@ class LeafSpineSimHelper : public MultiNodeBase
 
   protected:
     bool m_enableSwitchSummary = false;
+    Ptr<OutputStreamWrapper> m_switchSummaryStream;
 
     struct RdmaFlowSpec
     {

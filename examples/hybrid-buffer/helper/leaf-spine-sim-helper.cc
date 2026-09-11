@@ -125,16 +125,12 @@ LeafSpineSimHelper::Finish()
 {
     NS_LOG_FUNCTION(this);
     SimHelper::Finish();
-    if (!m_enableSwitchSummary)
+    if (!m_enableSwitchSummary || m_switchSummaryStream == nullptr)
     {
         return;
     }
 
-    AsciiTraceHelper ascii;
-    auto stream = ascii.CreateFileStream(ResolveOutputPath("switch-summary-" + m_simName + ".csv"));
-    auto& output = *stream->GetStream();
-    output << "role,index,arrived_pkts,arrived_bytes,dropped_pkts,dropped_bytes,drop_rate,"
-              "sram_dropped_pkts,dram_dropped_pkts,aqm_dropped_pkts\n";
+    auto& output = *m_switchSummaryStream->GetStream();
     output << std::setprecision(17);
     const auto writeSwitches = [&output](const NodeContainer& nodes, const char* role) {
         for (uint32_t i = 0; i < nodes.GetN(); ++i)
@@ -154,6 +150,8 @@ LeafSpineSimHelper::Finish()
     };
     writeSwitches(m_spines, "spine");
     writeSwitches(m_leaves, "leaf");
+    output.flush();
+    m_switchSummaryStream = nullptr;
 }
 
 void
@@ -1951,6 +1949,17 @@ void
 LeafSpineSimHelper::TraceTrafficManager()
 {
     NS_LOG_FUNCTION(this);
+
+    if (m_enableSwitchSummary)
+    {
+        AsciiTraceHelper ascii;
+        m_switchSummaryStream =
+            ascii.CreateFileStream(ResolveOutputPath("switch-summary-" + m_simName + ".csv"));
+        *m_switchSummaryStream->GetStream()
+            << "role,index,arrived_pkts,arrived_bytes,dropped_pkts,dropped_bytes,drop_rate,"
+               "sram_dropped_pkts,dram_dropped_pkts,aqm_dropped_pkts"
+            << std::endl;
+    }
 
     if (m_enableGlobalStatsTracing)
     {

@@ -564,6 +564,7 @@ WorkloadTracker::ScheduleNextRound()
     if (m_current_round >= m_total_rounds)
     {
         std::cout << "[Tracker] All rounds completed." << std::endl;
+        ns3::Simulator::Stop();
         return;
     }
     m_current_round++;
