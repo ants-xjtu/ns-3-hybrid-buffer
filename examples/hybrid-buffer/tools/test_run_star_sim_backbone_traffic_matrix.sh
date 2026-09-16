@@ -664,7 +664,7 @@ run_themis_variants_test() {
   bash "$RUNNER" \
     --kind germany17 \
     --enable-themis-varients \
-    --themis-varients-bm "themis-sbm-o4-i1 themis-sbm-o4-i0p5" \
+    --themis-varients-bm "themis-sbm-o16-i1 themis-sbm-o16-i0p5 themis-sbm-o16-i0p25 themis-sbm-o16-i0p125" \
     --topology-yaml "$REPO_ROOT/examples/hybrid-buffer/star-sim-backbone-tests/scenarios/topologyBackBoneStar128x50G.yaml" \
     --loads 30 \
     --epoch-sample-count 1 \
@@ -683,8 +683,8 @@ run_themis_variants_test() {
   assert_compact_terminal_output "$stdout_log" themis-varients
   grep -Fq 'run_group=unified' "$stdout_log"
   grep -Fq 'enable_themis_varients=1' "$stdout_log"
-  grep -Fq 'themis_varients_bms=themis-sbm-o4-i1,themis-sbm-o4-i0p5' "$stdout_log"
-  grep -Fq 'run_bms=themis-sbm-o4-i1,themis-sbm-o4-i0p5' "$stdout_log"
+  grep -Fq 'themis_varients_bms=themis-sbm-o16-i1,themis-sbm-o16-i0p5,themis-sbm-o16-i0p25,themis-sbm-o16-i0p125' "$stdout_log"
+  grep -Fq 'run_bms=themis-sbm-o16-i1,themis-sbm-o16-i0p5,themis-sbm-o16-i0p25,themis-sbm-o16-i0p125' "$stdout_log"
   if grep -Eq 'run_mode=|themis_sweep_cases=|pw-o|themis-portwise' "$stdout_log"; then
     echo "legacy Themis sweep naming leaked into the variant interface" >&2
     exit 1
@@ -698,7 +698,7 @@ run_themis_variants_test() {
       exit 1
     fi
   done
-  grep -Fq 'themis_varients_bm=themis-sbm-o4-i1 themis-sbm-o4-i0p5' \
+  grep -Fq 'themis_varients_bm=themis-sbm-o16-i1 themis-sbm-o16-i0p5 themis-sbm-o16-i0p25 themis-sbm-o16-i0p125' \
     "$preparation_log"
   if grep -Eq 'run_mode=|themis_sweep_cases=|pw-o' "$pipeline_log" "$preparation_log"; then
     echo "legacy Themis sweep metadata leaked into output logs" >&2
@@ -932,7 +932,7 @@ grep -Fq -- '--baseline-bm' <<< "$help_output"
 grep -Fq -- '--ablation-bm' <<< "$help_output"
 grep -Fq -- '--themis-varients-bm' <<< "$help_output"
 grep -Fq -- 'bbm dt occamy pushout themis themis-sbm-o4-i0p125' <<< "$help_output"
-grep -Fq -- 'themis themis-sbm-o8-i1' <<< "$help_output"
+grep -Fq -- 'themis themis-sbm-o16-i1' <<< "$help_output"
 grep -Fq -- '--topology-yaml' <<< "$help_output"
 grep -Fq -- '--enable-baseline-plot' <<< "$help_output"
 grep -Fq -- '--enable-ablation-plot' <<< "$help_output"

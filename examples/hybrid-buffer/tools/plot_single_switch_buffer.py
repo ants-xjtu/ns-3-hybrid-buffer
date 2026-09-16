@@ -108,6 +108,11 @@ def seconds_to_us(value: str | float) -> int:
     return int(math.floor(float(value) * 1_000_000.0 + 1e-9))
 
 
+def seconds_to_us_float(value: str | float) -> float:
+    """Convert seconds to microseconds without collapsing sub-microsecond intervals."""
+    return round(float(value) * 1_000_000.0, 9)
+
+
 def bytes_to_mb(value: float) -> float:
     return value / 1_000_000.0
 
@@ -238,22 +243,37 @@ def load_throughput_series(
     path = find_file(run_dir, subdir, prefix, test_name)
     if path is None:
         return []
-    rows = []
+    intervals = []
     for row in load_csv_rows(path):
         missing = [field for field in ("start", "end", "read_rate", "write_rate", "total_rate") if field not in row]
         if missing:
             diagnostics.warning(f"{path} missing columns {missing}; skipping")
             return []
-        start_us = seconds_to_us(row["start"])
-        end_us = seconds_to_us(row["end"])
-        rows.append(
-            {
-                "time_us": (start_us + end_us) / 2.0,
-                "read_gbps": bit_s_to_gbps(safe_float(row["read_rate"])),
-                "write_gbps": bit_s_to_gbps(safe_float(row["write_rate"])),
-                "total_gbps": bit_s_to_gbps(safe_float(row["total_rate"])),
-            }
+        start_us = seconds_to_us_float(row["start"])
+        end_us = seconds_to_us_float(row["end"])
+        if end_us <= start_us:
+            diagnostics.warning(f"{path} has non-positive interval [{start_us}, {end_us}]; skipping")
+            continue
+        intervals.append(
+            (
+                start_us,
+                end_us,
+                {
+                    "read_gbps": bit_s_to_gbps(safe_float(row["read_rate"])),
+                    "write_gbps": bit_s_to_gbps(safe_float(row["write_rate"])),
+                    "total_gbps": bit_s_to_gbps(safe_float(row["total_rate"])),
+                },
+            )
         )
+
+    intervals.sort(key=lambda interval: (interval[0], interval[1]))
+    rows = []
+    zero_rates = {"read_gbps": 0.0, "write_gbps": 0.0, "total_gbps": 0.0}
+    for index, (start_us, end_us, rates) in enumerate(intervals):
+        rows.append({"time_us": start_us, **rates})
+        next_start_us = intervals[index + 1][0] if index + 1 < len(intervals) else None
+        if next_start_us is None or not math.isclose(next_start_us, end_us, abs_tol=1e-9):
+            rows.append({"time_us": end_us, **zero_rates})
     return rows
 
 
@@ -284,6 +304,25 @@ def summarize_values(values: list[float]) -> tuple[float | None, float | None]:
     if not values:
         return None, None
     return sum(values) / len(values), max(values)
+
+
+def weighted_step_average(rows: list[dict], value_field: str) -> float | None:
+    """Average a step series over elapsed time between its boundary samples."""
+    if not rows:
+        return None
+    if len(rows) == 1:
+        return float(rows[0][value_field])
+    weighted_value = 0.0
+    total_duration = 0.0
+    for current, following in zip(rows, rows[1:]):
+        duration = float(following["time_us"]) - float(current["time_us"])
+        if duration <= 0:
+            continue
+        weighted_value += float(current[value_field]) * duration
+        total_duration += duration
+    if total_duration <= 0:
+        return float(rows[0][value_field])
+    return weighted_value / total_duration
 
 
 def clean_run_outputs(output_dir: Path) -> None:
@@ -408,7 +447,7 @@ def plot_tm_timeline(
     style_time_axis(ax)
     color_y_axis(ax, "#303030")
     place_legend(ax, ncol=3)
-    ax.set_title("PCAP Trace - Traffic-manager buffer occupancy", pad=28)
+    ax.set_title("Single switch - Traffic-manager buffer occupancy", pad=28)
     save_figure(fig, output_dir / "tm-buffer.png")
 
     fig, ax1 = plt.subplots(figsize=(12, 5.8))
@@ -425,7 +464,7 @@ def plot_tm_timeline(
     ax2.set_ylabel("dropped packets (packets)")
     color_y_axis(ax2, "#500050")
     place_legend(ax1, ax2, ncol=3)
-    ax1.set_title("PCAP Trace - Traffic-manager drops by category", pad=28)
+    ax1.set_title("Single switch - Traffic-manager drops by category", pad=28)
     save_figure(fig, output_dir / "tm-drop.png")
 
 
@@ -449,13 +488,14 @@ def plot_memory_device(
     if throughput_rows:
         for field in ("read_gbps", "write_gbps", "total_gbps"):
             values = [row[field] for row in throughput_rows]
-            avg_value, peak_value = summarize_values(values)
+            avg_value = weighted_step_average(throughput_rows, field)
+            peak_value = max(values) if values else None
             summary[f"avg_{name}_{field}"] = "" if avg_value is None else f"{avg_value:.6g}"
             summary[f"peak_{name}_{field}"] = "" if peak_value is None else f"{peak_value:.6g}"
 
-    usage_series = {int(row["time_us"]): float(row["bytes"]) for row in usage_rows}
+    usage_series = {row["time_us"]: float(row["bytes"]) for row in usage_rows}
     throughput_series = {
-        int(row["time_us"]): {
+        row["time_us"]: {
             "read_gbps": row["read_gbps"],
             "write_gbps": row["write_gbps"],
             "total_gbps": row["total_gbps"],
@@ -486,9 +526,27 @@ def plot_memory_device(
     fig, ax_bw = plt.subplots(figsize=(12, 5.8))
     if throughput_rows:
         x_bw_ms = [row["time_us"] / 1000.0 for row in throughput_rows]
-        ax_bw.plot(x_bw_ms, [row["read_gbps"] for row in throughput_rows], color="#5060d0", label="read")
-        ax_bw.plot(x_bw_ms, [row["write_gbps"] for row in throughput_rows], color="#a00000", label="write")
-        ax_bw.plot(x_bw_ms, [row["total_gbps"] for row in throughput_rows], color="#303030", label="total bandwidth")
+        ax_bw.plot(
+            x_bw_ms,
+            [row["read_gbps"] for row in throughput_rows],
+            color="#5060d0",
+            label="read",
+            drawstyle="steps-post",
+        )
+        ax_bw.plot(
+            x_bw_ms,
+            [row["write_gbps"] for row in throughput_rows],
+            color="#a00000",
+            label="write",
+            drawstyle="steps-post",
+        )
+        ax_bw.plot(
+            x_bw_ms,
+            [row["total_gbps"] for row in throughput_rows],
+            color="#303030",
+            label="total bandwidth",
+            drawstyle="steps-post",
+        )
     ax_bw.set_xlabel("time (ms)")
     ax_bw.set_ylabel("bandwidth (Gbps)")
     style_time_axis(ax_bw)
@@ -497,12 +555,12 @@ def plot_memory_device(
     ax_occ = ax_bw.twinx()
     if usage_rows:
         x_occ_ms = [row["time_us"] / 1000.0 for row in usage_rows]
-        ax_occ.plot(x_occ_ms, [bytes_to_mb(row["bytes"]) for row in usage_rows], color="#00a000", label="allocated buffer")
+        ax_occ.plot(x_occ_ms, [bytes_to_mb(row["bytes"]) for row in usage_rows], color="#00a000", label="allocated buffer", drawstyle="steps-post")
     ax_occ.set_ylabel("buffer occupancy (MB)")
     color_y_axis(ax_occ, "#00a000")
 
     place_legend(ax_bw, ax_occ, ncol=4)
-    ax_bw.set_title(f"PCAP Trace - {display_name} bandwidth and buffer occupancy", pad=28)
+    ax_bw.set_title(f"Single switch - {display_name} bandwidth and buffer occupancy", pad=28)
     save_figure(fig, output_dir / f"{name}-buffer.png")
 
 
@@ -811,14 +869,14 @@ def plot_voq(path: Path, port: int, tc: int, voq_id: int, rows: list[dict], bin_
     color_y_axis(ax_bw, "#303030")
 
     ax_occ = ax_bw.twinx()
-    ax_occ.plot(x_ms, [bytes_to_mb(row["sram_bytes"]) for row in rows], label="SRAM buffer", color="#00a000")
-    ax_occ.plot(x_ms, [bytes_to_mb(row["dram_bytes"]) for row in rows], label="DRAM buffer", color="#500050")
-    ax_occ.plot(x_ms, [bytes_to_mb(row["total_bytes"]) for row in rows], label="total buffer", color="#303030", linestyle="--")
+    ax_occ.plot(x_ms, [bytes_to_mb(row["sram_bytes"]) for row in rows], label="SRAM buffer", color="#00a000", drawstyle="steps-post")
+    ax_occ.plot(x_ms, [bytes_to_mb(row["dram_bytes"]) for row in rows], label="DRAM buffer", color="#500050", drawstyle="steps-post")
+    ax_occ.plot(x_ms, [bytes_to_mb(row["total_bytes"]) for row in rows], label="total buffer", color="#303030", linestyle="--", drawstyle="steps-post")
     ax_occ.set_ylabel("VOQ buffer occupancy (MB)")
     color_y_axis(ax_occ, "#00a000")
 
     place_legend(ax_bw, ax_occ, ncol=3)
-    ax_bw.set_title(f"PCAP Trace - VOQ port {port} tc {tc} id {voq_id}: bandwidth and buffer", pad=28)
+    ax_bw.set_title(f"Single switch - VOQ port {port} tc {tc} id {voq_id}: bandwidth and buffer", pad=28)
     save_figure(fig, path)
 
 
@@ -847,7 +905,7 @@ def plot_voq_drop(path: Path, port: int, tc: int, voq_id: int, rows: list[dict])
     color_y_axis(ax_pkts, "#5060d0")
 
     place_legend(ax_bytes, ax_pkts, ncol=2)
-    ax_bytes.set_title(f"PCAP Trace - VOQ port {port} tc {tc} id {voq_id}: drops", pad=28)
+    ax_bytes.set_title(f"Single switch - VOQ port {port} tc {tc} id {voq_id}: drops", pad=28)
     save_figure(fig, path)
 
 

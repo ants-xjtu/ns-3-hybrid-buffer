@@ -160,6 +160,10 @@ class SummaryPlotOutputsTest(unittest.TestCase):
             summary.plot_bm_order(("themis-sbm-o8-i0p25", "themis")),
             ["themis", "themis-sbm-o8-i0p25"],
         )
+        self.assertEqual(
+            summary.plot_bm_order(("themis-sbm-o16-i0p125", "themis")),
+            ["themis", "themis-sbm-o16-i0p125"],
+        )
 
     def test_plot_groups_choose_defaults_without_filtering_explicit_bms(self) -> None:
         self.assertEqual(

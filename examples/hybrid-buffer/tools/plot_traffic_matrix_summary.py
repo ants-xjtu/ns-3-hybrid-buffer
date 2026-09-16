@@ -59,6 +59,10 @@ SWEEP_CASE_RE = re.compile(
     re.IGNORECASE,
 )
 THEMIS_SWEEP_CASE_ORDER = (
+    "themis-sbm-o16-i1",
+    "themis-sbm-o16-i0p5",
+    "themis-sbm-o16-i0p25",
+    "themis-sbm-o16-i0p125",
     "themis-sbm-o8-i1",
     "themis-sbm-o8-i0p5",
     "themis-sbm-o8-i0p25",
@@ -72,7 +76,24 @@ THEMIS_SWEEP_CASE_ORDER = (
     "themis-sbm-o2-i0p25",
     "themis-sbm-o2-i0p125",
 )
-markers = ("o", "x", ">", "+", "*", "d", "v", "h", "<", "^", "D", "P")
+markers = (
+    "o",
+    "x",
+    ">",
+    "+",
+    "*",
+    "d",
+    "v",
+    "h",
+    "<",
+    "^",
+    "D",
+    "P",
+    "8",
+    "p",
+    "H",
+    "|",
+)
 mstyles = []
 for marker in markers:
     mstyle = MarkerStyle(
@@ -96,6 +117,10 @@ colors = (
     "#cc79a7",
     "#4d4d4d",
     "#7f3c8d",
+    "#1f77b4",
+    "#ff7f0e",
+    "#2ca02c",
+    "#d62728",
 )
 markerstyles = tuple(
     {
@@ -104,7 +129,7 @@ markerstyles = tuple(
         "markersize": 15,
         "markerfacecolor": "None",
     }
-    for index in range(len(BMS))
+    for index in range(len(markers))
 )
 style_fname = "paper.mplstyle"
 LOGGER = logging.getLogger("traffic_matrix_summary")
@@ -116,9 +141,13 @@ BM_STYLES = {
     for index, bm in enumerate(BMS)
 }
 # Keep the legacy ``themis`` colour out of the sweep and give every default
-# portwise case its own colour.  The final colour extends the core BM palette
-# to cover all 12 current sweep cases.
+# portwise case its own colour.  The final colours extend the core BM palette
+# to cover all 16 current sweep cases.
 THEMIS_SWEEP_STYLE_INDICES = (
+    13,
+    14,
+    15,
+    16,
     0,
     1,
     2,

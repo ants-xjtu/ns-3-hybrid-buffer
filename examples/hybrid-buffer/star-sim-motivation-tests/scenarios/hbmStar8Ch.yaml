@@ -1,0 +1,55 @@
+Frontend:
+  impl: ReadWritePacket
+  num_expected_insts: 10000000
+  Translation:
+    impl: NoTranslation
+    max_addr: 4294967296
+
+MemorySystem:
+  impl: HBMSystem
+  clock_ratio: 1
+  DRAM:
+    impl: HBM
+    org:
+      preset: HBM_2Gb
+      channel: 8
+    timing:
+      # 1600 MT/s DDR => 800 MHz, tCK = 1250 ps, matching topology YAML.
+      # A custom rate cannot be combined with a timing preset.
+      rate: 1600
+      # AU50 timing in DRAM cycles; XP is not configured.
+      # Retain the previous HBM_2Gbps CCD values explicitly.
+      nCCDS: 2
+      nCCDL: 4
+      nRC: 38
+      nRAS: 27
+      nRCDRD: 12
+      nRCDWR: 8
+      nRP: 12
+      nRRDS: 4
+      nRRDL: 4
+      nFAW: 13
+      # AU50 specifies one tRTP; apply it to both short and long timings.
+      nRTPS: 5
+      nRTPL: 5
+      nWTRS: 3
+      nWTRL: 7
+      nRFC: 208
+      nRFCSB: 128  # Not used by the current HBM timing constraints.
+      nRREFD: 7
+      nREFI: 3120
+      nREFISB: 160  # Preserve the previous value; unused by HBMRefresh.
+      nCWL: 7
+      nCL: 22
+      nWR: 13
+      nRTW: 30  # RD-to-WR command interval: 37.5 ns at 1250 ps per cycle.
+      nBL: 2
+  Controller:
+    impl: HBMController
+    Scheduler:
+      impl: FRFCFS
+    RefreshManager:
+      impl: HBMRefresh
+    plugins:
+  AddrMapper:
+    impl: RoBaCoBg

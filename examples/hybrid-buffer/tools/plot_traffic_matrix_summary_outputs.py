@@ -50,6 +50,10 @@ DEFAULT_SCENARIO = "traffic-matrix"
 # intentionally kept import-free in the coordinator so importing this stage
 # does not initialise pyplot before a worker starts.
 THEMIS_VARIANT_BMS = (
+    "themis-sbm-o16-i1",
+    "themis-sbm-o16-i0p5",
+    "themis-sbm-o16-i0p25",
+    "themis-sbm-o16-i0p125",
     "themis-sbm-o8-i1",
     "themis-sbm-o8-i0p5",
     "themis-sbm-o8-i0p25",

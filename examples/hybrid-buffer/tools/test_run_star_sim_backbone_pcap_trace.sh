@@ -213,22 +213,22 @@ if [[ -s "$TEST_ROOT/themis-sweep.stderr.log" ]]; then
   exit 1
 fi
 grep -Fq 'enable_themis_varients=1' "$TEST_ROOT/themis-sweep.stdout.log"
-grep -Fq 'themis_varients_bms=themis,themis-sbm-o8-i1,themis-sbm-o8-i0p5,themis-sbm-o8-i0p25,themis-sbm-o8-i0p125,themis-sbm-o4-i1,themis-sbm-o4-i0p5,themis-sbm-o4-i0p25,themis-sbm-o4-i0p125,themis-sbm-o2-i1,themis-sbm-o2-i0p5,themis-sbm-o2-i0p25,themis-sbm-o2-i0p125' \
+grep -Fq 'themis_varients_bms=themis,themis-sbm-o16-i1,themis-sbm-o16-i0p5,themis-sbm-o16-i0p25,themis-sbm-o16-i0p125,themis-sbm-o8-i1,themis-sbm-o8-i0p5,themis-sbm-o8-i0p25,themis-sbm-o8-i0p125,themis-sbm-o4-i1,themis-sbm-o4-i0p5,themis-sbm-o4-i0p25,themis-sbm-o4-i0p125,themis-sbm-o2-i1,themis-sbm-o2-i0p5,themis-sbm-o2-i0p25,themis-sbm-o2-i0p125' \
   "$TEST_ROOT/themis-sweep.stdout.log"
-grep -Fq 'run_bms=themis,themis-sbm-o8-i1,themis-sbm-o8-i0p5,themis-sbm-o8-i0p25,themis-sbm-o8-i0p125,themis-sbm-o4-i1,themis-sbm-o4-i0p5,themis-sbm-o4-i0p25,themis-sbm-o4-i0p125,themis-sbm-o2-i1,themis-sbm-o2-i0p5,themis-sbm-o2-i0p25,themis-sbm-o2-i0p125' \
+grep -Fq 'run_bms=themis,themis-sbm-o16-i1,themis-sbm-o16-i0p5,themis-sbm-o16-i0p25,themis-sbm-o16-i0p125,themis-sbm-o8-i1,themis-sbm-o8-i0p5,themis-sbm-o8-i0p25,themis-sbm-o8-i0p125,themis-sbm-o4-i1,themis-sbm-o4-i0p5,themis-sbm-o4-i0p25,themis-sbm-o4-i0p125,themis-sbm-o2-i1,themis-sbm-o2-i0p5,themis-sbm-o2-i0p25,themis-sbm-o2-i0p125' \
   "$TEST_ROOT/themis-sweep.stdout.log"
 sweep_log=$(find "$sweep_root" -type f -path '*/logs/pipeline-unified.log' -print -quit)
 if [[ -z "$sweep_log" || ! -s "$sweep_log" ]]; then
   echo "missing Themis sweep PCAP pipeline log" >&2
   exit 1
 fi
-grep -Fq 'bms=themis,themis-sbm-o8-i1,themis-sbm-o8-i0p5,themis-sbm-o8-i0p25,themis-sbm-o8-i0p125,themis-sbm-o4-i1,themis-sbm-o4-i0p5,themis-sbm-o4-i0p25,themis-sbm-o4-i0p125,themis-sbm-o2-i1,themis-sbm-o2-i0p5,themis-sbm-o2-i0p25,themis-sbm-o2-i0p125' \
+grep -Fq 'bms=themis,themis-sbm-o16-i1,themis-sbm-o16-i0p5,themis-sbm-o16-i0p25,themis-sbm-o16-i0p125,themis-sbm-o8-i1,themis-sbm-o8-i0p5,themis-sbm-o8-i0p25,themis-sbm-o8-i0p125,themis-sbm-o4-i1,themis-sbm-o4-i0p5,themis-sbm-o4-i0p25,themis-sbm-o4-i0p125,themis-sbm-o2-i1,themis-sbm-o2-i0p5,themis-sbm-o2-i0p25,themis-sbm-o2-i0p125' \
   "$sweep_log"
 if grep -Fq -- '--run-group' "$sweep_log"; then
   echo "removed --run-group option leaked into pipeline command" >&2
   exit 1
 fi
-grep -Fq -- '--plot-view  themis-varients=themis\,themis-sbm-o8-i1\,themis-sbm-o8-i0p5' "$sweep_log"
+grep -Fq -- '--plot-view  themis-varients=themis\,themis-sbm-o16-i1\,themis-sbm-o16-i0p5' "$sweep_log"
 grep -Fq -- '--enable-themis-varients-plot' "$sweep_log"
 
 help_output=$(bash "$RUNNER" --help)

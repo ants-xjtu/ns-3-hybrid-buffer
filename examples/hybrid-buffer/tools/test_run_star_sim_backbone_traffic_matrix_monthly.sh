@@ -53,7 +53,7 @@ grep -Fq -- '--baseline-bm bbm\ dt\ occamy\ pushout\ themis\ themis-sbm-o4-i0p12
 expected_ablation='--ablation-bm dt\ dt-spill\ dt-bandwidth-aware\ dt-proactive'
 expected_ablation+='\ bbm\ bbm-reactive\ bbm-pushout\ bbm-bandwidth-agnostic'
 grep -Fq -- "$expected_ablation" "$default_output"
-grep -Fq -- '--themis-varients-bm themis\ themis-sbm-o8-i1' "$default_output"
+grep -Fq -- '--themis-varients-bm themis\ themis-sbm-o16-i1' "$default_output"
 grep -Fq -- '--loads 20\ 30\ 40\ 50\ 60\ 70\ 80\ 90' "$default_output"
 grep -Fq -- '--enable-baseline --enable-ablation' "$default_output"
 if grep -Fq -- '--enable-themis-varients' "$default_output"; then

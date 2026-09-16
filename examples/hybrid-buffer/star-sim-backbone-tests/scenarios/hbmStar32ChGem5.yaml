@@ -1,0 +1,57 @@
+Frontend:
+  impl: ReadWritePacket
+  num_expected_insts: 10000000
+  Translation:
+    impl: NoTranslation
+    max_addr: 4294967296
+
+MemorySystem:
+  impl: HBMSystem
+  clock_ratio: 1
+  DRAM:
+    impl: HBM
+    org:
+      preset: HBM_2Gb
+      channel: 32
+    timing:
+      # gem5 HBM_2000_4H_1x64: original ns / 1 ns => cycles.
+      # Retain those cycle counts at the original 1 ns/CK.
+      rate: 2000
+      nBL: 2
+      nCL: 18
+      nRCDRD: 12
+      nRCDWR: 6
+      nRP: 14
+      nRAS: 28
+      nRC: 42  # Derived from nRAS + nRP.
+      nWR: 14
+      nRTPS: 5
+      nRTPL: 5
+      nCWL: 7
+      nCCDS: 2  # Derived from burst occupancy.
+      nCCDL: 3
+      nRRDS: 4
+      nRRDL: 6
+      nWTRS: 4
+      nWTRL: 9
+      # Direct mapping of documented tRTW; Ramulator enforces RD-to-WR
+      # command spacing. This does not reproduce gem5 controller semantics.
+      nRTW: 18
+      nFAW: 16
+      nRFC: 220
+      nREFI: 3900
+      # Not specified in the gem5 table: retain HBM_2Gbps values.
+      # HBMRefresh uses all-bank refresh; these single-bank values are unused.
+      nRFCSB: 160
+      nREFISB: 160
+      nRREFD: 8
+      # XP/XS/CS/AAD have no separate timing fields in this HBM implementation.
+  Controller:
+    impl: HBMController
+    Scheduler:
+      impl: FRFCFS
+    RefreshManager:
+      impl: HBMRefresh
+    plugins:
+  AddrMapper:
+    impl: RoBaCoBg

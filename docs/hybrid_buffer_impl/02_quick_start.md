@@ -32,8 +32,12 @@
 一个更接近真实实验的入口是 `examples/hybrid-buffer/star-sim-basic-tests/star-sim-basic-01.cc`：
 
 ```bash
-./ns3 run "star-sim-basic-01 --bm=dt"
+./ns3 run star-sim-basic-01 -- --SelfTest=0 --bm=dt
 ```
+
+`star-sim-basic-01` 的源码默认值是 6 个 host、`SimName=star-sim-test-01`、
+`bm=dt`，而 `SelfTest` 默认关闭。上面的 `--` 把参数传给 ns-3 程序本身；批处理脚本
+会另外传入 `--OutputDir` 和对应的拓扑 YAML。
 
 这类程序一般会：
 
@@ -54,8 +58,13 @@
 更完整的多交换机场景入口位于 `examples/hybrid-buffer/leaf-spine-ai-workload/`：
 
 ```bash
-./ns3 run "hybrid-buffer-test-leaf-spine-ai-workload --SelfTest=0 --Workload=alltoallv --bm=dt-sram --NumRounds=1 --StopTimeMs=1000"
+./ns3 run hybrid-buffer-test-leaf-spine-ai-workload -- --SelfTest=0 --Workload=alltoallv --bm=dt-sram --NumRounds=1 --StopTimeMs=1000
 ```
+
+该入口的 `SelfTest` 默认开启，因此运行仿真时必须显式传入 `--SelfTest=0`。源码默认
+使用 `topology400GLeafSpine8x16x8.yaml`、`alltoallv`、`NumRounds=1`、150 MiB
+逻辑消息和 1000 ms 停止时间；`EnableTracing` 与详细 drop tracing 默认关闭，但
+RDMA FCT、AI JCT 和 switch summary 仍会生成。
 
 这个入口会额外处理：
 
@@ -70,6 +79,12 @@
 ./run-leaf-spine-ai-workload-8x16x8-400g.sh
 ./run-leaf-spine-ai-workload-16x8x16-400g.sh
 ```
+
+两个脚本默认只运行 `dt-sram`，默认 group mode 均为
+`leaf-balanced16 leaf-balanced32 leaf-balanced64 leaf-balanced128`，结果写入
+`results/leaf-spine-ai-workload/<topology>/`。单交换机脚本默认运行三个
+`star-sim-basic-*` 程序，结果写入 `results/star-sim-basic/`；`run-motivation.sh`
+默认运行四个 motivation 程序，结果写入 `results/star-sim-motivation/`。
 
 ## 5. 常用目录
 

@@ -18,6 +18,7 @@
  */
 
 #include "../helper/star-sim-helper.h"
+#include "../helper/topology-config.h"
 
 #include "ns3/applications-module.h"
 #include "ns3/core-module.h"
@@ -94,46 +95,44 @@ main(int argc, char* argv[])
     Time::SetResolution(Time::PS);
 
     // config router
-    uint32_t nHost = 32;
+    uint32_t nHost = 0;
     std::string simName = "star-sim-test-04";
     std::string bm = "DT";
     std::string outputDir;
+    std::string topologyYaml =
+        "examples/hybrid-buffer/star-sim-motivation-tests/scenarios/"
+        "topologyMotivation01.yaml";
     bool selfTest = false;
 
     CommandLine cmd(__FILE__);
-    cmd.AddValue("SelfTest", "Run local script self-tests only.", selfTest);
+    cmd.AddValue("SelfTest",
+                 "Validate scenario configuration without running the simulation.",
+                 selfTest);
     cmd.AddValue("SimName", "Simulation name used for trace and flow-monitor files.", simName);
-    cmd.AddValue("nHost", "Number of router ports", nHost);
+    cmd.AddValue("nHost", "Optional host count; must match TopologyYaml", nHost);
     cmd.AddValue("bm", "Type of buffer management scheme", bm);
     cmd.AddValue("OutputDir", "Directory for generated trace outputs.", outputDir);
+    cmd.AddValue("TopologyYaml", "Topology/links/TrafficManager YAML file.", topologyYaml);
 
     cmd.Parse(argc, argv);
 
-    if (selfTest)
-    {
-        return 0;
-    }
+    const auto topologyConfig = hb::LoadTopologyYaml(topologyYaml);
+    NS_ABORT_MSG_IF(nHost != 0 && nHost != topologyConfig.topology.numHosts,
+                    "nHost conflicts with TopologyYaml; use a different topology YAML");
+    NS_ABORT_MSG_IF(topologyConfig.topology.numHosts < 16,
+                    "This scenario requires at least 16 hosts");
+    NS_ABORT_MSG_IF(topologyConfig.starTrafficManager.nTrafficClass < 8,
+                    "This scenario requires traffic class 7");
 
-    // config topo
-    DataRate recvLinkCapacity = DataRate("100Gbps");
-    DataRate sendLinkCapacity = DataRate("100Gbps");
-    Time linkDelay = MicroSeconds(1);
     Time measureWindow = MicroSeconds(1);
 
-    // config flow
-    std::string burstOnTime200G = "ns3::ConstantRandomVariable[Constant=0.000060]";
-    std::string burstOffTime200G = "ns3::ConstantRandomVariable[Constant=0.000060]";
-
-    hb::StarSimHelperTc104 simHelper(simName, MilliSeconds(0), MilliSeconds(10));
+    hb::StarSimHelperTc104 simHelper(simName, MilliSeconds(0), MilliSeconds(1));
     if (!outputDir.empty())
     {
         simHelper.SetOutputDir(outputDir);
     }
 
-    simHelper.ConfigTopology(nHost, recvLinkCapacity, sendLinkCapacity, linkDelay);
-
-    simHelper.SetDramClockPeriod(PicoSeconds(1250)); // 1.25ns
-    simHelper.SetMTU(1000);
+    hb::ApplyStarTopologyConfig(simHelper, topologyConfig);
 
     if (simHelper.ConfigureDtVariant(bm))
     {
@@ -185,7 +184,7 @@ main(int argc, char* argv[])
         // fallback to default router BM config
     }
 
-    // Add flow (4 incast receivers, 4 stable receivers)
+    // Four independent incast groups, each with two 100 Gbps senders to one 100 Gbps receiver.
     uint32_t RecvNode = 8;
     uint32_t incastSendNode = 2;
     uint32_t incastRecvNode = 4;
@@ -199,22 +198,11 @@ main(int argc, char* argv[])
             simHelper.AddFlow(srcId,
                               dstId,
                               MicroSeconds(0),
-                              MicroSeconds(1000),
-                              DataRate("100Gbps"),
-                              0,
-                              burstOnTime200G,
-                              burstOffTime200G);
+                              MicroSeconds(50),
+                              DataRate("100Gbps"));
             std::cout << "add flow from server " << srcId << " to server " << dstId << std::endl;
             srcId++;
         }
-    }
-
-    // stable
-    for (uint32_t dstId = incastRecvNode; dstId < RecvNode; dstId++)
-    {
-        simHelper.AddFlow(srcId, dstId, MicroSeconds(0), MicroSeconds(1000), DataRate("100Gbps"));
-        std::cout << "add flow from server " << srcId << " to server " << dstId << std::endl;
-        srcId++;
     }
 
     std::vector<uint32_t> tracePorts;
@@ -227,7 +215,10 @@ main(int argc, char* argv[])
     // trace
     simHelper.EnableAllTracing(measureWindow);
 
-    simHelper.Run();
+    if (!selfTest)
+    {
+        simHelper.Run();
+    }
 
     return 0;
 }

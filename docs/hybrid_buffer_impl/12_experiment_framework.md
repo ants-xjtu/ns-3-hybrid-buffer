@@ -15,7 +15,16 @@
 
 先看 helper 层的标准生命周期：
 
-![图 12-1：`SimHelper` 生命周期](figures/12-simhelper-lifecycle.png)
+```mermaid
+flowchart LR
+    I["Initialize()<br/>ConfigTopology / ConfigTransport<br/>ConfigRoute / ConfigTraffic"]
+    R["Run() 入口"]
+    S["Setup()<br/>Simulator / topology / routing<br/>queue disc / switch / memory / traffic / tracing"]
+    X["Run() 继续<br/>optional progress → Stop<br/>Simulator::Run"]
+    F["Finish()<br/>EnableDropTracing → drop-stats<br/>EnableFlowMonitor → flow-monitor XML"]
+    D["Simulator::Destroy()"]
+    I --> R --> S --> X --> F --> D
+```
 
 这张图强调的是顺序约束：必须先把 topology、queue disc 和 switch 模型装好，后面的 workload、tracing 和 `Run()` 才有意义。读源码时，如果看到某个阶段依赖前面的对象，这张图就是最短索引。
 
@@ -54,6 +63,10 @@
 - 再有 `TrafficManager`。
 - 最后再挂应用和 tracing。
 
+`SetupSimulator()` 选择联合仿真器，`AttachMemorySystem()` 将已安装的内存实例交给它。
+单交换机和多交换机如何在事件间推进 Ramulator tick，见
+[第 16 章](16_ramulator_ns3_integration.md)。
+
 ### 2.3 `Run()`
 
 `Run()` 做的事情很标准：
@@ -68,13 +81,14 @@
 
 ### 2.4 `Finish()`
 
-`Finish()` 默认会：
+`Finish()` 会：
 
-- 写 drop summary。
-- 如果启用了 flow monitor，则生成：
-  - `flow-monitor-<SimName>.xml`
+- 在 `EnableDropTracing` 打开时写 `drop-stats-<SimName>.csv`。
+- 在 `EnableFlowMonitor` 打开时生成 `flow-monitor-<SimName>.xml`。
 
-因此，flow monitor 输出是在 helper 基类里统一完成的，不需要每个实验自己手写。
+因此，flow monitor 和 drop summary 都是在 helper 基类里统一完成的，不需要每个实验自己
+手写。`SimHelper` 默认打开这两个开关；AI workload 入口显式关闭 flow monitor 和
+详细 drop tracing，所以它不会产生 flow-monitor XML。
 
 ## 3. tracing 与输出目录
 
@@ -85,19 +99,59 @@
 - `hbm/`
 - `port/`
 - `mmu/`
+- `rdma/`
 - `flow-monitor/`
 - `stats/`
 - `drop/`
 
+未匹配的文件名前缀（例如 `tm-stats-*`、`switch-summary-*` 和
+`generated-traffic-flows.csv`）直接写在 `OutputDir` 根目录。AI workload 的
+`rdma-fct-*` 按前缀写入 `rdma/`；JCT 文件只有在显式指定输出路径时才由 helper 处理。
 这解释了为什么很多实验只要设置 `OutputDir`，就能自动得到分门别类的结果树。
 
 ## 4. `StarSimBase`
 
 再看实验 helper 和核心模型层之间的分层关系：
 
-![图 12-2：实验 helper 分层](figures/12-helper-layering.png)
+```mermaid
+flowchart TB
+    subgraph U["实验入口与 workload 描述"]
+        S["StarSimHelper<br/>拓扑 / 流量 / tracing"]
+        L["LeafSpineSimHelper<br/>拓扑 / 流量 / tracing"]
+        A["AiWorkloadHelper<br/>scenario/config / application"]
+    end
+    subgraph M["ns-3 装配层"]
+        SB["StarSimBase"]
+        MN["MultiNodeBase"]
+        H["SimHelper"]
+        T["CreateTopology / QueueDisc / SetupSwitch"]
+        C["CreateTraffic / SetupTracing"]
+    end
+    subgraph C0["核心模型复用"]
+        TM["TrafficManager"]
+        V["VOQ"]
+        B["OnChipBuffer / OffChipBuffer"]
+        P["Admission / Eviction Policy"]
+    end
+    S --> SB --> H
+    L --> MN --> H
+    A --> C
+    H --> T
+    H --> C
+    T --> TM
+    C --> TM
+    TM --> V --> B
+    TM --> P
+```
 
-这张图里上层 helper 负责选拓扑、流量和 tracing，中间层负责把这些选择装配成 ns-3 对象，最底层仍然复用同一套 `TrafficManager`、VOQ 和 buffer 实现。也就是说，实验层是在“复用模型”，不是重新实现 MMU。
+继承关系是 `StarSimHelper -> StarSimBase -> SimHelper`，以及
+`LeafSpineSimHelper -> MultiNodeBase -> SimHelper`。前者是单交换机星型骨架，后者
+提供多节点 simulator 和全局统计装配。
+
+这张图里 `StarSimHelper` / `LeafSpineSimHelper` 负责拓扑、流量和 tracing 的装配，
+`AiWorkloadHelper` 只负责 scenario/config 的解析与 application 安装；中间层负责把这些
+选择装配成 ns-3 对象，最底层仍然复用同一套 `TrafficManager`、VOQ 和 buffer 实现。也
+就是说，实验层是在“复用模型”，不是重新实现 MMU。
 
 `StarSimBase` 是单交换机星型拓扑实验的骨架类。它负责：
 
@@ -118,6 +172,11 @@
 - `TraceOffChipBuffer()`
 - `TracePort()`
 
+`StarSimBase::EnableAllTracing()` 当前打开 DRAM、WCache、SRAM 吞吐量/使用量、VOQ、
+TrafficManager、拥塞 VOQ 和 packet arrival tracing；端口吞吐量、packet read latency、
+DRAM scheduler 以及 egress port tracing 的调用仍被注释，不能把这个函数理解为打开了
+所有 trace source。
+
 ### 4.1 `SetupSwitch()`
 
 根据源码搜索，`StarSimBase::SetupSwitch()` 会创建并安装 `TrafficManager`。这一步是实验层和模型层的主连接点。
@@ -137,6 +196,9 @@
 - `Initialize()`
 
 因此，默认拓扑、transport 和 traffic 参数会在对象构造时就准备好。
+
+`LeafSpineSimHelper` 构造函数也调用 `Initialize()`；两类 helper 都会在真正的
+`Run()`/`Setup()` 之前完成这四项配置。
 
 ### 5.2 `SetupRouterPacketFilterDefault()`
 

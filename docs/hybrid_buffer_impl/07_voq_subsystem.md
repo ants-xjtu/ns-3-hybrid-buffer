@@ -6,6 +6,8 @@
 
 - `src/traffic-control/model/virtual-output-queue.h`
 - `src/traffic-control/model/virtual-output-queue.cc`
+- `src/traffic-control/model/virtual-output-queue-manager.h`
+- `src/traffic-control/model/virtual-output-queue-manager.cc`
 - `src/traffic-control/model/unified-virtual-output-queue.cc`
 - `src/traffic-control/model/hybrid-virtual-output-queue.cc`
 - `src/traffic-control/model/themis-virtual-output-queue.cc`
@@ -35,6 +37,12 @@
 
 - 基类负责统计和通用状态维护。
 - 子类负责具体排队、出队、驱逐行为。
+
+但“基类负责统计”有一个边界：`Enqueue()` 只有在子类 `DoEnqueue()` 返回成功时才更新
+队列统计；`DropBeforeEnqueue()`、`DropBufferedSramItem()` 和
+`DropBufferedDramItem()` 则分别记录到达/丢弃统计。Themis 在 DRAM 队头触发读回时还会利用
+`Dequeue()` 的特殊返回约定：子类可以返回 `true` 但不向 `items` 添加元素，表示端口已经被
+读回请求阻塞，基类因此不会错误地扣减 VOQ 中的包。
 
 这个分层在基类里直接表现为：
 
@@ -83,25 +91,29 @@ eviction policy 不直接搬数据，而是先把 VOQ 置成 `CONGEST`，后续 
 
 - 更新各种统计值。
 - 调用子类的 `DoEnqueue/DoDequeue/DoEvict`。
-- 在 `MoveItemToDram()` 和 `MoveItemToSram()` 中同步 packet `Location` 与 VOQ 自身的 SRAM/DRAM 占用。
+- 在 `MoveItemToDram()` 和 `MoveItemToSram()` 中同步 VOQ 自身的 SRAM/DRAM 占用。
 
 特别是：
 
 - `MoveItemToDram()`
   - 断言 packet 当前在 SRAM。
   - 扣减 VOQ 的 SRAM 统计。
-  - 增加 DRAM 统计。
+  - 如果这是一个新 DRAM bundle，增加 VOQ 的 DRAM bundle 计数并触发 eviction trace。
 - `MoveItemToSram()`
   - 断言 packet 当前在 DRAM。
   - 增加 SRAM 统计。
   - 如有需要扣减 DRAM buffer 占用。
+
+这两个迁移函数不会设置 packet 的 `Location`、bundle id 或 offset；调用者必须在底层 buffer
+操作前后完成这些字段的更新。当前 Themis swap-out 在调用 `MoveItemToDram()` 后显式设置
+`Location::DRAM`，Themis readback 在 `MoveItemToSram()` 后调用 `OnChipBuffer::Write()` 并显式
+恢复 `Location::SRAM`。
 
 这意味着驻留位置的迁移并不是单靠 packet 字段更新完成的，VOQ 自身的统计也必须同步。
 
 例如 `MoveItemToDram()` 的核心逻辑就是：
 
 ```cpp
-item->GetPacket()->SetLocation(Packet::Location::DRAM);
 m_stats.nSramTotalBytes -= item->GetSize();
 m_stats.nSramTotalPackets -= 1;
 m_stats.nSramBufferOccupy -= item->GetPacket()->GetSramBufferOccupy();
@@ -218,29 +230,31 @@ NS_ASSERT_MSG(item->GetPacket()->GetLocation() == Packet::Location::SRAM,
 
 ### 6.3 `DoDequeue()`
 
-`DoDequeue()` 的行为由 VOQ 状态和 DRAM 占用决定。
+`DoDequeue()` 的实际分支只由 VOQ 当前 DRAM 字节数决定；`State` 在这个函数里只用于
+stall trace 文本，不改变选择逻辑。
 
 #### SRAM 出队分支
 
-如果：
-
-- `State == STABLE`
-- `GetNDramTotalBytes() == 0`
-
-那么只从 `PrimaryQueue` 连续取“size <= credit”的 SRAM item。
+如果 `GetNDramTotalBytes() == 0`，就从 `PrimaryQueue` 连续取所有能放进当前 credit 的
+SRAM item。
 
 #### DRAM 出队分支
 
-否则：
+否则（只要 VOQ 仍有 DRAM 字节）：
 
 - 直接从 `SecondaryQueue` 的队首取。
+- 如果队首 item 大于当前 credit，立即返回 `false`，不会消耗 credit。
 - 以 `dramBundleId` 为边界，把属于同一个 bundle 的 item 一次性全部取出。
 
-这个分支不再检查“head size <= credit”，而是用断言保证 credit 足够，这说明 bundle 出队在逻辑上被当作一个更强的原子批次。
+通过队首检查和循环中的断言，bundle 出队要求整批 item 都能由本次 credit 覆盖；循环不
+跨 bundle。
 
 对应代码是：
 
 ```cpp
+if (head->GetSize() > credit) {
+    return false;
+}
 while (head && head->GetPacket()->GetDramBundleId() == dramBundleId) {
     NS_ASSERT_MSG(credit >= head->GetSize(), "HybridVirtualOutputQueue::DoDequeue: credit overflow");
     credit -= head->GetSize();
@@ -255,7 +269,11 @@ while (head && head->GetPacket()->GetDramBundleId() == dramBundleId) {
 
 ![图 7-2：`HybridVirtualOutputQueue` 的 eviction 迁移](figures/07-hybrid-voq-eviction.png)
 
-读图时要注意，这里发生的只是 VOQ 内部的逻辑迁移：item 从 `PrimaryQueue` 弹出后进入 `SecondaryQueue`，同时写上 `WcacheChunckOccupy`。真正的 bundle 分配、SRAM 释放和 DRAM 写请求仍然在 `TrafficManager::PacketEvicted()` 里完成。
+读图时要注意，这里发生的只是 VOQ 内部的选择和排队：item 从 `PrimaryQueue` 弹出后进入
+`SecondaryQueue`，同时写上 `WcacheChunckOccupy`，但 packet 此时仍保持
+`Location::SRAM`。`VirtualOutputQueue::Evict()` 随后扣减 VOQ 的 SRAM 统计并增加一个
+DRAM bundle 计数；真正的 bundle 分配、SRAM 释放、设置 DRAM 位置和 DRAM 写请求仍然在
+`TrafficManager::PacketEvicted()` 里完成。
 
 这是当前普通 eviction 路径里最关键的 VOQ 代码。
 
@@ -276,7 +294,7 @@ while (head && head->GetPacket()->GetDramBundleId() == dramBundleId) {
 因此，VOQ 层的“evict”只是：
 
 - 从 SRAM 子队列移走一批 item。
-- 放入 DRAM 子队列。
+- 把这些仍标记为 SRAM 的 item 放入等待 DRAM 写入的子队列。
 
 真正的 bundle 分配、SRAM 释放、DRAM 写入仍由 `TrafficManager::PacketEvicted()` 完成。
 
@@ -317,7 +335,12 @@ for (auto &item : items) {
 - 如果 head 在 DRAM：
   - 不能直接 dequeue。
   - 调用 `m_headBundleReadRequest(head)`。
-  - 返回这个 callback 的结果。
+  - 返回这个 callback 的结果；成功时是 `true + 空 items`，由上层把它解释为端口阻塞，
+    并不会从队列删除 head。
+
+SRAM head 只有在 `head->GetSize() <= credit` 时才会取出一个 item。DRAM head 的第一次
+成功请求会记录 `m_pendingDramHead` 并增加一次 DRAM unique dequeue 计数；同一个 head 的
+重复调度不会重复计数。
 
 也就是说，Themis VOQ 在 head 指向 DRAM 包时，并不把 item 从队列里弹出，而是先请求 `TrafficManager` 启动 bundle readback。
 
@@ -332,7 +355,7 @@ if (head->GetPacket()->GetLocation() == Packet::Location::SRAM) {
 
 if (head->GetPacket()->GetLocation() == Packet::Location::DRAM) {
     bool blocked = m_headBundleReadRequest(ConstCast<QueueDiscItem>(head));
-    return blocked;
+    return blocked; // true + empty items means port-block sentinel
 }
 ```
 
@@ -340,11 +363,15 @@ if (head->GetPacket()->GetLocation() == Packet::Location::DRAM) {
 
 当前直接返回 `false`。
 
-原因是 Themis 的 swap-out / swap-in 并不复用普通 VOQ 的 `Evict()` 机制，而是由 `TrafficManager` 的额外状态机控制。
+原因是 Themis 的 swap-out / swap-in 并不复用普通 VOQ 的 `Evict()` 机制，而是由
+`TrafficManager` 的额外状态机控制。读回完成后 item 仍在同一个 `PrimaryQueue` 中，
+不会由 `ThemisVirtualOutputQueue::DoEvict()` 搬入第二条队列。
 
 ## 8. `ThemisFifoQueue`
 
-`ThemisVirtualOutputQueue` 默认把 `PrimaryQueue` 配成 `ThemisFifoQueue`。它的价值不在于普通 FIFO 行为，而在于它让 Themis 路径可以更容易表达“head item 触发 bundle 读回”的语义。
+`ThemisVirtualOutputQueue` 默认把 `PrimaryQueue` 配成 `ThemisFifoQueue`。它除了普通 FIFO
+操作外，还提供 `RemoveItem()`，供 rank-aware overflow 处理删除非队首 SRAM/DRAM item；
+队列本身不启动读回，读回仍由 VOQ callback 转给 `TrafficManager`。
 
 ## 9. 小结
 
@@ -355,6 +382,7 @@ if (head->GetPacket()->GetLocation() == Packet::Location::DRAM) {
 - `HybridVirtualOutputQueue`
   - 两条内部队列，适合“先 SRAM，再 eviction 到 DRAM”。
 - `ThemisVirtualOutputQueue`
-  - 一条主队列，但 head 是 DRAM 时不直接 dequeue，而是请求 readback。
+  - 一条 `ThemisFifoQueue` 主队列；SRAM head 只取一个，DRAM head 不直接 dequeue，而是
+    请求 bundle readback，并以 `true + empty items` 阻塞端口。
 
 这也是为什么 `TrafficManagerHelper::Install()` 里必须先根据 `bufferModel` / `bmPolicy` 选对 VOQ 类型。

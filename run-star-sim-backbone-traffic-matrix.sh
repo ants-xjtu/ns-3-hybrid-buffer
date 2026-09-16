@@ -13,10 +13,10 @@ MATRIX_BASE="$REPO_ROOT/examples/hybrid-buffer/star-sim-backbone-tests/traffic-m
 KIND="all"
 BASELINE_BMS="bbm dt occamy pushout themis themis-sbm-o4-i0p125"
 ABLATION_BMS="dt dt-spill dt-bandwidth-aware dt-proactive bbm bbm-reactive bbm-pushout bbm-bandwidth-agnostic"
-THEMIS_VARIENTS_BMS="themis themis-sbm-o8-i1 themis-sbm-o8-i0p5 themis-sbm-o8-i0p25 themis-sbm-o8-i0p125 themis-sbm-o4-i1 themis-sbm-o4-i0p5 themis-sbm-o4-i0p25 themis-sbm-o4-i0p125 themis-sbm-o2-i1 themis-sbm-o2-i0p5 themis-sbm-o2-i0p25 themis-sbm-o2-i0p125"
+THEMIS_VARIENTS_BMS="themis themis-sbm-o16-i1 themis-sbm-o16-i0p5 themis-sbm-o16-i0p25 themis-sbm-o16-i0p125 themis-sbm-o8-i1 themis-sbm-o8-i0p5 themis-sbm-o8-i0p25 themis-sbm-o8-i0p125 themis-sbm-o4-i1 themis-sbm-o4-i0p5 themis-sbm-o4-i0p25 themis-sbm-o4-i0p125 themis-sbm-o2-i1 themis-sbm-o2-i0p5 themis-sbm-o2-i0p25 themis-sbm-o2-i0p125"
 ACTIVE_RUN_GROUP="unified"
 TEST_BMS=""
-BM_PROFILES="dt-sram=dt-2,dt=dt-2,bbm=dt-2,bbm-reactive=dt-2,bbm-pushout=dt-2,bbm-bandwidth-agnostic=dt-2,occamy=dt-8,pushout=dt-2,dt-spill=dt-2,dt-bandwidth-aware=dt-2,dt-proactive=dt-2,themis=dt-2,themis-sbm-o8-i1=dt-2,themis-sbm-o8-i0p5=dt-2,themis-sbm-o8-i0p25=dt-2,themis-sbm-o8-i0p125=dt-2,themis-sbm-o4-i1=dt-2,themis-sbm-o4-i0p5=dt-2,themis-sbm-o4-i0p25=dt-2,themis-sbm-o4-i0p125=dt-2,themis-sbm-o2-i1=dt-2,themis-sbm-o2-i0p5=dt-2,themis-sbm-o2-i0p25=dt-2,themis-sbm-o2-i0p125=dt-2"
+BM_PROFILES="dt-sram=dt-2,dt=dt-2,bbm=dt-2,bbm-reactive=dt-2,bbm-pushout=dt-2,bbm-bandwidth-agnostic=dt-2,occamy=dt-8,pushout=dt-2,dt-spill=dt-2,dt-bandwidth-aware=dt-2,dt-proactive=dt-2,themis=dt-2,themis-sbm-o16-i1=dt-2,themis-sbm-o16-i0p5=dt-2,themis-sbm-o16-i0p25=dt-2,themis-sbm-o16-i0p125=dt-2,themis-sbm-o8-i1=dt-2,themis-sbm-o8-i0p5=dt-2,themis-sbm-o8-i0p25=dt-2,themis-sbm-o8-i0p125=dt-2,themis-sbm-o4-i1=dt-2,themis-sbm-o4-i0p5=dt-2,themis-sbm-o4-i0p25=dt-2,themis-sbm-o4-i0p125=dt-2,themis-sbm-o2-i1=dt-2,themis-sbm-o2-i0p5=dt-2,themis-sbm-o2-i0p25=dt-2,themis-sbm-o2-i0p125=dt-2"
 LOADS="30 40 50 60 70 80 90"
 PORT_RATE_GBPS="100"
 PORT_COUNT="0"
@@ -428,7 +428,7 @@ esac
 
 is_themis_variant() {
   case "$1" in
-    themis-sbm-o8-i1|themis-sbm-o8-i0p5|themis-sbm-o8-i0p25|themis-sbm-o8-i0p125|themis-sbm-o4-i1|themis-sbm-o4-i0p5|themis-sbm-o4-i0p25|themis-sbm-o4-i0p125|themis-sbm-o2-i1|themis-sbm-o2-i0p5|themis-sbm-o2-i0p25|themis-sbm-o2-i0p125)
+    themis-sbm-o16-i1|themis-sbm-o16-i0p5|themis-sbm-o16-i0p25|themis-sbm-o16-i0p125|themis-sbm-o8-i1|themis-sbm-o8-i0p5|themis-sbm-o8-i0p25|themis-sbm-o8-i0p125|themis-sbm-o4-i1|themis-sbm-o4-i0p5|themis-sbm-o4-i0p25|themis-sbm-o4-i0p125|themis-sbm-o2-i1|themis-sbm-o2-i0p5|themis-sbm-o2-i0p25|themis-sbm-o2-i0p125)
       return 0
       ;;
     *)

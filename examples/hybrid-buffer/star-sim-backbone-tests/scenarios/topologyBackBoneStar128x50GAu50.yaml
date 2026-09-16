@@ -1,0 +1,35 @@
+# Star topology with 128 hosts connected to one switch at 50 Gbps per host.
+Topology:
+  type: star
+  numHosts: 128
+
+# Symmetric 50 Gbps host/switch links with 1 us propagation delay.
+Links:
+  hostToSwitchRate: 50Gbps
+  switchToHostRate: 50Gbps
+  delayUs: 1
+  mtu: 1024
+
+TrafficManager:
+  nTrafficClass: 8
+  # Shared SRAM: 512-byte cells * 65,536 cells = 32 MiB.
+  sramBufferSize: 512
+  sramBufferNum: 65536
+  # Shared DRAM: 16 KiB chunks * 524,288 chunks = 8 GiB.
+  dramBufferNum: 524288
+  dramBufferSize: 16384
+  # Each channel transfers one 32-byte burst over two clock cycles.
+  dramAtomicOpsize: 32
+  # 32 HBM channels; 1000 ps = 1 ns per clock, corresponding to a 1 GHz clock.
+  dramChannelNum: 32
+  # Ideal peak bandwidth: 32 channels * 32 B / (2 clocks * 1 ns/clock) = 512 GB/s
+  # (0.512 TB/s or 4.096 Tb/s), before DRAM timing, refresh, and controller overhead.
+  dramClockPeriodPs: 1000
+  dramConfigPath: hbmStar32ChAu50.yaml
+  # Write cache: 512-byte chunks * 2,048 chunks = 1 MiB.
+  wcacheChunkSize: 512
+  wcacheChunkNum: 2048
+  # Per-egress queue capacity: 16 KiB.
+  egressBufferSize: 16384
+  # Per-VOQ capacity limit: 64,000,000 bytes.
+  maxVOQSize: 64000000

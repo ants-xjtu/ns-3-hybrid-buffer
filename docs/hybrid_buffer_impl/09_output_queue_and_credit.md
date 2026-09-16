@@ -7,7 +7,10 @@
 - `src/traffic-control/model/output-queue-manager.h`
 - `src/traffic-control/model/output-queue-manager.cc`
 - `src/traffic-control/model/output-queue-disc.h`
+- `src/traffic-control/model/output-queue-disc.cc`
 - `src/traffic-control/model/credit-scheduler.h`
+- `src/traffic-control/model/credit-scheduler.cc`
+- `src/traffic-control/model/traffic-manager.cc`
 
 ## 2. `OutputQueueManager` 的角色
 
@@ -28,6 +31,10 @@
 - `m_creditSize`
 - `m_egressBufferSize`
 - `m_stats.egressBufferOccupy`
+
+`OutputQueueManager` 只维护端口侧的 root `QueueDisc` 和 egress 记账；它不判断 packet 是否
+已经从 SRAM/DRAM 读回。这个判断由 `OutputQueueDisc::DoDequeue()` 根据
+`Packet::GetTmReadComplete()` 完成。
 
 ## 3. 初始化与 trace 连接
 
@@ -56,7 +63,10 @@ m_queueDisc->TraceConnectWithoutContext(
 2. 断言 enqueue 成功。
 3. 调用 `m_queueDisc->Run()`。
 
-这个函数本身不读 SRAM/DRAM。它只是把已经被 `TrafficManager` 选中的 item 放到端口根 queue disc 里，等待真实数据回读完成后继续发。
+这个函数本身不读 SRAM/DRAM。它只是把已经被 `TrafficManager` 选中的 item 放到端口根
+queue disc 里，等待真实数据回读完成后继续发。`OutputQueueDisc::DoEnqueue()` 会先检查
+root queue 的最大字节数；失败时会 drop，`OutputQueueManager::Enqueue()` 当前通过断言把
+该失败视为错误。
 
 核心逻辑只有：
 
@@ -66,13 +76,19 @@ NS_ASSERT_MSG(success, "OutputQueueManager::Enqueue: oq enqueue failed");
 m_queueDisc->Run();
 ```
 
+`OutputQueueDisc::DoDequeue()` 对队首还有一层门控：`TmReadComplete == false` 时返回
+`nullptr`，所以 `QueueDisc::Run()` 不会把尚未完成底层读取的 item 发送到 NetDevice。底层
+读取完成后，`TrafficManager::ReadComplete()` 再调用 `OutputQueueManager::Run()`。
+
 ## 5. credit 发放
 
 credit 机制本身最好配合一张闭环图来看：
 
 ![图 9-1：端口 credit 闭环](figures/09-credit-loop.png)
 
-读图时可以把它理解成一个 pull loop：端口 dequeue 释放 egress buffer，`OutputQueueManager` 立刻发新 credit，`TrafficManager` 再用该 credit 去 scheduler 中拉取下一批 VOQ item，而不是由 VOQ 主动往端口推数据。
+读图时可以把它理解成一个 pull loop：端口 dequeue 释放 egress buffer，`OutputQueueManager`
+在随后事件中发新 credit，`TrafficManager` 再用该 credit 去 scheduler 中拉取下一批 VOQ
+item，而不是由 VOQ 主动往端口推数据。
 
 ### 5.1 `CreditGrant()`
 
@@ -95,6 +111,11 @@ credit 机制本身最好配合一张闭环图来看：
 - 真正消费了多少，由 `TrafficManager::CreditReceived()` 里的 scheduler 决定。
 - 如果没用完，对应容量会立即退回。
 
+`creditRemain` 通过引用传入 `TrafficManager::CreditReceived()`。Themis 端口已经被
+readback block 时，`CreditReceived()` 直接返回；Themis VOQ 也可能返回 `true + empty
+items` 作为读回阻塞 sentinel。这两种情况都不会消费 credit，随后未使用的容量会被
+`CreditGrant()` 退回。
+
 关键代码是：
 
 ```cpp
@@ -106,7 +127,9 @@ if (!m_sendCredit.IsNull() && GetEgressBufferRemain() >= m_creditSize) {
 }
 ```
 
-`creditRemain` 用引用回传，所以 scheduler 可以把未消耗掉的 credit 退回来。
+`creditRemain` 用引用回传，所以 scheduler 可以把未消耗掉的 credit 退回来；真正选出的
+item 占用的 credit 会留在 `egressBufferOccupy` 中，直到 queue disc 的 `Dequeue` trace
+再按 item size 释放。
 
 ### 5.2 `CreditRequest()`
 
@@ -123,7 +146,7 @@ if (!m_sendCredit.IsNull() && GetEgressBufferRemain() >= m_creditSize) {
 1. `m_stats.egressBufferOccupy -= item->GetSize()`
 2. `Simulator::ScheduleNow(&OutputQueueManager::CreditGrant, this)`
 
-因此，端口每送走一个 item，都会立刻尝试再发一轮 credit。
+因此，端口每送走一个 item，都会通过 `ScheduleNow()` 在当前事件之后尝试再发一轮 credit。
 
 闭环在源码里就是：
 
@@ -136,7 +159,7 @@ Simulator::ScheduleNow(&OutputQueueManager::CreditGrant, this);
 
 - dequeue 一个 item
 - 释放一部分 egress buffer
-- 立刻发新 credit
+- 在下一事件中发新 credit
 - 再从 VOQ 拉下一批
 
 ## 7. `TrafficManager` 如何消费 credit
@@ -150,6 +173,10 @@ Simulator::ScheduleNow(&OutputQueueManager::CreditGrant, this);
 1. 找到该端口的 credit scheduler。
 2. 调用 `Schedule(credit, items)`。
 3. 选出一批 item 交给 `PacketDequeued(items)`。
+
+TrafficManagerHelper 当前为每个端口建立一个 `LeafNode`，以 `SP` 顺序遍历该端口的各
+traffic class VOQ。`LeafNode` 调用 VOQ 的 public `Dequeue()`；VOQ 的 concrete class 再按
+SRAM、DRAM bundle 或 Themis head-readback 语义返回结果。
 
 所以 credit 机制的职责分工是：
 
@@ -178,6 +205,10 @@ if (ok && !items.empty()) {
 2. egress buffer 释放。
 3. `OutputQueueManager` 发出新的 credit。
 4. credit scheduler 再去拉 VOQ。
+
+如果 queue disc 队首已经进入 egress queue 但 `TmReadComplete` 仍为 false，本次 `Run()` 会
+停在该队首；底层 callback 把 packet 标为可发送后，`TrafficManager::ReadComplete()` 会
+再次调用 `Run()`。其他事件仍可能独立触发新的 credit 请求。
 
 这也是为什么端口侧代码和 VOQ 代码要被分开：
 

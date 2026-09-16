@@ -54,12 +54,12 @@ class PlotRelativeUdpDropSummaryTest(unittest.TestCase):
             plot_args = module.get_bm_plot_args(bm)
             self.assertIn("color", plot_args)
             self.assertIn("marker", plot_args)
-        sweep_args = module.get_bm_plot_args("themis-sbm-o4-i0p5")
+        sweep_args = module.get_bm_plot_args("themis-sbm-o16-i0p5")
         self.assertIn("color", sweep_args)
         self.assertIn("marker", sweep_args)
         self.assertNotEqual(
             module.get_bm_plot_args("themis")["marker"],
-            module.get_bm_plot_args("themis-sbm-o4-i0p5")["marker"],
+            module.get_bm_plot_args("themis-sbm-o16-i0p5")["marker"],
         )
         themis_color = module.get_bm_plot_args("themis")["color"]
         sweep_colors = {
@@ -75,6 +75,10 @@ class PlotRelativeUdpDropSummaryTest(unittest.TestCase):
         self.assertEqual(
             list(module.THEMIS_SWEEP_CASES),
             [
+                "themis-sbm-o16-i1",
+                "themis-sbm-o16-i0p5",
+                "themis-sbm-o16-i0p25",
+                "themis-sbm-o16-i0p125",
                 "themis-sbm-o8-i1",
                 "themis-sbm-o8-i0p5",
                 "themis-sbm-o8-i0p25",
@@ -106,7 +110,7 @@ class PlotRelativeUdpDropSummaryTest(unittest.TestCase):
         self.assertEqual(module.bm_filter_for_group(None, "ablation"), list(module.ABLATION_BMS))
         variants = module.bm_filter_for_group(None, "themis-varients")
         self.assertEqual(variants, list(module.THEMIS_VARIANT_BMS))
-        self.assertEqual(len(variants), 13)
+        self.assertEqual(len(variants), 17)
         self.assertIn("themis", variants)
         self.assertEqual(
             module.bm_filter_for_group(

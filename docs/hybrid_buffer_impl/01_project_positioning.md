@@ -9,7 +9,7 @@
 - 片上 `SRAM` 缓冲。
 - 片外 `DRAM/HBM` 缓冲。
 - 写入 DRAM 前的 `WCache`。
-- 按输出端口和 traffic class 组织的 `VOQ`。
+- 按输出端口和 traffic class 组织的 `VOQ`，包括 unified、hybrid 和 THEMIS 专用实现。
 - 基于端口 egress buffer 的 credit 拉式出队。
 - 一组 admission / eviction 策略对象。
 
@@ -22,6 +22,8 @@
 - 论文层面的完整算法复述。
 
 如果你要看 `SBM_BBQ2` 那条实现分支，应直接阅读 `docs/themis_impl/`。
+当前主线的 `themis-sbm-o…-i…` 则是 `TrafficManagerConfig::ThemisVariant::PORTWISE`
+变体，属于本组文档范围；它不是旧的 `SBM/BBQ/BBQ2` 代码线。
 
 ## 3. 如何阅读
 

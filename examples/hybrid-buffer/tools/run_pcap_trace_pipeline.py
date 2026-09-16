@@ -34,6 +34,10 @@ SPLIT_SCRIPT = REPO_ROOT / "scripts" / "split-stats.py"
 # Keep the exact pairs here so both the command builder and the summary stages
 # use a stable, human-readable name without relying on floating-point parsing.
 THEMIS_SWEEP_CASES = {
+    "themis-sbm-o16-i1": (16.0, 1.0),
+    "themis-sbm-o16-i0p5": (16.0, 0.5),
+    "themis-sbm-o16-i0p25": (16.0, 0.25),
+    "themis-sbm-o16-i0p125": (16.0, 0.125),
     "themis-sbm-o8-i1": (8.0, 1.0),
     "themis-sbm-o8-i0p5": (8.0, 0.5),
     "themis-sbm-o8-i0p25": (8.0, 0.25),

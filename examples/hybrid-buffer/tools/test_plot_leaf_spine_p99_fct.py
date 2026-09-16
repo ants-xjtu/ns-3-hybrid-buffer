@@ -244,10 +244,14 @@ class PlotLeafSpineP99FctTest(unittest.TestCase):
     def test_themis_sweep_cases_and_fixed_out_groups_match_backbone(self):
         module = load_script_module()
 
-        self.assertEqual(len(module.THEMIS_SWEEP_CASE_ORDER), 12)
+        self.assertEqual(len(module.THEMIS_SWEEP_CASE_ORDER), 16)
         self.assertEqual(
             module.THEMIS_SWEEP_CASE_ORDER,
             (
+                "themis-sbm-o16-i1",
+                "themis-sbm-o16-i0p5",
+                "themis-sbm-o16-i0p25",
+                "themis-sbm-o16-i0p125",
                 "themis-sbm-o8-i1",
                 "themis-sbm-o8-i0p5",
                 "themis-sbm-o8-i0p25",
@@ -265,6 +269,12 @@ class PlotLeafSpineP99FctTest(unittest.TestCase):
         self.assertEqual(
             module.THEMIS_SWEEP_GROUPS,
             {
+                "fixed-out-o16": (
+                    "themis-sbm-o16-i1",
+                    "themis-sbm-o16-i0p5",
+                    "themis-sbm-o16-i0p25",
+                    "themis-sbm-o16-i0p125",
+                ),
                 "fixed-out-o8": (
                     "themis-sbm-o8-i1",
                     "themis-sbm-o8-i0p5",

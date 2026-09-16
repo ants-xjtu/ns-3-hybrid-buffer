@@ -24,7 +24,7 @@ class SummarizeRelativeUdpFlowMonitorTest(unittest.TestCase):
     def test_bm_filter_accepts_only_canonical_themis_sbm_names(self):
         module = load_script_module()
 
-        canonical = "themis-sbm-o4-i0p125"
+        canonical = "themis-sbm-o16-i0p125"
         self.assertEqual(module.parse_bm_filter(canonical), [canonical])
         for legacy in ("themis-portwise", "pw-o4-i0p125"):
             with self.subTest(legacy=legacy):

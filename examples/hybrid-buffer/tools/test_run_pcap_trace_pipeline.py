@@ -93,12 +93,21 @@ class RunPcapTracePipelineTest(unittest.TestCase):
     def test_themis_variants_pass_parameterized_bm_names(self):
         module = load_script_module()
 
-        self.assertEqual(len(module.THEMIS_SWEEP_CASES), 12)
+        self.assertEqual(len(module.THEMIS_SWEEP_CASES), 16)
+        self.assertEqual(
+            tuple(module.THEMIS_SWEEP_CASES)[:4],
+            (
+                "themis-sbm-o16-i1",
+                "themis-sbm-o16-i0p5",
+                "themis-sbm-o16-i0p25",
+                "themis-sbm-o16-i0p125",
+            ),
+        )
         self.assertEqual(
             module.THEMIS_VARIANTS_BMS,
             ("themis", *module.THEMIS_SWEEP_CASES),
         )
-        self.assertEqual(len(module.THEMIS_VARIANTS_BMS), 13)
+        self.assertEqual(len(module.THEMIS_VARIANTS_BMS), 17)
         self.assertEqual(
             module.BASELINE_BMS,
             (

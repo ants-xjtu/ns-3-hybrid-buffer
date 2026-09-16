@@ -24,8 +24,8 @@ HASH_TIME_SLICE_US="0"
 ABLATION_BMS="dt dt-spill dt-bandwidth-aware dt-proactive bbm bbm-reactive bbm-pushout bbm-bandwidth-agnostic"
 # Ordinary Themis is the reference case. The parameterized result labels
 # identify the Themis SBM family and its exact DT swap-out/swap-in alpha pair.
-THEMIS_VARIENTS_BMS="themis themis-sbm-o8-i1 themis-sbm-o8-i0p5 themis-sbm-o8-i0p25 themis-sbm-o8-i0p125 themis-sbm-o4-i1 themis-sbm-o4-i0p5 themis-sbm-o4-i0p25 themis-sbm-o4-i0p125 themis-sbm-o2-i1 themis-sbm-o2-i0p5 themis-sbm-o2-i0p25 themis-sbm-o2-i0p125"
-BM_PROFILES="dt-sram=dt-2,dt=dt-2,bbm=dt-2,bbm-reactive=dt-2,bbm-pushout=dt-2,bbm-bandwidth-agnostic=dt-2,occamy=dt-8,pushout=dt-2,dt-spill=dt-2,dt-bandwidth-aware=dt-2,dt-proactive=dt-2,themis=dt-2,themis-sbm-o8-i1=dt-2,themis-sbm-o8-i0p5=dt-2,themis-sbm-o8-i0p25=dt-2,themis-sbm-o8-i0p125=dt-2,themis-sbm-o4-i1=dt-2,themis-sbm-o4-i0p5=dt-2,themis-sbm-o4-i0p25=dt-2,themis-sbm-o4-i0p125=dt-2,themis-sbm-o2-i1=dt-2,themis-sbm-o2-i0p5=dt-2,themis-sbm-o2-i0p25=dt-2,themis-sbm-o2-i0p125=dt-2"
+THEMIS_VARIENTS_BMS="themis themis-sbm-o16-i1 themis-sbm-o16-i0p5 themis-sbm-o16-i0p25 themis-sbm-o16-i0p125 themis-sbm-o8-i1 themis-sbm-o8-i0p5 themis-sbm-o8-i0p25 themis-sbm-o8-i0p125 themis-sbm-o4-i1 themis-sbm-o4-i0p5 themis-sbm-o4-i0p25 themis-sbm-o4-i0p125 themis-sbm-o2-i1 themis-sbm-o2-i0p5 themis-sbm-o2-i0p25 themis-sbm-o2-i0p125"
+BM_PROFILES="dt-sram=dt-2,dt=dt-2,bbm=dt-2,bbm-reactive=dt-2,bbm-pushout=dt-2,bbm-bandwidth-agnostic=dt-2,occamy=dt-8,pushout=dt-2,dt-spill=dt-2,dt-bandwidth-aware=dt-2,dt-proactive=dt-2,themis=dt-2,themis-sbm-o16-i1=dt-2,themis-sbm-o16-i0p5=dt-2,themis-sbm-o16-i0p25=dt-2,themis-sbm-o16-i0p125=dt-2,themis-sbm-o8-i1=dt-2,themis-sbm-o8-i0p5=dt-2,themis-sbm-o8-i0p25=dt-2,themis-sbm-o8-i0p125=dt-2,themis-sbm-o4-i1=dt-2,themis-sbm-o4-i0p5=dt-2,themis-sbm-o4-i0p25=dt-2,themis-sbm-o4-i0p125=dt-2,themis-sbm-o2-i1=dt-2,themis-sbm-o2-i0p5=dt-2,themis-sbm-o2-i0p25=dt-2,themis-sbm-o2-i0p125=dt-2"
 LINK_GBPS="100"
 START_LOAD_PERCENT="20"
 END_LOAD_PERCENT="90"
@@ -161,7 +161,7 @@ validate_profile() {
 
 is_themis_sweep_case() {
   case "$1" in
-    themis-sbm-o8-i1|themis-sbm-o8-i0p5|themis-sbm-o8-i0p25|themis-sbm-o8-i0p125|themis-sbm-o4-i1|themis-sbm-o4-i0p5|themis-sbm-o4-i0p25|themis-sbm-o4-i0p125|themis-sbm-o2-i1|themis-sbm-o2-i0p5|themis-sbm-o2-i0p25|themis-sbm-o2-i0p125)
+    themis-sbm-o16-i1|themis-sbm-o16-i0p5|themis-sbm-o16-i0p25|themis-sbm-o16-i0p125|themis-sbm-o8-i1|themis-sbm-o8-i0p5|themis-sbm-o8-i0p25|themis-sbm-o8-i0p125|themis-sbm-o4-i1|themis-sbm-o4-i0p5|themis-sbm-o4-i0p25|themis-sbm-o4-i0p125|themis-sbm-o2-i1|themis-sbm-o2-i0p5|themis-sbm-o2-i0p25|themis-sbm-o2-i0p125)
       return 0
       ;;
     *)

@@ -114,6 +114,9 @@ class PlotTrafficMatrixSummaryTest(unittest.TestCase):
         self.assertEqual(
             module.parse_bm_filter("themis-sbm-o4-i0p125"), ["themis-sbm-o4-i0p125"]
         )
+        self.assertEqual(
+            module.parse_bm_filter("themis-sbm-o16-i0p125"), ["themis-sbm-o16-i0p125"]
+        )
         self.assertNotEqual(
             module.get_bm_plot_args("themis")["marker"],
             module.get_bm_plot_args("themis-sbm-o4-i0p125")["marker"],

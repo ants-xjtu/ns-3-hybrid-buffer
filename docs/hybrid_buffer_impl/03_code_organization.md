@@ -17,12 +17,17 @@
 - `off-chip-buffer.*`
 - `dram-bundle.*`
 - `virtual-output-queue*`
+- `unified-virtual-output-queue.*`
+- `hybrid-virtual-output-queue.*`
+- `themis-virtual-output-queue.*`、`themis-fifo-queue.*`
 - `output-queue-manager.*`
 - `output-queue-disc.*`
 - `credit-scheduler.*`
 - `dram-scheduler.*`
-- `admission-control*`
-- `eviction-control*`
+- `admission-control.*` 以及各策略的 `*-admission-control.*`
+- `eviction-control.*` 以及各策略的 `*-eviction-control.*`
+- `proactive-eviction-threshold.*`
+- `pifo-queue.*`
 
 这说明 hybrid-buffer 在工程里不是一个外置插件，而是 `traffic-control` 的一组扩展类型。
 
@@ -44,11 +49,14 @@
 
 - `sim-helper.*`
 - `star-sim-base.*`
+- `multi-node-base.*`
 - `star-sim-helper.*`
 - `matrix-star-sim-helper.*`
 - `leaf-spine-sim-helper.*`
 - `ai-workload-star-sim-helper.*`
-- `topology-config.*`
+- `relative-port-udp-star-sim-helper.*`、`fullmesh-star-sim-helper.*`
+- `star-sim-cdf-helper.*` 及 symmetric/asymmetric 派生 helper
+- `topology-config.*`、`topology-star-config.cc`、`topology-leaf-spine-config.cc`
 
 这些 helper 的共同特点是：
 
@@ -67,6 +75,9 @@
 - `ai-workload-helper.*`
 - `ai-workload-scheduler.*`
 - `ai-workload-generator.*`
+- `ai-workload-tracker.*`
+- `relative-port-traffic-loader.*`
+- `fullmesh-application.*`、`fullmesh-helper.*`
 
 这里的对象不是 MMU/VOQ/buffer 的实现，而是实验输入的展开器。
 

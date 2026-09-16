@@ -144,7 +144,7 @@ include(FetchContent)
 # 1. 定义如何获取 Ramulator
 FetchContent_Declare(
   ramulator
-  GIT_REPOSITORY git@github.com:NetPerf-XJTU/ns-3-ramuator.git
+  GIT_REPOSITORY git@github.com:NetPerf-XJTU/ns-3-ramulator.git
   GIT_TAG        main  # 或者指定特定的 Commit ID
   SOURCE_DIR     ${PROJECT_SOURCE_DIR}/third-party/ramulator # 下载到此目录
 )

@@ -149,7 +149,7 @@ class TrafficMatrixSummaryOutputsTest(unittest.TestCase):
             data_root = root / "data"
             selected = tuple(
                 f"themis-sbm-o{swap_out}-i{swap_in}"
-                for swap_out in (8, 4, 2)
+                for swap_out in (16, 8, 4, 2)
                 for swap_in in ("1", "0p5", "0p25", "0p125")
             ) + ("themis",)
             loads = tuple(f"100G-{load}%" for load in (20, 30, 40, 50, 60, 70, 80, 90))

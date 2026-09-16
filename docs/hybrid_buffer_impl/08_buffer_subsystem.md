@@ -9,13 +9,18 @@
 - `src/traffic-control/model/off-chip-buffer.h`
 - `src/traffic-control/model/off-chip-buffer.cc`
 - `src/traffic-control/model/dram-bundle.h`
+- `src/traffic-control/model/dram-bundle.cc`
 - `src/traffic-control/model/dram-scheduler.h`
+- `src/traffic-control/model/dram-scheduler.cc`
 
 先看整体数据流，再往下读单个类会更容易：
 
 ![图 8-1：SRAM / WCache / DRAM 数据流](figures/08-buffer-dataflow.png)
 
 这张图把 buffer 子系统拆成两条路径：左边是简单的 `OnChipBuffer` SRAM 读写闭环，右边是 `OffChipBuffer -> DramBundle -> DramRequestScheduler -> MemorySystem` 的异步 off-chip 路径。蓝色箭头偏控制关系，绿色块表示数据真正驻留的位置。
+
+`MemorySystem` 如何驱动 Ramulator、tick 如何与 ns-3 事件交错，以及各层调度算法，
+详见 [第 16 章](16_ramulator_ns3_integration.md)。本章侧重 buffer 和 bundle 的生命周期。
 
 ## 2. `OnChipBuffer`
 
@@ -27,6 +32,9 @@
 - `Read(item, bool toPort = true)`
 - 容量、已分配数量查询
 - read complete callback
+
+`SramBufferOccupy` 由上游根据 packet size 预先计算，`OnChipBuffer` 只校验并累计这个
+chunk 数；它不负责 admission，也不负责把 packet 放进 VOQ。
 
 ### 2.2 `Write()`
 
@@ -53,6 +61,8 @@ m_traceSramBufferWriteDone(bufferOccupy * bufferSize);
 `Read(item, toPort)` 的职责是：
 
 - 释放对应的 SRAM buffer 占用。
+- 无论 `toPort` 是否为 `true`，都把 packet 的 `Location` 设为 `NOTINBUFFER` 并清零
+  `SramBufferOccupy`。
 - 触发 read done trace。
 - 如果注册了 read complete callback，则回调上层。
 
@@ -61,6 +71,9 @@ m_traceSramBufferWriteDone(bufferOccupy * bufferSize);
 - `m_onChipBuffer->Read(item, false)`
 
 也就是说，这里释放的是 SRAM 占用，而不是把 item 送到端口。
+
+`toPort == false` 只抑制 read-complete callback；它不会保留 SRAM location。普通 eviction
+随后由 `OffChipBuffer::Write()` 把同一个 packet 改成 `Location::DRAM`。
 
 这在源码里体现得很直接：
 
@@ -111,6 +124,10 @@ if (!m_readComplete.IsNull() && toPort) {
    - `Rank = packet->GetRank()`
 6. 最后把请求压进 `m_scheduler->EnqueueReq(req)`。
 
+每个 chunk batch 的最后一个 request 都带有 `MarkLastChunck()` 标记，以便 scheduler 的
+request 计数按 packet 统计。WCache allocation 和 packet location 的更新在请求入 scheduler 前完成，并不等待
+DRAM 写完成。
+
 这里最重要的语义是：
 
 - packet 在逻辑上已经变成 `Location::DRAM`。
@@ -133,7 +150,8 @@ for (uint32_t i = 0; i < wcacheChunckOccupy; i++) {
 
 ### 3.3 `Read(item)`
 
-`Read()` 与 `Write()` 类似，也是按 chunk 为单位构造一组 `DramRequest::READ` 并压给 scheduler。
+`Read()` 与 `Write()` 类似，也是按 chunk 为单位构造一组 `DramRequest::READ` 并压给 scheduler，
+但不会重新分配 WCache，也不会在这里修改 packet location。
 
 它不直接返回 item，而是等待 `RequestDone()` 收到最后一块完成之后，再统一收尾。
 
@@ -149,6 +167,10 @@ for (uint32_t i = 0; i < wcacheChunckOccupy; i++) {
 }
 ```
 
+如果 scheduler 的地址表仍标记该 chunk 在 WCache 中，`DramRequestScheduler::EnqueueReq()`
+会直接生成一个 `reqForward` 的完成事件，删除地址映射并释放一个 WCache chunk；否则
+request 才进入 DRAM read queue。因而“异步读 DRAM”还包括 WCache 命中时的立即转发路径。
+
 ### 3.4 `AllocDramBundle()` / `FreeDramBundle()`
 
 `OffChipBuffer` 内部维护两组 bundle 池：
@@ -158,7 +180,7 @@ for (uint32_t i = 0; i < wcacheChunckOccupy; i++) {
 
 `AllocDramBundle()` 会：
 
-- 从 free pool 取一个 bundle。
+- 从 free pool 取一个 bundle id，再创建并初始化 `DramBundle`。
 - 放入 allocated map。
 - 增加 `m_nAllocatedDramBuffer`。
 - 触发 DRAM alloc trace。
@@ -176,8 +198,10 @@ for (uint32_t i = 0; i < wcacheChunckOccupy; i++) {
 这一点在 `AllocDramBundle()` 里很清楚：
 
 ```cpp
-Ptr<DramBundle> bundle = m_freeDramBundleBuffer.front();
+uint32_t id = m_freeDramBundleBuffer.front();
 m_freeDramBundleBuffer.pop_front();
+Ptr<DramBundle> bundle = Create<DramBundle>();
+bundle->SetDramBundleId(id);
 m_allocatedDramBundleBuffer[id] = bundle;
 m_stats.m_nAllocatedDramBuffer += 1;
 ```
@@ -189,7 +213,8 @@ m_stats.m_nAllocatedDramBuffer += 1;
 - 读取 `channelNum = m_memorySystem->GetNDramChannel()`
 - 从 `bundle->GetNextMapOffset()` 到 `GetNextOffset()` 逐 chunk 映射
 - 用 `rand() % channelNum` 选择 channel
-- 避免在同 bundle 内重复使用已标记 channel
+- 通过 `MarkChannelUsed()` 避免在同 bundle 内重复使用已标记 channel，并推进
+  `NextMapOffset`
 
 这里的重点不是精确建模 DRAM 控制器，而是给每个 chunk 一个 channel 归属，供后续 request 下发时使用。
 
@@ -201,7 +226,9 @@ for (uint32_t off = mapOffsetStart; off < nextOffset; off++) {
     while (bundle->IsChannelUsed(id)) {
         id = rand() % channelNum;
     }
+    bundle->MarkChannelUsed(id);
     bundle->SetChannelIdMap(off, id);
+    bundle->SetNextMapOffset(off + 1);
 }
 ```
 
@@ -235,6 +262,10 @@ for (uint32_t off = mapOffsetStart; off < nextOffset; off++) {
 - 普通 DRAM dequeue 的完成粒度是“整个 bundle read 完毕之后逐个回调 item”。
 - Themis readback 的完成粒度是“整个 bundle read 完毕后先回调 bundle 级逻辑”。
 
+Themis 分支的 callback 发生在 `FreeDramBundle()` 之前，使 `TrafficManager` 可以在回调中
+读取 bundle 内容、更新 VOQ/索引并把 item 写回 SRAM。普通分支则先释放 bundle，再逐个调用
+`m_readComplete()`；此时 `OffChipBuffer` 已清理 bundle 的 allocated map 和 bundle 内部状态。
+
 关键分支就是：
 
 ```cpp
@@ -257,6 +288,15 @@ if (m_themisReadbackBundles.count(id)) {
 - 只做 trace：`m_traceDramBufferWriteDone(req.size)`
 
 write 完成本身不直接回调 `TrafficManager`，因为对主线来说，包写入 DRAM 后并不会马上进入发送路径。
+WCache chunk 通常在 scheduler 成功发出 write request 时由 `FreeWCacheSlots()` 释放，而不是
+等待 `RequestDone(WRITE)`；后者只负责 DRAM write-done trace。
+
+### 4.3 `DramRequestScheduler` 的请求选择
+
+`DramRequestScheduler` 维护独立的 read queue、按 rank 排序的 write priority queue，以及
+`(channel, base address)` 到 WCache 的地址表。调度时优先尝试 read queue；没有待读请求时
+才从 write queue 选最小 rank 的请求。write request 发出后更新 virtual time、删除地址
+映射并调用 `FreeWCacheSlots()`；MemorySystem 的 send/done callback 再驱动后续调度。
 
 ## 5. WCache 管理
 
@@ -280,6 +320,10 @@ write 完成本身不直接回调 `TrafficManager`，因为对主线来说，包
 
 - 如果剩余 WCache 容量已经至少等于一个 DRAM buffer 大小，则调用 `m_evictNextBatch()`
 
+这个 callback 在 `TrafficManager::SetOffChipBuffer()` 中注册，目标函数是
+`TrafficManager::CheckEviction()`；它只发起一次新的 eviction 检查，不直接选择 VOQ 或
+搬运 packet。
+
 这解释了为什么 `OffChipBuffer` 会持有一个 eviction callback：off-chip 路径释放出足够 WCache 后，会主动通知上层“可以继续尝试驱逐下一批”。
 
 源码中的判断是：
@@ -302,6 +346,10 @@ if (GetNFreeWcacheCunck() * GetWcacheChunckSize() >= GetOffChipBufferSize()) {
 - rank
 - item 列表
 - offset -> channel 映射
+
+其中 `CurrentSize` 以 chunk size 为单位累计的字节数，`NextOffset`、
+`WcacheChunckOccupy` 和 `NextMapOffset` 以 chunk 为单位。bundle `CleanUp()` 时会清空 item、
+尺寸、offset、channel 映射和 rank，随后回收到 free id pool。
 
 这让当前实现可以：
 

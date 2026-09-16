@@ -50,6 +50,10 @@ BM_LABELS = {
 # rather than additional core BMs, so they intentionally stay outside
 # ``BM_ORDER``.
 THEMIS_SWEEP_CASE_ORDER = (
+    "themis-sbm-o16-i1",
+    "themis-sbm-o16-i0p5",
+    "themis-sbm-o16-i0p25",
+    "themis-sbm-o16-i0p125",
     "themis-sbm-o8-i1",
     "themis-sbm-o8-i0p5",
     "themis-sbm-o8-i0p25",
@@ -64,6 +68,12 @@ THEMIS_SWEEP_CASE_ORDER = (
     "themis-sbm-o2-i0p125",
 )
 THEMIS_SWEEP_GROUPS = {
+    "fixed-out-o16": (
+        "themis-sbm-o16-i1",
+        "themis-sbm-o16-i0p5",
+        "themis-sbm-o16-i0p25",
+        "themis-sbm-o16-i0p125",
+    ),
     "fixed-out-o8": (
         "themis-sbm-o8-i1",
         "themis-sbm-o8-i0p5",
@@ -87,6 +97,10 @@ THEMIS_SWEEP_GROUPS = {
 # fixed case gets one color/marker; a profile suffix gets a deterministic
 # marker/line variation while retaining its case color.
 THEMIS_SWEEP_COLORS = (
+    "#1f77b4",
+    "#ff7f0e",
+    "#2ca02c",
+    "#d62728",
     "#a00000",
     "#00a000",
     "#5060d0",
@@ -100,8 +114,29 @@ THEMIS_SWEEP_COLORS = (
     "#4d4d4d",
     "#7f3c8d",
 )
-THEMIS_SWEEP_MARKERS = ("o", "x", ">", "+", "*", "d", "v", "h", "<", "^", "D", "P")
+THEMIS_SWEEP_MARKERS = (
+    "8",
+    "p",
+    "H",
+    "|",
+    "o",
+    "x",
+    ">",
+    "+",
+    "*",
+    "d",
+    "v",
+    "h",
+    "<",
+    "^",
+    "D",
+    "P",
+)
 THEMIS_SWEEP_HATCHES = (
+    "///",
+    "xxx",
+    "|||",
+    "...",
     "",
     "////",
     "xxxx",

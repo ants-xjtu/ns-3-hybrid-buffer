@@ -154,8 +154,9 @@ bucket 数越多，组内目的分布越细；但该参数不改变组间总量�
 每个 epoch 的 Gbps 矩阵。仿真入口会再次检查矩阵维度、非负值、零对角线和 source
 行容量；`group_weighted` 允许 destination 列超过线速率。
 
-当前 runner 要求每个转换文件只包含一个 epoch，并把选中的文件拼接、重编号为一个
-sampled matrix；这个拼接步骤不再求和或缩放矩阵。随后，
+当前 runner 将 `--epochs-per-output` 固定为 1（传入其他值会直接报错），因此每个
+转换文件只包含一个 epoch，并把选中的文件拼接、重编号为一个 sampled matrix；这个
+拼接步骤不再求和或缩放矩阵。随后，
 `star-sim-backbone-matrix` 的运行语义不是逐 epoch 切换 OnOff 速率，而是：对每个
 非零逻辑 OD，累加它在全部 sampled epochs 中的 `rate × duration`，得到该 OD 的
 目标 wire bytes；然后创建一条以 source ingress line rate 发送、由目标字节数终止的
@@ -224,8 +225,9 @@ packet CSV 是保留五元组信息的中间层。下一层把数据聚合为固
 在 `source-destination` 模式下，同一批 segment 会用于所有 source ports，以保留
 同一时间窗口内的完整 OD 关系。每个 packet 先映射 source/destination port，再累加
 到对应的 `(source, time bin, destination)` 字节计数。source 与 destination 映射到
-同一逻辑端口的字节会作为 self traffic 清零，不进入交换机；这里不会尝试改选
-prefix 候选集合中的另一个 destination port。
+同一逻辑端口的字节仍会落在该 CSV 的对角列，后续 `RelativePortTrafficLoader` 加载时
+忽略 self traffic，不进入交换机；这里不会尝试改选 prefix 候选集合中的另一个
+destination port。
 
 同一份已抽取 trace 会复用于全部目标负载。对每个 source trace，缩放器在每个
 scale window 内计算除 self traffic 外的总字节数，并统一乘一个系数，使该 source

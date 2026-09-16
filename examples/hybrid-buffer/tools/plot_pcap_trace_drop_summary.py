@@ -39,6 +39,10 @@ TEST_NAME = "star-sim-backbone-trace"
 BMS = ["dt", "bbm", "occamy", "pushout", "themis", "dt-sram", "dt-spill", "dt-bandwidth-aware", "dt-proactive", "bbm-reactive", "bbm-pushout", "bbm-bandwidth-agnostic"]
 # These are result labels for the PCAP Themis sweep, not additional core BMs.
 THEMIS_SWEEP_CASES = {
+    "themis-sbm-o16-i1": (16.0, 1.0),
+    "themis-sbm-o16-i0p5": (16.0, 0.5),
+    "themis-sbm-o16-i0p25": (16.0, 0.25),
+    "themis-sbm-o16-i0p125": (16.0, 0.125),
     "themis-sbm-o8-i1": (8.0, 1.0),
     "themis-sbm-o8-i0p5": (8.0, 0.5),
     "themis-sbm-o8-i0p25": (8.0, 0.25),
@@ -81,7 +85,25 @@ PLOT_GROUP_BMS = {
 # Keep the no-filter behavior aligned with the baseline view. Ordinary
 # ``themis`` is also the reference algorithm in the Themis-SBM variant view.
 SUMMARY_BMS = list(BASELINE_BMS)
-markers = ("o", "x", ">", "+", "*", "d", "s", "v", "h", "<", "^", "D", "P")
+markers = (
+    "o",
+    "x",
+    ">",
+    "+",
+    "*",
+    "d",
+    "s",
+    "v",
+    "h",
+    "<",
+    "^",
+    "D",
+    "P",
+    "8",
+    "p",
+    "H",
+    "|",
+)
 mstyles = []
 for marker in markers:
     mstyle = MarkerStyle(
@@ -106,10 +128,14 @@ colors = (
     "#cc79a7",
     "#4d4d4d",
 )
-# Dedicated colors keep all 12 portwise sweep cases distinguishable. Do
+# Dedicated colors keep all 16 portwise sweep cases distinguishable. Do
 # not derive these from BMS: the sweep labels are result variants and should
 # not inherit or collide with a core BM's color.
 THEMIS_SWEEP_COLORS = (
+    "#aec7e8",
+    "#ffbb78",
+    "#98df8a",
+    "#ff9896",
     "#1f77b4",
     "#ff7f0e",
     "#2ca02c",
@@ -130,7 +156,7 @@ markerstyles = tuple(
         "markersize": 15,
         "markerfacecolor": "None",
     }
-    for index in range(len(BMS))
+    for index in range(len(markers))
 )
 style_fname = "paper.mplstyle"
 LOGGER = logging.getLogger("pcap_trace_summary")
@@ -141,7 +167,28 @@ BM_STYLES = {
     }
     for index, bm in enumerate(BMS)
 }
-THEMIS_SWEEP_STYLE_INDICES = tuple(range(len(THEMIS_SWEEP_CASES)))
+# Keep the original marker assignment for the existing o8/o4/o2 cases while
+# reserving the newly appended marker styles for the o16 group.  Colors use a
+# separate index sequence because the four new colors are prepended below.
+THEMIS_SWEEP_STYLE_INDICES = (
+    13,
+    14,
+    15,
+    16,
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+)
+THEMIS_SWEEP_COLOR_INDICES = tuple(range(len(THEMIS_SWEEP_CASES)))
 
 
 def canonical_bm_name(value: str) -> str:
@@ -169,10 +216,11 @@ def plot_bm_order(values: object) -> list[str]:
 
 def _sweep_bm_style(bm: str) -> dict[str, object]:
     case_index = list(THEMIS_SWEEP_CASES).index(bm)
-    style_index = THEMIS_SWEEP_STYLE_INDICES[case_index]
+    marker_index = THEMIS_SWEEP_STYLE_INDICES[case_index]
+    color_index = THEMIS_SWEEP_COLOR_INDICES[case_index]
     return {
-        "color": THEMIS_SWEEP_COLORS[style_index],
-        **copy.deepcopy(markerstyles[style_index % len(markerstyles)]),
+        "color": THEMIS_SWEEP_COLORS[color_index],
+        **copy.deepcopy(markerstyles[marker_index % len(markerstyles)]),
     }
 
 

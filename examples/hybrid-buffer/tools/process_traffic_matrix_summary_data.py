@@ -119,6 +119,10 @@ HOTSPOT_FIELDS = (
 # names are still accepted when explicitly requested; the simulation runner
 # owns general BM validation.  Removed Themis aliases are rejected explicitly.
 THEMIS_VARIANT_BMS = (
+    "themis-sbm-o16-i1",
+    "themis-sbm-o16-i0p5",
+    "themis-sbm-o16-i0p25",
+    "themis-sbm-o16-i0p125",
     "themis-sbm-o8-i1",
     "themis-sbm-o8-i0p5",
     "themis-sbm-o8-i0p25",

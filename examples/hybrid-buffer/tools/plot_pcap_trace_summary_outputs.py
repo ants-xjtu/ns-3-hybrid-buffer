@@ -80,6 +80,10 @@ ABLATION_BMS = (
 # of swap-out/swap-in thresholds.  ``p`` is used in place of a decimal point so
 # the labels remain safe as directory names and CLI values.
 THEMIS_SWEEP_CASES = {
+    "themis-sbm-o16-i1": (16.0, 1.0),
+    "themis-sbm-o16-i0p5": (16.0, 0.5),
+    "themis-sbm-o16-i0p25": (16.0, 0.25),
+    "themis-sbm-o16-i0p125": (16.0, 0.125),
     "themis-sbm-o8-i1": (8.0, 1.0),
     "themis-sbm-o8-i0p5": (8.0, 0.5),
     "themis-sbm-o8-i0p25": (8.0, 0.25),

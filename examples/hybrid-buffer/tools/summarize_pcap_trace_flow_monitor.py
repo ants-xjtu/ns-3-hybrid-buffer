@@ -13,7 +13,7 @@ DEFAULT_OUTPUT_CSV = DEFAULT_RESULTS_ROOT / "summary" / "pcap-trace-flow-monitor
 TEST_NAME = "star-sim-backbone-trace"
 THEMIS_SBM_BMS = [
     f"themis-sbm-o{swap_out}-i{swap_in}"
-    for swap_out in (8, 4, 2)
+    for swap_out in (16, 8, 4, 2)
     for swap_in in ("1", "0p5", "0p25", "0p125")
 ]
 BMS = [
