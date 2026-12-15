@@ -1,0 +1,4 @@
+[submodule "third-party/ramulator"]
+	path = third-party/ramulator
+	url = git@github.com:ants-xjtu/BBM-ns3-ramulator.git
+	branch = nsdi27-artifacts

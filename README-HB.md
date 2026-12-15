@@ -373,9 +373,12 @@ simHelper.Run();
 
 ## 8.1 编译
 
-仓库根目录执行：
+Ramulator 以 Git 子模块的形式放在 `third-party/ramulator`。首次克隆时可用
+`git clone --recurse-submodules`。已有仓库在拉取更新或切换到本分支后，
+从仓库根目录执行以下命令，检出主仓库指定的 Ramulator 版本并构建。
 
 ```bash
+git submodule update --init --recursive -- third-party/ramulator
 ./ns3 configure --enable-examples --enable-tests
 ./ns3 build
 ```
@@ -387,6 +390,7 @@ simHelper.Run();
 ```
 
 这个示例使用 `StarSimHelper`，会自动完成拓扑创建、traffic manager 安装和 tracing。
+根目录的 `switch_HBM_config.yaml` 是指向 Ramulator 子模块中同名文件的符号链接。
 
 ## 8.3 跑一个更接近论文/实验脚本的用例
 

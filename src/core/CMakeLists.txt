@@ -138,28 +138,18 @@ else()
   )
 endif()
 
-# ramulator support
-include(FetchContent)
+# Build the Ramulator revision pinned by the Git submodule.
+set(ramulator_source_dir "${PROJECT_SOURCE_DIR}/third-party/ramulator")
 
-# 1. 定义如何获取 Ramulator
-FetchContent_Declare(
-  ramulator
-  GIT_REPOSITORY git@github.com:NetPerf-XJTU/ns-3-ramulator.git
-  GIT_TAG        main  # 或者指定特定的 Commit ID
-  SOURCE_DIR     ${PROJECT_SOURCE_DIR}/third-party/ramulator # 下载到此目录
-)
-
-# 2. 执行下载并导入
-FetchContent_GetProperties(ramulator)
-if(NOT ramulator_POPULATED)
-    message(STATUS "Downloading Ramulator 2.0...")
-    FetchContent_Populate(ramulator)
-    
-    # 强制 Ramulator 编译为共享库 (Shared Library)
-    # 因为 Ramulator 默认定义 add_library(ramulator SHARED)
-    # 我们可以通过 add_subdirectory 将其加入构建树
-    add_subdirectory(${ramulator_SOURCE_DIR} ${ramulator_BINARY_DIR})
+if(NOT EXISTS "${ramulator_source_dir}/CMakeLists.txt")
+  message(
+    FATAL_ERROR
+      "Ramulator submodule is missing. Run this command from the repository root.
+  git submodule update --init --recursive -- third-party/ramulator"
+  )
 endif()
+
+add_subdirectory("${ramulator_source_dir}" "${CMAKE_BINARY_DIR}/_deps/ramulator-build")
 
 # Define core lib sources
 set(source_files

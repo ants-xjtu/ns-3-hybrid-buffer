@@ -4,9 +4,19 @@
 
 ## 1. 构建
 
-仓库使用 ns-3 标准入口脚本 `./ns3`：
+本分支通过 Git 子模块管理 Ramulator。首次克隆可直接拉取子模块，需已配置
+GitHub SSH 访问权限。
 
 ```bash
+git clone --recurse-submodules --branch nsdi27-artifacts \
+  git@github.com:ants-xjtu/BBM-ns3-hybrid-buffer.git
+cd BBM-ns3-hybrid-buffer
+```
+
+已有仓库在更新或切换分支后，从仓库根目录同步子模块。然后使用 `./ns3` 构建。
+
+```bash
+git submodule update --init --recursive -- third-party/ramulator
 ./ns3 configure --enable-examples --enable-tests
 ./ns3 build
 ```

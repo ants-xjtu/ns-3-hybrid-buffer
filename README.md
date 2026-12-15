@@ -32,6 +32,14 @@ tutorial that is maintained at:
 
 ## Building ns-3
 
+This branch uses the Ramulator submodule in `third-party/ramulator`.
+Clone with `--recurse-submodules` or run the following command from the
+repository root before configuring ns-3. The submodule uses GitHub SSH access.
+
+```shell
+git submodule update --init --recursive -- third-party/ramulator
+```
+
 The code for the framework and the default models provided
 by ns-3 is built as a set of libraries. User simulations
 are expected to be written as simple programs that make

@@ -250,7 +250,8 @@ tags
 /compile_commands.json
 
 ### external libraries
-third-party
+/third-party/*
+!/third-party/ramulator/
 
 ### results
 *.csv
