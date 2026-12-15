@@ -565,14 +565,15 @@ class PlotTrafficMatrixSummaryTest(unittest.TestCase):
                 },
             )
 
-    def test_write_kind_outputs_generates_csv_and_pdf(self):
+    def test_main_writes_summary_and_metric_plots_without_per_run_plots(self):
         module = load_script_module()
         with tempfile.TemporaryDirectory() as tmpdir:
             output_dir = Path(tmpdir) / "summary" / "germany50"
             rows = [
                 {
+                    "kind": "germany50",
                     "bm": "bbm",
-                    "load": 0.3,
+                    "load": 30.0,
                     "sampled_epoch_count": 10,
                     "sampled_epochs": "part-001.txt part-002.txt",
                     "tx_packets": 10,
@@ -592,21 +593,32 @@ class PlotTrafficMatrixSummaryTest(unittest.TestCase):
                     "avg_wcache_usage_bytes": 64.0,
                     "peak_sram_buffered_bytes": 256,
                     "peak_dram_buffered_bytes": 4096,
+                    "peak_total_buffered_bytes": 4352,
                     "peak_wcache_bytes": 96,
                 }
             ]
             scenario_usage = {
-                "0.3": {
+                "30": {
                     "sram": {"bbm": [(0.1, 128), (0.2, 256)]},
                     "dram": {"bbm": [(0.1, 2048), (0.2, 1024)]},
                     "wcache": {"bbm": [(0.1, 32), (0.2, 96)]},
                 }
             }
 
-            module.write_kind_outputs("germany50", rows, [], scenario_usage, output_dir)
+            with (
+                mock.patch.object(sys, "argv", [str(SCRIPT), "--output-dir", str(output_dir)]),
+                mock.patch.object(
+                    module, "collect_rows", return_value=(rows, [], {"germany50": scenario_usage})
+                ),
+            ):
+                self.assertEqual(module.main(), 0)
 
-            self.assertTrue((output_dir / "traffic-matrix-summary.csv").is_file())
-            self.assertTrue((output_dir / "traffic-matrix-epoch-summary.csv").is_file())
+            with (output_dir / "traffic-matrix-summary.csv").open(newline="") as stream:
+                (row,) = csv.DictReader(stream)
+            self.assertEqual(
+                (row["kind"], row["bm"], row["total_dropped_pkts"]),
+                ("germany50", "bbm", "1"),
+            )
             self.assertTrue((output_dir / "drop-pkts-vs-load.png").is_file())
             self.assertTrue((output_dir / "drop-pkts-vs-load.pdf").is_file())
             self.assertFalse((output_dir / "scenario-usage").exists())

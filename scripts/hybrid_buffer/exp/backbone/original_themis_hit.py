@@ -1,0 +1,293 @@
+"""Plot the precomputed original-Themis SRAM-hit summaries."""
+
+from __future__ import annotations
+
+import argparse
+import csv
+import json
+import math
+from pathlib import Path
+from typing import Iterable, Mapping, Sequence
+
+import matplotlib as mpl
+import matplotlib.pyplot as plt
+
+import scripts.lib.py.plot.plot as myplot
+from scripts.hybrid_buffer.exp.ns3_sram_hit import DataValidationError, HitObservation, load_hit_rates
+from scripts.hybrid_buffer.exp.backbone import config
+
+
+DEFAULT_DATA_DIR = config.DEFAULT_DATA_DIR
+DEFAULT_OUTPUT_DIR = config.DEFAULT_OUTPUT_DIR
+ORIGINAL_THEMIS_KEY = config.ORIGINAL_THEMIS_HIT_METHOD
+LOADS = config.ORIGINAL_THEMIS_HIT_LOADS
+SERIES = config.ORIGINAL_THEMIS_HIT_SERIES
+
+
+def _selected_workloads(workload: str) -> tuple[str, ...]:
+    if workload == "all":
+        return config.WORKLOADS
+    if workload in config.WORKLOADS:
+        return (workload,)
+    raise DataValidationError(
+        f"unknown workload {workload!r}; expected sndlib, mawi-trace, or all"
+    )
+
+
+def load_data(
+    data_dir: Path | str = DEFAULT_DATA_DIR,
+    workloads: Sequence[str] = config.WORKLOADS,
+    *,
+    loads: Sequence[float] = LOADS,
+) -> tuple[HitObservation, ...]:
+    """Select original Themis rows from the tools-produced summaries."""
+
+    return load_hit_rates(
+        data_dir,
+        workloads=workloads,
+        method_sources={ORIGINAL_THEMIS_KEY: ORIGINAL_THEMIS_KEY},
+        loads=loads,
+    )
+
+
+def _validate_points(
+    points: Iterable[HitObservation],
+    workloads: Sequence[str],
+    loads: Sequence[float] = LOADS,
+) -> tuple[HitObservation, ...]:
+    requested = tuple(workloads)
+    selected_loads = tuple(float(load) for load in loads)
+    point_tuple = tuple(points)
+    seen: set[tuple[str, float]] = set()
+    for point in point_tuple:
+        key = (point.workload, float(point.load_percent))
+        if key in seen:
+            raise DataValidationError(f"duplicate original Themis point {key}")
+        seen.add(key)
+        if point.workload not in requested or point.load_percent not in selected_loads:
+            raise DataValidationError(f"unexpected point {key}")
+        for value_name in ("average_hit_percent", "worst_port_hit_percent"):
+            value = float(getattr(point, value_name))
+            if not math.isfinite(value) or not 0 <= value <= 100:
+                raise DataValidationError(
+                    f"{value_name} outside [0, 100] for {point.workload}/{point.load_percent}%"
+                )
+        if point.active_port_count <= 0:
+            raise DataValidationError(f"no active port for {point.workload}/{point.load_percent}%")
+    expected = {(workload, load) for workload in requested for load in selected_loads}
+    if seen != expected:
+        raise DataValidationError(f"missing original Themis points: {sorted(expected - seen)}")
+    return point_tuple
+
+
+def _points_for(
+    points: Sequence[HitObservation], workload: str
+) -> tuple[HitObservation, ...]:
+    return tuple(sorted(
+        (point for point in points if point.workload == workload),
+        key=lambda point: point.load_percent,
+    ))
+
+
+def build_figure(
+    points: Sequence[HitObservation], workload: str
+) -> mpl.figure.Figure:
+    """Build one workload figure without writing it to disk."""
+
+    workload_points = _points_for(points, workload)
+    if not workload_points:
+        raise DataValidationError(f"no original Themis data for workload {workload!r}")
+    loads = tuple(point.load_percent for point in workload_points)
+    _validate_points(workload_points, (workload,), loads)
+    styles = myplot.comparison_line_styles(
+        tuple(key for key, _label in SERIES), skip_first_color=False
+    )
+    style_path = Path(myplot.__file__).with_name(myplot.style_fname)
+    with mpl.rc_context():
+        with plt.style.context(str(style_path)):
+            plot = myplot.LinePointPlot()
+            try:
+                values: Mapping[str, Sequence[float]] = {
+                    "average": tuple(point.average_hit_percent for point in workload_points),
+                    "worst-port": tuple(point.worst_port_hit_percent for point in workload_points),
+                }
+                for key, label in SERIES:
+                    plot.plot(loads, values[key], label=label, **styles[key])
+                plot.ax.set_xlim(max(0.0, min(loads) - 5.0), min(100.0, max(loads) + 5.0))
+                plot.ax.set_xticks(loads)
+                plot.ax.set_ylim(0.0, 105.0)
+                plot.ax.set_yticks(range(0, 101, 20))
+                plot.ax.set_xlabel(config.ORIGINAL_THEMIS_HIT_XLABEL)
+                plot.ax.set_ylabel(config.ORIGINAL_THEMIS_HIT_YLABEL)
+                plot.ax.legend()
+                return plot.fig
+            except BaseException:
+                plt.close(plot.fig)
+                raise
+
+
+def _validate_aux_dir(output_dir: Path, aux_dir: Path | None) -> None:
+    if aux_dir is None:
+        return
+    auxiliary = aux_dir.expanduser().resolve()
+    repository_figures = Path(__file__).resolve().parents[4] / "figures"
+    for publication_dir in (
+        output_dir.expanduser().resolve(),
+        config.DEFAULT_OUTPUT_DIR.resolve(),
+        repository_figures.resolve(),
+    ):
+        try:
+            auxiliary.relative_to(publication_dir)
+        except ValueError:
+            continue
+        raise DataValidationError(
+            "--aux-dir must be outside the PDF output directory and figures/"
+        )
+
+
+def _write_auxiliary(
+    points: Sequence[HitObservation],
+    outputs: Mapping[str, Path],
+    aux_dir: Path,
+) -> None:
+    aux_dir.mkdir(parents=True, exist_ok=True)
+    summary_fields = (
+        "workload", "load_percent", "average_hit_percent", "worst_port_hit_percent",
+        "active_port_count", "zero_dequeue_port_count", "sram_unique_dequeue_pkts",
+        "dram_unique_dequeue_pkts", "source_voq_count", "source_summary", "summary_row",
+        "source_port_summary",
+    )
+    with (aux_dir / "summary.csv").open("w", newline="", encoding="utf-8") as stream:
+        writer = csv.DictWriter(stream, fieldnames=summary_fields)
+        writer.writeheader()
+        for point in sorted(points, key=lambda item: (item.workload, item.load_percent)):
+            writer.writerow({field: getattr(point, field) for field in summary_fields})
+
+    port_fields = (
+        "workload", "load_percent", "port", "sram_unique_dequeue_pkts",
+        "dram_unique_dequeue_pkts", "hit_percent", "source_port_summary",
+    )
+    with (aux_dir / "port-data.csv").open("w", newline="", encoding="utf-8") as stream:
+        writer = csv.DictWriter(stream, fieldnames=port_fields)
+        writer.writeheader()
+        for point in sorted(points, key=lambda item: (item.workload, item.load_percent)):
+            for port in point.ports:
+                writer.writerow({
+                    "workload": point.workload,
+                    "load_percent": point.load_percent,
+                    "port": port.port,
+                    "sram_unique_dequeue_pkts": port.sram_unique_dequeue_pkts,
+                    "dram_unique_dequeue_pkts": port.dram_unique_dequeue_pkts,
+                    "hit_percent": (
+                        None if port.sram_hit_rate is None else 100.0 * port.sram_hit_rate
+                    ),
+                    "source_port_summary": point.source_port_summary,
+                })
+
+    provenance = {
+        "schema": 2,
+        "artifact_id": "backbone-original-themis-port-sram-hit-rate",
+        "source_method": ORIGINAL_THEMIS_KEY,
+        "workloads": sorted({point.workload for point in points}),
+        "loads_percent": list(LOADS),
+        "series_order": [label for _key, label in SERIES],
+        "outputs": {name: str(path.resolve()) for name, path in outputs.items()},
+        "summary_data": "summary.csv",
+        "port_data": "port-data.csv",
+        "metric": "bm-summary.csv sram_hit_rate and worst active port from tools.read_port_hit_summary",
+        "source_observations": [
+            {
+                "workload": point.workload,
+                "load_percent": point.load_percent,
+                "source_summary": point.source_summary,
+                "summary_row": point.summary_row,
+                "source_port_summary": point.source_port_summary,
+                "source_voq_count": point.source_voq_count,
+                "active_port_count": point.active_port_count,
+                "zero_dequeue_port_count": point.zero_dequeue_port_count,
+                "average_hit_percent": point.average_hit_percent,
+                "worst_port_hit_percent": point.worst_port_hit_percent,
+            }
+            for point in sorted(points, key=lambda item: (item.workload, item.load_percent))
+        ],
+        "style": {
+            "comparison": "myplot.comparison_line_styles((average, worst-port), skip_first_color=False)",
+            "export": "myplot.savefig(..., fixed_canvas=True)",
+            "x_label": config.ORIGINAL_THEMIS_HIT_XLABEL,
+            "y_label": config.ORIGINAL_THEMIS_HIT_YLABEL,
+        },
+    }
+    (aux_dir / "provenance.json").write_text(
+        json.dumps(provenance, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+    )
+
+
+def render_figures(
+    data_dir: Path | str = DEFAULT_DATA_DIR,
+    output_dir: Path | str = DEFAULT_OUTPUT_DIR,
+    *,
+    workload: str = "all",
+    aux_dir: Path | str | None = None,
+) -> list[Path]:
+    """Render one average/worst-port figure for each selected workload."""
+
+    selected = _selected_workloads(workload)
+    output_root = Path(output_dir).expanduser()
+    auxiliary = Path(aux_dir).expanduser() if aux_dir is not None else None
+    _validate_aux_dir(output_root, auxiliary)
+    points = load_data(data_dir, selected)
+    output_root.mkdir(parents=True, exist_ok=True)
+    if auxiliary is not None:
+        auxiliary.mkdir(parents=True, exist_ok=True)
+    outputs: list[Path] = []
+    auxiliary_outputs: dict[str, Path] = {}
+    for workload_name in selected:
+        slug = "mawi" if workload_name == "mawi-trace" else "sndlib"
+        stem = f"backbone-original-themis-{slug}-sram-hit-rate"
+        figure = build_figure(points, workload_name)
+        pdf_path = output_root / f"{stem}.pdf"
+        try:
+            myplot.savefig(figure, pdf_path, fixed_canvas=True)
+            outputs.append(pdf_path)
+            if auxiliary is not None:
+                png_path = auxiliary / f"{stem}.png"
+                myplot.savefig(figure, png_path, fixed_canvas=True, dpi=150)
+                auxiliary_outputs[f"{stem}.png"] = png_path
+                auxiliary_outputs[f"{stem}.pdf"] = pdf_path
+        finally:
+            plt.close(figure)
+    if auxiliary is not None:
+        _write_auxiliary(points, auxiliary_outputs, auxiliary)
+    return outputs
+
+
+def _parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--data-dir", type=Path, default=DEFAULT_DATA_DIR)
+    parser.add_argument("--output-dir", type=Path, default=DEFAULT_OUTPUT_DIR)
+    parser.add_argument("--workload", choices=("sndlib", "mawi-trace", "all"), default="all")
+    parser.add_argument(
+        "--aux-dir", type=Path, help="opt in to PNG previews, CSV source values, and JSON provenance"
+    )
+    return parser
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    parser = _parser()
+    args = parser.parse_args(argv)
+    try:
+        outputs = render_figures(
+            data_dir=args.data_dir,
+            output_dir=args.output_dir,
+            workload=args.workload,
+            aux_dir=args.aux_dir,
+        )
+    except (DataValidationError, OSError, RuntimeError, ValueError) as error:
+        parser.error(str(error))
+    for output in outputs:
+        print(output)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -80,7 +80,6 @@ def make_args(module, tmp: Path, **overrides):
         "no_summary_data": False,
         "plot_only": False,
         "force_rerun": False,
-        "postprocess": False,
         "skip_generate": False,
         "dry_run": False,
         "progress": False,
@@ -145,10 +144,7 @@ class RunPcapTracePipelineTest(unittest.TestCase):
             summary_cmd = module.build_summary_data_command(
                 args, "star-sim-backbone-trace"
             )
-            self.assertEqual(
-                summary_cmd[summary_cmd.index("--bm") + 1],
-                ",".join(module.THEMIS_VARIANTS_BMS),
-            )
+            self.assertNotIn("--bm", summary_cmd)
             self.assertEqual(
                 module.run_metadata_for_bm("themis-sbm-o4-i0p5"),
                 {
@@ -208,7 +204,7 @@ class RunPcapTracePipelineTest(unittest.TestCase):
             self.assertEqual(
                 names,
                 [
-                    "themis-varients-drop-rate",
+                    "themis-varients-drop-rate-by-bm",
                     "themis-varients-congested-voq",
                     "themis-varients-across-load",
                 ],
@@ -423,6 +419,7 @@ class RunPcapTracePipelineTest(unittest.TestCase):
         for option in (
             "--run-group",
             "--auto-summary",
+            "--postprocess",
             "--auto-flow-size-cdf",
             "--auto-heatmap",
             "--enable-flow-size-cdf-plot",
@@ -431,13 +428,15 @@ class RunPcapTracePipelineTest(unittest.TestCase):
             "--ablation-stacked-area",
         ):
             with self.subTest(option=option):
-                with mock.patch.object(
-                    module.sys, "argv", ["run_pcap_trace_pipeline.py", option, "all"]
+                with (
+                    mock.patch.object(module.sys, "argv", ["run_pcap_trace_pipeline.py", option]),
+                    contextlib.redirect_stderr(io.StringIO()) as errors,
+                    self.assertRaises(SystemExit),
                 ):
-                    with self.assertRaises(SystemExit):
-                        module.parse_args()
+                    module.parse_args()
+                self.assertIn(f"unrecognized arguments: {option}", errors.getvalue())
 
-    def test_summary_data_uses_plot_view_bms_not_in_simulation_union(self):
+    def test_summary_scans_all_runs_and_only_plotting_filters_bms(self):
         module = load_script_module()
         with tempfile.TemporaryDirectory() as tmpdir:
             args = make_args(
@@ -459,13 +458,16 @@ class RunPcapTracePipelineTest(unittest.TestCase):
                     )
                 ],
             )
-            self.assertEqual(
-                module.summary_data_bms(args),
-                list(module.BASELINE_BMS),
-            )
-
-            args.plot_only = True
-            self.assertEqual(module.summary_data_bms(args), list(module.BASELINE_BMS))
+            data_cmd = module.build_summary_data_command(args, module.TEST_NAME)
+            self.assertNotIn("--bm", data_cmd)
+            for plot_only in (False, True):
+                args.plot_only = plot_only
+                jobs = module.build_summary_plot_jobs(args)
+                self.assertEqual(len(jobs), 3)
+                for _, command, _ in jobs:
+                    self.assertEqual(
+                        command[command.index("--bm") + 1], ",".join(module.BASELINE_BMS)
+                    )
 
     def test_validate_rejects_nonpositive_plot_parallel(self):
         module = load_script_module()
@@ -488,7 +490,8 @@ class RunPcapTracePipelineTest(unittest.TestCase):
             module.plot_views_for(args),
             [("themis-varients", list(module.THEMIS_VARIANTS_BMS))],
         )
-        self.assertEqual(module.summary_data_bms(args), list(module.THEMIS_VARIANTS_BMS))
+        for _, command, _ in module.build_summary_plot_jobs(args):
+            self.assertEqual(command[command.index("--bm") + 1], ",".join(module.THEMIS_VARIANTS_BMS))
 
     def test_plot_only_main_does_not_build_a_simulation_grid(self):
         module = load_script_module()
@@ -733,50 +736,36 @@ class RunPcapTracePipelineTest(unittest.TestCase):
                 str(tmp / "sim-results/100G-10us-1ms/ip/data/summary"),
             )
             self.assertEqual(data_cmd[data_cmd.index("--parallel") + 1], "4")
-            self.assertEqual(data_cmd[data_cmd.index("--bm") + 1], "bbm,occamy")
+            self.assertNotIn("--bm", data_cmd)
+            self.assertEqual(Path(data_cmd[1]).name, "process_backbone_summary_data.py")
 
-            plot_stages = module.requested_summary_plot_stages(args)
-            self.assertEqual(
-                plot_stages,
-                [
-                    ("flow-size-cdf", "--flow-size-cdf"),
-                    ("heatmap", "--heatmap"),
-                    ("drop-rate", "--drop-rate"),
-                    ("congested-voq", "--congested-voq"),
-                    ("across-load", "--across-load"),
-                ],
-            )
-            plot_cmd = module.build_summary_plot_command(
-                args,
-                "--flow-size-cdf",
-                summary_group=module.TRAFFIC_ANALYSIS_VIEW,
-            )
-            self.assertEqual(plot_cmd[1], str(module.SUMMARY_OUTPUT_PLOT_SCRIPT))
-            self.assertEqual(
-                plot_cmd[plot_cmd.index("--data-dir") + 1],
-                str(tmp / "sim-results/100G-10us-1ms/ip/data/summary/by-load"),
-            )
-            self.assertEqual(
-                plot_cmd[plot_cmd.index("--image-root") + 1],
-                str(tmp / "sim-results/100G-10us-1ms/ip/plots/traffic-analysis"),
-            )
-            self.assertEqual(plot_cmd[plot_cmd.index("--parallel") + 1], "7")
-            plot_flags = {flag for _, flag in plot_stages}
-            for _, stage_flag in plot_stages:
-                summary_group = (
-                    module.TRAFFIC_ANALYSIS_VIEW
-                    if stage_flag in {"--flow-size-cdf", "--heatmap"}
-                    else "baseline"
-                )
-                stage_cmd = module.build_summary_plot_command(
-                    args, stage_flag, summary_group=summary_group
-                )
-                self.assertIn(stage_flag, stage_cmd)
+            jobs = module.build_summary_plot_jobs(args)
+            self.assertEqual(len(jobs), 5)
+            stages = set()
+            for _, command, view in jobs:
+                self.assertEqual(Path(command[1]).name, "plot_backbone_summary_outputs.py")
                 self.assertEqual(
-                    [flag for flag in plot_flags if flag in stage_cmd],
-                    [stage_flag],
+                    command[command.index("--data-dir") + 1],
+                    str(tmp / "sim-results/100G-10us-1ms/ip/data/summary/by-load"),
                 )
-                self.assertNotIn("--buffer-usage", stage_cmd)
+                self.assertEqual(
+                    command[command.index("--image-root") + 1],
+                    str(tmp / "sim-results/100G-10us-1ms/ip/plots" / view),
+                )
+                self.assertEqual(command[command.index("--parallel") + 1], "7")
+                self.assertEqual(command[command.index("--group") + 1], view)
+                stage = command[command.index("--stage") + 1]
+                stages.add(stage)
+                if stage in {"flow-size-cdf", "heatmap"}:
+                    self.assertEqual(view, "traffic-analysis")
+                    self.assertNotIn("--bm", command)
+                else:
+                    self.assertEqual(view, "baseline")
+                    self.assertEqual(command[command.index("--bm") + 1], "bbm,occamy")
+            self.assertEqual(
+                stages,
+                {"flow-size-cdf", "heatmap", "drop-rate-by-bm", "congested-voq", "across-load"},
+            )
 
             grouped_args = make_args(
                 module,
@@ -856,7 +845,7 @@ class RunPcapTracePipelineTest(unittest.TestCase):
         self.assertTrue(any("/plots/baseline" in " ".join(job[1]) for job in jobs))
         self.assertTrue(any("/plots/ablation" in " ".join(job[1]) for job in jobs))
         self.assertEqual(
-            sum("--ablation-comparisons" in job[1] for job in jobs),
+            sum("ablation-comparisons" in job[1] for job in jobs),
             1,
         )
 
@@ -891,46 +880,6 @@ class RunPcapTracePipelineTest(unittest.TestCase):
             self.assertFalse(reused)
             self.assertNotEqual(changed_manifest["signature"], manifest["signature"])
             self.assertFalse(run_dir.exists())
-
-    def test_postprocess_all_runs_only_processes_individual_runs(self):
-        module = load_script_module()
-        with tempfile.TemporaryDirectory() as tmpdir:
-            tmp = Path(tmpdir)
-            args = make_args(
-                module,
-                tmp,
-                bm=["bbm", "occamy"],
-                enable_tracing=True,
-                postprocess=True,
-                parallel=2,
-            )
-            grid = [("bbm", module.LoadTarget(30.0, 30.0)), ("occamy", module.LoadTarget(40.0, 40.0))]
-            barrier = threading.Barrier(len(grid))
-            lock = threading.Lock()
-            events: list[tuple[str, str]] = []
-
-            def fake_append_log(log_path: Path, message: str) -> None:
-                with lock:
-                    events.append(("log", str(log_path)))
-
-            def fake_postprocess_run(
-                run_dir: Path, test_name: str, plot_dir: Path
-            ) -> None:
-                with lock:
-                    events.append(("start", str(run_dir)))
-                barrier.wait(timeout=2)
-                with lock:
-                    events.append(("end", str(run_dir)))
-
-
-            module.append_log = fake_append_log
-            module.postprocess_run = fake_postprocess_run
-
-            module.postprocess_all_runs(args, grid, "star-sim-backbone-trace")
-
-            start_indices = [i for i, event in enumerate(events) if event[0] == "start"]
-            self.assertEqual(len(start_indices), len(grid))
-            self.assertEqual(len(events), len(grid) * 3)
 
     def test_run_summary_pipeline_processes_data_before_plotting(self):
         module = load_script_module()
@@ -997,7 +946,7 @@ class RunPcapTracePipelineTest(unittest.TestCase):
                 [
                     "plot-baseline-across-load.log",
                     "plot-baseline-congested-voq.log",
-                    "plot-baseline-drop-rate.log",
+                    "plot-baseline-drop-rate-by-bm.log",
                     "plot-traffic-analysis-flow-size-cdf.log",
                     "plot-traffic-analysis-heatmap.log",
                 ],
@@ -1028,24 +977,24 @@ class RunPcapTracePipelineTest(unittest.TestCase):
         cases = (
             (
                 "enable_baseline_plot",
-                {"--drop-rate", "--congested-voq", "--across-load"},
+                {"drop-rate-by-bm", "congested-voq", "across-load"},
             ),
             (
                 "enable_ablation_plot",
                 {
-                    "--drop-rate",
-                    "--congested-voq",
-                    "--across-load",
-                    "--ablation-comparisons",
+                    "drop-rate-by-bm",
+                    "congested-voq",
+                    "across-load",
+                    "ablation-comparisons",
                 },
             ),
             (
                 "enable_traffic_analysis_plot",
-                {"--flow-size-cdf", "--heatmap"},
+                {"flow-size-cdf", "heatmap"},
             ),
         )
 
-        for switch, expected_flags in cases:
+        for switch, expected_stages in cases:
             with self.subTest(switch=switch), tempfile.TemporaryDirectory() as tmpdir:
                 module = load_script_module()
                 args = make_args(
@@ -1066,16 +1015,13 @@ class RunPcapTracePipelineTest(unittest.TestCase):
                 )
                 module.run_summary_pipeline(args, "star-sim-backbone-trace")
 
-                self.assertEqual(len(plot_commands), len(expected_flags))
-                actual_flags = {
-                    flag
-                    for command in plot_commands
-                    for flag in expected_flags
-                    if flag in command
-                }
-                self.assertEqual(actual_flags, expected_flags)
+                self.assertEqual(len(plot_commands), len(expected_stages))
+                self.assertEqual(
+                    {command[command.index("--stage") + 1] for command in plot_commands},
+                    expected_stages,
+                )
 
-    def test_run_simulations_dry_run_postprocess_plans_data_but_not_summary_plots(self):
+    def test_tracing_plans_summary_data_without_individual_plots(self):
         module = load_script_module()
         with tempfile.TemporaryDirectory() as tmpdir:
             tmp = Path(tmpdir)
@@ -1085,7 +1031,6 @@ class RunPcapTracePipelineTest(unittest.TestCase):
                 bm=["bbm"],
                 end_load_percent=40.0,
                 enable_tracing=True,
-                postprocess=True,
                 dry_run=True,
             )
             grid = [("bbm", module.LoadTarget(30.0, 30.0)), ("bbm", module.LoadTarget(40.0, 40.0))]
@@ -1095,11 +1040,11 @@ class RunPcapTracePipelineTest(unittest.TestCase):
                 module.run_simulations(args, grid, "star-sim-backbone-trace")
 
             lines = stdout.getvalue().splitlines()
-            postprocess_indices = [i for i, line in enumerate(lines) if line.startswith("[postprocess]")]
             stage_lines = [line for line in lines if line.startswith("[stage:")]
             self.assertTrue(stage_lines)
             self.assertTrue(all("views=unified" in line for line in stage_lines))
-            self.assertEqual(len(postprocess_indices), len(grid))
+            self.assertEqual(sum("--EnableTracing=1" in line for line in lines), len(grid))
+            self.assertFalse(any("postprocess" in line for line in lines))
             self.assertTrue(
                 any(line.startswith("[stage:summary-data-processing]") for line in lines)
             )
@@ -1221,8 +1166,8 @@ class RunPcapTracePipelineTest(unittest.TestCase):
                 line for line in lines if "--image-root" in line
             ]
             self.assertEqual(len(plot_commands), 2)
-            self.assertTrue(any("--flow-size-cdf" in command for command in plot_commands))
-            self.assertTrue(any("--heatmap" in command for command in plot_commands))
+            self.assertTrue(any("--stage flow-size-cdf" in command for command in plot_commands))
+            self.assertTrue(any("--stage heatmap" in command for command in plot_commands))
             self.assertTrue(
                 all("/plots/traffic-analysis" in command for command in plot_commands)
             )

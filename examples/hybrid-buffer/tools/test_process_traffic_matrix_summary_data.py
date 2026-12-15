@@ -13,11 +13,11 @@ from pathlib import Path
 
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
-SCRIPT = REPO_ROOT / "examples/hybrid-buffer/tools/process_traffic_matrix_summary_data.py"
+SCRIPT = REPO_ROOT / "examples/hybrid-buffer/tools/process_backbone_summary_data.py"
 
 
 def load_module():
-    spec = importlib.util.spec_from_file_location("process_traffic_matrix_summary_data", SCRIPT)
+    spec = importlib.util.spec_from_file_location("process_backbone_summary_data", SCRIPT)
     module = importlib.util.module_from_spec(spec)
     assert spec.name is not None
     sys.modules[spec.name] = module
@@ -67,10 +67,10 @@ def write_tm_stats(path: Path, offset: int = 0) -> None:
                     "sram_buffered_bytes": sram,
                     "dram_buffered_bytes": dram,
                     "total_buffered_bytes": sram + dram,
-                    "total_dropped_pkts": offset,
-                    "total_dropped_bytes": offset * 100,
-                    "sram_dropped_pkts": offset,
-                    "dram_dropped_pkts": offset + 1,
+                    "total_dropped_pkts": index * offset,
+                    "total_dropped_bytes": index * offset * 100,
+                    "sram_dropped_pkts": index * (offset // 2),
+                    "dram_dropped_pkts": index * (offset - offset // 2),
                 }
             )
 
@@ -212,7 +212,7 @@ class TrafficMatrixSummaryDataTest(unittest.TestCase):
                     0,
                 )
             self.assertIn("[data-summary] status=done", stdout.getvalue())
-            load_dir = output / load
+            load_dir = output / "by-load" / load
             self.assertTrue((load_dir / "bm-summary.csv").is_file())
             self.assertTrue((load_dir / "epoch-summary.csv").is_file())
             self.assertTrue((load_dir / "traffic-demand-matrix.csv").is_file())
@@ -254,10 +254,12 @@ class TrafficMatrixSummaryDataTest(unittest.TestCase):
         module = load_module()
         with tempfile.TemporaryDirectory() as tmpdir:
             root = Path(tmpdir) / "results"
-            (root / "occamy" / "load-30").mkdir(parents=True)
+            load_root = root / "occamy" / "load-30"
+            load_root.mkdir(parents=True)
+            (load_root / "case.status").write_text("OK\n", encoding="ascii")
             output = Path(tmpdir) / "output"
             self.assertEqual(module.run_data_stage(root, output, bms=["occamy"], parallel=1), 0)
-            load_dir = output / "load-30"
+            load_dir = output / "by-load" / "load-30"
             self.assertTrue((load_dir / "bm-summary.csv").is_file())
             self.assertTrue((load_dir / "epoch-summary.csv").is_file())
             with (load_dir / "bm-summary.csv").open(newline="", encoding="ascii") as handle:
@@ -307,7 +309,7 @@ class TrafficMatrixSummaryDataTest(unittest.TestCase):
                 ),
                 0,
             )
-            load_dir = output / "100G-30%"
+            load_dir = output / "by-load" / "100G-30%"
             with (load_dir / "voq-hit-rate-summary.csv").open(
                 newline="", encoding="ascii"
             ) as handle:
@@ -322,6 +324,13 @@ class TrafficMatrixSummaryDataTest(unittest.TestCase):
             self.assertEqual(int(summary["dram_unique_dequeue_pkts"]), 30)
             self.assertAlmostEqual(float(summary["sram_hit_rate"]), 1.0 - 30.0 / 140.0)
             self.assertEqual(summary["hit_rate_status"], "ok")
+            with (load_dir / "buffer-usage-timeseries.csv").open(
+                newline="", encoding="ascii"
+            ) as handle:
+                usage = list(csv.DictReader(handle))
+            self.assertTrue({"dram", "sram", "total", "wcache"}.issubset(
+                {row["usage_key"] for row in usage}
+            ))
 
     def test_epoch_summary_sums_counters_before_recomputing_hit_rate(self):
         module = load_module()
@@ -363,7 +372,7 @@ class TrafficMatrixSummaryDataTest(unittest.TestCase):
                 ),
                 0,
             )
-            load_dir = output / "100G-40%"
+            load_dir = output / "by-load" / "100G-40%"
             with (load_dir / "bm-summary.csv").open(newline="", encoding="ascii") as handle:
                 summary = list(csv.DictReader(handle))[0]
             self.assertEqual(int(summary["sram_unique_dequeue_pkts"]), 101)
@@ -419,7 +428,7 @@ class TrafficMatrixSummaryDataTest(unittest.TestCase):
                 ),
                 0,
             )
-            with (output / "100G-50%" / "bm-summary.csv").open(
+            with (output / "by-load" / "100G-50%" / "bm-summary.csv").open(
                 newline="", encoding="ascii"
             ) as handle:
                 summary = list(csv.DictReader(handle))[0]
@@ -465,7 +474,7 @@ class TrafficMatrixSummaryDataTest(unittest.TestCase):
                 ),
                 0,
             )
-            with (Path(tmpdir) / "output" / "100G-20%" / "traffic-demand-matrix.csv").open(
+            with (Path(tmpdir) / "output" / "by-load" / "100G-20%" / "traffic-demand-matrix.csv").open(
                 newline="", encoding="ascii"
             ) as handle:
                 rows = list(csv.DictReader(handle))
@@ -498,7 +507,7 @@ class TrafficMatrixSummaryDataTest(unittest.TestCase):
                 )
             self.assertEqual(status, 1)
             self.assertIn("flow-size mismatch", stdout.getvalue())
-            self.assertFalse((output / "100G-20%" / "bm-summary.csv").exists())
+            self.assertFalse((output / "by-load" / "100G-20%" / "bm-summary.csv").exists())
 
     def test_cli_accepts_repeated_and_space_separated_bm_values(self):
         module = load_module()
@@ -515,12 +524,10 @@ class TrafficMatrixSummaryDataTest(unittest.TestCase):
                 "occamy",
                 "--parallel",
                 "3",
-                "--unified-layout",
             ]
         )
         self.assertEqual(module._flatten_bm_values(args.bm), ["dt", "bbm", "occamy"])
         self.assertEqual(args.parallel, 3)
-        self.assertEqual(args.layout, module.LAYOUT_UNIFIED)
 
     def test_unified_layout_writes_by_load_and_across_load_csvs(self):
         module = load_module()
@@ -538,7 +545,6 @@ class TrafficMatrixSummaryDataTest(unittest.TestCase):
                     bms=["dt", "bbm"],
                     test_name="star-sim-backbone-matrix",
                     parallel=2,
-                    layout=module.LAYOUT_UNIFIED,
                 ),
                 0,
             )
@@ -575,6 +581,95 @@ class TrafficMatrixSummaryDataTest(unittest.TestCase):
                 with self.subTest(legacy=legacy):
                     with self.assertRaisesRegex(ValueError, "legacy Themis BM names"):
                         module._flatten_bm_values([legacy])
+
+    def test_summary_keeps_final_buffer_counters_with_flow_monitor(self):
+        module = load_module()
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir) / "runs"
+            output = Path(tmpdir) / "summary"
+            run = write_direct_run(root, "dt", "100G-30%", 7)
+            write_flow_monitor(run / "flow-monitor/flow-monitor-star-sim-backbone-matrix.xml", 17, 10)
+            self.assertEqual(
+                module.run_data_stage(
+                    root, output, bms=["dt"], test_name="star-sim-backbone-matrix", parallel=1
+                ),
+                0,
+            )
+            with (output / "by-load" / "100G-30%" / "bm-summary.csv").open(
+                newline="", encoding="ascii"
+            ) as handle:
+                row = next(csv.DictReader(handle))
+            self.assertEqual(float(row["total_dropped_pkts"]), 7.0)
+            self.assertEqual(float(row["sram_dropped_pkts"]), 3.0)
+            self.assertEqual(float(row["dram_dropped_pkts"]), 4.0)
+
+    def test_default_discovery_includes_every_bm_with_valid_loads(self):
+        module = load_module()
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir) / "runs"
+            output = Path(tmpdir) / "summary"
+            write_direct_run(root, "dt", "100G-20%", 1)
+            write_direct_run(root, "new-policy", "100G-20%", 1)
+            self.assertEqual(
+                module.run_data_stage(root, output, test_name="star-sim-backbone-matrix", parallel=1),
+                0,
+            )
+            with (output / "by-load" / "100G-20%" / "bm-summary.csv").open(
+                newline="", encoding="ascii"
+            ) as handle:
+                self.assertEqual([row["bm"] for row in csv.DictReader(handle)], ["dt", "new-policy"])
+
+    def test_invalid_load_directory_is_skipped(self):
+        module = load_module()
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir) / "runs"
+            (root / "dt" / "not-a-load").mkdir(parents=True)
+            (root / "dt" / "100G-50%").mkdir()
+            failed = write_direct_run(root, "dt", "100G-60%", 1)
+            (failed / "case.status").write_text("FAILED\n", encoding="ascii")
+            self.assertEqual(module.run_data_stage(root, Path(tmpdir) / "summary", parallel=1), 1)
+
+    def test_rebuild_prunes_stale_load_tables_and_keeps_other_files(self):
+        module = load_module()
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir) / "runs"
+            output = Path(tmpdir) / "summary"
+            write_direct_run(root, "dt", "100G-20%", 1)
+            old_run = write_direct_run(root, "dt", "100G-30%", 1)
+            self.assertEqual(module.run_data_stage(root, output, parallel=1), 0)
+            stale = output / "by-load" / "100G-30%"
+            note = stale / "notes.csv"
+            note.write_text("keep\n", encoding="ascii")
+            old_run.rename(root / "dt" / "archived")
+            self.assertEqual(module.run_data_stage(root, output, parallel=1), 0)
+            self.assertEqual(list(stale.iterdir()), [note])
+            self.assertFalse(list(output.glob(".backbone-*")))
+            with (output / "across-load" / "bm-summary.csv").open(newline="") as handle:
+                self.assertEqual([row["load_label"] for row in csv.DictReader(handle)], ["100G-20%"])
+
+    def test_failed_load_keeps_previous_successful_summary(self):
+        module = load_module()
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir) / "runs"
+            output = Path(tmpdir) / "summary"
+            write_direct_run(root, "dt", "100G-20%", 1)
+            self.assertEqual(
+                module.run_data_stage(
+                    root, output, bms=["dt"], test_name="star-sim-backbone-matrix", parallel=1
+                ),
+                0,
+            )
+            summary = output / "by-load" / "100G-20%" / "bm-summary.csv"
+            previous = summary.read_bytes()
+            bad = root / "bbm" / "100G-20%" / "flow-monitor"
+            bad.mkdir(parents=True)
+            (bad / "flow-monitor-star-sim-backbone-matrix.xml").write_text("<not-xml", encoding="ascii")
+            self.assertEqual(
+                module.run_data_stage(root, output, test_name="star-sim-backbone-matrix", parallel=1),
+                1,
+            )
+            self.assertEqual(summary.read_bytes(), previous)
+            self.assertFalse(list(output.glob(".backbone-*")))
 
 
 if __name__ == "__main__":

@@ -5,8 +5,9 @@ from __future__ import annotations
 import csv
 import math
 import re
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Iterable
+from typing import Any, Iterable, Iterator, Mapping
 
 
 SRAM = "sram_unique_dequeue_pkts"
@@ -20,6 +21,87 @@ VOQ_FIELDS = (
     "total_buffered_pkts", "sram_hit_rate", "hit_rate_status",
 )
 _SPLIT_SUFFIX = re.compile(r"-port-\d+-priority-\d+$")
+_IDENTITY = ("time", "port", "priority")
+_PROBABILITY = "sram_unique_dequeue_prob"
+_STRICT_FIELDS = (*_IDENTITY, "vod_id", SRAM, DRAM, _PROBABILITY)
+
+
+@dataclass(frozen=True)
+class PortHitObservation:
+    """Final dequeue counters and hit rate for one output port."""
+
+    port: int
+    sram_unique_dequeue_pkts: int
+    dram_unique_dequeue_pkts: int
+    sram_hit_rate: float | None
+
+
+@dataclass(frozen=True)
+class PortHitSummary:
+    """Port-level reduction of one by-load VOQ summary CSV."""
+
+    worst_port_hit_rate: float
+    ports: tuple[PortHitObservation, ...]
+    active_port_count: int
+    zero_dequeue_port_count: int
+    observed_voq_count: int
+    sram_unique_dequeue_pkts: int
+    dram_unique_dequeue_pkts: int
+
+
+def _counter_value(source: Mapping[str, Any], name: str) -> int | None:
+    value = source.get(name)
+    if value is None or not value.strip():
+        return None
+    result = int(value)
+    if result < 0:
+        raise ValueError(f"negative {name}: {value}")
+    return result
+
+
+def iter_voq_counter_events(
+    path: Path, *, strict: bool = False,
+) -> Iterator[tuple[int, dict[str, Any]]]:
+    """Stream numeric counters without choosing a VOQ key or hit-rate formula.
+
+    Older traces may lack counters. Strict readers need a complete native row,
+    including the simulator's vod_id and logged probability for auditing.
+    """
+    with path.open(newline="", encoding="utf-8-sig") as stream:
+        reader = csv.DictReader(stream)
+        fields = reader.fieldnames or []
+        if strict and (len(set(fields)) != len(fields) or not set(_STRICT_FIELDS) <= set(fields)):
+            raise ValueError(f"{path}: missing or duplicate required CSV columns")
+        if not set(_IDENTITY) <= set(fields):
+            raise ValueError(f"missing VOQ identity/time columns in {path}")
+        for row_number, row in enumerate(reader, 2):
+            try:
+                if strict and (None in row or None in row.values()):
+                    raise ValueError("incorrect column count")
+                timestamp = float(row["time"])
+                if not math.isfinite(timestamp) or (strict and timestamp < 0):
+                    raise ValueError("invalid timestamp")
+                row["time"] = timestamp
+                row["port"] = int(row["port"])
+                row["priority"] = int(row["priority"])
+                sram, dram = _counter_value(row, SRAM), _counter_value(row, DRAM)
+                row[SRAM], row[DRAM] = sram, dram
+                if strict:
+                    if row["port"] < 0 or row["priority"] < 0:
+                        raise ValueError("port and priority must be nonnegative")
+                    row["vod_id"] = _counter_value(row, "vod_id")
+                    if row["vod_id"] is None or sram is None or dram is None:
+                        raise ValueError("missing VOQ id or dequeue counters")
+                    probability = float(row[_PROBABILITY])
+                    # Before the first departure the simulator logs either zero or NaN.
+                    valid = (0 <= probability <= 1 if sram + dram
+                             else math.isnan(probability) or probability == 0)
+                    if not valid:
+                        raise ValueError("invalid logged SRAM probability")
+                    row[_PROBABILITY] = probability
+            except (TypeError, ValueError) as error:
+                raise ValueError(f"{path}:{row_number}: {error}") from error
+            yield row_number, row
 
 
 def _sources(run_dir: Path, test_name: str | None) -> list[Path]:
@@ -51,16 +133,6 @@ def _sources(run_dir: Path, test_name: str | None) -> list[Path]:
     return []
 
 
-def _counter(row: dict[str, str], name: str) -> int | str:
-    value = row.get(name, "")
-    if value is None or not value.strip():
-        return ""
-    result = int(value)
-    if result < 0:
-        raise ValueError(f"negative {name}: {value}")
-    return result
-
-
 def _rate(sram: int, dram: int, bm: str) -> tuple[float, str]:
     if bm.lower().startswith("themis"):
         if dram > sram:
@@ -83,32 +155,29 @@ def read_voq_hit_rates(
     """
     latest: dict[tuple[int, int], dict[str, Any]] = {}
     for path in _sources(run_dir, test_name):
-        with path.open(newline="", encoding="utf-8-sig") as stream:
-            reader = csv.DictReader(stream)
-            if not {"time", "port", "priority"}.issubset(reader.fieldnames or ()):
-                raise ValueError(f"missing VOQ identity/time columns in {path}")
-            for source in reader:
-                time = float(source["time"])
-                if not math.isfinite(time):
-                    raise ValueError(f"invalid VOQ event time in {path}")
-                key = (int(source["port"]), int(source["priority"]))
-                if key in latest and time < latest[key]["last_time"]:
-                    continue
-                sram, dram = _counter(source, SRAM), _counter(source, DRAM)
-                buffered = _counter(source, "total_buffered_pkts")
-                if sram == "" or dram == "":
-                    rate, status = math.nan, "missing_columns"
-                else:
-                    rate, status = _rate(sram, dram, bm)
-                    if status == "ok" and (buffered == "" or buffered > 0):
-                        status = "incomplete"
-                latest[key] = {
-                    "port": key[0], "priority": key[1],
-                    "voq_id": source.get("voq_id", source.get("vod_id", "")),
-                    "last_time": time, SRAM: sram, DRAM: dram,
-                    "total_buffered_pkts": buffered,
-                    "sram_hit_rate": rate, "hit_rate_status": status,
-                }
+        for _, event in iter_voq_counter_events(path):
+            time = event["time"]
+            key = (event["port"], event["priority"])
+            if key in latest and time < latest[key]["last_time"]:
+                continue
+            sram = event[SRAM] if event[SRAM] is not None else ""
+            dram = event[DRAM] if event[DRAM] is not None else ""
+            buffered = _counter_value(event, "total_buffered_pkts")
+            if buffered is None:
+                buffered = ""
+            if sram == "" or dram == "":
+                rate, status = math.nan, "missing_columns"
+            else:
+                rate, status = _rate(sram, dram, bm)
+                if status == "ok" and (buffered == "" or buffered > 0):
+                    status = "incomplete"
+            latest[key] = {
+                "port": key[0], "priority": key[1],
+                "voq_id": event.get("voq_id", event.get("vod_id", "")),
+                "last_time": time, SRAM: sram, DRAM: dram,
+                "total_buffered_pkts": buffered,
+                "sram_hit_rate": rate, "hit_rate_status": status,
+            }
     return [latest[key] for key in sorted(latest)]
 
 
@@ -142,3 +211,72 @@ def summarize_hit_rates(rows: Iterable[dict[str, Any]], bm: str) -> dict[str, An
     result.update({SRAM: sram, DRAM: dram, "sram_hit_rate": rate,
                    "hit_rate_status": status, "total_buffered_pkts": buffered})
     return result
+
+
+def read_port_hit_summary(path: Path, bm: str) -> PortHitSummary:
+    """Read published VOQ rates and combine queues or epochs sharing an output port."""
+    by_port: dict[int, list[PortHitObservation]] = {}
+    identities: set[tuple[str, int, int]] = set()
+    required = {"bm", "epoch_label", "port", "priority", SRAM, DRAM,
+                "sram_hit_rate", "hit_rate_status"}
+    with path.open(newline="", encoding="utf-8-sig") as stream:
+        reader = csv.DictReader(stream, strict=True)
+        fields = reader.fieldnames or []
+        if len(fields) != len(set(fields)) or not required <= set(fields):
+            missing = sorted(required - set(fields))
+            raise ValueError(f"{path}: missing or duplicate required columns: {missing}")
+        for row in reader:
+            if (row.get("bm") or "").strip() != bm:
+                continue
+            try:
+                if None in row or None in row.values():
+                    raise ValueError("incorrect column count")
+                port, priority, sram, dram = (
+                    int(row[key]) for key in ("port", "priority", SRAM, DRAM)
+                )
+                if min(port, priority, sram, dram) < 0:
+                    raise ValueError("negative VOQ identity or count")
+                # The single-epoch MAWI summaries have a blank epoch label.
+                identity = (row["epoch_label"].strip(), port, priority)
+                if identity in identities:
+                    raise ValueError(f"duplicate VOQ identity {identity}")
+                identities.add(identity)
+                status = row["hit_rate_status"].strip()
+                if status == "no_dequeues" and sram + dram == 0:
+                    rate = None
+                elif status == "ok" and sram + dram > 0:
+                    rate = float(row["sram_hit_rate"])
+                    if not 0 <= rate <= 1:
+                        raise ValueError("invalid sram_hit_rate")
+                else:
+                    raise ValueError(f"invalid hit_rate_status: {status!r}")
+                by_port.setdefault(port, []).append(PortHitObservation(port, sram, dram, rate))
+            except ValueError as error:
+                raise ValueError(f"{path}:{reader.line_num}: {error}") from error
+    if not by_port:
+        raise ValueError(f"{path}: no rows for bm {bm!r}")
+
+    ports = []
+    for port, rows in sorted(by_port.items()):
+        if len(rows) == 1:
+            ports.append(rows[0])
+            continue
+        # Multiple priorities or epochs must be weighted by departure count.
+        sram = sum(row.sram_unique_dequeue_pkts for row in rows)
+        dram = sum(row.dram_unique_dequeue_pkts for row in rows)
+        rate, status = _rate(sram, dram, bm)
+        if status == "invalid":
+            raise ValueError(f"{path}: invalid aggregate hit rate for port {port}")
+        ports.append(PortHitObservation(port, sram, dram, rate if status == "ok" else None))
+    active = [port.sram_hit_rate for port in ports if port.sram_hit_rate is not None]
+    if not active:
+        raise ValueError(f"{path}: no port has a positive dequeue count")
+    return PortHitSummary(
+        worst_port_hit_rate=min(active),
+        ports=tuple(ports),
+        active_port_count=len(active),
+        zero_dequeue_port_count=len(ports) - len(active),
+        observed_voq_count=len({(port, priority) for _, port, priority in identities}),
+        sram_unique_dequeue_pkts=sum(port.sram_unique_dequeue_pkts for port in ports),
+        dram_unique_dequeue_pkts=sum(port.dram_unique_dequeue_pkts for port in ports),
+    )

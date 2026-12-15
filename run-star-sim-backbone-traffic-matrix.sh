@@ -146,7 +146,7 @@ Options:
   --link-delay-us US        One-way link delay. Default: $LINK_DELAY_US
   --measure-window-us US    Trace measure window. Default: $MEASURE_WINDOW_US
   --trace-port-count N|auto Number of initial switch ports to trace. Default: $TRACE_PORT_COUNT
-  --enable-tracing 0|1      Enable trace generation and plotting. Default: $ENABLE_TRACING
+  --enable-tracing 0|1      Enable scenario tracing. Default: $ENABLE_TRACING
   --prepare-only 0|1        Generate missing matrix files without running ns-3. Default: $PREPARE_ONLY
   --enable-baseline-plot    Render plots for the baseline BM view.
   --enable-ablation-plot    Render plots for the ablation BM view and its six four-BM comparisons.
@@ -817,9 +817,6 @@ if [[ ${#run_bms[@]} -eq 0 ]]; then
   exit 1
 fi
 
-summary_bms=("${run_bms[@]}")
-for bm in "${plot_bms[@]}"; do append_unique_bm summary_bms "$bm"; done
-
 for bm in "${run_bms[@]}"; do
   if [[ -z "${BM_PROFILE[$bm]+x}" ]]; then
     echo "--bm-profiles missing profile for selected BM: $bm" >&2
@@ -1398,105 +1395,6 @@ matrix_cache_matches_config() {
     [[ -f "$matrix_dir/expanded-port-map.csv" ]] || return 1
   fi
   [[ "$(< "$config_file")" == "$(matrix_cache_config_text "$input_dir" "$load" "$kind" "$input_file_list")" ]]
-}
-
-
-plot_if_exists() {
-  local input_file="$1"
-  shift
-  if [[ -f "$input_file" ]]; then
-    python3 "$REPO_ROOT/scripts/plot-stats.py" -f "$input_file" "$@"
-  fi
-}
-
-split_trace_files() {
-  local test_name="$1"
-
-  [[ -f "voq-stats-${test_name}.csv" ]] && \
-    python "$REPO_ROOT/scripts/split-stats.py" -t "$test_name" -s voq-stats -k port priority
-  [[ -f "packet-read-latency-${test_name}.csv" ]] && \
-    python "$REPO_ROOT/scripts/split-stats.py" -t "$test_name" -s packet-read-latency -k port
-  [[ -f "packet-admin-${test_name}.csv" ]] && \
-    python "$REPO_ROOT/scripts/split-stats.py" -t "$test_name" -s packet-admin -k port
-  [[ -f "egress-buffer-usage-${test_name}.csv" ]] && \
-    python "$REPO_ROOT/scripts/split-stats.py" -t "$test_name" -s egress-buffer-usage -k port
-  [[ -f "port-tx-complete-${test_name}.csv" ]] && \
-    python "$REPO_ROOT/scripts/split-stats.py" -t "$test_name" -s port-tx-complete -k port
-
-  return 0
-}
-
-plot_trace_files() {
-  local test_name="$1"
-
-  for file in voq-stats-"$test_name"-port-*-priority-*.csv; do
-    local port
-    local prio
-    local base_out
-    port=$(echo "$file" | sed -E "s/.*-port-([0-9]+)-.*/\1/")
-    prio=$(echo "$file" | sed -E "s/.*-priority-([0-9]+)\.csv/\1/")
-    base_out="port-${port}-priority-${prio}"
-
-    plot_if_exists "$file" -x time -y sram_buffered_pkts dram_buffered_pkts total_buffered_pkts \
-      -o "voq-buffered-pkts-${base_out}.png" --title "voq-buffered-pkts-${base_out}"
-    plot_if_exists "$file" -x time -y sram_buffered_bytes dram_buffered_bytes total_buffered_bytes \
-      -o "voq-buffered-bytes-${base_out}.png" --title "voq-buffered-bytes-${base_out}"
-    plot_if_exists "$file" -x time -y total_dropped_bytes \
-      -o "voq-drop-bytes-${base_out}.png" --title "voq-drop-bytes-${base_out}"
-    plot_if_exists "$file" -x time -y total_dropped_pkts \
-      -o "voq-drop-pkts-${base_out}.png" --title "voq-drop-pkts-${base_out}"
-  done
-
-  plot_if_exists "tm-stats-${test_name}.csv" -x time \
-    -y sram_buffered_bytes dram_buffered_bytes total_buffered_bytes \
-    -o tm-buffer-bytes.png --title tm-buffer-bytes
-  plot_if_exists "tm-stats-${test_name}.csv" -x time \
-    -y sram_buffered_pkts dram_buffered_pkts total_buffered_pkts \
-    -o tm-buffer-pkts.png --title tm-buffer-pkts
-  plot_if_exists "tm-stats-${test_name}.csv" -x time -y total_dropped_bytes \
-    -o tm-drop-bytes.png --title tm-drop-bytes
-  plot_if_exists "tm-stats-${test_name}.csv" -x time -y total_dropped_pkts \
-    -o tm-drop-pkts.png --title tm-drop-pkts
-
-  plot_if_exists "sram-buffer-usage-${test_name}.csv" -x time -y allocated_sram_bytes \
-    -o sram-usage.png --title sram-usage
-  plot_if_exists "sram-throughput-${test_name}.csv" -x end -y read_rate write_rate total_rate \
-    -o sram-throughput.png --title sram-throughput
-  plot_if_exists "dram-buffer-usage-${test_name}.csv" -x time -y allocated_dram_bytes \
-    -o dram-usage.png --title dram-usage
-  plot_if_exists "dram-throughput-${test_name}.csv" -x end -y read_rate write_rate total_rate \
-    -o dram-throughput.png --title dram-throughput
-  plot_if_exists "wcache-usage-${test_name}.csv" -x time -y allocated_wbuffer_bytes \
-    -o wcache-usage.png --title wcache-usage
-  plot_if_exists "wcache-throughput-${test_name}.csv" -x end -y read_rate write_rate total_rate \
-    -o wcache-throughput.png --title wcache-throughput
-
-  for file in port-throughput-"$test_name"-port-*.csv; do
-    local port
-    port=$(echo "$file" | sed -E "s/.*-port-([0-9]+)\.csv/\1/")
-    plot_if_exists "$file" -x end -y send_rate \
-      -o "port-${port}-throughput.png" --title "port-${port}-throughput"
-  done
-
-  for file in packet-read-latency-"$test_name"-port-*.csv; do
-    local port
-    port=$(echo "$file" | sed -E "s/.*-port-([0-9]+)\.csv/\1/")
-    plot_if_exists "$file" -x time -y delay queuing_delay memory_delay actual_delay \
-      -o "packet-read-latency-port-${port}.png" --title "packet-read-latency-port-${port}"
-  done
-
-  plot_if_exists "dram-scheduler-stats-${test_name}.csv" -x time \
-    -y recv_write_bytes recv_write_pkts issue_write_bytes issue_write_pkts cancel_write_bytes cancel_write_pkts recv_read_bytes recv_read_pkts issue_read_bytes issue_read_pkts forward_read_bytes forward_read_pkts \
-    -o "dram_scheduler-stats.png" --title "dram_scheduler-stats"
-
-  for file in egress-buffer-usage-"$test_name"-port-*.csv; do
-    local port
-    port=$(echo "$file" | sed -E "s/.*-port-([0-9]+)\.csv/\1/")
-    plot_if_exists "$file" -x time -y egress_buffer_usage \
-      -o "egress-buffer-usage-port-${port}.png" --title "egress-buffer-usage-port-${port}"
-  done
-
-  return 0
 }
 
 scenario_results_root() {
@@ -2657,20 +2555,6 @@ drain_running_jobs() {
 
 trap 'drain_running_jobs' INT TERM
 
-bm_csv_for_group() {
-  local run_group="$1"
-  case "$run_group" in
-    unified)
-      local joined="${summary_bms[*]}"
-      echo "${joined// /,}"
-      ;;
-    *)
-      echo "unsupported run group: $run_group" >&2
-      return 1
-      ;;
-  esac
-}
-
 initialize_strategy_pipeline() {
   local kind="$1"
   local scenario="$2"
@@ -2871,31 +2755,18 @@ run_kind_simulation() {
 
 run_data_stage() {
   local kind="$1"
-  local selection_strategy="$2"
-  local run_group="$3"
-  local results_root
-  local data_root
-  local log_dir
-  local log_file
+  local results_root="$2"
+  local run_group=unified
+  local data_root="$results_root/data/summary"
+  local log_file="$results_root/logs/summary/data-processing.log"
   local started_at
-  local bm_csv
-  local -a cmd
 
-  results_root=$(strategy_results_root "$kind" "$selection_strategy" "$run_group")
-  data_root="$results_root/data/summary"
-  log_dir="$results_root/logs/summary"
-  log_file="$log_dir/data-processing.log"
-  bm_csv=$(bm_csv_for_group "$run_group")
-  # This directory is owned by the data stage. Recreate it so a rerun with a
-  # smaller load set cannot leak stale CSVs into the plotting stage.
-  rm -rf -- "$data_root" "$log_dir"
-  mkdir -p "$log_dir" "$data_root"
-  cmd=(
-    python3 "$REPO_ROOT/examples/hybrid-buffer/tools/process_traffic_matrix_summary_data.py"
+  # Summarize the full scenario. BM selection only limits simulations and plots.
+  mkdir -p "$(dirname "$log_file")"
+  local -a cmd=(
+    python3 "$REPO_ROOT/examples/hybrid-buffer/tools/process_backbone_summary_data.py"
     --results-root "$results_root/data/runs"
     --output-dir "$data_root"
-    --unified-layout
-    --bm "$bm_csv"
     --parallel "$SUMMARY_PARALLEL"
   )
   started_at="$EPOCHREALTIME"
@@ -2923,22 +2794,23 @@ run_plot_stage() {
   local selection_strategy="$3"
   local run_group="$4"
   local results_root="$5"
-  local data_root="$6"
-  local per_load_output_dir="$7"
-  local across_load_output_dir="$8"
-  local log_file="$9"
-  local bm_filter="${10:-}"
+  local bm_filter="$6"
+  local stage_name="$run_group-$stage"
+  if [[ "$stage" == "$run_group-"* ]]; then
+    stage_name="$stage"
+  fi
+  local log_file="$results_root/logs/summary/plot-$stage_name.log"
   local started_at
-  local -a cmd
 
-  mkdir -p "$(dirname "$log_file")" "$per_load_output_dir" "$across_load_output_dir"
-  cmd=(
-    python3 "$REPO_ROOT/examples/hybrid-buffer/tools/plot_traffic_matrix_summary_outputs.py"
-    --stage "$stage"
-    --data-root "$data_root"
-    --per-load-output-dir "$per_load_output_dir"
-    --across-load-output-dir "$across_load_output_dir"
+  mkdir -p "$(dirname "$log_file")"
+  local -a cmd=(
+    python3 "$REPO_ROOT/examples/hybrid-buffer/tools/plot_backbone_summary_outputs.py"
+    --data-dir "$results_root/data/summary/by-load"
+    --image-root "$results_root/plots/$run_group"
     --parallel "$PLOT_PARALLEL"
+    --group "$run_group"
+    --scenario "$kind"
+    --stage "$stage"
   )
   if [[ -n "$bm_filter" ]]; then
     cmd+=(--bm "$bm_filter")
@@ -2998,24 +2870,11 @@ run_kind_data_and_plots_unified() {
   local selection_strategy
   local results_root
   local data_root
-  local log_dir
-  local view
-  local bm_filter
-  local stage
-  local per_load_output_dir
-  local across_load_output_dir
-  local index
+  local view stage index pid
   local failed=0
   local -a view_names=()
   local -a view_bm_filters=()
-  local -a plot_stages=()
-  local -a plot_views=()
-  local -a plot_bm_filters=()
-  local -a plot_results_roots=()
-  local -a plot_data_roots=()
-  local -a plot_per_load=()
-  local -a plot_across_load=()
-  local -a plot_logs=()
+  local -a stages=()
   local -a plot_pids=()
 
   if [[ "$PREPARE_ONLY" == "1" ]]; then
@@ -3035,16 +2894,18 @@ run_kind_data_and_plots_unified() {
     view_bm_filters+=("$(join_csv "${themis_varients_bms[@]}")")
   fi
 
+  if [[ "$ENABLE_TRAFFIC_ANALYSIS_PLOT" == "1" ]]; then
+    view_names+=(traffic-analysis)
+    view_bm_filters+=("")
+  fi
+
   for selection_strategy in $EPOCH_SELECTION_STRATEGIES; do
     results_root=$(strategy_results_root "$kind" "$selection_strategy" unified)
     data_root="$results_root/data/summary/by-load"
-    log_dir="$results_root/logs/summary"
-
     if [[ "$PLOT_ONLY" != "1" && "$NO_SUMMARY_DATA" != "1" ]]; then
-      run_data_stage "$kind" "$selection_strategy" unified || return 1
+      run_data_stage "$kind" "$results_root" || return 1
     fi
-
-    if [[ ${#view_names[@]} -eq 0 && "$ENABLE_TRAFFIC_ANALYSIS_PLOT" != "1" ]]; then
+    if [[ ${#view_names[@]} -eq 0 ]]; then
       continue
     fi
     if [[ ! -d "$data_root" ]]; then
@@ -3052,72 +2913,30 @@ run_kind_data_and_plots_unified() {
       return 1
     fi
 
+    # Each independent plot stage applies --plot-parallel to its own workers.
+    plot_pids=()
     for index in "${!view_names[@]}"; do
       view="${view_names[$index]}"
-      bm_filter="${view_bm_filters[$index]}"
-      per_load_output_dir="$results_root/plots/$view/per-load"
-      across_load_output_dir="$results_root/plots/$view/across-load"
+      if [[ "$view" == "traffic-analysis" ]]; then
+        stages=(flow-size-cdf heatmap)
+      else
+        stages=(drop-rate-by-bm congested-voq across-load)
+        if [[ "$view" == "ablation" ]]; then
+          stages+=(ablation-comparisons)
+        fi
+      fi
       rm -rf -- "$results_root/plots/$view"
-      mkdir -p "$per_load_output_dir" "$across_load_output_dir" "$log_dir"
-
-      for stage in drop-rate-by-bm across-load; do
-        plot_stages+=("$stage")
-        plot_views+=("$view")
-        plot_bm_filters+=("$bm_filter")
-        plot_results_roots+=("$results_root")
-        plot_data_roots+=("$data_root")
-        plot_per_load+=("$per_load_output_dir")
-        plot_across_load+=("$across_load_output_dir")
-        plot_logs+=("$log_dir/plot-$view-$stage.log")
+      for stage in "${stages[@]}"; do
+        run_plot_stage "$stage" "$kind" "$selection_strategy" "$view" \
+          "$results_root" "${view_bm_filters[$index]}" &
+        plot_pids+=("$!")
       done
-      if [[ "$view" == "ablation" ]]; then
-        plot_stages+=(ablation-comparisons)
-        plot_views+=("$view")
-        plot_bm_filters+=("$bm_filter")
-        plot_results_roots+=("$results_root")
-        plot_data_roots+=("$data_root")
-        plot_per_load+=("$per_load_output_dir")
-        plot_across_load+=("$across_load_output_dir")
-        plot_logs+=("$log_dir/plot-$view-ablation-comparisons.log")
+    done
+    for pid in "${plot_pids[@]}"; do
+      if ! wait "$pid"; then
+        failed=1
       fi
     done
-
-    if [[ "$ENABLE_TRAFFIC_ANALYSIS_PLOT" == "1" ]]; then
-      view="traffic-analysis"
-      bm_filter="$(join_csv "${summary_bms[@]}")"
-      per_load_output_dir="$results_root/plots/$view/per-load"
-      across_load_output_dir="$results_root/plots/$view/across-load"
-      rm -rf -- "$results_root/plots/$view"
-      mkdir -p "$per_load_output_dir" "$across_load_output_dir" "$log_dir"
-      for stage in flow-size-cdf heatmap; do
-        plot_stages+=("$stage")
-        plot_views+=("$view")
-        plot_bm_filters+=("$bm_filter")
-        plot_results_roots+=("$results_root")
-        plot_data_roots+=("$data_root")
-        plot_per_load+=("$per_load_output_dir")
-        plot_across_load+=("$across_load_output_dir")
-        plot_logs+=("$log_dir/plot-$view-$stage.log")
-      done
-    fi
-  done
-
-  # Plot substages are independent.  Each tool bounds its own workers with
-  # --plot-parallel while all selected substages run concurrently.
-  for index in "${!plot_stages[@]}"; do
-    (
-      run_plot_stage "${plot_stages[$index]}" "$kind" "summary" \
-        "${plot_views[$index]}" "${plot_results_roots[$index]}" \
-        "${plot_data_roots[$index]}" "${plot_per_load[$index]}" \
-        "${plot_across_load[$index]}" "${plot_logs[$index]}" \
-        "${plot_bm_filters[$index]}"
-    ) &
-    plot_pids+=("$!")
-  done
-  for index in "${!plot_pids[@]}"; do
-    if ! wait "${plot_pids[$index]}"; then
-      failed=1
-    fi
   done
   [[ "$failed" -eq 0 ]]
 }

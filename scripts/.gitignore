@@ -1,0 +1,2 @@
+# Keep the shared plotting package visible despite the repository's lib/ rule.
+!/lib/

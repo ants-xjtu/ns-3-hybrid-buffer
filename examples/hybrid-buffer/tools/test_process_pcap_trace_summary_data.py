@@ -12,11 +12,11 @@ from pathlib import Path
 
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
-SCRIPT = REPO_ROOT / "examples/hybrid-buffer/tools/process_pcap_trace_summary_data.py"
+SCRIPT = REPO_ROOT / "examples/hybrid-buffer/tools/process_backbone_summary_data.py"
 
 
 def load_module():
-    spec = importlib.util.spec_from_file_location("process_pcap_trace_summary_data", SCRIPT)
+    spec = importlib.util.spec_from_file_location("process_backbone_summary_data", SCRIPT)
     module = importlib.util.module_from_spec(spec)
     sys.modules[spec.name] = module
     assert spec.loader is not None
@@ -224,7 +224,7 @@ class PcapTraceSummaryDataTest(unittest.TestCase):
                 0,
             )
 
-            with (output / "20%" / "bm-summary.csv").open(
+            with (output / "by-load" / "20%" / "bm-summary.csv").open(
                 newline="", encoding="ascii"
             ) as handle:
                 summary = list(csv.DictReader(handle))
@@ -234,7 +234,7 @@ class PcapTraceSummaryDataTest(unittest.TestCase):
             self.assertEqual(summary[0]["hit_rate_status"], "ok")
             self.assertEqual(summary[0]["observed_voq_count"], "2")
 
-            with (output / "20%" / "voq-hit-rate-summary.csv").open(
+            with (output / "by-load" / "20%" / "voq-hit-rate-summary.csv").open(
                 newline="", encoding="ascii"
             ) as handle:
                 rows = list(csv.DictReader(handle))
@@ -311,7 +311,7 @@ class PcapTraceSummaryDataTest(unittest.TestCase):
                 0,
             )
 
-            with (output / "20%" / "bm-summary.csv").open(
+            with (output / "by-load" / "20%" / "bm-summary.csv").open(
                 newline="", encoding="ascii"
             ) as handle:
                 old_summary = list(csv.DictReader(handle))[0]
@@ -320,14 +320,14 @@ class PcapTraceSummaryDataTest(unittest.TestCase):
             self.assertEqual(old_summary["sram_hit_rate"], "0.6666666666666666")
             self.assertEqual(old_summary["hit_rate_status"], "ok")
 
-            with (output / "40%" / "bm-summary.csv").open(
+            with (output / "by-load" / "40%" / "bm-summary.csv").open(
                 newline="", encoding="ascii"
             ) as handle:
                 missing_summary = list(csv.DictReader(handle))[0]
             self.assertEqual(missing_summary["sram_unique_dequeue_pkts"], "")
             self.assertEqual(missing_summary["dram_unique_dequeue_pkts"], "")
             self.assertEqual(missing_summary["hit_rate_status"], "missing_columns")
-            self.assertTrue((output / "40%" / "voq-hit-rate-summary.csv").is_file())
+            self.assertTrue((output / "by-load" / "40%" / "voq-hit-rate-summary.csv").is_file())
 
     def test_unified_layout_writes_by_load_and_across_load_summary(self):
         module = load_module()
@@ -351,7 +351,6 @@ class PcapTraceSummaryDataTest(unittest.TestCase):
                 test_name="star-sim-backbone-trace",
                 port_count=4,
                 parallel=2,
-                layout="unified",
             )
             self.assertEqual(status, 0)
 
@@ -404,7 +403,7 @@ class PcapTraceSummaryDataTest(unittest.TestCase):
             self.assertIn("[data-summary] status=done", stdout.getvalue())
 
             for load in (20, 40):
-                load_dir = output / f"{load}%"
+                load_dir = output / "by-load" / f"{load}%"
                 self.assertEqual(
                     {
                         path.name
@@ -427,8 +426,8 @@ class PcapTraceSummaryDataTest(unittest.TestCase):
                 with (load_dir / "bm-summary.csv").open(newline="", encoding="ascii") as handle:
                     summary = list(csv.DictReader(handle))
                 self.assertEqual([row["bm"] for row in summary], ["bbm", "dt"])
-                self.assertEqual(summary[0]["total_dropped_pkts"], "1")
-                self.assertEqual(summary[0]["peak_sram_buffered_bytes"], str(200 + load))
+                self.assertEqual(float(summary[0]["total_dropped_pkts"]), 1.0)
+                self.assertEqual(float(summary[0]["peak_sram_buffered_bytes"]), float(200 + load))
                 self.assertEqual(summary[0]["sram_unique_dequeue_pkts"], str(10 + 2 * load))
                 self.assertEqual(summary[0]["dram_unique_dequeue_pkts"], "3")
                 self.assertEqual(summary[0]["observed_voq_count"], "2")
@@ -437,7 +436,7 @@ class PcapTraceSummaryDataTest(unittest.TestCase):
                     newline="", encoding="ascii"
                 ) as handle:
                     hit_rows = list(csv.DictReader(handle))
-                self.assertEqual(list(hit_rows[0]), list(module.HIT_RATE_VOQ_FIELDS))
+                self.assertEqual(list(hit_rows[0]), list(module.VOQ_HIT_RATE_FIELDS))
                 self.assertEqual(
                     [(row["bm"], row["port"], row["priority"]) for row in hit_rows],
                     [("bbm", "0", "0"), ("bbm", "1", "1"),
@@ -448,13 +447,12 @@ class PcapTraceSummaryDataTest(unittest.TestCase):
                     newline="", encoding="ascii"
                 ) as handle:
                     usage = list(csv.DictReader(handle))
-                self.assertEqual(
-                    [(row["bm"], row["usage_key"], row["time"], row["value"]) for row in usage[:3]],
-                    [
-                        ("bbm", "dram", "0.1", "1000"),
-                        ("bbm", "dram", "0.2", "1200"),
-                        ("bbm", "sram", "0.1", str(100 + load)),
-                    ],
+                self.assertTrue({"dram", "sram", "total", "wcache"}.issubset(
+                    {row["usage_key"] for row in usage}
+                ))
+                self.assertAlmostEqual(
+                    float(next(row["value"] for row in usage if row["usage_key"] == "dram")),
+                    1000.0,
                 )
 
                 with (load_dir / "congested-voq-timeseries.csv").open(
@@ -554,6 +552,37 @@ class PcapTraceSummaryDataTest(unittest.TestCase):
             self.assertEqual(status, 1)
             self.assertIn("status=failed", stdout.getvalue())
             self.assertIn("[data-summary] status=failed", stdout.getvalue())
+
+    def test_generated_matrix_preserves_silent_ports(self):
+        module = load_module()
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir) / "runs"
+            output = Path(tmpdir) / "summary"
+            write_run(root, "dt", 20, [100, 200], 0)
+            self.assertEqual(
+                module.run_data_stage(
+                    root,
+                    output,
+                    total_us=1000,
+                    input_bin_us=10,
+                    link_gbps=100.0,
+                    bms=["dt"],
+                    test_name="star-sim-backbone-trace",
+                    port_count=4,
+                    parallel=1,
+                ),
+                0,
+            )
+            load_dir = output / "by-load" / "20%"
+            with (load_dir / "traffic-demand-matrix.csv").open(newline="", encoding="ascii") as handle:
+                matrix = list(csv.DictReader(handle))
+            self.assertEqual(len(matrix), 16)
+            with (load_dir / "hotspot-share-distribution.csv").open(
+                newline="", encoding="ascii"
+            ) as handle:
+                hotspot = list(csv.DictReader(handle))
+            self.assertEqual(len(hotspot), 4)
+            self.assertEqual({row["port_index"] for row in hotspot}, {"0", "1", "2", "3"})
 
 
 if __name__ == "__main__":

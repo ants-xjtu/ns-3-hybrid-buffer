@@ -364,7 +364,8 @@ the simulation data:
   data/runs/<bm>/<load>/
   data/summary/by-load/<load>/*.csv
   data/summary/across-load/*.csv
-  plots/<algorithm-view>/*.{png,pdf}
+  plots/<algorithm-view>/per-load/<load>/*.{png,pdf}
+  plots/<algorithm-view>/across-load/*.{png,pdf}
   plots/traffic-analysis/per-load/<load>/*.{png,pdf}
   logs/summary/
 ```
@@ -397,7 +398,52 @@ Each completed traffic-matrix case records its effective configuration in
 completed case with a different configuration is removed and rerun in place;
 an incomplete case still requires `--force-rerun` before it is replaced.
 
-## PCAP Summary And Plot Outputs
+## Shared MAWI and SNDlib summaries and plots
+
+Both runners use the same two tools in `examples/hybrid-buffer/tools/`.
+`process_backbone_summary_data.py` scans all algorithms and loads in the
+scenario's `data/runs/`, including earlier batches. It reads the final
+`sram_dropped_pkts` and `dram_dropped_pkts` counters from each run's
+`tm-stats` CSV. The common BM summary includes the numeric load and the
+original load label, such as `20%` for MAWI or `50G-20%` for SNDlib.
+MAWI derives the traffic matrix from generated flows. SNDlib retains the
+matrix and epoch metadata for the selected samples.
+
+To rebuild summaries from existing runs, set `scenario` to the directory
+containing `data/runs/` and run the appropriate command from the repository
+root. For a MAWI trace, supply the total trace duration, bin width, link
+rate and port count for that scenario. This example uses one 400 µs segment.
+
+```bash
+python3 examples/hybrid-buffer/tools/process_backbone_summary_data.py \
+  --results-root "$scenario/data/runs" --output-dir "$scenario/data/summary" \
+  --segment-us 400 --input-bin-us 400 --link-gbps 50 --port-count 128
+```
+
+For SNDlib the matrix files supply the timing and rate information.
+
+```bash
+python3 examples/hybrid-buffer/tools/process_backbone_summary_data.py \
+  --results-root "$scenario/data/runs" --output-dir "$scenario/data/summary"
+```
+
+`plot_backbone_summary_outputs.py` reads the per-load CSVs. The plot view
+selects the algorithms to display. The following command works for either
+scenario.
+
+```bash
+python3 examples/hybrid-buffer/tools/plot_backbone_summary_outputs.py \
+  --data-dir "$scenario/data/summary/by-load" --image-root "$scenario/plots/baseline" \
+  --group baseline --bm bbm,dt --stage across-load
+```
+
+The runners generate congested VOQ plots for each selected algorithm view.
+Use `--stage buffer-usage` with the plotting tool to render the larger buffer
+time series separately. The runner option `--plot-only` reuses the current
+CSVs. Rebuild older summaries first to include all algorithms and refresh
+the SNDlib SRAM and DRAM drop counters.
+
+## PCAP experiment options
 
 The PCAP workflow is launched with `run-star-sim-backbone-pcap-trace.sh`.
 
@@ -495,9 +541,9 @@ User-facing BM lists, result directories, summary CSVs, and plot labels accept
 only the canonical `themis-sbm-*` names; the earlier `themis-portwise` and
 `pw-o*-i*` names are not accepted as aliases.
 
-The default baseline set is `bbm`, `dt`, `occamy`, `pushout`, and
+The default baseline set is `bbm`, `dt`, `occamy`, `pushout`, `themis`, and
 `themis-sbm-o4-i0p125`. The default ablation set contains the eight DT/BBM
-ablation modes. The default Themis-varients set contains all 12 parameterized
+ablation modes. The default Themis-varients set contains `themis` and all 16 parameterized
 `themis-sbm-*` cases. Because all three sets share `data/runs/`, the default
 portwise case is reused when baseline and Themis-varients are enabled together
 or in separate invocations with the same configuration signature.
@@ -520,7 +566,7 @@ Each plot substage writes a separate log below
 
 - `plot-traffic-analysis-flow-size-cdf.log`
 - `plot-traffic-analysis-heatmap.log`
-- `plot-<view>-drop-rate.log`
+- `plot-<view>-drop-rate-by-bm.log`
 - `plot-<view>-congested-voq.log`
 - `plot-<view>-across-load.log`
 - `plot-ablation-comparisons.log` when the ablation view is enabled
@@ -534,9 +580,9 @@ Matching runs are reused automatically. A completed run with a mismatched
 configuration is removed and rerun in place. An incomplete directory or one
 with an invalid completion marker is rejected unless `--force-rerun` is supplied.
 
-`--parallel` continues to control simulation (and per-run postprocess) workers;
-`--summary-parallel` controls summary CSV data workers; and `--plot-parallel`
-controls the internal workers of each concurrently running plot substage.
+Use `--parallel` to set the number of simulation workers and `--summary-parallel`
+to set the number of workers generating summary CSVs. Each concurrent plot
+substage uses `--plot-parallel` workers.
 For example:
 
 ```bash

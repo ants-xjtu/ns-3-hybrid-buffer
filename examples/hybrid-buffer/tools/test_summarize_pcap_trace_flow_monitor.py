@@ -21,6 +21,29 @@ def load_script_module():
 
 
 class SummarizeRelativeUdpFlowMonitorTest(unittest.TestCase):
+    def test_tx_denominator_only_uses_flow_stats_and_keeps_integer_precision(self):
+        module = load_script_module()
+        with tempfile.TemporaryDirectory() as tmpdir:
+            path = Path(tmpdir) / "flow-monitor.xml"
+            path.write_text(
+                '<FlowMonitor><FlowStats><Flow txPackets="9007199254740993" lostPackets="2"/>'
+                '<Flow txPackets="4"/></FlowStats>'
+                '<Ipv4FlowClassifier><Flow txPackets="100"/></Ipv4FlowClassifier></FlowMonitor>'
+            )
+            self.assertEqual(module.transmitted_packets(path), 9007199254740997)
+            with self.assertRaisesRegex(ValueError, "lostPackets must be zero"):
+                module.summarize_flow_monitor(path)
+
+    def test_tx_denominator_rejects_incomplete_or_invalid_counters(self):
+        module = load_script_module()
+        with tempfile.TemporaryDirectory() as tmpdir:
+            path = Path(tmpdir) / "flow-monitor.xml"
+            for flow in ("", "<Flow/>", '<Flow txPackets="0"/>', '<Flow txPackets="1.5"/>',
+                         '<Flow txPackets="8"/><Flow txPackets="-1"/>'):
+                with self.subTest(flow=flow), self.assertRaisesRegex(ValueError, path.name):
+                    path.write_text(f"<FlowMonitor><FlowStats>{flow}</FlowStats></FlowMonitor>")
+                    module.transmitted_packets(path)
+
     def test_bm_filter_accepts_only_canonical_themis_sbm_names(self):
         module = load_script_module()
 

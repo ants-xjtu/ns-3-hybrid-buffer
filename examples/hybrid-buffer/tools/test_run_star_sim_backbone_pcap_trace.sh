@@ -257,6 +257,7 @@ grep -Fq -- '--enable-ablation-plot' <<< "$help_output"
 grep -Fq -- '--enable-themis-varients-plot' <<< "$help_output"
 grep -Fq -- '--enable-traffic-analysis-plot' <<< "$help_output"
 for removed_option in \
+    --postprocess \
     --auto-flow-size-cdf \
     --auto-heatmap \
     --enable-flow-size-cdf-plot \

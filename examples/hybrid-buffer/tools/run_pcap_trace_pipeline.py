@@ -24,11 +24,9 @@ DEFAULT_TRACE_ROOT = REPO_ROOT / "examples" / "hybrid-buffer" / "star-sim-backbo
 DEFAULT_RESULTS_ROOT = DEFAULT_TRACE_ROOT
 DEFAULT_SIM_OUTPUT_ROOT = DEFAULT_RESULT_BASE / TEST_NAME
 TRACE_BATCH_SCRIPT = REPO_ROOT / "examples/hybrid-buffer/tools/batch_sample_single_node_backbone_segments.py"
-SUMMARY_DATA_SCRIPT = REPO_ROOT / "examples/hybrid-buffer/tools/process_pcap_trace_summary_data.py"
-SUMMARY_OUTPUT_PLOT_SCRIPT = REPO_ROOT / "examples/hybrid-buffer/tools/plot_pcap_trace_summary_outputs.py"
+SUMMARY_DATA_SCRIPT = Path(__file__).with_name("process_backbone_summary_data.py")
+SUMMARY_OUTPUT_PLOT_SCRIPT = Path(__file__).with_name("plot_backbone_summary_outputs.py")
 DEFAULT_BINARY = REPO_ROOT / "build" / "examples" / "hybrid-buffer" / "ns3.37-star-sim-backbone-trace-optimized"
-PLOT_SCRIPT = REPO_ROOT / "scripts" / "plot-stats.py"
-SPLIT_SCRIPT = REPO_ROOT / "scripts" / "split-stats.py"
 
 # The sweep labels are result-directory labels, not additional simulator BMs.
 # Keep the exact pairs here so both the command builder and the summary stages
@@ -189,21 +187,6 @@ def plot_views_for(args: argparse.Namespace) -> list[tuple[str, list[str]]]:
         return views
 
     return [("unified", list(args.bm))]
-
-
-def summary_data_bms(args: argparse.Namespace) -> list[str]:
-    """Return the ordered BM union needed by summary CSV generation.
-
-    Plot views may intentionally point at results produced by an earlier run,
-    so their BMs need not be present in the current simulation grid.  The
-    summary stage scans both the current ``--bm`` selection and every selected
-    plot view, while ``--plot-only`` skips this stage altogether.
-    """
-
-    selected = [] if getattr(args, "plot_only", False) else ordered_bm_union(list(args.bm))
-    for _, view_bms in plot_views_for(args):
-        selected = ordered_bm_union(selected, view_bms)
-    return selected
 
 
 def trace_duration_us(args: argparse.Namespace) -> int:
@@ -373,20 +356,6 @@ def build_summary_data_root(args: argparse.Namespace) -> Path:
 
 def build_per_load_summary_data_dir(args: argparse.Namespace) -> Path:
     return build_summary_data_root(args) / "by-load"
-
-
-def build_per_load_summary_plot_dir(
-    args: argparse.Namespace, summary_group: str | None = None
-) -> Path:
-    view_name = summary_group or "unified"
-    return build_scenario_output_dir(args) / "plots" / view_name / "per-load"
-
-
-def build_across_load_summary_plot_dir(
-    args: argparse.Namespace, summary_group: str | None = None
-) -> Path:
-    view_name = summary_group or "unified"
-    return build_scenario_output_dir(args) / "plots" / view_name / "across-load"
 
 
 def build_plot_view_dir(args: argparse.Namespace, view_name: str) -> Path:
@@ -622,7 +591,7 @@ def parse_args() -> argparse.Namespace:
             "Flow start offset mode: random, load-aware, load-aware-incast, or zero. "
             "load-aware uses trace duration times the idle fraction as the total idle budget; "
             "load-aware-incast samples one bounded exponential offset per destination in the "
-            "safe completion window using a fixed 95% completion target and gives every flow "
+            "safe completion window using a fixed 95%% completion target and gives every flow "
             "to one destination a shared start. "
             "Default: random"
         ),
@@ -762,11 +731,6 @@ def parse_args() -> argparse.Namespace:
         "--force-rerun",
         action="store_true",
         help="Replace an incomplete BM/load result or one with an invalid completion marker",
-    )
-    parser.add_argument(
-        "--postprocess",
-        action="store_true",
-        help="Split traces and render per-run plots after simulation completes",
     )
     parser.add_argument("--skip-generate", action="store_true", help="Skip trace generation and only run simulations")
     parser.add_argument("--dry-run", action="store_true", help="Print commands without executing them")
@@ -1091,17 +1055,16 @@ def prepare_run_target(
 def build_summary_data_command(
     args: argparse.Namespace,
     test_name: str,
-    bms: list[str] | None = None,
 ) -> list[str]:
-    selected_bms = list(summary_data_bms(args) if bms is None else bms)
-    cmd = [
+    """Summarize every run in the scenario, including earlier simulation batches."""
+
+    return [
         sys.executable,
         str(SUMMARY_DATA_SCRIPT),
         "--results-root",
         str(build_run_data_root(args)),
         "--output-dir",
         str(build_summary_data_root(args)),
-        "--unified-layout",
         "--segment-us",
         str(trace_duration_us(args)),
         "--input-bin-us",
@@ -1110,8 +1073,6 @@ def build_summary_data_command(
         format_number(args.link_gbps),
         "--port-count",
         str(args.port_count),
-        "--bm",
-        ",".join(selected_bms),
         "--test-name",
         test_name,
         "--parallel",
@@ -1119,126 +1080,45 @@ def build_summary_data_command(
         "--log-level",
         "INFO",
     ]
-    return cmd
-
-
-def view_plot_enabled(args: argparse.Namespace, view_name: str) -> bool:
-    """Return whether common summary plots are enabled for *view_name*."""
-
-    flag_name = PLOT_VIEW_ENABLE_FLAGS.get(view_name)
-    if flag_name is None:
-        return False
-    return bool(getattr(args, flag_name, False))
-
-
-def requested_summary_plot_stages(
-    args: argparse.Namespace, view_name: str | None = None
-) -> list[tuple[str, str]]:
-    """Return requested summary stages, optionally for one named view."""
-
-    stages: list[tuple[str, str]] = []
-    if args.enable_traffic_analysis_plot and view_name in (
-        None,
-        TRAFFIC_ANALYSIS_VIEW,
-    ):
-        stages.append(("flow-size-cdf", "--flow-size-cdf"))
-        stages.append(("heatmap", "--heatmap"))
-    common_enabled = (
-        bool(selected_plot_view_flags(args))
-        if view_name is None
-        else view_plot_enabled(args, view_name)
-    )
-    if common_enabled:
-        stages.extend(
-            [
-                ("drop-rate", "--drop-rate"),
-                ("congested-voq", "--congested-voq"),
-                ("across-load", "--across-load"),
-            ]
-        )
-    if args.enable_ablation_plot and view_name in (None, "ablation"):
-        stages.append(("ablation-comparisons", "--ablation-comparisons"))
-    return stages
 
 
 def build_summary_plot_jobs(
     args: argparse.Namespace,
-) -> list[tuple[str, list[str], str | None]]:
-    """Build plot jobs for algorithm views and one traffic-analysis view."""
+) -> list[tuple[str, list[str], str]]:
+    """Keep BM selection local to each plot view of the shared summary."""
 
-    jobs: list[tuple[str, list[str], str | None]] = []
-    views = plot_views_for(args)
-    for view_name, selected_bms in views:
-        for stage_name, stage_flag in requested_summary_plot_stages(args, view_name):
-            if stage_name.startswith("ablation-") and view_name != "ablation":
-                continue
-            plot_stage_name = (
-                stage_name
-                if view_name == "unified" or stage_name.startswith(f"{view_name}-")
-                else f"{view_name}-{stage_name}"
-            )
-            jobs.append(
-                (
-                    plot_stage_name,
-                    build_summary_plot_command(
-                        args,
-                        stage_flag,
-                        selected_bms,
-                        view_name,
-                    ),
-                    view_name,
-                )
-            )
-
+    jobs = []
+    enabled = selected_plot_view_flags(args)
+    views = [(name, bms) for name, bms in plot_views_for(args) if name in enabled]
     if args.enable_traffic_analysis_plot:
-        traffic_analysis_bms = summary_data_bms(args)
-        for stage_name, stage_flag in requested_summary_plot_stages(
-            args, TRAFFIC_ANALYSIS_VIEW
-        ):
-            jobs.append(
-                (
-                    f"{TRAFFIC_ANALYSIS_VIEW}-{stage_name}",
-                    build_summary_plot_command(
-                        args,
-                        stage_flag,
-                        traffic_analysis_bms,
-                        TRAFFIC_ANALYSIS_VIEW,
-                    ),
-                    TRAFFIC_ANALYSIS_VIEW,
-                )
-            )
+        views.append((TRAFFIC_ANALYSIS_VIEW, []))
+
+    for view, bms in views:
+        command = [
+            sys.executable,
+            str(SUMMARY_OUTPUT_PLOT_SCRIPT),
+            "--data-dir",
+            str(build_per_load_summary_data_dir(args)),
+            "--image-root",
+            str(build_plot_view_dir(args, view)),
+            "--parallel",
+            str(args.plot_parallel),
+            "--group",
+            view,
+            "--scenario",
+            scenario_dir_name(args),
+        ]
+        if view == TRAFFIC_ANALYSIS_VIEW:
+            stages = ["flow-size-cdf", "heatmap"]
+        else:
+            command.extend(["--bm", ",".join(bms)])
+            stages = ["drop-rate-by-bm", "congested-voq", "across-load"]
+            if view == "ablation":
+                stages.append("ablation-comparisons")
+        for stage in stages:
+            name = stage if stage.startswith(f"{view}-") else f"{view}-{stage}"
+            jobs.append((name, [*command, "--stage", stage], view))
     return jobs
-
-
-def build_summary_plot_command(
-    args: argparse.Namespace,
-    stage_flag: str,
-    bms: list[str] | None = None,
-    summary_group: str | None = None,
-) -> list[str]:
-    valid_flags = {flag for _, flag in requested_summary_plot_stages(args)}
-    if stage_flag not in valid_flags:
-        raise ValueError(f"summary plot stage is not requested: {stage_flag}")
-    selected_bms = args.bm if bms is None else bms
-    view_name = summary_group or "unified"
-    cmd = [
-        sys.executable,
-        str(SUMMARY_OUTPUT_PLOT_SCRIPT),
-        "--data-dir",
-        str(build_per_load_summary_data_dir(args)),
-        "--image-root",
-        str(build_plot_view_dir(args, view_name)),
-        "--parallel",
-        str(args.plot_parallel),
-        "--bm",
-        ",".join(selected_bms),
-        "--group",
-        view_name,
-        "--scenario",
-        scenario_dir_name(args),
-        stage_flag,
-    ]
-    return cmd
 
 
 def run_command(
@@ -1310,225 +1190,6 @@ def run_command_forwarding_stages(cmd: list[str], log_path: Path) -> None:
             raise subprocess.CalledProcessError(returncode, cmd)
 
 
-def append_log(log_path: Path, message: str) -> None:
-    log_path.parent.mkdir(parents=True, exist_ok=True)
-    with log_path.open("a", encoding="utf-8") as handle:
-        handle.write(message)
-        if not message.endswith("\n"):
-            handle.write("\n")
-
-
-def plot_if_exists(input_file: Path, output_file: Path, x_axis: str, y_axes: list[str], title: str) -> None:
-    if not input_file.is_file():
-        return
-    output_file.parent.mkdir(parents=True, exist_ok=True)
-    subprocess.run(
-        [
-            sys.executable,
-            str(PLOT_SCRIPT),
-            "-f",
-            str(input_file),
-            "-x",
-            x_axis,
-            "-y",
-            *y_axes,
-            "-o",
-            str(output_file),
-            "--title",
-            title,
-        ],
-        check=True,
-    )
-
-
-def split_stats_if_exists(stats_dir: Path, stats_name: str, keys: list[str], test_name: str) -> None:
-    input_file = stats_dir / f"{stats_name}-{test_name}.csv"
-    if not input_file.is_file():
-        return
-    subprocess.run(
-        [
-            sys.executable,
-            str(SPLIT_SCRIPT),
-            "-t",
-            test_name,
-            "-s",
-            stats_name,
-            "-k",
-            *keys,
-            "-d",
-            str(stats_dir),
-        ],
-        check=True,
-    )
-
-
-def postprocess_run(run_dir: Path, test_name: str, plots_dir: Path | None = None) -> None:
-    plots_dir = plots_dir or run_dir / "plots"
-    stats_dir = run_dir / "stats"
-    port_dir = run_dir / "port"
-    sram_dir = run_dir / "sram"
-    dram_dir = run_dir / "dram"
-    wbuffer_dir = run_dir / "wbuffer"
-
-    split_stats_if_exists(stats_dir, "voq-stats", ["port", "priority"], test_name)
-    split_stats_if_exists(stats_dir, "packet-read-latency", ["port"], test_name)
-    split_stats_if_exists(run_dir, "egress-buffer-usage", ["port"], test_name)
-
-    for file in stats_dir.glob(f"voq-stats-{test_name}-port-*-priority-*.csv"):
-        suffix = file.stem.removeprefix(f"voq-stats-{test_name}-")
-        plot_if_exists(
-            file,
-            plots_dir / f"voq-buffered-pkts-{suffix}.png",
-            "time",
-            ["sram_buffered_pkts", "dram_buffered_pkts", "total_buffered_pkts"],
-            f"voq-buffered-pkts-{suffix}",
-        )
-        plot_if_exists(
-            file,
-            plots_dir / f"voq-buffered-bytes-{suffix}.png",
-            "time",
-            ["sram_buffered_bytes", "dram_buffered_bytes", "total_buffered_bytes"],
-            f"voq-buffered-bytes-{suffix}",
-        )
-        plot_if_exists(
-            file,
-            plots_dir / f"voq-drop-bytes-{suffix}.png",
-            "time",
-            ["total_dropped_bytes"],
-            f"voq-drop-bytes-{suffix}",
-        )
-        plot_if_exists(
-            file,
-            plots_dir / f"voq-drop-pkts-{suffix}.png",
-            "time",
-            ["total_dropped_pkts"],
-            f"voq-drop-pkts-{suffix}",
-        )
-
-    plot_if_exists(
-        run_dir / f"tm-stats-{test_name}.csv",
-        plots_dir / "tm-buffer-bytes.png",
-        "time",
-        ["sram_buffered_bytes", "dram_buffered_bytes", "total_buffered_bytes"],
-        "tm-buffer-bytes",
-    )
-    plot_if_exists(
-        run_dir / f"tm-stats-{test_name}.csv",
-        plots_dir / "tm-buffer-pkts.png",
-        "time",
-        ["sram_buffered_pkts", "dram_buffered_pkts", "total_buffered_pkts"],
-        "tm-buffer-pkts",
-    )
-    plot_if_exists(
-        run_dir / f"tm-stats-{test_name}.csv",
-        plots_dir / "tm-drop-bytes.png",
-        "time",
-        ["total_dropped_bytes"],
-        "tm-drop-bytes",
-    )
-    plot_if_exists(
-        run_dir / f"tm-stats-{test_name}.csv",
-        plots_dir / "tm-drop-pkts.png",
-        "time",
-        ["total_dropped_pkts"],
-        "tm-drop-pkts",
-    )
-
-    plot_if_exists(
-        sram_dir / f"sram-buffer-usage-{test_name}.csv",
-        plots_dir / "sram-usage.png",
-        "time",
-        ["allocated_sram_bytes"],
-        "sram-usage",
-    )
-    plot_if_exists(
-        sram_dir / f"sram-throughput-{test_name}.csv",
-        plots_dir / "sram-throughput.png",
-        "end",
-        ["read_rate", "write_rate", "total_rate"],
-        "sram-throughput",
-    )
-    plot_if_exists(
-        dram_dir / f"dram-buffer-usage-{test_name}.csv",
-        plots_dir / "dram-usage.png",
-        "time",
-        ["allocated_dram_bytes"],
-        "dram-usage",
-    )
-    plot_if_exists(
-        dram_dir / f"dram-throughput-{test_name}.csv",
-        plots_dir / "dram-throughput.png",
-        "end",
-        ["read_rate", "write_rate", "total_rate"],
-        "dram-throughput",
-    )
-    plot_if_exists(
-        wbuffer_dir / f"wcache-usage-{test_name}.csv",
-        plots_dir / "wcache-usage.png",
-        "time",
-        ["allocated_wbuffer_bytes"],
-        "wcache-usage",
-    )
-    plot_if_exists(
-        wbuffer_dir / f"wcache-throughput-{test_name}.csv",
-        plots_dir / "wcache-throughput.png",
-        "end",
-        ["read_rate", "write_rate", "total_rate"],
-        "wcache-throughput",
-    )
-
-    for file in port_dir.glob(f"port-throughput-{test_name}-port-*.csv"):
-        port = file.stem.rsplit("-port-", 1)[-1]
-        plot_if_exists(
-            file,
-            plots_dir / f"port-{port}-throughput.png",
-            "end",
-            ["send_rate"],
-            f"port-{port}-throughput",
-        )
-
-    for file in stats_dir.glob(f"packet-read-latency-{test_name}-port-*.csv"):
-        port = file.stem.rsplit("-port-", 1)[-1]
-        plot_if_exists(
-            file,
-            plots_dir / f"packet-read-latency-port-{port}.png",
-            "time",
-            ["delay", "queuing_delay", "memory_delay", "actual_delay"],
-            f"packet-read-latency-port-{port}",
-        )
-
-    plot_if_exists(
-        stats_dir / f"dram-scheduler-stats-{test_name}.csv",
-        plots_dir / "dram-scheduler-stats.png",
-        "time",
-        [
-            "recv_write_bytes",
-            "recv_write_pkts",
-            "issue_write_bytes",
-            "issue_write_pkts",
-            "cancel_write_bytes",
-            "cancel_write_pkts",
-            "recv_read_bytes",
-            "recv_read_pkts",
-            "issue_read_bytes",
-            "issue_read_pkts",
-            "forward_read_bytes",
-            "forward_read_pkts",
-        ],
-        "dram-scheduler-stats",
-    )
-
-    for file in run_dir.glob(f"egress-buffer-usage-{test_name}-port-*.csv"):
-        port = file.stem.rsplit("-port-", 1)[-1]
-        plot_if_exists(
-            file,
-            plots_dir / f"egress-buffer-usage-port-{port}.png",
-            "time",
-            ["egress_buffer_usage"],
-            f"egress-buffer-usage-port-{port}",
-        )
-
-
 def run_one_target(
     cmd: list[str],
     log_path: Path,
@@ -1545,13 +1206,6 @@ def run_one_target(
             json.dumps(completed, indent=2, sort_keys=True) + "\n", encoding="utf-8"
         )
         temporary.replace(completion_marker)
-
-
-def postprocess_one_run(
-    run_dir: Path, test_name: str, log_path: Path, plot_dir: Path
-) -> None:
-    append_log(log_path, "[postprocess] splitting and plotting traces")
-    postprocess_run(run_dir, test_name, plot_dir)
 
 
 def run_summary_pipeline(
@@ -1666,81 +1320,6 @@ def run_summary_pipeline(
     )
 
 
-def postprocess_all_runs(args: argparse.Namespace, grid: list[tuple[str, LoadTarget]], test_name: str) -> None:
-    if not args.enable_tracing or not args.postprocess:
-        return
-
-    started_at = time.monotonic()
-    print_stage(
-        args,
-        "postprocess",
-        "start",
-        runs=len(grid),
-        parallel=args.parallel,
-        output=build_scenario_output_dir(args),
-    )
-    failures: list[tuple[str, LoadTarget]] = []
-    with ThreadPoolExecutor(max_workers=args.parallel) as executor:
-        in_flight: dict = {}
-        grid_iter = iter(grid)
-
-        while True:
-            while len(in_flight) < args.parallel:
-                try:
-                    bm, target = next(grid_iter)
-                except StopIteration:
-                    break
-                run_dir = build_run_dir(args, target, bm)
-                print(f"[postprocess] {log_context(args)} bm={bm} load={format_number(target.load_percent)}% target={format_number(target.target_gbps)}Gbps", flush=True)
-                future = executor.submit(
-                    postprocess_one_run,
-                    run_dir,
-                    test_name,
-                    build_run_log_path(args, target, bm),
-                    build_scenario_output_dir(args)
-                    / "plots"
-                    / "per-run"
-                    / bm
-                    / load_dir_name(target),
-                )
-                in_flight[future] = (bm, target)
-
-            if not in_flight:
-                break
-
-            done, _ = wait(in_flight.keys(), return_when=FIRST_COMPLETED)
-            for future in done:
-                bm, target = in_flight.pop(future)
-                try:
-                    future.result()
-                    print(f"[postprocess-done] {log_context(args)} bm={bm} load={format_number(target.load_percent)}% target={format_number(target.target_gbps)}Gbps", flush=True)
-                except Exception:
-                    failures.append((bm, target))
-                    print(f"[postprocess-failed] {log_context(args)} bm={bm} load={format_number(target.load_percent)}% target={format_number(target.target_gbps)}Gbps", file=sys.stderr, flush=True)
-
-    if failures:
-        formatted = ", ".join(f"{bm}@{format_number(target.load_percent)}%/{format_number(target.target_gbps)}Gbps" for bm, target in sorted(failures, key=lambda item: (item[0], item[1].target_gbps)))
-        print_stage(
-            args,
-            "postprocess",
-            "failed",
-            elapsed_s=elapsed_seconds(started_at),
-            runs=len(grid),
-            failures=len(failures),
-            failed_runs=formatted,
-        )
-        raise RuntimeError(f"postprocess failed for: {formatted}")
-
-    print_stage(
-        args,
-        "postprocess",
-        "done",
-        elapsed_s=elapsed_seconds(started_at),
-        runs=len(grid),
-        output=build_scenario_output_dir(args),
-    )
-
-
 def run_simulations(args: argparse.Namespace, grid: list[tuple[str, LoadTarget]], test_name: str) -> None:
     started_at = time.monotonic()
     output_dir = build_scenario_output_dir(args)
@@ -1797,17 +1376,6 @@ def run_simulations(args: argparse.Namespace, grid: list[tuple[str, LoadTarget]]
                     log=plot_log,
                 )
                 print(" ".join(plot_cmd), flush=True)
-        if args.enable_tracing and args.postprocess:
-            print_stage(
-                args,
-                "postprocess",
-                "planned",
-                runs=len(grid),
-                parallel=args.parallel,
-                output=output_dir,
-            )
-            for bm, target in grid:
-                print(f"[postprocess] {log_context(args)} bm={bm} load={format_number(target.load_percent)}% target={format_number(target.target_gbps)}Gbps", flush=True)
         print_stage(
             args,
             "simulation",
@@ -1917,7 +1485,6 @@ def main() -> int:
         plot_parallel=args.plot_parallel,
         output=build_scenario_output_dir(args),
         tracing=int(args.enable_tracing),
-        postprocess=int(args.postprocess),
         enable_baseline=int(args.enable_baseline),
         enable_ablation=int(args.enable_ablation),
         enable_themis_varients=int(args.enable_themis_varients),
@@ -1979,7 +1546,6 @@ def main() -> int:
     run_simulations(args, grid, test_name)
     if not args.dry_run:
         run_summary_pipeline(args, test_name)
-        postprocess_all_runs(args, grid, test_name)
     print_stage(
         args,
         "pipeline",

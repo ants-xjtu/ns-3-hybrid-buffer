@@ -75,12 +75,34 @@ def parse_args() -> argparse.Namespace:
     return parser.parse_args()
 
 
-def summarize_flow_monitor(xml_path: Path) -> dict[str, int]:
-    root = ET.parse(xml_path).getroot()
-    flow_stats = root.find("FlowStats")
-    if flow_stats is None:
+def _flow_stats(xml_path: Path) -> ET.Element:
+    # Classifiers also contain Flow elements, but those carry no packet counters.
+    try:
+        stats = ET.parse(xml_path).getroot().find("FlowStats")
+    except ET.ParseError as error:
+        raise ValueError(f"{xml_path}: invalid FlowMonitor XML: {error}") from error
+    if stats is None:
         raise ValueError(f"FlowStats section missing in {xml_path}")
+    return stats
 
+
+def transmitted_packets(xml_path: Path) -> int:
+    """Read a strict TX denominator independent of receiver and loss accounting."""
+    total = 0
+    for flow in _flow_stats(xml_path).iterfind("Flow"):
+        try:
+            count = int(flow.attrib["txPackets"])
+        except (KeyError, ValueError) as error:
+            raise ValueError(f"{xml_path}: missing or invalid txPackets: {error}") from error
+        if count < 0:
+            raise ValueError(f"{xml_path}: negative txPackets")
+        total += count
+    if not total:
+        raise ValueError(f"{xml_path}: no transmitted packets in FlowStats")
+    return total
+
+
+def summarize_flow_monitor(xml_path: Path) -> dict[str, int]:
     totals = {
         "tx_packets": 0,
         "rx_packets": 0,
@@ -88,7 +110,7 @@ def summarize_flow_monitor(xml_path: Path) -> dict[str, int]:
         "tx_bytes": 0,
         "rx_bytes": 0,
     }
-    for flow in flow_stats:
+    for flow in _flow_stats(xml_path).iterfind("Flow"):
         lost_packets = int(flow.attrib.get("lostPackets", 0))
         if lost_packets != 0:
             flow_id = flow.attrib.get("flowId", "unknown")

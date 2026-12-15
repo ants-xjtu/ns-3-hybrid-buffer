@@ -383,8 +383,28 @@ class Plot(object):
         plt.style.use(os.path.join(cur_dir, style_fname))
         # Keep titles and labels literal: `%`, underscores, and line breaks
         # must render identically whether or not a LaTeX installation exists.
-        matplotlib.rcParams["text.usetex"] = False
+        # The repository style was authored for a machine with a Times font
+        # and uses 25--30 point labels.  Those defaults make the standalone
+        # backbone usage plots oversized and emit a font warning on hosts
+        # without Times.  Keep a serif appearance with Matplotlib's bundled
+        # font and use compact sizes that leave room for the y-axis label.
+        matplotlib.rcParams.update(
+            {
+                "text.usetex": False,
+                "font.family": "serif",
+                "font.serif": ["DejaVu Serif"],
+                "font.size": 12,
+                "axes.titlesize": 13,
+                "axes.labelsize": 11,
+                "xtick.labelsize": 9,
+                "ytick.labelsize": 9,
+                "legend.fontsize": 9,
+                "savefig.bbox": "tight",
+                "savefig.pad_inches": 0.08,
+            }
+        )
         self.fig, axes = plt.subplots(nrows=nplots, ncols=1, sharex=True)
+        self.fig.subplots_adjust(left=0.15, right=0.97, bottom=0.14, top=0.9)
         if nplots == 1:
             self.axes = (axes,)
         else:
@@ -970,7 +990,7 @@ def write_scenario_congested_voq_outputs(
                 **style,
             )
 
-        plot.ax.set_title(f"PCAP Trace - Congested VOQs over Time ({scenario_label})")
+        plot.ax.set_title(f"Backbone - Congested VOQs over Time ({scenario_label})")
         plot.ax.set_xlabel("Time (s)")
         plot.ax.set_ylabel("Congested VOQ count")
         plot.ax.set_ylim(bottom=0)
@@ -1262,7 +1282,7 @@ def plot_metric(
             **get_bm_plot_args(bm),
         )
 
-    plot.ax.set_title(f"PCAP Trace - {title} {title_link_context(rows)}")
+    plot.ax.set_title(f"Backbone - {title} {title_link_context(rows)}")
     plot.ax.set_xlabel("Load (%)")
     plot.ax.set_ylabel(ylabel)
     plot.ax.set_xlim(18, 92)
@@ -1329,7 +1349,7 @@ def plot_usage_by_scenario(
             **get_bm_plot_args(bm, markevery=max(1, len(x) // 20)),
         )
 
-    plot.ax.set_title(f"PCAP Trace - {spec['label']} vs Time ({format_number(gbps)} Gbps)")
+    plot.ax.set_title(f"Backbone - {spec['label']} vs Time ({format_number(gbps)} Gbps)")
     plot.ax.set_xlabel("Time (s)")
     plot.ax.set_ylabel(spec["ylabel"])
     add_compact_legend(plot.fig, plot.ax)

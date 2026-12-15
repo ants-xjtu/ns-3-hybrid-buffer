@@ -409,14 +409,9 @@ simHelper.Run();
 ./ns3 run "star-sim-test-01 --bm=BBM"
 ```
 
-## 8.4 统计拆分与绘图
+## 8.4 仿真统计与骨干网汇总
 
-运行仿真后，可使用以下工具处理生成的统计文件：
-
-1. 用 `scripts/split-stats.py` 按端口/优先级拆分统计文件
-2. 用 `scripts/plot-stats.py` 生成 PNG 图
-
-常见输出包括：
+开启 tracing 后，仿真会根据场景配置生成以下统计文件。
 
 - `tm-stats-*.csv`
 - `voq-stats-*.csv`
@@ -430,7 +425,15 @@ simHelper.Run();
 - `wcache-throughput-*.csv`
 - `port-throughput-*.csv`
 - `egress-buffer-usage-*.csv`
-- 各类 `*.png`
+
+MAWI 和 SNDlib 批量实验共用 `examples/hybrid-buffer/tools/` 下的两个脚本。
+`process_backbone_summary_data.py` 汇总场景内 `data/runs/` 中的全部算法和负载，
+包括之前批次的结果。分负载数据写入 `data/summary/by-load/`，跨负载汇总表为
+`data/summary/across-load/bm-summary.csv`。
+运行脚本根据 `--enable-baseline-plot` 等选项选择绘图组，再调用
+`plot_backbone_summary_outputs.py` 从分负载数据生成 `plots/` 下的对比图。
+使用 `--plot-only` 时会沿用已有汇总表。
+详见[骨干网实验说明](examples/hybrid-buffer/backbone-tests/README.md)。
 
 ## 8.5 批量运行
 

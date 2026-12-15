@@ -1,17 +1,9 @@
 #!/usr/bin/env python3
-"""Collect traffic-matrix summary data without rendering plots.
+"""Collect MAWI trace and SNDlib traffic-matrix summaries without plots.
 
-The traffic-matrix runner has two on-disk layouts in the wild.  A load can be
-represented by one completed directory (the ``direct`` layout), or by a
-directory containing one completed child per selected epoch (the ``epoch``
-layout).  This module deliberately handles both layouts at the data boundary
-and keeps plotting out of the worker processes.
-
-One process worker owns one ``(BM, load)`` pair.  Workers only read input and
-return pickle-friendly records; the coordinator sorts all records and is the
-only process that writes CSV files.  That makes repeated runs byte stable even
-when worker completion order changes.  Unified output writes load-local CSVs
-below ``by-load/<load>/`` and a merged ``across-load/bm-summary.csv``.
+A worker reads one BM/load, streaming long time series into private fragments.
+The coordinator merges them in a stable order and publishes by-load tables and
+across-load/bm-summary.csv after all workers and load merges have succeeded.
 """
 
 from __future__ import annotations
@@ -20,14 +12,16 @@ import argparse
 import csv
 import logging
 import math
-import os
 import re
 import shlex
+import shutil
 import sys
+import tempfile
 import xml.etree.ElementTree as ET
 from concurrent.futures import ProcessPoolExecutor, as_completed
+from contextlib import ExitStack
 from pathlib import Path
-from typing import Any, Iterable, NamedTuple
+from typing import Any, Callable, Iterable, NamedTuple
 
 
 SCRIPT_DIR = Path(__file__).resolve().parent
@@ -42,20 +36,19 @@ from voq_hit_rate_summary import (  # noqa: E402
 )
 
 
-LOGGER = logging.getLogger("traffic_matrix_summary_data")
+LOGGER = logging.getLogger("backbone_summary_data")
 DEFAULT_PARALLEL = 2
 FLOW_CSV_NAME = "generated-traffic-flows.csv"
-LAYOUT_LEGACY = "legacy"
-LAYOUT_UNIFIED = "unified"
-LAYOUTS = (LAYOUT_LEGACY, LAYOUT_UNIFIED)
 
-# Keep these columns compatible with plot_traffic_matrix_summary.py.  The
-# additional load/source columns are useful when a per-load directory is
-# inspected independently and are ignored by older consumers.
 SUMMARY_FIELDS = (
     "bm",
+    "run_name",
     "load",
     "load_label",
+    "load_percent",
+    "gbps",
+    "link_gbps",
+    "segment_ms",
     "epoch_label",
     "sampled_epoch_count",
     "sampled_epochs",
@@ -118,51 +111,6 @@ HOTSPOT_FIELDS = (
 # The canonical BM list is intentionally only a discovery aid.  Unknown BM
 # names are still accepted when explicitly requested; the simulation runner
 # owns general BM validation.  Removed Themis aliases are rejected explicitly.
-THEMIS_VARIANT_BMS = (
-    "themis-sbm-o16-i1",
-    "themis-sbm-o16-i0p5",
-    "themis-sbm-o16-i0p25",
-    "themis-sbm-o16-i0p125",
-    "themis-sbm-o8-i1",
-    "themis-sbm-o8-i0p5",
-    "themis-sbm-o8-i0p25",
-    "themis-sbm-o8-i0p125",
-    "themis-sbm-o4-i1",
-    "themis-sbm-o4-i0p5",
-    "themis-sbm-o4-i0p25",
-    "themis-sbm-o4-i0p125",
-    "themis-sbm-o2-i1",
-    "themis-sbm-o2-i0p5",
-    "themis-sbm-o2-i0p25",
-    "themis-sbm-o2-i0p125",
-)
-KNOWN_BMS = (
-    "bbm",
-    "bbm-bandwidth-agnostic",
-    "bbm-no-bandwidth",
-    "bbm-pushout",
-    "bbm-reactive",
-    "dt",
-    "dt-bandwidth-aware",
-    "dt-proactive",
-    "dt-spill",
-    "dt-sram",
-    "occamy",
-    "pushout",
-    "themis",
-    *THEMIS_VARIANT_BMS,
-)
-BM_ALIASES = {name.lower(): name.lower() for name in KNOWN_BMS}
-BM_ALIASES.update(
-    {
-        "bbm-bandwidth-agnostic": "bbm-bandwidth-agnostic",
-        "bbm-no-bandwidth": "bbm-no-bandwidth",
-        "dt-bandwidth-aware": "dt-bandwidth-aware",
-        "dt-proactive": "dt-proactive",
-        "dt-spill": "dt-spill",
-        "dt-sram": "dt-sram",
-    }
-)
 THEMIS_VARIANT_RE = re.compile(
     r"^themis-sbm-o[0-9]+(?:p[0-9]+)?-i[0-9]+(?:p[0-9]+)?$",
     re.IGNORECASE,
@@ -222,33 +170,28 @@ class RunTask(NamedTuple):
     run_dirs: tuple[Path, ...]
     test_name: str | None
     sampled_epochs: tuple[str, ...]
-    manifest_entries: tuple[ManifestEntry, ...]
+    fragment_dir: Path
+    segment_us: int | None
+    link_gbps: float | None
 
 
 class RunResult(NamedTuple):
-    """Summary records for one direct or epoch run."""
-
     row: dict[str, Any]
-    usage_rows: list[dict[str, Any]]
-    voq_rows: list[dict[str, Any]]
-    flow_csvs: tuple[str, ...]
-    matrix_paths: tuple[str, ...]
-    hit_rate_rows: tuple[dict[str, Any], ...] = ()
+    hit_rate_rows: tuple[dict[str, Any], ...]
+    flow_csvs: tuple[Path, ...]
+    matrix_paths: tuple[Path, ...]
 
 
 class TaskResult(NamedTuple):
-    """Pickle-friendly result returned for one BM/load task."""
-
     load_label: str
-    load: float
     bm: str
     summary_row: dict[str, Any]
     epoch_rows: list[dict[str, Any]]
-    usage_rows: list[dict[str, Any]]
-    voq_rows: list[dict[str, Any]]
-    flow_csvs: tuple[str, ...]
-    matrix_paths: tuple[str, ...]
-    hit_rate_rows: tuple[dict[str, Any], ...] = ()
+    hit_rate_rows: tuple[dict[str, Any], ...]
+    flow_csvs: tuple[Path, ...]
+    matrix_paths: tuple[Path, ...]
+    usage_fragments: tuple[Path, ...]
+    voq_fragment: Path
 
 
 class MatrixRecord(NamedTuple):
@@ -261,9 +204,14 @@ class MatrixRecord(NamedTuple):
     path: Path
 
 
-def _canonical_bm(value: str) -> str:
-    stripped = str(value).strip().lower()
-    return BM_ALIASES.get(stripped, stripped)
+USAGE_KEYS = ("dram", "sram", "total", "wcache")
+MATRIX_NAMES = {"input-matrix.txt", "sampled-matrix.txt", "matrix.txt"}
+
+
+def _csv_number(value: float) -> str:
+    """Keep integral counters compact while retaining fractional samples."""
+
+    return str(int(value)) if float(value).is_integer() else f"{value:.12g}"
 
 
 def _flatten_bm_values(values: Iterable[Any] | None) -> list[str]:
@@ -275,7 +223,7 @@ def _flatten_bm_values(values: Iterable[Any] | None) -> list[str]:
             flattened.extend(_flatten_bm_values(value))
         else:
             flattened.extend(str(value).replace(",", " ").split())
-    normalized = [_canonical_bm(value) for value in flattened if value.strip()]
+    normalized = [value.strip().lower() for value in flattened if value.strip()]
     removed = [value for value in normalized if REMOVED_THEMIS_NAME_RE.fullmatch(value)]
     if removed:
         raise ValueError(
@@ -289,41 +237,32 @@ def _normalise_bms(values: Iterable[Any] | None, results_root: Path) -> list[str
     requested = _flatten_bm_values(values)
     if requested:
         return list(dict.fromkeys(requested))
-    if not results_root.exists():
+    if not results_root.is_dir():
         return []
-    discovered: set[str] = set()
-    for path in results_root.rglob("*"):
-        if not path.is_dir():
-            continue
-        canonical = _canonical_bm(path.name)
-        if canonical in KNOWN_BMS or THEMIS_VARIANT_RE.fullmatch(path.name):
-            discovered.add(canonical)
-    return sorted(discovered)
+    return sorted(
+        path.name for path in results_root.iterdir()
+        if path.is_dir() and not REMOVED_THEMIS_NAME_RE.fullmatch(path.name)
+        and (THEMIS_VARIANT_RE.fullmatch(path.name) or any(
+            child.is_dir() and _parse_load_dir_name(child.name) for child in path.iterdir()
+        ))
+    )
 
 
 def _parse_load_dir_name(name: str) -> tuple[str, float] | None:
-    match = LOAD_RE.fullmatch(name)
-    if match:
-        return name, float(match.group("load"))
-    match = LOAD_PERCENT_RE.fullmatch(name)
-    if match:
-        return name, float(match.group("load"))
-    match = LOAD_PREFIX_RE.fullmatch(name)
-    if match:
-        return name, float(match.group("load"))
+    for pattern in (LOAD_RE, LOAD_PERCENT_RE, LOAD_PREFIX_RE):
+        match = pattern.fullmatch(name)
+        if match:
+            return name, float(match["load"])
     return None
+
+
 def parse_load_dir_name(name: str) -> tuple[str, float]:
-    """Public strict version of the load-directory parser."""
+    """Return the original directory label and numeric load for AE consumers."""
 
     parsed = _parse_load_dir_name(name)
     if parsed is None:
         raise ValueError(f"unsupported load directory name: {name}")
     return parsed
-
-
-def _load_sort_key(path: Path) -> tuple[float, str]:
-    parsed = _parse_load_dir_name(path.name)
-    return (parsed[1] if parsed is not None else float("inf"), path.name)
 
 
 def _load_matches(entry: ManifestEntry, load: float, load_label: str) -> bool:
@@ -387,15 +326,17 @@ def _read_manifest(results_root: Path) -> list[ManifestEntry]:
 def _has_run_source(path: Path) -> bool:
     if not path.is_dir():
         return False
-    names = {
-        candidate.name
+    prefixes = (
+        "tm-stats-", "tm-congested-voq-", "flow-monitor-", "voq-stats-",
+        "wcache-usage-", "wbuffer-usage-",
+    )
+    return any(
+        candidate.is_file() and (
+            candidate.name == FLOW_CSV_NAME
+            or candidate.name.startswith(prefixes)
+            or candidate.name in MATRIX_NAMES
+        )
         for candidate in path.rglob("*")
-        if candidate.is_file()
-    }
-    return bool(
-        any(name == FLOW_CSV_NAME for name in names)
-        or any(name.startswith(("tm-stats-", "flow-monitor-", "wcache-usage-", "wbuffer-usage-")) for name in names)
-        or any(name in {"input-matrix.txt", "sampled-matrix.txt", "matrix.txt"} for name in names)
     )
 
 
@@ -415,85 +356,39 @@ def discover_run_dirs(load_dir: Path) -> list[Path]:
     if status:
         return [load_dir] if status == "OK" else []
 
-    # Epoch layouts mark each epoch child explicitly.  Requiring case.status
-    # here keeps auxiliary directories and incomplete children out of the
-    # summary while still allowing a status-less direct fixture below.
-    children = sorted(
-        (
-            path
-            for path in load_dir.iterdir()
-            if path.is_dir() and _read_case_status(path) == "OK"
-        ),
-        key=lambda path: path.name,
-    )
-    if children:
-        return children
-    if _has_run_source(load_dir) or not status:
-        return [load_dir]
-    return []
-
-
-def _discover_bm_dirs(results_root: Path, bm: str) -> list[Path]:
-    """Find BM directories in direct, kind-prefixed, and feature layouts."""
-
-    wanted = _canonical_bm(bm)
-    candidates: set[Path] = set()
-    if results_root.is_dir() and _canonical_bm(results_root.name) == wanted:
-        candidates.add(results_root)
-    if results_root.is_dir():
-        for path in results_root.rglob("*"):
-            if path.is_dir() and _canonical_bm(path.name) == wanted:
-                candidates.add(path)
-    return sorted(candidates, key=lambda path: str(path.resolve()))
+    # Never interpret files inside failed epoch runs as a direct run.
+    epochs = sorted(path for path in load_dir.iterdir() if (path / "case.status").is_file())
+    if epochs:
+        return [path for path in epochs if _read_case_status(path) == "OK"]
+    return [load_dir] if _has_run_source(load_dir) else []
 
 
 def discover_tasks(
     results_root: Path,
+    fragment_dir: Path,
     bms: Iterable[Any] | None = None,
     test_name: str | None = None,
+    segment_us: int | None = None,
+    link_gbps: float | None = None,
 ) -> list[RunTask]:
-    """Discover one task per BM/load, accepting direct and epoch layouts."""
+    """Discover all completed data/runs/<bm>/<load> runs and their epochs."""
 
-    results_root = Path(results_root)
-    selected_bms = _normalise_bms(bms, results_root)
-    manifest = _read_manifest(results_root)
-    tasks: list[RunTask] = []
-    seen: set[tuple[str, str, str]] = set()
-    for bm in selected_bms:
-        for bm_dir in _discover_bm_dirs(results_root, bm):
-            for load_dir in sorted(
-                (path for path in bm_dir.iterdir() if path.is_dir() and _parse_load_dir_name(path.name)),
-                key=_load_sort_key,
-            ):
-                parsed = _parse_load_dir_name(load_dir.name)
-                assert parsed is not None
-                load_label, load = parsed
-                run_dirs = tuple(discover_run_dirs(load_dir))
-                key = (bm, load_label, str(load_dir.resolve()))
-                if key in seen:
-                    continue
-                seen.add(key)
-                sampled = _read_sampled_epochs(load_dir)
-                entries = tuple(
-                    entry
-                    for entry in manifest
-                    if _load_matches(entry, load, load_label)
-                )
-                if not run_dirs and not entries:
-                    continue
-                tasks.append(
-                    RunTask(
-                        load_label,
-                        load,
-                        bm,
-                        load_dir,
-                        run_dirs,
-                        test_name,
-                        tuple(sampled),
-                        entries,
-                    )
-                )
-    return sorted(tasks, key=lambda task: (task.load, task.load_label, task.bm, str(task.load_dir)))
+    tasks = []
+    for bm in _normalise_bms(bms, results_root):
+        bm_dir = results_root / bm
+        if not bm_dir.is_dir():
+            continue
+        for load_dir in bm_dir.iterdir():
+            parsed = _parse_load_dir_name(load_dir.name)
+            if not parsed or not load_dir.is_dir():
+                continue
+            run_dirs = tuple(discover_run_dirs(load_dir))
+            if run_dirs:
+                tasks.append(RunTask(
+                    load_dir.name, parsed[1], bm.lower(), load_dir, run_dirs, test_name,
+                    tuple(_read_sampled_epochs(load_dir)), fragment_dir, segment_us, link_gbps,
+                ))
+    return sorted(tasks, key=lambda task: (task.load, task.load_label, task.bm))
 
 
 def _read_sampled_epochs(path: Path) -> list[str]:
@@ -586,26 +481,6 @@ def _read_csv(path: Path) -> list[dict[str, str]]:
         return list(csv.DictReader(handle))
 
 
-def _safe_series(rows: list[dict[str, str]], key: str) -> list[tuple[float, float]]:
-    result: list[tuple[float, float]] = []
-    for row in rows:
-        if row.get(key, "") in (None, "") or row.get("time", "") in (None, ""):
-            continue
-        result.append((float(row["time"]), float(row[key])))
-    return result
-
-
-def _average(series: list[tuple[float, float]]) -> float:
-    return sum(value for _, value in series) / len(series) if series else 0.0
-
-
-def _last_counter(rows: list[dict[str, str]], key: str) -> int:
-    for row in reversed(rows):
-        if row.get(key, "") not in (None, ""):
-            return int(float(row[key]))
-    return 0
-
-
 def _summarize_flow_monitor(path: Path) -> dict[str, float]:
     root = ET.parse(path).getroot()
     stats = root.find("FlowStats")
@@ -640,170 +515,139 @@ def _summarize_flow_monitor(path: Path) -> dict[str, float]:
     return totals
 
 
-def _base_row(task: RunTask, epoch_label: str, run_dir: Path, status: str) -> dict[str, Any]:
-    sampled = _read_sampled_epochs(run_dir)
-    if not sampled and run_dir == task.load_dir:
-        sampled = list(task.sampled_epochs)
+def _base_row(task: RunTask, run_dir: Path) -> dict[str, Any]:
+    rate_match = LOAD_RE.fullmatch(task.load_label)
+    rate = float(rate_match["rate"]) if rate_match else task.link_gbps
+    sampled = task.sampled_epochs if run_dir == task.load_dir else _read_sampled_epochs(run_dir)
     source_path = run_dir / "input-matrix-source.txt"
-    source = ""
-    if source_path.is_file():
-        source_text = source_path.read_text(encoding="utf-8").strip()
-        if source_text:
-            source = Path(source_text).name
-    row = {
+    source = source_path.read_text(encoding="utf-8").strip() if source_path.is_file() else ""
+    return {
         "bm": task.bm,
+        "run_name": run_dir.name,
         "load": task.load,
         "load_label": task.load_label,
-        "epoch_label": epoch_label,
+        "load_percent": task.load,
+        "gbps": rate * task.load / 100.0 if rate is not None else "",
+        "link_gbps": rate if rate is not None else "",
+        "segment_ms": task.segment_us / 1000.0 if task.segment_us is not None else "",
+        "epoch_label": Path(source).stem if source else (
+            run_dir.name if run_dir != task.load_dir else ""
+        ),
         "sampled_epoch_count": len(sampled),
         "sampled_epochs": " ".join(sampled),
-        "input_matrix_source": source,
-        "status": status or "OK",
-        "tx_packets": 0.0,
-        "rx_packets": 0.0,
-        "total_dropped_pkts": 0.0,
-        "sram_dropped_pkts": 0.0,
-        "dram_dropped_pkts": 0.0,
-        "drop_rate": 0.0,
-        "delivery_ratio": 0.0,
-        "tx_bytes": 0.0,
-        "rx_bytes": 0.0,
-        "total_dropped_bytes": 0.0,
-        "xml_lost_packets": 0.0,
-        "avg_sram_buffered_bytes": 0.0,
-        "avg_dram_buffered_bytes": 0.0,
-        "avg_total_buffered_bytes": 0.0,
-        "avg_wcache_usage_bytes": 0.0,
-        "peak_sram_buffered_bytes": 0.0,
-        "peak_dram_buffered_bytes": 0.0,
-        "peak_total_buffered_bytes": 0.0,
-        "peak_wcache_bytes": 0.0,
+        "input_matrix_source": Path(source).name if source else "",
+        "status": "OK",
+        **dict.fromkeys(AVERAGE_FIELDS + PEAK_FIELDS, 0),
     }
-    row.update(summarize_hit_rates((), task.bm))
-    return row
 
 
-def _summarize_run(task: RunTask, run_dir: Path, index: int) -> RunResult:
-    test_name = _infer_test_name(run_dir, task.test_name)
-    status = _read_case_status(run_dir)
-    if not status:
-        status = "OK"
-    input_source = run_dir / "input-matrix-source.txt"
-    source_label = ""
-    if input_source.is_file():
-        source_text = input_source.read_text(encoding="utf-8").strip()
-        if source_text:
-            source_label = Path(source_text).stem
-    epoch_label = source_label or (run_dir.name if len(task.run_dirs) > 1 else "")
-    row = _base_row(task, epoch_label, run_dir, status)
+def _read_buffer_stats(
+    row: dict[str, Any],
+    tm_path: Path | None,
+    wcache_path: Path | None,
+    emit: Callable[[str, str, float], None],
+) -> None:
+    """Compute means and peaks in one pass, emitting the same samples for plots."""
 
-    tm_path = _find_tm_stats(run_dir, test_name)
-    tm_rows = _read_csv(tm_path) if tm_path is not None else []
-    flow_path = _find_flow_monitor(run_dir, test_name)
-    if flow_path is not None:
-        row.update(_summarize_flow_monitor(flow_path))
-    elif tm_rows:
-        # A partially traced run still has useful drop counters.  Keep packet
-        # totals at zero rather than failing the entire load.
-        row["total_dropped_pkts"] = _last_counter(tm_rows, "total_dropped_pkts")
-        row["total_dropped_bytes"] = _last_counter(tm_rows, "total_dropped_bytes")
+    sums = dict.fromkeys(USAGE_KEYS, 0.0)
+    counts = dict.fromkeys(USAGE_KEYS, 0)
+    peaks = dict.fromkeys(USAGE_KEYS, 0.0)
 
-    usage_rows: list[dict[str, Any]] = []
-    for usage_key, source_rows, value_key in (
-        ("sram", tm_rows, "sram_buffered_bytes"),
-        ("dram", tm_rows, "dram_buffered_bytes"),
-    ):
-        series = _safe_series(source_rows, value_key)
-        if series:
-            usage_rows.extend(
-                {"bm": task.bm, "usage_key": usage_key, "time": time_value, "value": value}
-                for time_value, value in series
-            )
-            row[f"avg_{usage_key}_buffered_bytes"] = _average(series)
-            row[f"peak_{usage_key}_buffered_bytes"] = max(value for _, value in series)
+    def sample(key: str, time: str, value: float) -> None:
+        sums[key] += value
+        counts[key] += 1
+        peaks[key] = max(peaks[key], value)
+        emit(key, time, value)
 
-    total_series = _safe_series(tm_rows, "total_buffered_bytes")
-    if not total_series:
-        sram_series = _safe_series(tm_rows, "sram_buffered_bytes")
-        dram_series = _safe_series(tm_rows, "dram_buffered_bytes")
-        by_time = {time_value: value for time_value, value in sram_series}
-        for time_value, value in dram_series:
-            by_time[time_value] = by_time.get(time_value, 0.0) + value
-        total_series = sorted(by_time.items())
-    if total_series:
-        row["avg_total_buffered_bytes"] = _average(total_series)
-        row["peak_total_buffered_bytes"] = max(value for _, value in total_series)
-        usage_rows.extend(
-            {"bm": task.bm, "usage_key": "total", "time": time_value, "value": value}
-            for time_value, value in total_series
-        )
+    if tm_path:
+        counters = ("total_dropped_pkts", "total_dropped_bytes", "sram_dropped_pkts",
+                    "dram_dropped_pkts")
+        with tm_path.open(newline="", encoding="ascii") as handle:
+            for source in csv.DictReader(handle):
+                for counter in counters:
+                    if source.get(counter):
+                        row[counter] = source[counter]
+                time = source.get("time")
+                if not time:
+                    continue
+                sram = source.get("sram_buffered_bytes")
+                dram = source.get("dram_buffered_bytes")
+                total = source.get("total_buffered_bytes")
+                if sram:
+                    sample("sram", time, float(sram))
+                if dram:
+                    sample("dram", time, float(dram))
+                if total or sram or dram:
+                    value = float(total) if total else float(sram or 0) + float(dram or 0)
+                    sample("total", time, value)
+        for counter in counters:
+            row[counter] = int(float(row[counter]))
 
-    hit_rate_source_rows = read_voq_hit_rates(run_dir, test_name, task.bm)
-    row.update(summarize_hit_rates(hit_rate_source_rows, task.bm))
-    run_name = test_name or run_dir.name
-    hit_rate_rows = tuple(
-        {
-            "bm": task.bm,
-            "run_name": run_name,
-            "epoch_label": epoch_label,
-            **source_row,
-        }
-        for source_row in hit_rate_source_rows
-    )
+    if wcache_path:
+        columns = ("allocated_wbuffer_bytes", "wcache_bytes", "buffered_bytes")
+        with wcache_path.open(newline="", encoding="ascii") as handle:
+            for source in csv.DictReader(handle):
+                value = next((source[key] for key in columns if source.get(key)), None)
+                if value and source.get("time"):
+                    sample("wcache", source["time"], float(value))
 
-    usage_path = _find_usage(run_dir, test_name)
-    if usage_path is not None:
-        usage_source = _read_csv(usage_path)
-        series = _safe_series(usage_source, "allocated_wbuffer_bytes")
-        if not series:
-            series = _safe_series(usage_source, "wcache_bytes")
-        if not series:
-            series = _safe_series(usage_source, "buffered_bytes")
-        if series:
-            usage_rows.extend(
-                {"bm": task.bm, "usage_key": "wcache", "time": time_value, "value": value}
-                for time_value, value in series
-            )
-            row["avg_wcache_usage_bytes"] = _average(series)
-            row["peak_wcache_bytes"] = max(value for _, value in series)
+    for key in USAGE_KEYS:
+        if not counts[key]:
+            continue
+        avg_key = "avg_wcache_usage_bytes" if key == "wcache" else f"avg_{key}_buffered_bytes"
+        peak_key = "peak_wcache_bytes" if key == "wcache" else f"peak_{key}_buffered_bytes"
+        row[avg_key] = sums[key] / counts[key]
+        row[peak_key] = peaks[key]
 
-    voq_rows: list[dict[str, Any]] = []
-    voq_candidates = (
-        sorted(run_dir.rglob(f"tm-congested-voq-{test_name}.csv"))
-        if test_name
-        else sorted(run_dir.rglob("tm-congested-voq-*.csv"))
-    )
-    if voq_candidates:
-        values: dict[float, float] = {0.0: 0.0}
-        for source_row in _read_csv(voq_candidates[0]):
-            if source_row.get("time", "") == "" or source_row.get("congested_voq_count", "") == "":
+
+def _read_congested_voq(path: Path, emit: Callable[[str, str, float], None]) -> None:
+    """Coalesce consecutive events at a timestamp, retaining the final queue count."""
+
+    time = 0.0
+    count = 0.0
+    with path.open(newline="", encoding="ascii") as handle:
+        for row in csv.DictReader(handle):
+            if not row.get("time") or not row.get("congested_voq_count"):
                 continue
-            values[float(source_row["time"])] = float(source_row["congested_voq_count"])
-        voq_rows = [
-            {"bm": task.bm, "time": time_value, "congested_voq_count": value}
-            for time_value, value in sorted(values.items())
-        ]
+            next_time = float(row["time"])
+            if next_time != time:
+                emit("voq", str(time), count)
+            time = next_time
+            count = float(row["congested_voq_count"])
+    emit("voq", str(time), count)
 
-    flow_csvs = tuple(
-        str(path)
-        for path in sorted(run_dir.rglob(FLOW_CSV_NAME))
-        if path.is_file()
+
+def _summarize_run(
+    task: RunTask, run_dir: Path, emit: Callable[[str, str, float], None]
+) -> RunResult:
+    test_name = _infer_test_name(run_dir, task.test_name)
+    row = _base_row(task, run_dir)
+    _read_buffer_stats(row, _find_tm_stats(run_dir, test_name), _find_usage(run_dir, test_name), emit)
+    flow_path = _find_flow_monitor(run_dir, test_name)
+    if flow_path:
+        # FlowMonitor provides end-to-end loss. The per-buffer counters come from tm-stats.
+        row.update(_summarize_flow_monitor(flow_path))
+    voq_paths = sorted(run_dir.rglob(f"tm-congested-voq-{test_name or '*'}.csv"))
+    if voq_paths:
+        _read_congested_voq(voq_paths[0], emit)
+
+    hits = read_voq_hit_rates(run_dir, test_name, task.bm)
+    row.update(summarize_hit_rates(hits, task.bm))
+    hit_rows = tuple(
+        {"bm": task.bm, "run_name": test_name or run_dir.name,
+         "epoch_label": row["epoch_label"], **hit}
+        for hit in hits
     )
-    matrix_paths = tuple(
-        str(path)
-        for path in sorted(
-            path
-            for path in run_dir.rglob("*")
-            if path.is_file() and path.name in {"input-matrix.txt", "sampled-matrix.txt", "matrix.txt"}
-        )
+    return RunResult(
+        row, hit_rows,
+        tuple(sorted(run_dir.rglob(FLOW_CSV_NAME))),
+        tuple(sorted(path for path in run_dir.rglob("*") if path.name in MATRIX_NAMES)),
     )
-    return RunResult(row, usage_rows, voq_rows, flow_csvs, matrix_paths, hit_rate_rows)
 
 
 def _aggregate_rows(task: RunTask, rows: list[dict[str, Any]]) -> dict[str, Any]:
-    if not rows:
-        return _base_row(task, "", task.load_dir, "MISSING")
-    result = _base_row(task, "", task.load_dir, "OK")
+    result = _base_row(task, task.load_dir)
+    result["epoch_label"] = ""
     for field in AVERAGE_FIELDS:
         result[field] = sum(float(row.get(field, 0.0)) for row in rows) / len(rows)
     for field in PEAK_FIELDS:
@@ -813,7 +657,6 @@ def _aggregate_rows(task: RunTask, rows: list[dict[str, Any]]) -> dict[str, Any]
         sampled.update(str(row.get("sampled_epochs", "")).split())
     result["sampled_epoch_count"] = len(sampled) if sampled else len(rows)
     result["sampled_epochs"] = " ".join(sorted(sampled))
-    result["status"] = "OK" if all(str(row.get("status", "OK")) == "OK" for row in rows) else "PARTIAL"
     return result
 
 
@@ -840,72 +683,46 @@ def _aggregate_hit_rates(task: RunTask, run_results: list[RunResult]) -> dict[st
     return summary
 
 
-def _aggregate_usage(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    if not rows:
-        return []
-    values: dict[tuple[str, float], list[float]] = {}
-    for row in rows:
-        key = (str(row["usage_key"]), float(row["time"]))
-        values.setdefault(key, []).append(float(row["value"]))
-    return [
-        {
-            "bm": str(rows[0]["bm"]),
-            "usage_key": usage_key,
-            "time": time_value,
-            "value": sum(values_for_time) / len(values_for_time),
-        }
-        for (usage_key, time_value), values_for_time in sorted(values.items())
-    ]
-
-
-def _aggregate_voq(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    if not rows:
-        return []
-    values: dict[float, list[float]] = {}
-    for row in rows:
-        values.setdefault(float(row["time"]), []).append(float(row["congested_voq_count"]))
-    return [
-        {
-            "bm": str(rows[0]["bm"]),
-            "time": time_value,
-            "congested_voq_count": sum(values_for_time) / len(values_for_time),
-        }
-        for time_value, values_for_time in sorted(values.items())
-    ]
-
-
 def _worker(task: RunTask) -> TaskResult:
-    """Read one BM/load unit; this function remains top-level for pickling."""
+    """Stream a single run directly, averaging aligned samples for multi-epoch runs."""
 
-    run_results = [
-        _summarize_run(task, run_dir, index)
-        for index, run_dir in enumerate(task.run_dirs)
-    ]
-    epoch_rows = [result.row for result in run_results]
-    hit_rate_rows = tuple(
-        row
-        for result in run_results
-        for row in result.hit_rate_rows
-    )
-    summary_row = _aggregate_rows(task, epoch_rows)
-    summary_row.update(_aggregate_hit_rates(task, run_results))
-    flow_csvs = tuple(sorted({path for result in run_results for path in result.flow_csvs}))
-    matrix_paths = tuple(sorted({path for result in run_results for path in result.matrix_paths}))
-    if task.manifest_entries:
-        matrix_paths = tuple(
-            sorted({str(entry.matrix_file) for entry in task.manifest_entries if entry.matrix_file.is_file()})
-        )
+    directory = Path(tempfile.mkdtemp(dir=task.fragment_dir))
+    paths = {key: directory / f"{key}.csv" for key in (*USAGE_KEYS, "voq")}
+    with ExitStack() as stack:
+        writers = {
+            key: csv.writer(stack.enter_context(path.open("w", newline="", encoding="ascii")))
+            for key, path in paths.items()
+        }
+
+        def write(key: str, time: str, value: float) -> None:
+            if key == "voq":
+                writers[key].writerow((task.bm, time, _csv_number(value)))
+            else:
+                writers[key].writerow((task.bm, key, time, _csv_number(value)))
+
+        if len(task.run_dirs) == 1:
+            runs = [_summarize_run(task, task.run_dirs[0], write)]
+        else:
+            samples: dict[tuple[str, float], tuple[float, int]] = {}
+
+            def accumulate(key: str, time: str, value: float) -> None:
+                index = (key, float(time))
+                total, count = samples.get(index, (0.0, 0))
+                samples[index] = (total + value, count + 1)
+
+            runs = [_summarize_run(task, run_dir, accumulate) for run_dir in task.run_dirs]
+            for (key, time), (total, count) in sorted(samples.items()):
+                write(key, str(time), total / count)
+
+    epoch_rows = [run.row for run in runs]
+    summary = _aggregate_rows(task, epoch_rows)
+    summary.update(_aggregate_hit_rates(task, runs))
     return TaskResult(
-        task.load_label,
-        task.load,
-        task.bm,
-        summary_row,
-        epoch_rows,
-        _aggregate_usage([row for result in run_results for row in result.usage_rows]),
-        _aggregate_voq([row for result in run_results for row in result.voq_rows]),
-        flow_csvs,
-        matrix_paths,
-        hit_rate_rows,
+        task.load_label, task.bm, summary, epoch_rows,
+        tuple(row for run in runs for row in run.hit_rate_rows),
+        tuple(path for run in runs for path in run.flow_csvs),
+        tuple(path for run in runs for path in run.matrix_paths),
+        tuple(paths[key] for key in USAGE_KEYS), paths["voq"],
     )
 
 
@@ -1125,10 +942,16 @@ def _flow_records(path: Path) -> tuple[list[tuple[int, int, int]], list[int]]:
     return records, [size for _, _, size in records]
 
 
-def _flow_matrix(records: list[tuple[int, int, int]]) -> tuple[tuple[float, ...], ...]:
+def _flow_matrix(
+    records: list[tuple[int, int, int]], port_count: int | None = None
+) -> tuple[tuple[float, ...], ...]:
     if not records:
         return ()
     size = max(max(src, dst) for src, dst, _ in records) + 1
+    if port_count is not None:
+        if size > port_count:
+            raise ValueError(f"flow port index exceeds configured port count {port_count}")
+        size = port_count
     matrix = [[0.0] * size for _ in range(size)]
     for src, dst, value in records:
         if src < 0 or dst < 0:
@@ -1137,27 +960,23 @@ def _flow_matrix(records: list[tuple[int, int, int]]) -> tuple[tuple[float, ...]
     return tuple(tuple(row) for row in matrix)
 
 
-def _write_csv_atomic(path: Path, fieldnames: Iterable[str], rows: Iterable[dict[str, Any]]) -> None:
+def _write_csv(path: Path, fieldnames: Iterable[str], rows: Iterable[dict[str, Any]]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    temp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
-    try:
-        with temp.open("w", newline="", encoding="ascii") as handle:
-            writer = csv.DictWriter(handle, fieldnames=list(fieldnames), extrasaction="ignore")
-            writer.writeheader()
-            writer.writerows(rows)
-            handle.flush()
-            os.fsync(handle.fileno())
-        os.replace(temp, path)
-    finally:
-        if temp.exists():
-            temp.unlink()
+    with path.open("w", newline="", encoding="ascii") as handle:
+        writer = csv.DictWriter(handle, fieldnames=list(fieldnames))
+        writer.writeheader()
+        writer.writerows(rows)
 
 
-def _read_flow_sizes(path: str | None) -> list[int]:
-    if path is None:
-        return []
-    _, sizes = _flow_records(Path(path))
-    return sizes
+def _concat_fragments(path: Path, fieldnames: Iterable[str], fragments: Iterable[Path]) -> None:
+    """Concatenate already sorted time series without reserializing each sample."""
+
+    with path.open("wb") as output:
+        output.write((",".join(fieldnames) + "\r\n").encode("ascii"))
+        for fragment in fragments:
+            with fragment.open("rb") as source:
+                shutil.copyfileobj(source, output, length=1024 * 1024)
+            fragment.unlink()
 
 
 def _percentile_99(values: list[int]) -> int:
@@ -1247,43 +1066,79 @@ def _hotspot_rows(records: list[MatrixRecord]) -> list[dict[str, Any]]:
     return rows
 
 
-def _validated_flow_paths(
-    result_list: list[TaskResult], load_label: str
-) -> tuple[list[str], list[int]]:
-    """Return deterministic flow paths after checking BM consistency."""
+def _hotspot_rows_from_flow_matrix(
+    matrix: tuple[tuple[float, ...], ...],
+    rate_gbps: float,
+    duration_us: float,
+    variant: str = "generated-flow",
+) -> list[dict[str, Any]]:
+    """Build the same hotspot schema from generated-flow byte matrices."""
 
-    flow_paths_by_bm = {
-        result.bm: sorted(result.flow_csvs)
-        for result in result_list
-        if result.flow_csvs
-    }
-    canonical_flow_sizes: list[int] | None = None
-    for bm in sorted(flow_paths_by_bm):
-        sizes_for_bm = [_read_flow_sizes(path) for path in flow_paths_by_bm[bm]]
-        if not sizes_for_bm:
+    if not matrix or rate_gbps <= 0.0 or duration_us <= 0.0:
+        return []
+    port_count = max(len(matrix), *(len(row) for row in matrix))
+    ingress_bytes = [0.0] * port_count
+    for row in matrix:
+        for dst, value in enumerate(row):
+            ingress_bytes[dst] += float(value)
+    total = sum(ingress_bytes)
+    order = sorted(range(port_count), key=lambda port: (-ingress_bytes[port], port))
+    rows: list[dict[str, Any]] = []
+    for rank, port in enumerate(order, start=1):
+        bytes_value = ingress_bytes[port]
+        gbps = bytes_value * 8.0 / (duration_us * 1000.0)
+        rows.append(
+            {
+                "variant": variant,
+                "rank": rank,
+                "port_index": port,
+                "ingress_bytes": f"{bytes_value:.12g}",
+                "average_ingress_gbps": f"{gbps:.12g}",
+                "port_egress_rate_gbps": f"{rate_gbps:.12g}",
+                "egress_load_percent": f"{gbps * 100.0 / rate_gbps:.12g}",
+                "ingress_share_percent": f"{(bytes_value * 100.0 / total) if total else 0.0:.12g}",
+            }
+        )
+    return rows
+
+
+def _representative_flows(
+    results: list[TaskResult], load_label: str, is_matrix: bool
+) -> tuple[list[tuple[int, int, int]], list[int]]:
+    """Use the first BM with generated traffic, verifying SNDlib's shared input."""
+
+    records = []
+    sizes = []
+    for result in results:
+        if not result.flow_csvs:
             continue
-        if canonical_flow_sizes is None:
-            canonical_flow_sizes = sorted(sizes_for_bm[0])
-            continue
-        if sorted(sizes_for_bm[0]) != canonical_flow_sizes:
+        flows, current_sizes = _flow_records(result.flow_csvs[0])
+        if not sizes:
+            records, sizes = flows, sorted(current_sizes)
+            if not is_matrix:
+                break
+        elif sorted(current_sizes) != sizes:
             raise ValueError(f"generated flow-size mismatch across BMs for load {load_label}")
-    paths = sorted(path for paths in flow_paths_by_bm.values() for path in paths)
-    return paths, _read_flow_sizes(paths[0] if paths else None)
+    return records, sizes
 
 
 def _write_load_outputs(
     output_dir: Path,
     result_list: list[TaskResult],
-    total_matrix_entries: dict[str, tuple[ManifestEntry, ...]],
+    manifest_entries: tuple[ManifestEntry, ...],
     results_root: Path,
+    port_count: int | None,
 ) -> None:
-    if not result_list:
-        return
     load_label = result_list[0].load_label
     load_dir = output_dir / load_label
-    ordered = sorted(result_list, key=lambda result: result.bm)
-    flow_paths, flow_sizes = _validated_flow_paths(ordered, load_label)
-    _write_csv_atomic(
+    ordered = result_list  # The coordinator sorts BM rows once for both output tables.
+    is_matrix = bool(
+        manifest_entries
+        or not LOAD_PERCENT_RE.fullmatch(load_label)
+        or any(result.matrix_paths for result in ordered)
+    )
+    flows, flow_sizes = _representative_flows(ordered, load_label, is_matrix)
+    _write_csv(
         load_dir / "bm-summary.csv",
         SUMMARY_FIELDS,
         [result.summary_row for result in ordered],
@@ -1292,18 +1147,17 @@ def _write_load_outputs(
         (row for result in ordered for row in result.epoch_rows),
         key=lambda row: (str(row.get("bm", "")), str(row.get("epoch_label", ""))),
     )
-    _write_csv_atomic(load_dir / "epoch-summary.csv", EPOCH_FIELDS, epoch_rows)
+    if is_matrix or any(row["sampled_epochs"] for row in epoch_rows):
+        _write_csv(load_dir / "epoch-summary.csv", EPOCH_FIELDS, epoch_rows)
 
-    usage_rows = sorted(
-        (row for result in ordered for row in result.usage_rows),
-        key=lambda row: (str(row["bm"]), str(row["usage_key"]), float(row["time"])),
+    _concat_fragments(
+        load_dir / "buffer-usage-timeseries.csv", USAGE_FIELDS,
+        (path for result in ordered for path in result.usage_fragments),
     )
-    _write_csv_atomic(load_dir / "buffer-usage-timeseries.csv", USAGE_FIELDS, usage_rows)
-    voq_rows = sorted(
-        (row for result in ordered for row in result.voq_rows),
-        key=lambda row: (str(row["bm"]), float(row["time"])),
+    _concat_fragments(
+        load_dir / "congested-voq-timeseries.csv", VOQ_FIELDS,
+        (result.voq_fragment for result in ordered),
     )
-    _write_csv_atomic(load_dir / "congested-voq-timeseries.csv", VOQ_FIELDS, voq_rows)
     hit_rate_rows = sorted(
         (row for result in ordered for row in result.hit_rate_rows),
         key=lambda row: (
@@ -1314,14 +1168,13 @@ def _write_load_outputs(
             int(row.get("priority", 0)),
         ),
     )
-    _write_csv_atomic(load_dir / "voq-hit-rate-summary.csv", VOQ_HIT_RATE_FIELDS, hit_rate_rows)
+    _write_csv(load_dir / "voq-hit-rate-summary.csv", VOQ_HIT_RATE_FIELDS, hit_rate_rows)
 
-    ordered_sizes = sorted(flow_sizes)
     cdf_rows = [
-        {"flow_size_bytes": value, "cdf_percent": 100.0 * index / len(ordered_sizes)}
-        for index, value in enumerate(ordered_sizes, start=1)
+        {"flow_size_bytes": value, "cdf_percent": 100.0 * index / len(flow_sizes)}
+        for index, value in enumerate(flow_sizes, start=1)
     ]
-    _write_csv_atomic(load_dir / "flow-size-cdf.csv", FLOW_CDF_FIELDS, cdf_rows)
+    _write_csv(load_dir / "flow-size-cdf.csv", FLOW_CDF_FIELDS, cdf_rows)
     flow_summary = (
         [
             {
@@ -1334,32 +1187,16 @@ def _write_load_outputs(
         if flow_sizes
         else []
     )
-    _write_csv_atomic(load_dir / "flow-size-summary.csv", FLOW_SUMMARY_FIELDS, flow_summary)
+    _write_csv(load_dir / "flow-size-summary.csv", FLOW_SUMMARY_FIELDS, flow_summary)
 
-    manifest_entries = total_matrix_entries.get(load_label, ())
-    canonical_matrix_paths = next(
-        (result.matrix_paths for result in ordered if result.matrix_paths),
-        (),
-    )
-    matrix_paths = sorted(
-        {Path(path) for path in canonical_matrix_paths}
-        | {entry.matrix_file for entry in manifest_entries if entry.matrix_file.is_file()}
-    )
+    matrix_inputs = [(entry.matrix_file, entry.epoch) for entry in manifest_entries
+                     if entry.matrix_file.is_file()]
+    if not matrix_inputs:
+        paths = next((result.matrix_paths for result in ordered if result.matrix_paths), ())
+        matrix_inputs = [(path, None) for path in paths]
     matrix_records: list[MatrixRecord] = []
-    if manifest_entries:
-        for entry in sorted(manifest_entries, key=lambda item: (item.epoch, str(item.matrix_file))):
-            if not entry.matrix_file.is_file():
-                continue
-            try:
-                matrix_records.extend(_read_converted_matrices(entry.matrix_file, entry.epoch))
-            except (OSError, ValueError) as error:
-                LOGGER.warning("Skipping converted matrix %s: %s", entry.matrix_file, error)
-    else:
-        for path in matrix_paths:
-            try:
-                matrix_records.extend(_read_converted_matrices(path))
-            except (OSError, ValueError) as error:
-                LOGGER.warning("Skipping converted matrix %s: %s", path, error)
+    for path, epoch in matrix_inputs:
+        matrix_records.extend(_read_converted_matrices(path, epoch))
     matrix_rows = _matrix_rows(matrix_records)
     raw_rows = _raw_matrix_rows(
         matrix_records,
@@ -1375,11 +1212,20 @@ def _write_load_outputs(
             int(row.get("dst_port", 0)),
         )
     )
-    if not matrix_rows and flow_paths:
-        records, _ = _flow_records(Path(flow_paths[0]))
-        matrix_rows = _flow_matrix_rows(_flow_matrix(records))
-    _write_csv_atomic(load_dir / "traffic-demand-matrix.csv", MATRIX_FIELDS, matrix_rows)
-    _write_csv_atomic(load_dir / "hotspot-share-distribution.csv", HOTSPOT_FIELDS, _hotspot_rows(matrix_records))
+    if not matrix_rows and flows:
+        flow_matrix = _flow_matrix(flows, port_count)
+        matrix_rows = _flow_matrix_rows(flow_matrix)
+        summary = ordered[0].summary_row
+        try:
+            rate_gbps = float(summary.get("link_gbps", 0.0))
+            duration_us = float(summary.get("segment_ms", 0.0)) * 1000.0
+        except (TypeError, ValueError):
+            rate_gbps = duration_us = 0.0
+        hotspot_rows = _hotspot_rows_from_flow_matrix(flow_matrix, rate_gbps, duration_us)
+    else:
+        hotspot_rows = _hotspot_rows(matrix_records)
+    _write_csv(load_dir / "traffic-demand-matrix.csv", MATRIX_FIELDS, matrix_rows)
+    _write_csv(load_dir / "hotspot-share-distribution.csv", HOTSPOT_FIELDS, hotspot_rows)
 
 
 def _task_label(task: RunTask) -> str:
@@ -1391,18 +1237,70 @@ def _load_output_sort_key(label: str) -> tuple[float, str]:
     return (parsed[1], parsed[0]) if parsed is not None else (float("inf"), label)
 
 
-def _write_across_load_summary(
-    output_dir: Path,
-    results_by_load: dict[str, list[TaskResult]],
-) -> None:
-    """Write one stable BM summary containing every processed load."""
+def _publish(staging: Path, output_dir: Path) -> None:
+    """Replace generated CSVs only, including removing summaries for vanished loads."""
 
-    rows = [
-        result.summary_row
-        for load_label in sorted(results_by_load, key=_load_output_sort_key)
-        for result in sorted(results_by_load[load_label], key=lambda value: value.bm)
-    ]
-    _write_csv_atomic(output_dir / "across-load" / "bm-summary.csv", SUMMARY_FIELDS, rows)
+    by_load = staging / "by-load"
+    existing = output_dir / "by-load"
+    names = {path.name for path in by_load.glob("*/*.csv")} | {"epoch-summary.csv"}
+    if existing.is_dir():
+        for directory in existing.iterdir():
+            if directory.is_symlink() or not directory.is_dir() or not _parse_load_dir_name(directory.name):
+                continue
+            for name in names:
+                if not (by_load / directory.name / name).exists():
+                    (directory / name).unlink(missing_ok=True)
+            if not any(directory.iterdir()):
+                directory.rmdir()
+    for path in sorted(by_load.glob("*/*.csv")):
+        dest = output_dir / path.relative_to(staging)
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        path.replace(dest)
+    across = Path("across-load/bm-summary.csv")
+    (output_dir / across.parent).mkdir(exist_ok=True)
+    (staging / across).replace(output_dir / across)
+
+
+def _process_tasks(
+    tasks: list[RunTask], results_root: Path, staging: Path, parallel: int, port_count: int | None
+) -> int:
+    results_by_load: dict[str, list[TaskResult]] = {}
+    failures = 0
+    with ProcessPoolExecutor(max_workers=parallel) as executor:
+        futures = {}
+        for task in tasks:
+            print(f"[data-task] {_task_label(task)} status=start", flush=True)
+            futures[executor.submit(_worker, task)] = task
+        for future in as_completed(futures):
+            task = futures[future]
+            try:
+                result = future.result()
+            except Exception as exc:
+                failures += 1
+                message = str(exc).replace("\n", " ")
+                print(f"[data-task] {_task_label(task)} status=failed error={shlex.quote(message)}",
+                      flush=True)
+                continue
+            results_by_load.setdefault(result.load_label, []).append(result)
+            print(f"[data-task] {_task_label(task)} status=done", flush=True)
+    if failures:
+        print(f"[data-summary] status=failed tasks={failures}", flush=True)
+        return 1
+
+    manifest = _read_manifest(results_root)
+    rows = []
+    for label in sorted(results_by_load, key=_load_output_sort_key):
+        results = sorted(results_by_load[label], key=lambda result: result.bm)
+        load = results[0].summary_row["load"]
+        entries = tuple(entry for entry in manifest if _load_matches(entry, load, label))
+        try:
+            _write_load_outputs(staging / "by-load", results, entries, results_root, port_count)
+        except Exception as exc:
+            print(f"[data-summary] status=failed phase=merge load={label} error={exc}", flush=True)
+            return 1
+        rows.extend(result.summary_row for result in results)
+    _write_csv(staging / "across-load" / "bm-summary.csv", SUMMARY_FIELDS, rows)
+    return 0
 
 
 def run_data_stage(
@@ -1411,100 +1309,50 @@ def run_data_stage(
     bms: Iterable[Any] | None = None,
     test_name: str | None = None,
     parallel: int = DEFAULT_PARALLEL,
-    layout: str = LAYOUT_LEGACY,
+    segment_us: int | None = None,
+    total_us: int | None = None,
+    input_bin_us: int | None = None,
+    link_gbps: float | None = None,
+    port_count: int | None = None,
 ) -> int:
-    """Process one kind root and return a shell-style status code."""
+    """Rebuild the scenario's by-load and across-load tables from raw runs."""
 
     results_root = Path(results_root)
     output_dir = Path(output_dir)
-    if parallel <= 0:
-        raise ValueError("parallel must be positive")
-    if layout not in LAYOUTS:
-        raise ValueError(f"layout must be one of: {', '.join(LAYOUTS)}")
-    per_load_output_dir = output_dir / "by-load" if layout == LAYOUT_UNIFIED else output_dir
-    tasks = discover_tasks(results_root, bms, test_name)
-    if not tasks:
-        print(
-            f"[data-summary] status=failed reason=no-runs results_root={shlex.quote(str(results_root))}",
-            flush=True,
-        )
-        return 1
-    for task in tasks:
-        print(f"[data-task] {_task_label(task)} status=start", flush=True)
+    if segment_us is None:
+        segment_us = total_us
+    for name, value in (("parallel", parallel), ("segment_us", segment_us),
+                        ("input_bin_us", input_bin_us), ("link_gbps", link_gbps),
+                        ("port_count", port_count)):
+        if value is not None and value <= 0:
+            raise ValueError(f"{name} must be positive")
+    output_dir.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix=".backbone-", dir=output_dir) as temporary:
+        staging = Path(temporary)
+        tasks = discover_tasks(results_root, staging, bms, test_name, segment_us, link_gbps)
+        if not tasks:
+            print(f"[data-summary] status=failed reason=no-runs results_root={results_root}", flush=True)
+            return 1
+        if _process_tasks(tasks, results_root, staging, parallel, port_count):
+            return 1
+        _publish(staging, output_dir)
 
-    results_by_load: dict[str, list[TaskResult]] = {}
-    failed_tasks: list[tuple[RunTask, str]] = []
-    with ProcessPoolExecutor(max_workers=parallel) as executor:
-        futures = {executor.submit(_worker, task): task for task in tasks}
-        for future in as_completed(futures):
-            task = futures[future]
-            try:
-                result = future.result()
-            except Exception as exc:  # noqa: BLE001 - aggregate worker failures
-                message = str(exc).replace("\n", " ")
-                failed_tasks.append((task, message))
-                print(
-                    f"[data-task] {_task_label(task)} status=failed error={shlex.quote(message)}",
-                    flush=True,
-                )
-                continue
-            results_by_load.setdefault(result.load_label, []).append(result)
-            print(f"[data-task] {_task_label(task)} status=done", flush=True)
-
-    failed_loads = {task.load_label for task, _ in failed_tasks}
-    manifest = _read_manifest(results_root)
-    manifest_by_load: dict[str, tuple[ManifestEntry, ...]] = {}
-    for load_label, grouped in ((label, group) for label, group in results_by_load.items()):
-        if grouped:
-            load = grouped[0].load
-            manifest_by_load[load_label] = tuple(
-                entry for entry in manifest if _load_matches(entry, load, load_label)
-            )
-    merge_failures = 0
-
-    for load_label in sorted(results_by_load, key=_load_output_sort_key):
-        if load_label in failed_loads:
-            continue
-        try:
-            _write_load_outputs(
-                per_load_output_dir,
-                results_by_load[load_label],
-                manifest_by_load,
-                results_root,
-            )
-        except Exception as exc:  # noqa: BLE001 - report merge failures uniformly
-            merge_failures += 1
-            message = str(exc).replace("\n", " ")
-            task = sorted(
-                (candidate for candidate in tasks if candidate.load_label == load_label),
-                key=lambda candidate: candidate.bm,
-            )[0]
-            print(
-                f"[data-task] {_task_label(task)} status=failed phase=merge error={shlex.quote(message)}",
-                flush=True,
-            )
-
-    failures = len(failed_tasks) + merge_failures
-    if failures:
-        print(
-            f"[data-summary] status=failed tasks={failures} loads={len(failed_loads) + merge_failures}",
-            flush=True,
-        )
-        return 1
-    if layout == LAYOUT_UNIFIED:
-        _write_across_load_summary(output_dir, results_by_load)
-    print(
-        f"[data-summary] status=done tasks={len(tasks)} loads={len(results_by_load)} "
-        f"output={shlex.quote(str(output_dir))}",
-        flush=True,
-    )
+    loads = len({task.load_label for task in tasks})
+    print(f"[data-summary] status=done tasks={len(tasks)} loads={loads} "
+          f"output={shlex.quote(str(output_dir))}", flush=True)
     return 0
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(description="Process traffic-matrix summary data into per-load CSV files.")
+    parser = argparse.ArgumentParser(
+        description="Process MAWI trace or SNDlib traffic-matrix runs into unified summary CSV files."
+    )
     parser.add_argument("--results-root", type=Path, required=True)
     parser.add_argument("--output-dir", type=Path, required=True)
+    parser.add_argument("--segment-us", "--total-us", dest="segment_us", type=int, default=None)
+    parser.add_argument("--input-bin-us", type=int, default=None)
+    parser.add_argument("--link-gbps", type=float, default=None)
+    parser.add_argument("--port-count", type=int, default=None)
     parser.add_argument("--test-name", default=None)
     parser.add_argument(
         "--bm",
@@ -1514,22 +1362,6 @@ def build_parser() -> argparse.ArgumentParser:
         help="BM names; repeat --bm or provide several names after one flag (commas are accepted).",
     )
     parser.add_argument("--parallel", type=int, default=DEFAULT_PARALLEL)
-    parser.add_argument(
-        "--layout",
-        choices=LAYOUTS,
-        default=LAYOUT_LEGACY,
-        help=(
-            "Output layout: legacy writes <output-dir>/<load>; unified writes "
-            "by-load/<load> and across-load/bm-summary.csv"
-        ),
-    )
-    parser.add_argument(
-        "--unified-layout",
-        dest="layout",
-        action="store_const",
-        const=LAYOUT_UNIFIED,
-        help="Shortcut for --layout unified",
-    )
     parser.add_argument("--log-level", choices=("DEBUG", "INFO", "WARNING", "ERROR"), default="INFO")
     return parser
 
@@ -1549,10 +1381,13 @@ def main(argv: list[str] | None = None) -> int:
         return run_data_stage(
             args.results_root,
             args.output_dir,
-            args.bm,
-            args.test_name,
-            args.parallel,
-            args.layout,
+            bms=args.bm,
+            test_name=args.test_name,
+            parallel=args.parallel,
+            segment_us=args.segment_us,
+            input_bin_us=args.input_bin_us,
+            link_gbps=args.link_gbps,
+            port_count=args.port_count,
         )
     except Exception as exc:  # noqa: BLE001 - CLI returns a stable non-zero status
         message = str(exc).replace("\n", " ")

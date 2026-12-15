@@ -913,6 +913,17 @@ run_traffic_analysis_plot_only_output_test() {
     exit 1
   fi
   [[ -d "$scenario_root/plots/baseline/per-load" ]]
+  local stage log
+  for stage in drop-rate-by-bm congested-voq across-load; do
+    log="$scenario_root/logs/summary/plot-baseline-$stage.log"
+    grep -Fq 'plot_backbone_summary_outputs.py' "$log"
+    grep -Eq -- "--stage +$stage " "$log"
+    grep -Eq -- '--bm +dt' "$log"
+  done
+  if grep -Fq -- '--bm ' "$scenario_root/logs/summary/plot-traffic-analysis-heatmap.log"; then
+    echo "algorithm filter was passed to the shared traffic view" >&2
+    exit 1
+  fi
   [[ -d "$scenario_root/plots/traffic-analysis/per-load" ]]
   [[ ! -e "$scenario_root/logs/summary/plot-baseline-flow-size-cdf.log" ]]
   [[ ! -e "$scenario_root/logs/summary/plot-baseline-heatmap.log" ]]

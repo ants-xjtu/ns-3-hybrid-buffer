@@ -49,7 +49,6 @@ PKT_SIZE="996"
 HOST_QUEUE_MB="64"
 DRAIN_GUARD_US="10000"
 ENABLE_TRACING="1"
-POSTPROCESS="${POSTPROCESS:-0}"
 ENABLE_BASELINE="0"
 ENABLE_ABLATION="0"
 ENABLE_THEMIS_VARIENTS="0"
@@ -121,11 +120,10 @@ Options:
   --pkt-size BYTES          UDP payload size. Default: $PKT_SIZE
   --host-queue-mb MB        Sender host queue size. Default: $HOST_QUEUE_MB
   --drain-guard-us N        Extra drain time after the last event. Default: $DRAIN_GUARD_US
-  --enable-tracing 0|1      Enable scenario tracing and postprocess. Default: $ENABLE_TRACING
-  --postprocess 0|1         Split traces and render per-run plots. Default: $POSTPROCESS
+  --enable-tracing 0|1      Enable scenario tracing. Default: $ENABLE_TRACING
   --enable-baseline-plot    Render plots for the baseline BM view.
   --enable-ablation-plot    Render plots for the ablation BM view.
-                            Also renders the six three-BM module-order comparisons.
+                            Also renders the six four-BM module-order comparisons.
   --enable-themis-varients-plot
                             Render plots for the Themis variant BM view.
   --enable-traffic-analysis-plot
@@ -419,10 +417,6 @@ while [[ $# -gt 0 ]]; do
       AGGREGATE="1"
       shift
       ;;
-    --postprocess)
-      POSTPROCESS="$2"
-      shift 2
-      ;;
     --progress)
       PROGRESS="$2"
       shift 2
@@ -517,14 +511,6 @@ case "$ENABLE_TRACING" in
   0|1) ;;
   *)
     echo "--enable-tracing must be 0 or 1" >&2
-    exit 1
-    ;;
-esac
-
-case "$POSTPROCESS" in
-  0|1) ;;
-  *)
-    echo "--postprocess must be 0 or 1" >&2
     exit 1
     ;;
 esac
@@ -811,7 +797,7 @@ stage_elapsed_s() {
 }
 
 print_experiment_info() {
-  printf '[info] experiment=pcap-trace run_group=unified enable_baseline=%s enable_ablation=%s enable_themis_varients=%s enable_baseline_plot=%s enable_ablation_plot=%s enable_themis_varients_plot=%s topology_yaml=%s profiles=%s baseline_bms=%s ablation_bms=%s themis_varients_bms=%s run_bms=%s plot_bms=%s link_gbps=%s load_percent=%s:%s:%s port_count=%s segment_us=%s segments_per_trace=%s input_bin_us=%s flow_start_mode=%s flow_start_mean_us=%s aggregate=%s tracing=%s postprocess=%s enable_traffic_analysis_plot=%s summary_parallel=%s plot_parallel=%s destination_key=%s ecmp_width=%s result_base=%s destination_dir=%s\n' \
+  printf '[info] experiment=pcap-trace run_group=unified enable_baseline=%s enable_ablation=%s enable_themis_varients=%s enable_baseline_plot=%s enable_ablation_plot=%s enable_themis_varients_plot=%s topology_yaml=%s profiles=%s baseline_bms=%s ablation_bms=%s themis_varients_bms=%s run_bms=%s plot_bms=%s link_gbps=%s load_percent=%s:%s:%s port_count=%s segment_us=%s segments_per_trace=%s input_bin_us=%s flow_start_mode=%s flow_start_mean_us=%s aggregate=%s tracing=%s enable_traffic_analysis_plot=%s summary_parallel=%s plot_parallel=%s destination_key=%s ecmp_width=%s result_base=%s destination_dir=%s\n' \
     "$ENABLE_BASELINE" \
     "$ENABLE_ABLATION" \
     "$ENABLE_THEMIS_VARIENTS" \
@@ -837,7 +823,6 @@ print_experiment_info() {
     "$FLOW_START_MEAN_US" \
     "$AGGREGATE" \
     "$ENABLE_TRACING" \
-    "$POSTPROCESS" \
     "$ENABLE_TRAFFIC_ANALYSIS_PLOT" \
     "$SUMMARY_PARALLEL" \
     "$PLOT_PARALLEL" \
@@ -1031,9 +1016,6 @@ run_pipeline() {
   fi
   if [[ "$AGGREGATE" == "1" ]]; then
     cmd+=("--aggregate")
-  fi
-  if [[ "$POSTPROCESS" == "1" ]]; then
-    cmd+=("--postprocess")
   fi
   if [[ "$PROGRESS" == "1" ]]; then
     cmd+=("--progress")
