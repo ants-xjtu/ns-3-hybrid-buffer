@@ -1,1 +1,0 @@
-"""Shared Python plotting helpers."""

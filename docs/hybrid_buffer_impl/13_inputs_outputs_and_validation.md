@@ -122,8 +122,10 @@ drop CSV。上述 workload 级输出比普通 flow monitor 更贴近 workload �
   - traffic matrix 生成与转换
   - relative UDP pipeline
   - 各类 summary / plot 脚本
-- `scripts/`
-  - 结果拆分和绘图
+
+论文绘图和 FPGA 交叉验证脚本由 `BBM-Artifact` 主仓库维护。若沿用仿真器的
+默认结果目录，从主仓库根目录运行纯 ns-3 绘图脚本时请指定 `--data-dir ns3/results`。
+各图的数据要求和命令见主仓库的 `scripts/README-ns3.md`。
 
 这些脚本不改变核心实现，但会显著影响“你如何复现实验”和“你如何消费输出文件”。
 

@@ -106,7 +106,8 @@ RDMA FCT、AI JCT 和 switch summary 仍会生成。
   实验入口和 helper。
 - `examples/hybrid-buffer/tools/`
   traffic matrix、relative UDP 和统计脚本。
-- `scripts/`
-  通用分析、绘图和结果拆分脚本。
+
+论文绘图脚本位于 `BBM-Artifact` 主仓库的 `scripts/` 目录。请从主仓库根目录
+按 `scripts/README-ns3.md` 的说明运行。
 
 如果跑通了这里的命令，下一步应读 `03_code_organization.md` 和 `04_system_architecture.md`。
