@@ -26,9 +26,6 @@ WORKLOAD_FIELDS = (
     "topology", "scenario", "bm", "group_size", "message_size_mb", "job_count",
     "avg_jct_ns", "max_jct_ns", "avg_switch_loss_rate", "worst_switch_loss_rate", "status",
 )
-PAPER_FIELDS = WORKLOAD_FIELDS + (
-    "avg_jct_over_bbm", "max_jct_over_bbm", "max_jct_over_themis",
-)
 
 
 def normalize_cct(
@@ -67,10 +64,6 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
              "its own CSV under <AI workload root>/<topology>/summary/.",
     )
     parser.add_argument("--summary-csv", default=WORKLOAD_SUMMARY, help="Output CSV filename.")
-    parser.add_argument(
-        "--paper-summary", action="store_true",
-        help="Add CCT ratios used by the paper to the output CSV.",
-    )
     parser.add_argument("--name-filter", default="", help="Only include run paths containing TEXT.")
     parser.add_argument("--topology-regex", type=re.compile, help="Filter topology names.")
     parser.add_argument("--scenario-regex", type=re.compile, help="Filter scenario names.")
@@ -198,28 +191,6 @@ def _run_sort_key(run: Path) -> list[int | str]:
     return [int(s) if s.isdigit() else s.lower() for s in re.split(r"(\d+)", str(run))]
 
 
-def _add_paper_metrics(records: list[dict[str, Any]]) -> None:
-    """Add the paper's CCT ratios to each valid workload record."""
-    by_topology: dict[str, list[dict[str, Any]]] = {}
-    for row in records:
-        if row["status"] == "OK":
-            by_topology.setdefault(row["topology"], []).append(row)
-
-    for runs in by_topology.values():
-        cases = [(r["group_size"], r["message_size_mb"], r["bm"]) for r in runs]
-        for field, baseline, output in (
-            ("avg_jct_ns", "bbm", "avg_jct_over_bbm"),
-            ("max_jct_ns", "bbm", "max_jct_over_bbm"),
-            ("max_jct_ns", "themis", "max_jct_over_themis"),
-        ):
-            ratios = normalize_cct(
-                ((*case, row[field]) for case, row in zip(cases, runs)),
-                baseline,
-            )
-            for case, row in zip(cases, runs):
-                row[output] = ratios[case]
-
-
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
     root = args.results_dir
@@ -252,15 +223,9 @@ def main(argv: list[str] | None = None) -> int:
 
     failed = False
     for output, records in by_output.items():
-        if args.paper_summary:
-            _add_paper_metrics(records)
-        fields = PAPER_FIELDS if args.paper_summary else WORKLOAD_FIELDS
         output.parent.mkdir(parents=True, exist_ok=True)
         with output.open("w", newline="", encoding="utf-8") as stream:
-            writer = csv.DictWriter(
-                stream, fieldnames=fields,
-                lineterminator="\n" if args.paper_summary else "\r\n",
-            )
+            writer = csv.DictWriter(stream, fieldnames=WORKLOAD_FIELDS)
             writer.writeheader()
             writer.writerows(records)
         invalid = sum(row["status"] != "OK" for row in records)
