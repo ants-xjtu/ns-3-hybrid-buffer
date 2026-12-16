@@ -134,6 +134,10 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="Output directory (default: SCENARIO_DIR/plots/summary).",
     )
     parser.add_argument(
+        "--no-plot", action="store_true",
+        help="Write the usual summary tables without generating or replacing figures.",
+    )
+    parser.add_argument(
         "--bin-us",
         type=positive_int,
         default=1,
@@ -747,7 +751,7 @@ def write_readme(output_dir: Path, bin_us: int) -> None:
     )
 
 
-def clean_outputs(output_dir: Path) -> None:
+def clean_outputs(output_dir: Path, *, include_plots: bool = True) -> None:
     """Remove files owned by this renderer before writing a fresh comparison."""
 
     names = {
@@ -768,6 +772,8 @@ def clean_outputs(output_dir: Path) -> None:
         "warnings.log",
     }
     for name in names:
+        if not include_plots and name.endswith((".png", ".pdf")):
+            continue
         path = output_dir / name
         if path.exists():
             path.unlink()
@@ -848,11 +854,19 @@ def analyze(args: argparse.Namespace) -> int:
         diagnostics.flush()
         print("No valid data found for the selected motivation BMs", file=sys.stderr)
         return 1
-    clean_outputs(output_dir)
+    clean_outputs(output_dir, include_plots=not args.no_plot)
     write_readme(output_dir, args.bin_us)
     wrote_buffer = write_buffer_csv(output_dir, bms, usage)
     wrote_throughput = write_throughput_csv(output_dir, bms, throughput)
     keys = write_voq_csv(output_dir, bms, voq)
+    diagnostics.flush()
+    if not (wrote_buffer or wrote_throughput or keys):
+        print("No valid data found for the selected motivation BMs", file=sys.stderr)
+        return 1
+    if args.no_plot:
+        print(f"Wrote motivation summary CSVs to {output_dir}")
+        return 0
+
     apply_plot_style()
     if wrote_buffer:
         _plot_buffer_occupancy(output_dir, bms, usage)
@@ -892,10 +906,6 @@ def analyze(args: argparse.Namespace) -> int:
         float,
         "voq-pkts.png",
     )
-    diagnostics.flush()
-    if valid_bms == 0 or not (wrote_buffer or wrote_throughput or keys):
-        print("No valid data found for the selected motivation BMs", file=sys.stderr)
-        return 1
     print(f"Wrote motivation summary plots and CSVs to {output_dir}")
     return 0
 
