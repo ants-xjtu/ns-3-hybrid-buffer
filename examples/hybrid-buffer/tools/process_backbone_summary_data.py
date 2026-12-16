@@ -4,6 +4,7 @@
 A worker reads one BM/load, streaming long time series into private fragments.
 The coordinator merges them in a stable order and publishes by-load tables and
 across-load/bm-summary.csv after all workers and load merges have succeeded.
+With --paper-summary, workers skip the time series and only bm-summary.csv is written.
 """
 
 from __future__ import annotations
@@ -33,6 +34,7 @@ from voq_hit_rate_summary import (  # noqa: E402
     VOQ_FIELDS as HIT_RATE_VOQ_FIELDS,
     read_voq_hit_rates,
     summarize_hit_rates,
+    summarize_port_hit_rates,
 )
 
 
@@ -75,6 +77,7 @@ SUMMARY_FIELDS = (
     "peak_wcache_bytes",
     *HIT_RATE_SUMMARY_FIELDS,
 )
+PAPER_SUMMARY_FIELDS = (*SUMMARY_FIELDS, "worst_port_hit_rate")
 EPOCH_FIELDS = SUMMARY_FIELDS
 USAGE_FIELDS = ("bm", "usage_key", "time", "value")
 VOQ_FIELDS = ("bm", "time", "congested_voq_count")
@@ -191,7 +194,7 @@ class TaskResult(NamedTuple):
     flow_csvs: tuple[Path, ...]
     matrix_paths: tuple[Path, ...]
     usage_fragments: tuple[Path, ...]
-    voq_fragment: Path
+    voq_fragment: Path | None
 
 
 class MatrixRecord(NamedTuple):
@@ -545,7 +548,7 @@ def _read_buffer_stats(
     row: dict[str, Any],
     tm_path: Path | None,
     wcache_path: Path | None,
-    emit: Callable[[str, str, float], None],
+    emit: Callable[[str, str, float], None] | None,
 ) -> None:
     """Compute means and peaks in one pass, emitting the same samples for plots."""
 
@@ -557,7 +560,8 @@ def _read_buffer_stats(
         sums[key] += value
         counts[key] += 1
         peaks[key] = max(peaks[key], value)
-        emit(key, time, value)
+        if emit is not None:
+            emit(key, time, value)
 
     if tm_path:
         counters = ("total_dropped_pkts", "total_dropped_bytes", "sram_dropped_pkts",
@@ -618,7 +622,7 @@ def _read_congested_voq(path: Path, emit: Callable[[str, str, float], None]) -> 
 
 
 def _summarize_run(
-    task: RunTask, run_dir: Path, emit: Callable[[str, str, float], None]
+    task: RunTask, run_dir: Path, emit: Callable[[str, str, float], None] | None,
 ) -> RunResult:
     test_name = _infer_test_name(run_dir, task.test_name)
     row = _base_row(task, run_dir)
@@ -627,9 +631,10 @@ def _summarize_run(
     if flow_path:
         # FlowMonitor provides end-to-end loss. The per-buffer counters come from tm-stats.
         row.update(_summarize_flow_monitor(flow_path))
-    voq_paths = sorted(run_dir.rglob(f"tm-congested-voq-{test_name or '*'}.csv"))
-    if voq_paths:
-        _read_congested_voq(voq_paths[0], emit)
+    if emit is not None:
+        voq_paths = sorted(run_dir.rglob(f"tm-congested-voq-{test_name or '*'}.csv"))
+        if voq_paths:
+            _read_congested_voq(voq_paths[0], emit)
 
     hits = read_voq_hit_rates(run_dir, test_name, task.bm)
     row.update(summarize_hit_rates(hits, task.bm))
@@ -638,6 +643,8 @@ def _summarize_run(
          "epoch_label": row["epoch_label"], **hit}
         for hit in hits
     )
+    if emit is None:
+        return RunResult(row, hit_rows, (), ())
     return RunResult(
         row, hit_rows,
         tuple(sorted(run_dir.rglob(FLOW_CSV_NAME))),
@@ -683,11 +690,13 @@ def _aggregate_hit_rates(task: RunTask, run_results: list[RunResult]) -> dict[st
     return summary
 
 
-def _worker(task: RunTask) -> TaskResult:
+def _worker(task: RunTask, paper_summary: bool = False) -> TaskResult:
     """Stream a single run directly, averaging aligned samples for multi-epoch runs."""
 
-    directory = Path(tempfile.mkdtemp(dir=task.fragment_dir))
-    paths = {key: directory / f"{key}.csv" for key in (*USAGE_KEYS, "voq")}
+    paths = {}
+    if not paper_summary:
+        directory = Path(tempfile.mkdtemp(dir=task.fragment_dir))
+        paths = {key: directory / f"{key}.csv" for key in (*USAGE_KEYS, "voq")}
     with ExitStack() as stack:
         writers = {
             key: csv.writer(stack.enter_context(path.open("w", newline="", encoding="ascii")))
@@ -700,7 +709,9 @@ def _worker(task: RunTask) -> TaskResult:
             else:
                 writers[key].writerow((task.bm, key, time, _csv_number(value)))
 
-        if len(task.run_dirs) == 1:
+        if paper_summary:
+            runs = [_summarize_run(task, run_dir, None) for run_dir in task.run_dirs]
+        elif len(task.run_dirs) == 1:
             runs = [_summarize_run(task, task.run_dirs[0], write)]
         else:
             samples: dict[tuple[str, float], tuple[float, int]] = {}
@@ -722,7 +733,7 @@ def _worker(task: RunTask) -> TaskResult:
         tuple(row for run in runs for row in run.hit_rate_rows),
         tuple(path for run in runs for path in run.flow_csvs),
         tuple(path for run in runs for path in run.matrix_paths),
-        tuple(paths[key] for key in USAGE_KEYS), paths["voq"],
+        tuple(paths[key] for key in USAGE_KEYS if key in paths), paths.get("voq"),
     )
 
 
@@ -960,10 +971,18 @@ def _flow_matrix(
     return tuple(tuple(row) for row in matrix)
 
 
-def _write_csv(path: Path, fieldnames: Iterable[str], rows: Iterable[dict[str, Any]]) -> None:
+def _write_csv(
+    path: Path,
+    fieldnames: Iterable[str],
+    rows: Iterable[dict[str, Any]],
+    *,
+    lineterminator: str = "\r\n",
+) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("w", newline="", encoding="ascii") as handle:
-        writer = csv.DictWriter(handle, fieldnames=list(fieldnames))
+        writer = csv.DictWriter(
+            handle, fieldnames=list(fieldnames), lineterminator=lineterminator,
+        )
         writer.writeheader()
         writer.writerows(rows)
 
@@ -1262,7 +1281,8 @@ def _publish(staging: Path, output_dir: Path) -> None:
 
 
 def _process_tasks(
-    tasks: list[RunTask], results_root: Path, staging: Path, parallel: int, port_count: int | None
+    tasks: list[RunTask], results_root: Path, staging: Path, parallel: int,
+    port_count: int | None, paper_summary: bool = False,
 ) -> int:
     results_by_load: dict[str, list[TaskResult]] = {}
     failures = 0
@@ -1270,7 +1290,7 @@ def _process_tasks(
         futures = {}
         for task in tasks:
             print(f"[data-task] {_task_label(task)} status=start", flush=True)
-            futures[executor.submit(_worker, task)] = task
+            futures[executor.submit(_worker, task, paper_summary)] = task
         for future in as_completed(futures):
             task = futures[future]
             try:
@@ -1287,10 +1307,19 @@ def _process_tasks(
         print(f"[data-summary] status=failed tasks={failures}", flush=True)
         return 1
 
-    manifest = _read_manifest(results_root)
+    manifest = [] if paper_summary else _read_manifest(results_root)
     rows = []
     for label in sorted(results_by_load, key=_load_output_sort_key):
         results = sorted(results_by_load[label], key=lambda result: result.bm)
+        if paper_summary:
+            for result in results:
+                row = result.summary_row
+                if result.bm in {"themis", "themis-sbm-o8-i0p25"}:
+                    row["worst_port_hit_rate"] = summarize_port_hit_rates(
+                        result.hit_rate_rows, result.bm
+                    ).worst_port_hit_rate
+                rows.append(row)
+            continue
         load = results[0].summary_row["load"]
         entries = tuple(entry for entry in manifest if _load_matches(entry, load, label))
         try:
@@ -1299,7 +1328,12 @@ def _process_tasks(
             print(f"[data-summary] status=failed phase=merge load={label} error={exc}", flush=True)
             return 1
         rows.extend(result.summary_row for result in results)
-    _write_csv(staging / "across-load" / "bm-summary.csv", SUMMARY_FIELDS, rows)
+    if paper_summary:
+        _write_csv(
+            staging / "bm-summary.csv", PAPER_SUMMARY_FIELDS, rows, lineterminator="\n",
+        )
+    else:
+        _write_csv(staging / "across-load" / "bm-summary.csv", SUMMARY_FIELDS, rows)
     return 0
 
 
@@ -1314,8 +1348,9 @@ def run_data_stage(
     input_bin_us: int | None = None,
     link_gbps: float | None = None,
     port_count: int | None = None,
+    paper_summary: bool = False,
 ) -> int:
-    """Rebuild the scenario's by-load and across-load tables from raw runs."""
+    """Build the full set of tables or the single paper CSV from raw runs."""
 
     results_root = Path(results_root)
     output_dir = Path(output_dir)
@@ -1333,9 +1368,12 @@ def run_data_stage(
         if not tasks:
             print(f"[data-summary] status=failed reason=no-runs results_root={results_root}", flush=True)
             return 1
-        if _process_tasks(tasks, results_root, staging, parallel, port_count):
+        if _process_tasks(tasks, results_root, staging, parallel, port_count, paper_summary):
             return 1
-        _publish(staging, output_dir)
+        if paper_summary:
+            (staging / "bm-summary.csv").replace(output_dir / "bm-summary.csv")
+        else:
+            _publish(staging, output_dir)
 
     loads = len({task.load_label for task in tasks})
     print(f"[data-summary] status=done tasks={len(tasks)} loads={loads} "
@@ -1362,6 +1400,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="BM names; repeat --bm or provide several names after one flag (commas are accepted).",
     )
     parser.add_argument("--parallel", type=int, default=DEFAULT_PARALLEL)
+    parser.add_argument(
+        "--paper-summary",
+        action="store_true",
+        help="Write only output-dir/bm-summary.csv for the paper plotter.",
+    )
     parser.add_argument("--log-level", choices=("DEBUG", "INFO", "WARNING", "ERROR"), default="INFO")
     return parser
 
@@ -1388,6 +1431,7 @@ def main(argv: list[str] | None = None) -> int:
             input_bin_us=args.input_bin_us,
             link_gbps=args.link_gbps,
             port_count=args.port_count,
+            paper_summary=args.paper_summary,
         )
     except Exception as exc:  # noqa: BLE001 - CLI returns a stable non-zero status
         message = str(exc).replace("\n", " ")

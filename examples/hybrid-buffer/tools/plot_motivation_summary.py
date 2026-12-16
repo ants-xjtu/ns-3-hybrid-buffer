@@ -139,6 +139,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         default=1,
         help="Positive aggregation-bin width in microseconds (default: %(default)s).",
     )
+    parser.add_argument(
+        "--paper-summary",
+        action="store_true",
+        help="Write only the two wide summary CSVs and skip plots and auxiliary outputs.",
+    )
     return parser.parse_args(argv)
 
 
@@ -388,10 +393,15 @@ def _format(value: float | None) -> str:
     return "" if value is None else f"{value:.9g}"
 
 
-def _write_csv(path: Path, fieldnames: list[str], rows: Iterable[dict[str, object]]) -> None:
+def _write_csv(
+    path: Path, fieldnames: list[str], rows: Iterable[dict[str, object]], *, paper_summary: bool = False,
+) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("w", newline="", encoding="utf-8") as handle:
-        writer = csv.DictWriter(handle, fieldnames=fieldnames, extrasaction="ignore")
+        writer = csv.DictWriter(
+            handle, fieldnames=fieldnames, extrasaction="ignore",
+            lineterminator="\n" if paper_summary else "\r\n",
+        )
         writer.writeheader()
         writer.writerows(rows)
 
@@ -408,6 +418,8 @@ def write_buffer_csv(
     output_dir: Path,
     bms: list[str],
     usage: dict[str, dict[str, dict[int, float]]],
+    *,
+    paper_summary: bool = False,
 ) -> bool:
     by_device: dict[str, dict[str, dict[int, float]]] = {
         device: {bm: usage.get(bm, {}).get(device, {}) for bm in bms} for device in DEVICES
@@ -439,7 +451,9 @@ def write_buffer_csv(
         for bm in bms
         for column in _device_usage_columns(device, bm)
     ]
-    _write_csv(output_dir / "buffer-occupancy.csv", fields, rows)
+    _write_csv(output_dir / "buffer-occupancy.csv", fields, rows, paper_summary=paper_summary)
+    if paper_summary:
+        return True
 
     long_rows: list[dict[str, object]] = []
     for row in rows:
@@ -470,6 +484,8 @@ def write_throughput_csv(
     output_dir: Path,
     bms: list[str],
     throughput: dict[str, dict[str, dict[int, dict[str, float]]]],
+    *,
+    paper_summary: bool = False,
 ) -> bool:
     all_series = [
         series
@@ -504,7 +520,10 @@ def write_throughput_csv(
         for bm in bms
         for field in THROUGHPUT_FIELDS
     ]
-    _write_csv(output_dir / "memory-throughput.csv", fields, rows)
+    _write_csv(output_dir / "memory-throughput.csv", fields, rows, paper_summary=paper_summary)
+    if paper_summary:
+        return True
+
     long_rows: list[dict[str, object]] = []
     for row in rows:
         for device in DEVICES:
@@ -827,11 +846,12 @@ def analyze(args: argparse.Namespace) -> int:
             values = read_throughput(path, args.bin_us, diagnostics)
             if values:
                 bm_throughput[device] = values
-        voq_path = _resolve_file(run_dir, "stats", "voq-stats", test_name)
-        if voq_path is None:
-            diagnostics.warning(f"{bm}: voq-stats CSV missing under {run_dir / 'stats'}")
-        else:
-            bm_voq = dict(read_voq(voq_path, args.bin_us, diagnostics))
+        if not args.paper_summary:
+            voq_path = _resolve_file(run_dir, "stats", "voq-stats", test_name)
+            if voq_path is None:
+                diagnostics.warning(f"{bm}: voq-stats CSV missing under {run_dir / 'stats'}")
+            else:
+                bm_voq = dict(read_voq(voq_path, args.bin_us, diagnostics))
         if bm_usage or bm_throughput or bm_voq:
             valid_bms += 1
             usage[bm] = bm_usage
@@ -848,10 +868,17 @@ def analyze(args: argparse.Namespace) -> int:
         diagnostics.flush()
         print("No valid data found for the selected motivation BMs", file=sys.stderr)
         return 1
-    clean_outputs(output_dir)
-    write_readme(output_dir, args.bin_us)
-    wrote_buffer = write_buffer_csv(output_dir, bms, usage)
-    wrote_throughput = write_throughput_csv(output_dir, bms, throughput)
+    if not args.paper_summary:
+        clean_outputs(output_dir)
+        write_readme(output_dir, args.bin_us)
+    wrote_buffer = write_buffer_csv(output_dir, bms, usage, paper_summary=args.paper_summary)
+    wrote_throughput = write_throughput_csv(output_dir, bms, throughput, paper_summary=args.paper_summary)
+    if args.paper_summary:
+        if not (wrote_buffer and wrote_throughput):
+            print("Missing occupancy or throughput data for the paper summary", file=sys.stderr)
+            return 1
+        print(f"Wrote paper summary CSVs to {output_dir}")
+        return 0
     keys = write_voq_csv(output_dir, bms, voq)
     apply_plot_style()
     if wrote_buffer:

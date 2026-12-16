@@ -213,64 +213,52 @@ def summarize_hit_rates(rows: Iterable[dict[str, Any]], bm: str) -> dict[str, An
     return result
 
 
-def read_port_hit_summary(path: Path, bm: str) -> PortHitSummary:
-    """Read published VOQ rates and combine queues or epochs sharing an output port."""
+def summarize_port_hit_rates(
+    rows: Iterable[Mapping[str, Any]], bm: str,
+) -> PortHitSummary:
+    """Combine queue counters by output port across priorities and epochs."""
     by_port: dict[int, list[PortHitObservation]] = {}
     identities: set[tuple[str, int, int]] = set()
-    required = {"bm", "epoch_label", "port", "priority", SRAM, DRAM,
-                "sram_hit_rate", "hit_rate_status"}
-    with path.open(newline="", encoding="utf-8-sig") as stream:
-        reader = csv.DictReader(stream, strict=True)
-        fields = reader.fieldnames or []
-        if len(fields) != len(set(fields)) or not required <= set(fields):
-            missing = sorted(required - set(fields))
-            raise ValueError(f"{path}: missing or duplicate required columns: {missing}")
-        for row in reader:
-            if (row.get("bm") or "").strip() != bm:
-                continue
-            try:
-                if None in row or None in row.values():
-                    raise ValueError("incorrect column count")
-                port, priority, sram, dram = (
-                    int(row[key]) for key in ("port", "priority", SRAM, DRAM)
-                )
-                if min(port, priority, sram, dram) < 0:
-                    raise ValueError("negative VOQ identity or count")
-                # The single-epoch MAWI summaries have a blank epoch label.
-                identity = (row["epoch_label"].strip(), port, priority)
-                if identity in identities:
-                    raise ValueError(f"duplicate VOQ identity {identity}")
-                identities.add(identity)
-                status = row["hit_rate_status"].strip()
-                if status == "no_dequeues" and sram + dram == 0:
-                    rate = None
-                elif status == "ok" and sram + dram > 0:
-                    rate = float(row["sram_hit_rate"])
-                    if not 0 <= rate <= 1:
-                        raise ValueError("invalid sram_hit_rate")
-                else:
-                    raise ValueError(f"invalid hit_rate_status: {status!r}")
-                by_port.setdefault(port, []).append(PortHitObservation(port, sram, dram, rate))
-            except ValueError as error:
-                raise ValueError(f"{path}:{reader.line_num}: {error}") from error
+    for row in rows:
+        if None in row or None in row.values():
+            raise ValueError("incorrect column count")
+        port, priority = int(row["port"]), int(row["priority"])
+        sram, dram = int(row[SRAM]), int(row[DRAM])
+        if min(port, priority, sram, dram) < 0:
+            raise ValueError("negative VOQ identity or count")
+        epoch = str(row.get("epoch_label", "")).strip()
+        identity = (epoch, port, priority)
+        if identity in identities:
+            raise ValueError(f"duplicate VOQ identity {identity}")
+        identities.add(identity)
+        status = str(row["hit_rate_status"]).strip()
+        if status == "no_dequeues" and sram + dram == 0:
+            rate = None
+        elif status == "ok" and sram + dram > 0:
+            rate = float(row["sram_hit_rate"])
+            if not 0 <= rate <= 1:
+                raise ValueError("invalid sram_hit_rate")
+        else:
+            raise ValueError(f"invalid hit_rate_status: {status!r}")
+        by_port.setdefault(port, []).append(PortHitObservation(port, sram, dram, rate))
+
     if not by_port:
-        raise ValueError(f"{path}: no rows for bm {bm!r}")
+        raise ValueError(f"no rows for bm {bm!r}")
 
     ports = []
-    for port, rows in sorted(by_port.items()):
-        if len(rows) == 1:
-            ports.append(rows[0])
+    for port, port_rows in sorted(by_port.items()):
+        if len(port_rows) == 1:
+            ports.append(port_rows[0])
             continue
-        # Multiple priorities or epochs must be weighted by departure count.
-        sram = sum(row.sram_unique_dequeue_pkts for row in rows)
-        dram = sum(row.dram_unique_dequeue_pkts for row in rows)
+        sram = sum(row.sram_unique_dequeue_pkts for row in port_rows)
+        dram = sum(row.dram_unique_dequeue_pkts for row in port_rows)
         rate, status = _rate(sram, dram, bm)
         if status == "invalid":
-            raise ValueError(f"{path}: invalid aggregate hit rate for port {port}")
+            raise ValueError(f"invalid aggregate hit rate for port {port}")
         ports.append(PortHitObservation(port, sram, dram, rate if status == "ok" else None))
     active = [port.sram_hit_rate for port in ports if port.sram_hit_rate is not None]
     if not active:
-        raise ValueError(f"{path}: no port has a positive dequeue count")
+        raise ValueError("no port has a positive dequeue count")
     return PortHitSummary(
         worst_port_hit_rate=min(active),
         ports=tuple(ports),
@@ -280,3 +268,20 @@ def read_port_hit_summary(path: Path, bm: str) -> PortHitSummary:
         sram_unique_dequeue_pkts=sum(port.sram_unique_dequeue_pkts for port in ports),
         dram_unique_dequeue_pkts=sum(port.dram_unique_dequeue_pkts for port in ports),
     )
+
+
+def read_port_hit_summary(path: Path, bm: str) -> PortHitSummary:
+    """Read published VOQ rates and combine queues or epochs sharing an output port."""
+    required = {"bm", "epoch_label", "port", "priority", SRAM, DRAM,
+                "sram_hit_rate", "hit_rate_status"}
+    with path.open(newline="", encoding="utf-8-sig") as stream:
+        reader = csv.DictReader(stream, strict=True)
+        fields = reader.fieldnames or []
+        if len(fields) != len(set(fields)) or not required <= set(fields):
+            missing = sorted(required - set(fields))
+            raise ValueError(f"{path}: missing or duplicate required columns: {missing}")
+        selected = (row for row in reader if (row.get("bm") or "").strip() == bm)
+        try:
+            return summarize_port_hit_rates(selected, bm)
+        except ValueError as error:
+            raise ValueError(f"{path}:{reader.line_num}: {error}") from error
