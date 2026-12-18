@@ -8,7 +8,9 @@ C++ 文件配置；脚本负责选择程序、拓扑配置、缓冲策略和结�
 
 `topologyMotivation01.yaml` 到 `topologyMotivation04.yaml` 分别对应四个 motivation
 程序。它们都使用 100 Gbps 的主机到交换机和交换机到主机双向链路、1 µs 链路时延、
-8192 字节（8 KiB）MTU，以及 8 channel HBM 配置 `hbmStar8Ch.yaml`。
+8192 字节（8 KiB）MTU，以及 8 通道 AU50 HBM 配置 `hbmStar8Ch.yaml`。
+HBM 数据速率为 1600 MT/s，每周期 1.25 ns。Ramulator 根据
+`nCL + nBL + 2 - nCWL` 推导读转写间隔，当前为 19 个周期（23.75 ns）。
 `dramConfigPath` 相对于拓扑 YAML 所在目录解析，无需在仓库根目录放置 HBM 文件。
 
 TrafficManager 配置为：8 个 traffic class，
