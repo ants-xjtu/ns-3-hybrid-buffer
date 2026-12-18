@@ -24,8 +24,14 @@ class MotivationScenariosTest(unittest.TestCase):
                 )
                 self.assertEqual(config["Topology"], {"type": "star", "numHosts": hosts})
                 tm = config["TrafficManager"]
+                self.assertEqual(tm["dramConfigPath"], "hbmStar8Ch.yaml")
                 hbm = yaml.safe_load((SCENARIOS / tm["dramConfigPath"]).read_text())
-                channels = hbm["MemorySystem"]["DRAM"]["org"]["channel"]
+                dram = hbm["MemorySystem"]["DRAM"]
+                timing = dram["timing"]
+                self.assertEqual(timing["rate"], 1600)
+                self.assertNotIn("nRTW", timing)
+                self.assertNotIn("tRTW", timing)
+                channels = dram["org"]["channel"]
                 self.assertEqual(tm["dramChannelNum"], channels)
                 self.assertEqual(tm["dramBufferSize"], channels * tm["wcacheChunkSize"])
                 self.assertEqual(channels, 8)

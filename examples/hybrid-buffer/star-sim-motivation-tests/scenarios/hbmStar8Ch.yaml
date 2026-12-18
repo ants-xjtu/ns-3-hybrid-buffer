@@ -42,7 +42,6 @@ MemorySystem:
       nCWL: 7
       nCL: 22
       nWR: 13
-      nRTW: 30  # RD-to-WR command interval: 37.5 ns at 1250 ps per cycle.
       nBL: 2
   Controller:
     impl: HBMController
