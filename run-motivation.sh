@@ -25,6 +25,7 @@ Options:
   --bms LIST            Space-separated buffer management policies.
                         Default: each scenario's own policy list.
   --max-parallel N      Maximum concurrent simulations (default: 35).
+  --parallel N          Alias for --max-parallel.
   --topology-yaml FILE  Use this topology/TM YAML for all selected scenarios.
                         Default: each scenario's own topologyMotivation0N.yaml.
   --summary            Plot cross-BM comparisons after simulations finish.
@@ -74,7 +75,7 @@ while (( $# > 0 )); do
       esac
       shift
       ;;
-    --programs|--bms|--max-parallel|--topology-yaml|--bin-us|--results-root)
+    --programs|--bms|--max-parallel|--parallel|--topology-yaml|--bin-us|--results-root)
       if [[ "$1" == *=* ]]; then
         value="${1#*=}"
         shift
@@ -88,7 +89,7 @@ while (( $# > 0 )); do
       case "${option}" in
         --programs) PROGRAMS_STR="${value}" ;;
         --bms) BMS_STR="${value}" ;;
-        --max-parallel) MAX_PARALLEL="${value}" ;;
+        --max-parallel|--parallel) MAX_PARALLEL="${value}" ;;
         --topology-yaml) TOPOLOGY_YAML="${value}" ;;
         --bin-us) BIN_US="${value}" ;;
         --results-root) RESULTS_ROOT="${value}" ;;
@@ -119,12 +120,8 @@ declare -A DEFAULT_TOPOLOGY=(
   [star-sim-motivation-04]="${ROOT_DIR}/examples/hybrid-buffer/star-sim-motivation-tests/scenarios/topologyMotivation04.yaml"
 )
 
-[[ "${MAX_PARALLEL}" =~ ^0*([1-9][0-9]*)$ ]] ||
-  fail "MAX_PARALLEL / --max-parallel must be a positive integer"
-MAX_PARALLEL="${BASH_REMATCH[1]}"
-if (( ${#MAX_PARALLEL} > 10 )) || (( MAX_PARALLEL > 2147483647 )); then
-  fail "MAX_PARALLEL / --max-parallel must not exceed 2147483647"
-fi
+source "${ROOT_DIR}/examples/hybrid-buffer/tools/simulation_scheduler.sh"
+MAX_PARALLEL=$(normalize_simulation_parallelism "$MAX_PARALLEL")
 [[ "${BIN_US}" =~ ^0*([1-9][0-9]*)$ ]] || fail "--bin-us must be a positive integer"
 BIN_US="${BASH_REMATCH[1]}"
 if (( ${#BIN_US} > 10 )) || (( BIN_US > 2147483647 )); then
@@ -169,7 +166,7 @@ if (( ! PLOT_ONLY )); then
   done
 fi
 
-run_case() {
+queue_case() {
   local program="$1"
   local bm="$2"
   local binary="${PROGRAM_BINARY[$program]}"
@@ -178,34 +175,12 @@ run_case() {
   local run_log="${case_dir}/run.log"
   local topology_yaml="${TOPOLOGY_YAML:-${DEFAULT_TOPOLOGY[$program]}}"
 
-  mkdir -p "${case_dir}"
-  echo "running ${program} bm=${bm} output=${case_dir}"
-
-  "${binary}" \
+  queue_simulation "${program} bm=${bm}" "${run_log}" "" "${binary}" \
     "--SelfTest=0" \
     "--SimName=${sim_name}" \
     "--bm=${bm}" \
     "--OutputDir=${case_dir}" \
-    "--TopologyYaml=${topology_yaml}" \
-    >"${run_log}" 2>&1
-}
-
-RUN_FAILED=0
-RUN_PIDS=()
-declare -A RUN_LABEL=()
-
-wait_for_slot() {
-  while (( $(jobs -pr | wc -l) >= MAX_PARALLEL )); do
-    wait -n || RUN_FAILED=1
-  done
-}
-
-launch_case() {
-  wait_for_slot
-  run_case "$@" &
-  local pid=$!
-  RUN_PIDS+=("${pid}")
-  RUN_LABEL["${pid}"]="$1 bm=$2"
+    "--TopologyYaml=${topology_yaml}"
 }
 
 select_bms() {
@@ -217,23 +192,22 @@ select_bms() {
   fi
 }
 
-if (( ! PLOT_ONLY )); then
+enumerate_cases() {
+  local program bm
   for program in "${PROGRAMS[@]}"; do
-    select_bms "${program}"
+    select_bms "${program}" || return 1
     for bm in "${CASE_BMS[@]}"; do
-      launch_case "${program}" "${bm}"
+      queue_case "${program}" "${bm}" || return 1
     done
   done
-  for pid in "${RUN_PIDS[@]}"; do
-    if ! wait "${pid}"; then
-      echo "simulation failed: ${RUN_LABEL[$pid]}; check its run.log" >&2
-      RUN_FAILED=1
-    fi
-  done
-  if (( RUN_FAILED )); then
+}
+
+if (( ! PLOT_ONLY )); then
+  run_simulation_batch "${MAX_PARALLEL}" enumerate_cases || {
+    status=$?
     echo "Simulation failures detected; plotting was not started." >&2
-    exit 1
-  fi
+    exit "$status"
+  }
 fi
 
 for program in "${PROGRAMS[@]}"; do

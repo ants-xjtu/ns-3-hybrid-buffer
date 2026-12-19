@@ -116,6 +116,7 @@ Options:
                             Default: $FLOW_START_MEAN_US in random mode, auto in other modes.
                             Both load-aware modes require auto.
   --parallel N              Maximum concurrent BM x load tasks. Default: $PARALLEL
+  --max-parallel N          Alias for --parallel.
   --summary-parallel N      Workers for summary CSV data processing. Default: $SUMMARY_PARALLEL
   --plot-parallel N         Workers inside each concurrent plot substage. Default: $PLOT_PARALLEL
   --port-count N            Number of star ports / hosts. Default: $PORT_COUNT
@@ -350,7 +351,15 @@ while [[ $# -gt 0 ]]; do
       FLOW_START_MEAN_EXPLICIT="1"
       shift 2
       ;;
-    --parallel)
+    --parallel=*|--max-parallel=*)
+      PARALLEL="${1#*=}"
+      shift
+      ;;
+    --parallel|--max-parallel)
+      if (( $# < 2 )); then
+        echo "$1 requires a value" >&2
+        exit 1
+      fi
       PARALLEL="$2"
       shift 2
       ;;
@@ -544,7 +553,10 @@ case "$SKIP_GENERATE" in
     ;;
 esac
 
-for numeric_name in LINK_GBPS START_LOAD_PERCENT END_LOAD_PERCENT STEP_LOAD_PERCENT NUM_SEGMENTS SEGMENTS_PER_TRACE SEGMENT_US INPUT_BIN_US SCALE_WINDOW_US MIN_TOTAL_BYTES SEED PARALLEL SUMMARY_PARALLEL PLOT_PARALLEL PORT_COUNT ECMP_WIDTH LINK_DELAY_US MTU PKT_SIZE HOST_QUEUE_MB DRAIN_GUARD_US; do
+source "$REPO_ROOT/examples/hybrid-buffer/tools/simulation_scheduler.sh"
+PARALLEL=$(normalize_simulation_parallelism "$PARALLEL")
+
+for numeric_name in LINK_GBPS START_LOAD_PERCENT END_LOAD_PERCENT STEP_LOAD_PERCENT NUM_SEGMENTS SEGMENTS_PER_TRACE SEGMENT_US INPUT_BIN_US SCALE_WINDOW_US MIN_TOTAL_BYTES SEED SUMMARY_PARALLEL PLOT_PARALLEL PORT_COUNT ECMP_WIDTH LINK_DELAY_US MTU PKT_SIZE HOST_QUEUE_MB DRAIN_GUARD_US; do
   numeric_value="${!numeric_name}"
   if ! [[ "$numeric_value" =~ ^[0-9]+$ ]] || [[ "$numeric_value" -lt 1 ]]; then
     echo "${numeric_name,,} must be a positive integer" >&2
@@ -1071,11 +1083,12 @@ run_pipeline() {
     return 0
   fi
 
-  if (
-    set -euo pipefail
-    "${cmd[@]}" 2>&1 |
-      tee -a "$log_file" |
+  # Keep the driver in this shell so INT/TERM can reach the simulation batch.
+  local display_fd display_pid status=0
+  exec {display_fd}> >(
+    tee -a "$log_file" |
       awk '
+        /^\[failed\]/ { print > "/dev/stderr" }
         /^\[stage:/ && $1 != "[stage:pipeline]" {
           printf "%s %s %s", $1, $2, $4
           for (i = 1; i <= NF; i++)
@@ -1083,7 +1096,12 @@ run_pipeline() {
           printf "\n"
           fflush()
         }'
-  ); then
+  ) || return 1
+  display_pid=$!
+  run_simulation_driver "${cmd[@]}" </dev/null >&"$display_fd" 2>&1 || status=$?
+  exec {display_fd}>&-
+  wait "$display_pid" || status=1
+  if (( status == 0 )); then
     printf '[done] group=%s scenario=%s\n' "$run_group" "$scenario" >>"$log_file"
     return 0
   fi

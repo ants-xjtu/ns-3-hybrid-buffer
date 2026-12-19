@@ -62,6 +62,9 @@ record_path = Path(os.environ["FAKE_COMMAND_LOG"])
 record = {"kind": "binary", "argv": arguments, "options": options}
 with record_path.open("a", encoding="utf-8") as stream:
     stream.write(json.dumps(record) + "\\n")
+if options["LeafBm"] == os.environ.get("FAKE_FAIL_BM"):
+    print("simulated failure", file=sys.stderr)
+    raise SystemExit(17)
 """
 
 
@@ -79,6 +82,10 @@ class FakeRunner:
         self.runner = self.root / source_runner.name
         shutil.copy2(source_runner, self.runner)
         self.runner.chmod(self.runner.stat().st_mode | stat.S_IXUSR)
+        tools = Path("examples/hybrid-buffer/tools")
+        (self.root / tools).mkdir(parents=True)
+        for filename in ("simulation_scheduler.sh", "simulation_scheduler.py"):
+            shutil.copy2(REPO_ROOT / tools / filename, self.root / tools / filename)
 
         topology_dir = (
             self.root / "examples/hybrid-buffer/leaf-spine-ai-workload/scenarios"
@@ -122,6 +129,7 @@ class FakeRunner:
             "RDMA_DATA_TC",
             "ENABLE_TRACING",
             "BM_PROFILE_LABELS",
+            "FAKE_FAIL_BM",
         ):
             clean_environment.pop(key, None)
         clean_environment.update(
@@ -170,6 +178,56 @@ def _run_options(*extra: str) -> tuple[str, ...]:
 
 
 class LeafSpineAiBmRunnerTest(unittest.TestCase):
+    def test_batch_reports_first_and_last_failures_and_runs_every_case(self):
+        failures = (("dt", ("--parallel", "1")), ("bbm", ("--parallel=1",)))
+        for runner in RUNNERS:
+            for failing_bm, parallel in failures:
+                with self.subTest(runner=runner.name, failing_bm=failing_bm), FakeRunner(
+                    runner
+                ) as fake:
+                    result = fake.run(
+                        *_run_options("--bms", "dt bbm", *parallel),
+                        environment={"FAKE_FAIL_BM": failing_bm},
+                    )
+                    self.assertNotEqual(result.returncode, 0)
+                    cases = [record["options"] for record in fake.binary_records()]
+                    self.assertEqual([case["LeafBm"] for case in cases], ["dt", "bbm"])
+                    failed_case = next(
+                        case for case in cases if case["LeafBm"] == failing_bm
+                    )
+                    log = Path(failed_case["OutputDir"]) / "run.log"
+                    self.assertIn(str(log), result.stderr)
+                    self.assertIn("simulated failure", log.read_text(encoding="utf-8"))
+                    self.assertNotIn("results root:", result.stdout)
+
+    def test_invalid_parallel_values_are_rejected_before_build(self):
+        cases = (
+            (("--parallel", "0"), {}),
+            (("--parallel=abc",), {}),
+            (("--max-parallel", "-1"), {}),
+            (("--max-parallel=",), {}),
+            ((), {"MAX_PARALLEL": "0"}),
+        )
+        for runner in RUNNERS:
+            for arguments, environment in cases:
+                with self.subTest(
+                    runner=runner.name, arguments=arguments, environment=environment
+                ), FakeRunner(runner) as fake:
+                    result = fake.run(*arguments, environment=environment)
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertEqual(fake.build_records(), [])
+
+    def test_invalid_profile_prevents_case_execution(self):
+        for runner in RUNNERS:
+            with self.subTest(runner=runner.name), FakeRunner(runner) as fake:
+                result = fake.run(
+                    *_run_options("--bms", "dt bbm", "--bm-profiles", "bbm=invalid")
+                )
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("Unsupported BM threshold profile", result.stderr)
+                self.assertEqual(fake.binary_records(), [])
+                self.assertEqual(list(fake.root.rglob("reproducibility-config.txt")), [])
+
     def test_8x16x8_default_sweep(self):
         with FakeRunner(RUNNER_8X16X8) as fake:
             help_result = fake.run("--help")

@@ -316,6 +316,7 @@ run_build_log_location_test() {
 
   mkdir -p "$fake_repo"
   cp "$RUNNER" "$fake_repo/run-star-sim-backbone-traffic-matrix.sh"
+  ln -s "$REPO_ROOT/examples" "$fake_repo/examples"
   ln -s /bin/false "$fake_repo/ns3"
 
   # Check the full default plan before the fake build stops any XML processing.
@@ -354,6 +355,61 @@ run_build_log_location_test() {
     cat "$stderr_log" >&2
     exit 1
   fi
+}
+
+run_simulation_batch_test() {
+  local test_dir="$TEST_ROOT/batch"
+  local fake_repo="$test_dir/fake-repo"
+  local binary="$fake_repo/build/examples/hybrid-buffer/ns3.37-star-sim-backbone-matrix-optimized"
+  local run_root="$test_dir/results with spaces"
+  local pipeline_log scenario_root
+  local cmd=(
+    bash "$fake_repo/run-star-sim-backbone-traffic-matrix.sh"
+    --kind germany17 --epoch-xml "$XML_PATH" --port-count 17 --loads 20
+    --run-root "$run_root" --matrix-base "$test_dir/matrix" --max-parallel=01
+  )
+
+  mkdir -p "$(dirname "$binary")"
+  cp "$RUNNER" "$fake_repo/"
+  ln -s "$REPO_ROOT/examples" "$fake_repo/examples"
+  ln -s /bin/true "$fake_repo/ns3"
+  cat > "$binary" <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+for arg in "$@"; do
+  case "$arg" in
+    --bm=dt) exit 9 ;;
+    --OutputDir=*) output=${arg#*=} ;;
+    --SimName=*) sim_name=${arg#*=} ;;
+  esac
+done
+mkdir -p "$output/flow-monitor"
+echo '<Flow flowId="1"/>' > "$output/flow-monitor/flow-monitor-$sim_name.xml"
+printf 'time,bytes\n0,996\n' > "$output/tm-stats-$sim_name.csv"
+EOF
+  chmod +x "$binary"
+
+  # With one slot, bbm can run only if the scheduler continues after dt fails.
+  if "${cmd[@]}" --baseline-bm "dt bbm" --summary-data >"$test_dir/stdout.log" 2>"$test_dir/stderr.log"; then
+    echo "expected failed dt case to fail the simulation batch" >&2
+    exit 1
+  fi
+  grep -Fq '[stage:simulation] group=germany17 status=failed' "$test_dir/stderr.log"
+  if grep -Fq '[stage:summary]' "$test_dir/stdout.log"; then
+    echo "unexpected summary after failed simulation batch" >&2
+    exit 1
+  fi
+  pipeline_log=$(find "$run_root" -name pipeline-unified.log -print -quit)
+  scenario_root=${pipeline_log%/logs/pipeline-unified.log}
+  grep -Fq '[fail] case=unified/germany17/random/dt/20pct' "$pipeline_log"
+  grep -Fq '[done] case=unified/germany17/random/bbm/20pct' "$pipeline_log"
+  grep -Fxq FAILED "$scenario_root/data/runs/dt/50G-20%/case.status"
+  grep -Fxq OK "$scenario_root/data/runs/bbm/50G-20%/case.status"
+
+  "${cmd[@]}" --baseline-bm bbm >"$test_dir/stdout.log" 2>"$test_dir/stderr.log"
+  assert_compact_terminal_output "$test_dir/stdout.log" batch
+  grep -Fq '[reused]' "$scenario_root/logs/simulation/bbm/50G-20%.log"
+  grep -Fq '[reused]' "$pipeline_log"
 }
 
 run_reduction_test() {
@@ -978,6 +1034,7 @@ grep -Fq -- '--split-selection' <<< "$help_output"
 grep -Fq -- '--flow-start-mode' <<< "$help_output"
 grep -Fq -- '--flow-start-mean-us' <<< "$help_output"
 grep -Fq -- '--matrix-prepare-parallel' <<< "$help_output"
+grep -Fq -- '--max-parallel' <<< "$help_output"
 grep -Fq -- '--summary-parallel' <<< "$help_output"
 grep -Fq -- '--summary-data' <<< "$help_output"
 grep -Fq -- '--no-aggregate-epochs' <<< "$help_output"
@@ -1027,6 +1084,7 @@ run_removed_interface_option_tests --themis-fixed-out-o2-cases cases
 run_removed_interface_option_tests --themis-include-legacy 1
 run_removed_interface_option_tests --brain-topology-yaml topology.yaml
 run_plot_only_skips_simulation_test
+run_simulation_batch_test
 run_traffic_analysis_plot_only_output_test
 run_themis_variants_test
 run_reduction_test

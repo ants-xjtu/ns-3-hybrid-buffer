@@ -34,6 +34,7 @@ bash "$RUNNER" \
   --hash-time-slice-us 100 \
   --flow-start-mode load-aware \
   --flow-start-mean-us auto \
+  --max-parallel=04 \
   --summary-parallel 3 \
   --plot-parallel 5 \
   --enable-traffic-analysis-plot \
@@ -136,6 +137,7 @@ grep -Eq -- '--ecmp-width +8' "$all_log"
 grep -Eq -- '--hash-time-slice-us +100' "$all_log"
 grep -Eq -- '--flow-start-mode +load-aware' "$all_log"
 grep -Eq -- '--flow-start-mean-us +auto' "$all_log"
+grep -Eq -- '--parallel +4' "$all_log"
 grep -Eq -- '--summary-parallel +3' "$all_log"
 grep -Eq -- '--plot-parallel +5' "$all_log"
 grep -Eq -- "--topology-yaml +$TOPOLOGY_YAML" "$all_log"

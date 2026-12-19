@@ -881,6 +881,58 @@ class RunPcapTracePipelineTest(unittest.TestCase):
             self.assertNotEqual(changed_manifest["signature"], manifest["signature"])
             self.assertFalse(run_dir.exists())
 
+    def test_batch_continues_after_failure_and_marks_only_successes_for_reuse(self):
+        module = load_script_module()
+        with tempfile.TemporaryDirectory() as tmpdir:
+            args = make_args(module, Path(tmpdir), skip_generate=True, parallel=1)
+            args.binary.write_text(
+                "#!/bin/sh\n"
+                "echo simulation-output\n"
+                'for arg do if [ "$arg" = --bm=dt ]; then exit 17; fi; done\n'
+            )
+            args.binary.chmod(0o755)
+            target = module.LoadTarget(20.0, 20.0)
+            module.trace_output_dir_for_args(args, target).mkdir(parents=True)
+            grid = [("dt", target), ("bbm", target)]
+            stdout, stderr = io.StringIO(), io.StringIO()
+            with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+                with self.assertRaisesRegex(RuntimeError, "dt@20%/20Gbps"):
+                    module.run_simulations(args, grid, module.TEST_NAME)
+                module.run_simulations(args, grid[1:], module.TEST_NAME)
+
+            failed_log = module.build_run_log_path(args, target, "dt")
+            self.assertIn(str(failed_log), stderr.getvalue())
+            self.assertIn("returncode=17", failed_log.read_text())
+            failed_dir = module.build_run_dir(args, target, "dt")
+            self.assertFalse(module.completion_marker_path(failed_dir).exists())
+            marker = module.completion_marker_path(module.build_run_dir(args, target, "bbm"))
+            self.assertIn("completed_at", json.loads(marker.read_text()))
+            self.assertIn("[reused]", stdout.getvalue())
+            log = module.build_run_log_path(args, target, "bbm").read_text()
+            self.assertIn("[metadata]\n", log)
+            self.assertIn("[output]\nsimulation-output", log)
+
+    def test_marker_write_failure_fails_batch_and_does_not_prevent_later_cases(self):
+        module = load_script_module()
+        with tempfile.TemporaryDirectory() as tmpdir:
+            args = make_args(module, Path(tmpdir), skip_generate=True, parallel=1)
+            args.binary.write_text("#!/bin/sh\nexit 0\n")
+            args.binary.chmod(0o755)
+            target = module.LoadTarget(20.0, 20.0)
+            grid = [("dt", target), ("bbm", target)]
+            with (
+                mock.patch.object(
+                    module, "write_completion_marker", side_effect=[OSError("write failed"), None]
+                ) as write_marker,
+                contextlib.redirect_stdout(io.StringIO()),
+                contextlib.redirect_stderr(io.StringIO()),
+                self.assertRaisesRegex(RuntimeError, "dt@20%/20Gbps"),
+            ):
+                module.run_simulations(args, grid, module.TEST_NAME)
+            self.assertEqual(write_marker.call_count, 2)
+            log = module.build_run_log_path(args, target, "dt").read_text()
+            self.assertIn("completion failed: write failed", log)
+
     def test_run_summary_pipeline_processes_data_before_plotting(self):
         module = load_script_module()
         with tempfile.TemporaryDirectory() as tmpdir:
