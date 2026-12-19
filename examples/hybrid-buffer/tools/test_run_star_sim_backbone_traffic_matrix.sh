@@ -136,6 +136,8 @@ run_view_test() {
   mkdir -p "$view_root"
   bash "$RUNNER" \
     --kind germany17 \
+    --port-rate-gbps 100 \
+    --epoch-duration-us 1000 \
     "$enable_flag" \
     "$bm_flag" "$expected_bms" \
     --topology-yaml "$REPO_ROOT/examples/hybrid-buffer/star-sim-backbone-tests/scenarios/topologyBackBoneStar128x50G.yaml" \
@@ -175,6 +177,7 @@ run_view_test() {
     exit 1
   fi
   grep -Fq "matrix_prepare_parallel=2" "$view_root/stdout.log"
+  grep -Fq "no_summary_data=0" "$view_root/stdout.log"
   grep -Eq '^\[info\].* kinds=germany17([[:space:]]|$)' "$view_root/stdout.log"
 
   pipeline_log=$(find "$view_root/results" -type f -path '*/logs/pipeline-unified.log' -print -quit)
@@ -313,20 +316,28 @@ run_build_log_location_test() {
 
   mkdir -p "$fake_repo"
   cp "$RUNNER" "$fake_repo/run-star-sim-backbone-traffic-matrix.sh"
+  ln -s "$REPO_ROOT/examples" "$fake_repo/examples"
   ln -s /bin/false "$fake_repo/ns3"
 
+  # Check the full default plan before the fake build stops any XML processing.
   if bash "$fake_repo/run-star-sim-backbone-traffic-matrix.sh" \
-    --kind brain \
-    --enable-baseline \
-    --loads 30 \
-    --epoch-sample-count 1 \
-    --epoch-xml "$XML_PATH" \
+    --epoch-xml "$GROUP_XML_PATH" \
     --run-root "$run_root" \
     >"$stdout_log" \
     2>"$stderr_log"; then
     echo "expected the fake build to fail" >&2
     exit 1
   fi
+
+  grep -Fq 'enable_baseline=1 enable_ablation=0 enable_themis_varients=0' "$stdout_log"
+  grep -Fq 'kinds=brain ' "$stdout_log"
+  grep -Fq 'run_bms=bbm,dt,occamy,pushout,themis,themis-sbm-o4-i0p125 ' "$stdout_log"
+  grep -Fq 'loads=20,30,40,50,60,70,80,90 port_rate_gbps=50 port_count=128 ' "$stdout_log"
+  grep -Fq 'matrix_mode=group_weighted group_hash_mode=direct ' "$stdout_log"
+  grep -Fq 'epoch_duration_us=400 epochs_per_output=1 aggregate_epochs=1 aggregate_epoch_count=720 epoch_sample_count=1 ' "$stdout_log"
+  grep -Fq 'flow_start_mode=random flow_start_value_us=20 tracing=1 ' "$stdout_log"
+  grep -Fq 'no_summary_data=1 ' "$stdout_log"
+  grep -Fq ' parallel=24 matrix_prepare_parallel=2 ' "$stdout_log"
 
   if [[ -e "$run_root/build.log" || -e "$run_root/brain/build.log" ]]; then
     echo "build.log was written above the concrete scenario directory" >&2
@@ -346,6 +357,61 @@ run_build_log_location_test() {
   fi
 }
 
+run_simulation_batch_test() {
+  local test_dir="$TEST_ROOT/batch"
+  local fake_repo="$test_dir/fake-repo"
+  local binary="$fake_repo/build/examples/hybrid-buffer/ns3.37-star-sim-backbone-matrix-optimized"
+  local run_root="$test_dir/results with spaces"
+  local pipeline_log scenario_root
+  local cmd=(
+    bash "$fake_repo/run-star-sim-backbone-traffic-matrix.sh"
+    --kind germany17 --epoch-xml "$XML_PATH" --port-count 17 --loads 20
+    --run-root "$run_root" --matrix-base "$test_dir/matrix" --max-parallel=01
+  )
+
+  mkdir -p "$(dirname "$binary")"
+  cp "$RUNNER" "$fake_repo/"
+  ln -s "$REPO_ROOT/examples" "$fake_repo/examples"
+  ln -s /bin/true "$fake_repo/ns3"
+  cat > "$binary" <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+for arg in "$@"; do
+  case "$arg" in
+    --bm=dt) exit 9 ;;
+    --OutputDir=*) output=${arg#*=} ;;
+    --SimName=*) sim_name=${arg#*=} ;;
+  esac
+done
+mkdir -p "$output/flow-monitor"
+echo '<Flow flowId="1"/>' > "$output/flow-monitor/flow-monitor-$sim_name.xml"
+printf 'time,bytes\n0,996\n' > "$output/tm-stats-$sim_name.csv"
+EOF
+  chmod +x "$binary"
+
+  # With one slot, bbm can run only if the scheduler continues after dt fails.
+  if "${cmd[@]}" --baseline-bm "dt bbm" --summary-data >"$test_dir/stdout.log" 2>"$test_dir/stderr.log"; then
+    echo "expected failed dt case to fail the simulation batch" >&2
+    exit 1
+  fi
+  grep -Fq '[stage:simulation] group=germany17 status=failed' "$test_dir/stderr.log"
+  if grep -Fq '[stage:summary]' "$test_dir/stdout.log"; then
+    echo "unexpected summary after failed simulation batch" >&2
+    exit 1
+  fi
+  pipeline_log=$(find "$run_root" -name pipeline-unified.log -print -quit)
+  scenario_root=${pipeline_log%/logs/pipeline-unified.log}
+  grep -Fq '[fail] case=unified/germany17/random/dt/20pct' "$pipeline_log"
+  grep -Fq '[done] case=unified/germany17/random/bbm/20pct' "$pipeline_log"
+  grep -Fxq FAILED "$scenario_root/data/runs/dt/50G-20%/case.status"
+  grep -Fxq OK "$scenario_root/data/runs/bbm/50G-20%/case.status"
+
+  "${cmd[@]}" --baseline-bm bbm >"$test_dir/stdout.log" 2>"$test_dir/stderr.log"
+  assert_compact_terminal_output "$test_dir/stdout.log" batch
+  grep -Fq '[reused]' "$scenario_root/logs/simulation/bbm/50G-20%.log"
+  grep -Fq '[reused]' "$pipeline_log"
+}
+
 run_reduction_test() {
   local test_dir="$TEST_ROOT/reduction"
   local stdout_log="$test_dir/stdout.log"
@@ -356,6 +422,7 @@ run_reduction_test() {
   mkdir -p "$test_dir"
   bash "$RUNNER" \
     --kind germany17 \
+    --summary-data \
     --enable-baseline \
     --baseline-bm dt \
     --loads 30 \
@@ -372,6 +439,9 @@ run_reduction_test() {
     cat "$stderr_log" >&2
     exit 1
   fi
+  grep -Fq 'no_summary_data=0 ' "$stdout_log"
+  grep -Fq 'aggregate_epochs=0 aggregate_epoch_count=1 ' "$stdout_log"
+  grep -Fq 'matrix_mode=oversubscribed_dst ' "$stdout_log"
   cache_config=$(find "$test_dir/matrix" -type f -name cache-config.txt -print -quit)
   matrix_dir=$(dirname "$cache_config")
   grep -Fq "reduction_method=drop-coldest" "$cache_config"
@@ -403,20 +473,16 @@ run_group_weighted_prepare_test() {
   local incast_log
   local heatmap_log
   local pipeline_log
-  local expected_total="3840"
+  local expected_total="1920"
 
   mkdir -p "$test_dir"
   bash "$RUNNER" \
-    --kind brain \
-    --enable-baseline \
+    --no-aggregate-epochs \
     --baseline-bm dt \
     --loads 30 \
-    --epoch-sample-count 1 \
     --epoch-xml "$GROUP_XML_PATH" \
     --run-root "$test_dir/results" \
     --matrix-base "$test_dir/matrix" \
-    --port-count 128 \
-    --matrix-mode group_weighted \
     --prepare-only 1 \
     --enable-traffic-analysis-plot \
     >"$stdout_log" \
@@ -513,6 +579,7 @@ run_group_weighted_no_source_prefix_prepare_test() {
   mkdir -p "$test_dir"
   bash "$RUNNER" \
     --kind brain \
+    --no-aggregate-epochs \
     --enable-baseline \
     --baseline-bm dt \
     --loads 30 \
@@ -578,6 +645,7 @@ run_group_weighted_source_prefix_prepare_test() {
   mkdir -p "$test_dir"
   bash "$RUNNER" \
     --kind brain \
+    --no-aggregate-epochs \
     --enable-baseline \
     --baseline-bm dt \
     --loads 30 \
@@ -627,6 +695,16 @@ run_group_weighted_source_prefix_prepare_test() {
   fi
   grep -Fqx "num_ports 128" "$matrix_file"
   grep -Fqx "mode group_weighted" "$matrix_file"
+}
+
+run_conflicting_aggregation_test() {
+  if bash "$RUNNER" --no-aggregate-epochs --aggregate-epoch-count 2 \
+      --prepare-only 1 --run-root "$TEST_ROOT/conflict" --matrix-base "$TEST_ROOT/matrix" \
+      >"$TEST_ROOT/conflict.stdout" 2>"$TEST_ROOT/conflict.stderr"; then
+    echo "expected conflicting aggregation options to fail" >&2
+    exit 1
+  fi
+  grep -Fq -- "--aggregate-epoch-count" "$TEST_ROOT/conflict.stderr"
 }
 
 run_invalid_reduction_method_test() {
@@ -956,7 +1034,10 @@ grep -Fq -- '--split-selection' <<< "$help_output"
 grep -Fq -- '--flow-start-mode' <<< "$help_output"
 grep -Fq -- '--flow-start-mean-us' <<< "$help_output"
 grep -Fq -- '--matrix-prepare-parallel' <<< "$help_output"
+grep -Fq -- '--max-parallel' <<< "$help_output"
 grep -Fq -- '--summary-parallel' <<< "$help_output"
+grep -Fq -- '--summary-data' <<< "$help_output"
+grep -Fq -- '--no-aggregate-epochs' <<< "$help_output"
 
 for removed_option in \
   --run-mode --comparison-bm --auto-summary --auto-heatmap --auto-flow-size-cdf \
@@ -979,6 +1060,7 @@ if grep -Fq -- '--group-hash-seed' <<< "$help_output"; then
   echo "removed --group-hash-seed option is still documented" >&2
   exit 1
 fi
+run_conflicting_aggregation_test
 run_invalid_reduction_method_test
 run_invalid_group_hash_mode_test
 run_invalid_split_alpha_test
@@ -1002,6 +1084,7 @@ run_removed_interface_option_tests --themis-fixed-out-o2-cases cases
 run_removed_interface_option_tests --themis-include-legacy 1
 run_removed_interface_option_tests --brain-topology-yaml topology.yaml
 run_plot_only_skips_simulation_test
+run_simulation_batch_test
 run_traffic_analysis_plot_only_output_test
 run_themis_variants_test
 run_reduction_test

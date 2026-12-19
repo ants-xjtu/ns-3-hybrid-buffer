@@ -3,6 +3,7 @@
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+source "${ROOT_DIR}/examples/hybrid-buffer/tools/simulation_scheduler.sh"
 TOPOLOGY_NAME="16x8x16-400g"
 TOPOLOGY_YAML="${ROOT_DIR}/examples/hybrid-buffer/leaf-spine-ai-workload/scenarios/topology400GLeafSpine16x8x16.yaml"
 RESULTS_ROOT="${ROOT_DIR}/results/leaf-spine-ai-workload/${TOPOLOGY_NAME}"
@@ -40,7 +41,8 @@ Options:
   --bm-profile-labels VALUE     Append threshold profile/TC to output BM labels, 0 or 1. Default: 0
   --rdma-initial-rate VALUE     Optional RDMA initial rate, e.g. 400Gbps
   --list-bms                    Print supported base BMs and Themis SBM syntax, then exit
-  --max-parallel VALUE          Maximum parallel simulations
+  --max-parallel VALUE          Maximum parallel simulations. Default: ${DEFAULT_SIMULATION_PARALLEL}
+  --parallel VALUE              Alias for --max-parallel
   -h, --help                    Show this help
 
 Command-line options override environment variables with the same meaning.
@@ -224,12 +226,13 @@ while (($#)); do
       LIST_BMS=1
       shift
       ;;
-    --max-parallel)
+    --max-parallel|--parallel)
       require_value "$1" "${2:-}"
       MAX_PARALLEL="$2"
       shift 2
       ;;
-    --max-parallel=*)
+    --max-parallel=*|--parallel=*)
+      require_value "${1%%=*}" "${1#*=}"
       MAX_PARALLEL="${1#*=}"
       shift
       ;;
@@ -413,7 +416,8 @@ RDMA_DATA_TC_STR="${RDMA_DATA_TC:-}"
 ENABLE_TRACING="${ENABLE_TRACING-1}"
 BM_PROFILE_LABELS="${BM_PROFILE_LABELS:-0}"
 RDMA_INITIAL_RATE="${RDMA_INITIAL_RATE:-}"
-MAX_PARALLEL="${MAX_PARALLEL:-35}"
+MAX_PARALLEL="${MAX_PARALLEL:-${DEFAULT_SIMULATION_PARALLEL}}"
+MAX_PARALLEL=$(normalize_simulation_parallelism "$MAX_PARALLEL")
 
 mkdir -p "${RESULTS_ROOT}"
 
@@ -463,8 +467,8 @@ resolve_case_bm_profile() {
   local leaf_bm="$1"
   local spine_bm="$2"
   local leaf_profile spine_profile
-  leaf_profile="$(bm_profile_for "${leaf_bm}")"
-  spine_profile="$(bm_profile_for "${spine_bm}")"
+  leaf_profile="$(bm_profile_for "${leaf_bm}")" || return 1
+  spine_profile="$(bm_profile_for "${spine_bm}")" || return 1
   if [[ "${leaf_profile}" != "${spine_profile}" ]]; then
     echo "Layered BMs map to different threshold profiles (${leaf_bm}=${leaf_profile}, ${spine_bm}=${spine_profile}); using spine profile ${spine_profile} for RDMA data TC" >&2
   fi
@@ -497,7 +501,7 @@ else
   exit 1
 fi
 
-run_case() {
+queue_case() {
   local workload="$1"
   local leaf_bm="$2"
   local spine_bm="$3"
@@ -515,8 +519,8 @@ run_case() {
     rdma_data_tc="${RDMA_DATA_TC_STR}"
     profile_label="tc${rdma_data_tc}"
   else
-    bm_profile="$(resolve_case_bm_profile "${leaf_bm}" "${spine_bm}")"
-    rdma_data_tc="$(profile_to_rdma_data_tc "${bm_profile}")"
+    bm_profile="$(resolve_case_bm_profile "${leaf_bm}" "${spine_bm}")" || return 1
+    rdma_data_tc="$(profile_to_rdma_data_tc "${bm_profile}")" || return 1
     profile_label="${bm_profile}"
   fi
 
@@ -534,8 +538,7 @@ run_case() {
   local jct_file="${case_dir}/ai-jct-${sim_name}.csv"
   local run_log="${case_dir}/run.log"
 
-  echo "Running ${sim_name} (rdma_data_tc=${rdma_data_tc}, profile=${profile_label}, ack_tc=0)"
-  mkdir -p "${case_dir}"
+  local label="${sim_name} (rdma_data_tc=${rdma_data_tc}, profile=${profile_label}, ack_tc=0)"
 
   local cmd=(
     "${BINARY_PATH}"
@@ -570,7 +573,8 @@ run_case() {
   leaf_themis_swap_in_alpha="$(themis_alpha_for_bm "${leaf_bm}" in)"
   spine_themis_swap_out_alpha="$(themis_alpha_for_bm "${spine_bm}" out)"
   spine_themis_swap_in_alpha="$(themis_alpha_for_bm "${spine_bm}" in)"
-  {
+  local config
+  config=$(
     echo "case_id=${case_id}"
     echo "leaf_bm=${leaf_bm}"
     echo "spine_bm=${spine_bm}"
@@ -579,46 +583,40 @@ run_case() {
     echo "spine_themis_swap_out_alpha=${spine_themis_swap_out_alpha}"
     echo "spine_themis_swap_in_alpha=${spine_themis_swap_in_alpha}"
     echo "enable_tracing=${ENABLE_TRACING}"
-  } > "${case_dir}/reproducibility-config.txt"
+  ) || return 1
 
-  "${cmd[@]}" >"${run_log}" 2>&1
+  queue_simulation_with_config "${label}" "${run_log}" \
+    "${case_dir}/reproducibility-config.txt" "${config}" "${cmd[@]}"
 }
 
-wait_for_slot() {
-  while (( $(jobs -pr | wc -l) >= MAX_PARALLEL )); do
-    wait -n
+queue_bm_cases() {
+  local workload="$1" leaf_bm="$2" spine_bm="$3"
+  local group_index message_size_mb
+  for group_index in "${!GROUP_MODES[@]}"; do
+    for message_size_mb in "${MESSAGE_SIZE_MB[@]}"; do
+      queue_case "${workload}" "${leaf_bm}" "${spine_bm}" "${message_size_mb}" \
+        "${GROUP_MODES[group_index]}" "${GROUP_LABELS[group_index]}" || return 1
+    done
   done
 }
 
-launch_case() {
-  wait_for_slot
-  run_case "$@" &
+enumerate_cases() {
+  local workload leaf_bm spine_bm bm
+  for workload in "${WORKLOADS[@]}"; do
+    if (( USE_LAYER_BMS )); then
+      for leaf_bm in "${LEAF_BMS[@]}"; do
+        for spine_bm in "${SPINE_BMS[@]}"; do
+          queue_bm_cases "${workload}" "${leaf_bm}" "${spine_bm}" || return 1
+        done
+      done
+    else
+      for bm in "${BMS[@]}"; do
+        queue_bm_cases "${workload}" "${bm}" "${bm}" || return 1
+      done
+    fi
+  done
 }
 
-for workload in "${WORKLOADS[@]}"; do
-  if (( USE_LAYER_BMS )); then
-    for leaf_bm in "${LEAF_BMS[@]}"; do
-      for spine_bm in "${SPINE_BMS[@]}"; do
-        for group_index in "${!GROUP_MODES[@]}"; do
-          for message_size_mb in "${MESSAGE_SIZE_MB[@]}"; do
-            launch_case "${workload}" "${leaf_bm}" "${spine_bm}" "${message_size_mb}" \
-              "${GROUP_MODES[group_index]}" "${GROUP_LABELS[group_index]}"
-          done
-        done
-      done
-    done
-  else
-    for bm in "${BMS[@]}"; do
-      for group_index in "${!GROUP_MODES[@]}"; do
-        for message_size_mb in "${MESSAGE_SIZE_MB[@]}"; do
-          launch_case "${workload}" "${bm}" "${bm}" "${message_size_mb}" \
-            "${GROUP_MODES[group_index]}" "${GROUP_LABELS[group_index]}"
-        done
-      done
-    done
-  fi
-done
-
-wait
+run_simulation_batch "${MAX_PARALLEL}" enumerate_cases
 
 echo "results root: ${RESULTS_ROOT}"

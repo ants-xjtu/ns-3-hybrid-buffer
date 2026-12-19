@@ -3,13 +3,20 @@
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+source "${ROOT_DIR}/examples/hybrid-buffer/tools/simulation_scheduler.sh"
 TOPOLOGY_NAME="8x16x8-400g"
 TOPOLOGY_YAML="${ROOT_DIR}/examples/hybrid-buffer/leaf-spine-ai-workload/scenarios/topology400GLeafSpine8x16x8.yaml"
 RESULTS_ROOT="${ROOT_DIR}/results/leaf-spine-ai-workload/${TOPOLOGY_NAME}"
 PROGRAM="hybrid-buffer-test-leaf-spine-ai-workload"
 BINARY_PATH_OPTIMIZED="${ROOT_DIR}/build/examples/hybrid-buffer/ns3.37-${PROGRAM}-optimized"
 BINARY_PATH_DEFAULT="${ROOT_DIR}/build/examples/hybrid-buffer/ns3.37-${PROGRAM}-default"
-DEFAULT_GROUP_MODE_LIST="leaf-balanced16 leaf-balanced32 leaf-balanced64 leaf-balanced128"
+DEFAULT_WORKLOADS="alltoallv"
+DEFAULT_GROUP_MODE_LIST="leaf-balanced64"
+DEFAULT_MESSAGE_SIZE_MB="32 64 128 256"
+DEFAULT_NUM_ROUNDS="1"
+DEFAULT_ALLTOALLV_SKEW="0.8"
+DEFAULT_ENABLE_TRACING="0"
+DEFAULT_BM_PROFILE_LABELS="0"
 SUPPORTED_BASE_BMS="dt-sram dt dt-evict dt-spill dt-bandwidth-aware dt-proactive bbm bbm-reactive bbm-pushout bbm-bandwidth-agnostic bbm-no-bandwidth occamy pushout themis"
 LIST_BMS=0
 
@@ -18,8 +25,8 @@ usage() {
 Usage: $(basename "$0") [options]
 
 Options:
-  --workloads VALUE             Workloads to run, e.g. "alltoall alltoallv"
-  --message-size-mb VALUE       Message sizes in MB, e.g. "32 64 128 256"
+  --workloads VALUE             Space-separated workloads. Default: ${DEFAULT_WORKLOADS}
+  --message-size-mb VALUE       Message sizes in MiB. Default: "${DEFAULT_MESSAGE_SIZE_MB}"
   --bms VALUE                   Space-separated BMs to run, e.g. "dt bbm-reactive themis-sbm-o8-i0p75".
                                 Default: dt-sram. Themis SBM uses themis-sbm-o<OUT>-i<IN>,
                                 with p for decimal points and OUT > IN > 0.
@@ -27,20 +34,21 @@ Options:
   --rdma-data-tc VALUE          Override RDMA data traffic class for all BMs, e.g. 7
   --leaf-bms VALUE              Leaf buffer managers for layered BM runs
   --spine-bms VALUE             Spine buffer managers for layered BM runs
-  --group-mode VALUE            One group mode, e.g. leaf-balanced16
-  --group-mode-list VALUE       Group modes, e.g. "leaf-balanced16 leaf-balanced32"
-  --num-rounds VALUE            Number of workload rounds
+  --group-mode VALUE            One group mode, overriding the group mode list
+  --group-mode-list VALUE       Space-separated group modes. Default: ${DEFAULT_GROUP_MODE_LIST}
+  --num-rounds VALUE            Number of workload rounds. Default: ${DEFAULT_NUM_ROUNDS}
   --stop-time-ms VALUE          Simulation stop time in ms
   --measure-window-us VALUE     MMU sampling window in us
   --progress-interval-us VALUE  Progress log interval in us
   --rdma-window-bdps VALUE      RDMA window in BDPs
-  --alltoallv-skew VALUE        AllToAllV Zipfian skew alpha
-  --enable-tracing VALUE        Enable MMU statistics tracing, 0 or 1. Default: 1
+  --alltoallv-skew VALUE        AllToAllV Zipfian skew alpha. Default: ${DEFAULT_ALLTOALLV_SKEW}
+  --enable-tracing VALUE        Enable MMU statistics tracing, 0 or 1. Default: ${DEFAULT_ENABLE_TRACING}
                                 FCT/JCT and drop diagnostics stay enabled.
-  --bm-profile-labels VALUE     Append threshold profile/TC to output BM labels, 0 or 1. Default: 0
+  --bm-profile-labels VALUE     Append threshold profile/TC to output BM labels, 0 or 1. Default: ${DEFAULT_BM_PROFILE_LABELS}
   --rdma-initial-rate VALUE     Optional RDMA initial rate, e.g. 400Gbps
   --list-bms                    Print supported base BMs and Themis SBM syntax, then exit
-  --max-parallel VALUE          Maximum parallel simulations
+  --max-parallel VALUE          Maximum parallel simulations. Default: ${DEFAULT_SIMULATION_PARALLEL}
+  --parallel VALUE              Alias for --max-parallel
   -h, --help                    Show this help
 
 Command-line options override environment variables with the same meaning.
@@ -224,12 +232,13 @@ while (($#)); do
       LIST_BMS=1
       shift
       ;;
-    --max-parallel)
+    --max-parallel|--parallel)
       require_value "$1" "${2:-}"
       MAX_PARALLEL="$2"
       shift 2
       ;;
-    --max-parallel=*)
+    --max-parallel=*|--parallel=*)
+      require_value "${1%%=*}" "${1#*=}"
       MAX_PARALLEL="${1#*=}"
       shift
       ;;
@@ -341,8 +350,8 @@ themis_alpha_for_bm() {
   fi
 }
 
-WORKLOADS_STR="${WORKLOADS:-alltoall alltoallv}"
-MESSAGE_SIZE_MB_STR="${MESSAGE_SIZE_MB:-2 4 8 16 32 64 128 256 512}"
+WORKLOADS_STR="${WORKLOADS:-${DEFAULT_WORKLOADS}}"
+MESSAGE_SIZE_MB_STR="${MESSAGE_SIZE_MB:-${DEFAULT_MESSAGE_SIZE_MB}}"
 read -r -a WORKLOADS <<< "${WORKLOADS_STR}"
 read -r -a MESSAGE_SIZE_MB <<< "${MESSAGE_SIZE_MB_STR}"
 
@@ -402,18 +411,19 @@ else
   done
 fi
 
-NUM_ROUNDS="${NUM_ROUNDS:-1}"
+NUM_ROUNDS="${NUM_ROUNDS:-${DEFAULT_NUM_ROUNDS}}"
 STOP_TIME_MS="${STOP_TIME_MS:-1000}"
 MEASURE_WINDOW_US="${MEASURE_WINDOW_US:-1}"
 PROGRESS_INTERVAL_US="${PROGRESS_INTERVAL_US:-0}"
 RDMA_WINDOW_BDPS="${RDMA_WINDOW_BDPS:-2}"
-ALLTOALLV_SKEW="${ALLTOALLV_SKEW:-0.8}"
+ALLTOALLV_SKEW="${ALLTOALLV_SKEW:-${DEFAULT_ALLTOALLV_SKEW}}"
 BM_PROFILES_STR="${BM_PROFILES:-dt-sram=dt-2,dt=dt-2,bbm=dt-2,bbm-reactive=dt-2,bbm-pushout=dt-2,bbm-bandwidth-agnostic=dt-2,bbm-no-bandwidth=dt-2,occamy=dt-8,pushout=dt-2,dt-spill=dt-2,dt-bandwidth-aware=dt-2,dt-proactive=dt-2,themis=dt-2,themis-sbm-o16-i1=dt-2,themis-sbm-o16-i0p5=dt-2,themis-sbm-o16-i0p25=dt-2,themis-sbm-o16-i0p125=dt-2,themis-sbm-o8-i1=dt-2,themis-sbm-o8-i0p5=dt-2,themis-sbm-o8-i0p25=dt-2,themis-sbm-o8-i0p125=dt-2,themis-sbm-o4-i1=dt-2,themis-sbm-o4-i0p5=dt-2,themis-sbm-o4-i0p25=dt-2,themis-sbm-o4-i0p125=dt-2,themis-sbm-o2-i1=dt-2,themis-sbm-o2-i0p5=dt-2,themis-sbm-o2-i0p25=dt-2,themis-sbm-o2-i0p125=dt-2}"
 RDMA_DATA_TC_STR="${RDMA_DATA_TC:-}"
-ENABLE_TRACING="${ENABLE_TRACING-1}"
-BM_PROFILE_LABELS="${BM_PROFILE_LABELS:-0}"
+ENABLE_TRACING="${ENABLE_TRACING-${DEFAULT_ENABLE_TRACING}}"
+BM_PROFILE_LABELS="${BM_PROFILE_LABELS:-${DEFAULT_BM_PROFILE_LABELS}}"
 RDMA_INITIAL_RATE="${RDMA_INITIAL_RATE:-}"
-MAX_PARALLEL="${MAX_PARALLEL:-35}"
+MAX_PARALLEL="${MAX_PARALLEL:-${DEFAULT_SIMULATION_PARALLEL}}"
+MAX_PARALLEL=$(normalize_simulation_parallelism "$MAX_PARALLEL")
 
 mkdir -p "${RESULTS_ROOT}"
 
@@ -463,8 +473,8 @@ resolve_case_bm_profile() {
   local leaf_bm="$1"
   local spine_bm="$2"
   local leaf_profile spine_profile
-  leaf_profile="$(bm_profile_for "${leaf_bm}")"
-  spine_profile="$(bm_profile_for "${spine_bm}")"
+  leaf_profile="$(bm_profile_for "${leaf_bm}")" || return 1
+  spine_profile="$(bm_profile_for "${spine_bm}")" || return 1
   if [[ "${leaf_profile}" != "${spine_profile}" ]]; then
     echo "Layered BMs map to different threshold profiles (${leaf_bm}=${leaf_profile}, ${spine_bm}=${spine_profile}); using spine profile ${spine_profile} for RDMA data TC" >&2
   fi
@@ -497,7 +507,7 @@ else
   exit 1
 fi
 
-run_case() {
+queue_case() {
   local workload="$1"
   local leaf_bm="$2"
   local spine_bm="$3"
@@ -515,8 +525,8 @@ run_case() {
     rdma_data_tc="${RDMA_DATA_TC_STR}"
     profile_label="tc${rdma_data_tc}"
   else
-    bm_profile="$(resolve_case_bm_profile "${leaf_bm}" "${spine_bm}")"
-    rdma_data_tc="$(profile_to_rdma_data_tc "${bm_profile}")"
+    bm_profile="$(resolve_case_bm_profile "${leaf_bm}" "${spine_bm}")" || return 1
+    rdma_data_tc="$(profile_to_rdma_data_tc "${bm_profile}")" || return 1
     profile_label="${bm_profile}"
   fi
 
@@ -534,8 +544,7 @@ run_case() {
   local jct_file="${case_dir}/ai-jct-${sim_name}.csv"
   local run_log="${case_dir}/run.log"
 
-  echo "Running ${sim_name} (rdma_data_tc=${rdma_data_tc}, profile=${profile_label}, ack_tc=0)"
-  mkdir -p "${case_dir}"
+  local label="${sim_name} (rdma_data_tc=${rdma_data_tc}, profile=${profile_label}, ack_tc=0)"
 
   local cmd=(
     "${BINARY_PATH}"
@@ -570,7 +579,8 @@ run_case() {
   leaf_themis_swap_in_alpha="$(themis_alpha_for_bm "${leaf_bm}" in)"
   spine_themis_swap_out_alpha="$(themis_alpha_for_bm "${spine_bm}" out)"
   spine_themis_swap_in_alpha="$(themis_alpha_for_bm "${spine_bm}" in)"
-  {
+  local config
+  config=$(
     echo "case_id=${case_id}"
     echo "leaf_bm=${leaf_bm}"
     echo "spine_bm=${spine_bm}"
@@ -579,46 +589,40 @@ run_case() {
     echo "spine_themis_swap_out_alpha=${spine_themis_swap_out_alpha}"
     echo "spine_themis_swap_in_alpha=${spine_themis_swap_in_alpha}"
     echo "enable_tracing=${ENABLE_TRACING}"
-  } > "${case_dir}/reproducibility-config.txt"
+  ) || return 1
 
-  "${cmd[@]}" >"${run_log}" 2>&1
+  queue_simulation_with_config "${label}" "${run_log}" \
+    "${case_dir}/reproducibility-config.txt" "${config}" "${cmd[@]}"
 }
 
-wait_for_slot() {
-  while (( $(jobs -pr | wc -l) >= MAX_PARALLEL )); do
-    wait -n
+queue_bm_cases() {
+  local workload="$1" leaf_bm="$2" spine_bm="$3"
+  local group_index message_size_mb
+  for group_index in "${!GROUP_MODES[@]}"; do
+    for message_size_mb in "${MESSAGE_SIZE_MB[@]}"; do
+      queue_case "${workload}" "${leaf_bm}" "${spine_bm}" "${message_size_mb}" \
+        "${GROUP_MODES[group_index]}" "${GROUP_LABELS[group_index]}" || return 1
+    done
   done
 }
 
-launch_case() {
-  wait_for_slot
-  run_case "$@" &
+enumerate_cases() {
+  local workload leaf_bm spine_bm bm
+  for workload in "${WORKLOADS[@]}"; do
+    if (( USE_LAYER_BMS )); then
+      for leaf_bm in "${LEAF_BMS[@]}"; do
+        for spine_bm in "${SPINE_BMS[@]}"; do
+          queue_bm_cases "${workload}" "${leaf_bm}" "${spine_bm}" || return 1
+        done
+      done
+    else
+      for bm in "${BMS[@]}"; do
+        queue_bm_cases "${workload}" "${bm}" "${bm}" || return 1
+      done
+    fi
+  done
 }
 
-for workload in "${WORKLOADS[@]}"; do
-  if (( USE_LAYER_BMS )); then
-    for leaf_bm in "${LEAF_BMS[@]}"; do
-      for spine_bm in "${SPINE_BMS[@]}"; do
-        for group_index in "${!GROUP_MODES[@]}"; do
-          for message_size_mb in "${MESSAGE_SIZE_MB[@]}"; do
-            launch_case "${workload}" "${leaf_bm}" "${spine_bm}" "${message_size_mb}" \
-              "${GROUP_MODES[group_index]}" "${GROUP_LABELS[group_index]}"
-          done
-        done
-      done
-    done
-  else
-    for bm in "${BMS[@]}"; do
-      for group_index in "${!GROUP_MODES[@]}"; do
-        for message_size_mb in "${MESSAGE_SIZE_MB[@]}"; do
-          launch_case "${workload}" "${bm}" "${bm}" "${message_size_mb}" \
-            "${GROUP_MODES[group_index]}" "${GROUP_LABELS[group_index]}"
-        done
-      done
-    done
-  fi
-done
-
-wait
+run_simulation_batch "${MAX_PARALLEL}" enumerate_cases
 
 echo "results root: ${RESULTS_ROOT}"

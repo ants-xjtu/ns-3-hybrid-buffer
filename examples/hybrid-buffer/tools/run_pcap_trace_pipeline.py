@@ -12,9 +12,11 @@ import subprocess
 import sys
 import time
 from datetime import datetime, timezone
-from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
+from concurrent.futures import ThreadPoolExecutor, wait
 from pathlib import Path
-from typing import Mapping, NamedTuple
+from typing import Iterator, Mapping, NamedTuple
+
+from simulation_scheduler import Simulation, run_batch
 
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
@@ -575,9 +577,10 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--seed", type=int, default=11, help="Random seed")
     parser.add_argument(
         "--parallel",
+        "--max-parallel",
         type=int,
-        default=35,
-        help="Maximum number of concurrent simulations across all selected BMs and loads",
+        default=24,
+        help="Maximum number of concurrent simulations across all selected BMs and loads. Default: %(default)s",
     )
     parser.add_argument("--port-count", type=int, default=32, help="Number of ports / hosts")
     parser.add_argument("--link-delay-us", type=int, default=1, help="One-way link delay in microseconds")
@@ -1121,27 +1124,22 @@ def build_summary_plot_jobs(
     return jobs
 
 
-def run_command(
-    cmd: list[str],
-    log_path: Path | None = None,
-    metadata: Mapping[str, object] | None = None,
-) -> None:
+def command_log_header(cmd: list[str], metadata: Mapping[str, object] | None = None) -> str:
+    header = ""
+    if metadata:
+        fields = "".join(f"{key}={value}\n" for key, value in metadata.items())
+        header = f"[metadata]\n{fields}\n"
+    return f"{header}[command]\n{shlex.join(cmd)}\n\n[cwd]\n{REPO_ROOT}\n\n[output]\n"
+
+
+def run_command(cmd: list[str], log_path: Path | None = None) -> None:
     if log_path is None:
         subprocess.run(cmd, check=True, cwd=REPO_ROOT)
         return
 
     log_path.parent.mkdir(parents=True, exist_ok=True)
     with log_path.open("w", encoding="utf-8") as handle:
-        if metadata:
-            handle.write("[metadata]\n")
-            for key, value in metadata.items():
-                handle.write(f"{key}={value}\n")
-            handle.write("\n")
-        handle.write("[command]\n")
-        handle.write(" ".join(shlex.quote(part) for part in cmd))
-        handle.write("\n\n")
-        handle.write(f"[cwd]\n{REPO_ROOT}\n\n")
-        handle.write("[output]\n")
+        handle.write(command_log_header(cmd))
         handle.flush()
         try:
             subprocess.run(
@@ -1161,11 +1159,7 @@ def run_command(
 def run_command_forwarding_stages(cmd: list[str], log_path: Path) -> None:
     log_path.parent.mkdir(parents=True, exist_ok=True)
     with log_path.open("w", encoding="utf-8") as handle:
-        handle.write("[command]\n")
-        handle.write(" ".join(shlex.quote(part) for part in cmd))
-        handle.write("\n\n")
-        handle.write(f"[cwd]\n{REPO_ROOT}\n\n")
-        handle.write("[output]\n")
+        handle.write(command_log_header(cmd))
         handle.flush()
 
         process = subprocess.Popen(
@@ -1190,22 +1184,13 @@ def run_command_forwarding_stages(cmd: list[str], log_path: Path) -> None:
             raise subprocess.CalledProcessError(returncode, cmd)
 
 
-def run_one_target(
-    cmd: list[str],
-    log_path: Path,
-    metadata: Mapping[str, object] | None = None,
-    completion_marker: Path | None = None,
-) -> None:
-    run_command(cmd, log_path, metadata)
-    if completion_marker is not None and metadata is not None:
-        completed = dict(metadata)
-        completed["completed_at"] = datetime.now(timezone.utc).isoformat()
-        completion_marker.parent.mkdir(parents=True, exist_ok=True)
-        temporary = completion_marker.with_suffix(".tmp")
-        temporary.write_text(
-            json.dumps(completed, indent=2, sort_keys=True) + "\n", encoding="utf-8"
-        )
-        temporary.replace(completion_marker)
+def write_completion_marker(marker: Path, metadata: Mapping[str, object]) -> None:
+    completed = dict(metadata)
+    completed["completed_at"] = datetime.now(timezone.utc).isoformat()
+    marker.parent.mkdir(parents=True, exist_ok=True)
+    temporary = marker.with_suffix(".tmp")
+    temporary.write_text(json.dumps(completed, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    temporary.replace(marker)
 
 
 def run_summary_pipeline(
@@ -1388,62 +1373,39 @@ def run_simulations(args: argparse.Namespace, grid: list[tuple[str, LoadTarget]]
         return
 
     failures: list[tuple[str, LoadTarget]] = []
-    with ThreadPoolExecutor(max_workers=args.parallel) as executor:
-        in_flight: dict = {}
-        grid_iter = iter(grid)
+    targets_by_log: dict[Path, tuple[str, LoadTarget]] = {}
 
-        while True:
-            while len(in_flight) < args.parallel:
-                try:
-                    bm, target = next(grid_iter)
-                except StopIteration:
-                    break
-                run_dir = build_run_dir(args, target, bm)
-                cmd = build_sim_command(args, target, bm)
+    def simulation_tasks() -> Iterator[Simulation]:
+        for bm, target in grid:
+            label = (
+                f"{log_context(args)} bm={bm} link={format_number(args.link_gbps)}Gbps "
+                f"load={format_number(target.load_percent)}% "
+                f"target={format_number(target.target_gbps)}Gbps"
+            )
+            cmd = build_sim_command(args, target, bm)
+            try:
                 manifest, reused = prepare_run_target(args, target, bm, cmd)
-                if reused:
-                    print(
-                        f"[reused] {log_context(args)} bm={bm} "
-                        f"load={format_number(target.load_percent)}% "
-                        f"target={format_number(target.target_gbps)}Gbps",
-                        flush=True,
-                    )
-                    continue
-                print(f"[run] {log_context(args)} bm={bm} link={format_number(args.link_gbps)}Gbps load={format_number(target.load_percent)}% target={format_number(target.target_gbps)}Gbps", flush=True)
-                print(" ".join(cmd), flush=True)
-                metadata = dict(manifest)
-                bm_metadata = run_metadata_for_bm(bm)
-                if bm_metadata:
-                    metadata.update(bm_metadata)
-                future = executor.submit(
-                    run_one_target,
-                    cmd,
-                    build_run_log_path(args, target, bm),
-                    metadata,
-                    completion_marker_path(run_dir),
-                )
-                in_flight[future] = (bm, target)
+            except (OSError, RuntimeError) as exc:
+                print(f"[failed] {label} {exc}", file=sys.stderr, flush=True)
+                failures.append((bm, target))
+                continue
+            if reused:
+                print(f"[reused] {label}", flush=True)
+                continue
 
-            if not in_flight:
-                break
+            log = build_run_log_path(args, target, bm)
+            targets_by_log[log] = (bm, target)
+            marker = completion_marker_path(build_run_dir(args, target, bm))
+            metadata = {**manifest, **(run_metadata_for_bm(bm) or {})}
+            yield Simulation(
+                label, cmd, log,
+                cwd=REPO_ROOT,
+                log_header=command_log_header(cmd, metadata),
+                on_success=functools.partial(write_completion_marker, marker, metadata),
+            )
 
-            done, _ = wait(in_flight.keys(), return_when=FIRST_COMPLETED)
-            for future in done:
-                bm, target = in_flight.pop(future)
-                try:
-                    future.result()
-                    print(f"[done] {log_context(args)} bm={bm} load={format_number(target.load_percent)}% target={format_number(target.target_gbps)}Gbps", flush=True)
-                except Exception:
-                    failures.append((bm, target))
-                    run_dir = build_run_dir(args, target, bm)
-                    print(
-                        f"[failed] {log_context(args)} bm={bm} load={format_number(target.load_percent)}% "
-                        f"target={format_number(target.target_gbps)}Gbps "
-                        f"log={build_run_log_path(args, target, bm)}",
-                        file=sys.stderr,
-                        flush=True,
-                    )
-
+    failed_tasks = run_batch(simulation_tasks(), args.parallel)
+    failures.extend(targets_by_log[task.log] for task in failed_tasks)
     if failures:
         formatted = ", ".join(f"{bm}@{format_number(target.load_percent)}%/{format_number(target.target_gbps)}Gbps" for bm, target in sorted(failures, key=lambda item: (item[0], item[1].target_gbps)))
         print_stage(

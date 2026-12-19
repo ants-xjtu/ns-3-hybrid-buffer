@@ -4,6 +4,7 @@ set -euo pipefail
 shopt -s nullglob
 
 REPO_ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+source "$REPO_ROOT/examples/hybrid-buffer/tools/simulation_scheduler.sh"
 PIPELINE_SCRIPT="$REPO_ROOT/examples/hybrid-buffer/tools/run_pcap_trace_pipeline.py"
 TRACE_SCRIPT="$REPO_ROOT/examples/hybrid-buffer/tools/batch_sample_single_node_backbone_segments.py"
 DEFAULT_INPUT=""
@@ -18,31 +19,32 @@ PROFILES="default"
 BASELINE_BMS="bbm dt occamy pushout themis themis-sbm-o4-i0p125"
 PACKET_INPUT=""
 TRAFFIC_MODE="destination-only"
-DESTINATION_KEY="ip"
+DESTINATION_KEY="prefix-ecmp"
 ECMP_WIDTH="8"
-HASH_TIME_SLICE_US="0"
+HASH_TIME_SLICE_US="400"
 ABLATION_BMS="dt dt-spill dt-bandwidth-aware dt-proactive bbm bbm-reactive bbm-pushout bbm-bandwidth-agnostic"
 # Ordinary Themis is the reference case. The parameterized result labels
 # identify the Themis SBM family and its exact DT swap-out/swap-in alpha pair.
 THEMIS_VARIENTS_BMS="themis themis-sbm-o16-i1 themis-sbm-o16-i0p5 themis-sbm-o16-i0p25 themis-sbm-o16-i0p125 themis-sbm-o8-i1 themis-sbm-o8-i0p5 themis-sbm-o8-i0p25 themis-sbm-o8-i0p125 themis-sbm-o4-i1 themis-sbm-o4-i0p5 themis-sbm-o4-i0p25 themis-sbm-o4-i0p125 themis-sbm-o2-i1 themis-sbm-o2-i0p5 themis-sbm-o2-i0p25 themis-sbm-o2-i0p125"
 BM_PROFILES="dt-sram=dt-2,dt=dt-2,bbm=dt-2,bbm-reactive=dt-2,bbm-pushout=dt-2,bbm-bandwidth-agnostic=dt-2,occamy=dt-8,pushout=dt-2,dt-spill=dt-2,dt-bandwidth-aware=dt-2,dt-proactive=dt-2,themis=dt-2,themis-sbm-o16-i1=dt-2,themis-sbm-o16-i0p5=dt-2,themis-sbm-o16-i0p25=dt-2,themis-sbm-o16-i0p125=dt-2,themis-sbm-o8-i1=dt-2,themis-sbm-o8-i0p5=dt-2,themis-sbm-o8-i0p25=dt-2,themis-sbm-o8-i0p125=dt-2,themis-sbm-o4-i1=dt-2,themis-sbm-o4-i0p5=dt-2,themis-sbm-o4-i0p25=dt-2,themis-sbm-o4-i0p125=dt-2,themis-sbm-o2-i1=dt-2,themis-sbm-o2-i0p5=dt-2,themis-sbm-o2-i0p25=dt-2,themis-sbm-o2-i0p125=dt-2"
-LINK_GBPS="100"
+LINK_GBPS="50"
 START_LOAD_PERCENT="20"
 END_LOAD_PERCENT="90"
 STEP_LOAD_PERCENT="10"
-NUM_SEGMENTS="64"
+NUM_SEGMENTS="128"
 SEGMENTS_PER_TRACE="1"
-SEGMENT_US="1000"
-INPUT_BIN_US="10"
+SEGMENT_US="400"
+INPUT_BIN_US="400"
 SCALE_WINDOW_US="1000"
 MIN_TOTAL_BYTES="1"
 SEED="11"
 FLOW_START_MODE="random"
-FLOW_START_MEAN_US="auto"
-PARALLEL="35"
+FLOW_START_MEAN_US="20"
+FLOW_START_MEAN_EXPLICIT="0"
+PARALLEL="$DEFAULT_SIMULATION_PARALLEL"
 SUMMARY_PARALLEL="2"
 PLOT_PARALLEL="2"
-PORT_COUNT="64"
+PORT_COUNT="128"
 LINK_DELAY_US="1"
 MTU="1024"
 PKT_SIZE="996"
@@ -60,7 +62,7 @@ AGGREGATE="0"
 PROGRESS="0"
 SKIP_GENERATE="1"
 DRY_RUN="0"
-NO_SUMMARY_DATA="0"
+NO_SUMMARY_DATA="auto"
 PLOT_ONLY="0"
 FORCE_RERUN="0"
 
@@ -84,7 +86,8 @@ Options:
   --ecmp-width N            Candidate ports for prefix-ecmp. Default: $ECMP_WIDTH
   --hash-time-slice-us N     Hash time-slice duration in microseconds; 0 disables it. Default: $HASH_TIME_SLICE_US
   --profiles "LIST"         Space-separated profiles: default 8qos dt-8 dt-4 dt-2. Default: "$PROFILES"
-  --enable-baseline         Run the BMs listed by --baseline-bm.
+  --enable-baseline         Run the BMs listed by --baseline-bm. Default when no other
+                            simulation group is selected.
   --enable-ablation         Run the BMs listed by --ablation-bm.
   --enable-themis-varients  Run the BMs listed by --themis-varients-bm.
   --baseline-bm "LIST"      BMs for the baseline run. Default: "$BASELINE_BMS"
@@ -110,8 +113,11 @@ Options:
                             offset per destination in the safe completion window using a fixed
                             95% completion target and gives every flow to one dst the same start.
                             Default: $FLOW_START_MODE
-  --flow-start-mean-us US   Random-mode exponential offset mean or load-aware total idle budget in microseconds, or auto. In load-aware-incast the simulator computes the bounded safe-window mean and receives 0. Default: $FLOW_START_MEAN_US
+  --flow-start-mean-us US   Random-mode exponential offset mean in microseconds, or auto.
+                            Default: $FLOW_START_MEAN_US in random mode, auto in other modes.
+                            Both load-aware modes require auto.
   --parallel N              Maximum concurrent BM x load tasks. Default: $PARALLEL
+  --max-parallel N          Alias for --parallel.
   --summary-parallel N      Workers for summary CSV data processing. Default: $SUMMARY_PARALLEL
   --plot-parallel N         Workers inside each concurrent plot substage. Default: $PLOT_PARALLEL
   --port-count N            Number of star ports / hosts. Default: $PORT_COUNT
@@ -128,7 +134,8 @@ Options:
                             Render plots for the Themis variant BM view.
   --enable-traffic-analysis-plot
                             Render flow-size CDF, traffic heatmap, and hotspot plots.
-  --no-summary-data          Skip the default summary CSV generation.
+  --summary-data             Generate summary CSVs. Enabled by default when plotting new runs.
+  --no-summary-data          Skip summary CSV generation (default for simulation without plots).
   --plot-only                Re-render requested plots from existing summary CSVs only.
   --force-rerun              Replace existing BM/load data with a mismatched or missing marker.
   --aggregate                Aggregate all segment/bin bytes into one flow per source/destination.
@@ -138,7 +145,7 @@ Options:
   -h, --help                Show this help.
 
 Examples:
-  $0 --trace-root /path/to/generated-traces --enable-baseline
+  $0 --trace-root /path/to/generated-traces
   $0 --trace-root /path/to/generated-traces --enable-baseline --parallel 3
   $0 --trace-root /path/to/generated-traces --enable-baseline --enable-baseline-plot
   $0 --trace-root /path/to/generated-traces --enable-baseline --enable-ablation \\
@@ -342,9 +349,18 @@ while [[ $# -gt 0 ]]; do
       ;;
     --flow-start-mean-us)
       FLOW_START_MEAN_US="$2"
+      FLOW_START_MEAN_EXPLICIT="1"
       shift 2
       ;;
-    --parallel)
+    --parallel=*|--max-parallel=*)
+      PARALLEL="${1#*=}"
+      shift
+      ;;
+    --parallel|--max-parallel)
+      if (( $# < 2 )); then
+        echo "$1 requires a value" >&2
+        exit 1
+      fi
       PARALLEL="$2"
       shift 2
       ;;
@@ -398,6 +414,10 @@ while [[ $# -gt 0 ]]; do
       ;;
     --enable-traffic-analysis-plot)
       ENABLE_TRAFFIC_ANALYSIS_PLOT="1"
+      shift
+      ;;
+    --summary-data)
+      NO_SUMMARY_DATA="0"
       shift
       ;;
     --no-summary-data)
@@ -469,6 +489,9 @@ case "$FLOW_START_MODE" in
     ;;
 esac
 
+if [[ "$FLOW_START_MODE" != "random" && "$FLOW_START_MEAN_EXPLICIT" == "0" ]]; then
+  FLOW_START_MEAN_US="auto"
+fi
 if [[ "$FLOW_START_MEAN_US" != "auto" ]]; then
   if ! [[ "$FLOW_START_MEAN_US" =~ ^([0-9]+([.][0-9]*)?|[.][0-9]+)([eE][-+]?[0-9]+)?$ ]] ||
      ! awk -v mean="$FLOW_START_MEAN_US" 'BEGIN { exit !(mean > 0) }'; then
@@ -531,7 +554,9 @@ case "$SKIP_GENERATE" in
     ;;
 esac
 
-for numeric_name in LINK_GBPS START_LOAD_PERCENT END_LOAD_PERCENT STEP_LOAD_PERCENT NUM_SEGMENTS SEGMENTS_PER_TRACE SEGMENT_US INPUT_BIN_US SCALE_WINDOW_US MIN_TOTAL_BYTES SEED PARALLEL SUMMARY_PARALLEL PLOT_PARALLEL PORT_COUNT ECMP_WIDTH LINK_DELAY_US MTU PKT_SIZE HOST_QUEUE_MB DRAIN_GUARD_US; do
+PARALLEL=$(normalize_simulation_parallelism "$PARALLEL")
+
+for numeric_name in LINK_GBPS START_LOAD_PERCENT END_LOAD_PERCENT STEP_LOAD_PERCENT NUM_SEGMENTS SEGMENTS_PER_TRACE SEGMENT_US INPUT_BIN_US SCALE_WINDOW_US MIN_TOTAL_BYTES SEED SUMMARY_PARALLEL PLOT_PARALLEL PORT_COUNT ECMP_WIDTH LINK_DELAY_US MTU PKT_SIZE HOST_QUEUE_MB DRAIN_GUARD_US; do
   numeric_value="${!numeric_name}"
   if ! [[ "$numeric_value" =~ ^[0-9]+$ ]] || [[ "$numeric_value" -lt 1 ]]; then
     echo "${numeric_name,,} must be a positive integer" >&2
@@ -628,6 +653,10 @@ for bm in $THEMIS_VARIENTS_BMS; do
   fi
 done
 
+if [[ "$PLOT_ONLY" == "0" && "$ENABLE_ABLATION" == "0" && "$ENABLE_THEMIS_VARIENTS" == "0" ]]; then
+  ENABLE_BASELINE="1"
+fi
+
 run_bms=()
 if [[ "$ENABLE_BASELINE" == "1" ]]; then
   for bm in "${baseline_bms[@]}"; do
@@ -674,6 +703,13 @@ if [[ "$ENABLE_THEMIS_VARIENTS_PLOT" == "1" ]]; then
   done
 fi
 
+if [[ "$NO_SUMMARY_DATA" == "auto" ]]; then
+  NO_SUMMARY_DATA="1"
+  if [[ "$PLOT_ONLY" == "0" && ( ${#plot_bms[@]} -gt 0 || "$ENABLE_TRAFFIC_ANALYSIS_PLOT" == "1" ) ]]; then
+    NO_SUMMARY_DATA="0"
+  fi
+fi
+
 if [[ "$PLOT_ONLY" == "1" && ${#run_bms[@]} -eq 0 ]]; then
   # The pipeline still needs a BM list to construct plot commands, although
   # --plot-only prevents this list from being scheduled for simulation.
@@ -688,7 +724,7 @@ if [[ ${#run_bms[@]} -eq 0 ]]; then
   if [[ "$PLOT_ONLY" == "1" ]]; then
     echo "--plot-only requires at least one --enable-*-plot option" >&2
   else
-    echo "at least one of --enable-baseline, --enable-ablation, or --enable-themis-varients is required" >&2
+    echo "the selected simulation groups have no BMs to run" >&2
   fi
   exit 1
 fi
@@ -1047,11 +1083,12 @@ run_pipeline() {
     return 0
   fi
 
-  if (
-    set -euo pipefail
-    "${cmd[@]}" 2>&1 |
-      tee -a "$log_file" |
+  # Keep the driver in this shell so INT/TERM can reach the simulation batch.
+  local display_fd display_pid status=0
+  exec {display_fd}> >(
+    tee -a "$log_file" |
       awk '
+        /^\[failed\]/ { print > "/dev/stderr" }
         /^\[stage:/ && $1 != "[stage:pipeline]" {
           printf "%s %s %s", $1, $2, $4
           for (i = 1; i <= NF; i++)
@@ -1059,7 +1096,12 @@ run_pipeline() {
           printf "\n"
           fflush()
         }'
-  ); then
+  ) || return 1
+  display_pid=$!
+  run_simulation_driver "${cmd[@]}" </dev/null >&"$display_fd" 2>&1 || status=$?
+  exec {display_fd}>&-
+  wait "$display_pid" || status=1
+  if (( status == 0 )); then
     printf '[done] group=%s scenario=%s\n' "$run_group" "$scenario" >>"$log_file"
     return 0
   fi

@@ -4,27 +4,29 @@ set -euo pipefail
 shopt -s nullglob
 
 REPO_ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+source "$REPO_ROOT/examples/hybrid-buffer/tools/simulation_scheduler.sh"
 RUN_CWD=$(pwd -P)
 TEST_NAME="star-sim-backbone-matrix"
 TOPOLOGY_YAML="$REPO_ROOT/examples/hybrid-buffer/star-sim-backbone-tests/scenarios/topologyBackBoneStar128x50G.yaml"
 RESULT_BASE="$REPO_ROOT/results/star-sim-backbone/traffic-matrix"
 RUN_ROOT="$RESULT_BASE"
 MATRIX_BASE="$REPO_ROOT/examples/hybrid-buffer/star-sim-backbone-tests/traffic-matrix"
-KIND="all"
+KIND="brain"
 BASELINE_BMS="bbm dt occamy pushout themis themis-sbm-o4-i0p125"
 ABLATION_BMS="dt dt-spill dt-bandwidth-aware dt-proactive bbm bbm-reactive bbm-pushout bbm-bandwidth-agnostic"
 THEMIS_VARIENTS_BMS="themis themis-sbm-o16-i1 themis-sbm-o16-i0p5 themis-sbm-o16-i0p25 themis-sbm-o16-i0p125 themis-sbm-o8-i1 themis-sbm-o8-i0p5 themis-sbm-o8-i0p25 themis-sbm-o8-i0p125 themis-sbm-o4-i1 themis-sbm-o4-i0p5 themis-sbm-o4-i0p25 themis-sbm-o4-i0p125 themis-sbm-o2-i1 themis-sbm-o2-i0p5 themis-sbm-o2-i0p25 themis-sbm-o2-i0p125"
 ACTIVE_RUN_GROUP="unified"
 TEST_BMS=""
 BM_PROFILES="dt-sram=dt-2,dt=dt-2,bbm=dt-2,bbm-reactive=dt-2,bbm-pushout=dt-2,bbm-bandwidth-agnostic=dt-2,occamy=dt-8,pushout=dt-2,dt-spill=dt-2,dt-bandwidth-aware=dt-2,dt-proactive=dt-2,themis=dt-2,themis-sbm-o16-i1=dt-2,themis-sbm-o16-i0p5=dt-2,themis-sbm-o16-i0p25=dt-2,themis-sbm-o16-i0p125=dt-2,themis-sbm-o8-i1=dt-2,themis-sbm-o8-i0p5=dt-2,themis-sbm-o8-i0p25=dt-2,themis-sbm-o8-i0p125=dt-2,themis-sbm-o4-i1=dt-2,themis-sbm-o4-i0p5=dt-2,themis-sbm-o4-i0p25=dt-2,themis-sbm-o4-i0p125=dt-2,themis-sbm-o2-i1=dt-2,themis-sbm-o2-i0p5=dt-2,themis-sbm-o2-i0p25=dt-2,themis-sbm-o2-i0p125=dt-2"
-LOADS="30 40 50 60 70 80 90"
-PORT_RATE_GBPS="100"
-PORT_COUNT="0"
-EPOCH_DURATION_US="1000"
+LOADS="20 30 40 50 60 70 80 90"
+PORT_RATE_GBPS="50"
+PORT_COUNT="128"
+EPOCH_DURATION_US="400"
 EPOCHS_PER_OUTPUT="1"
-AGGREGATE_EPOCHS="0"
-AGGREGATE_EPOCH_COUNT="1"
-EPOCH_SAMPLE_COUNT="10"
+AGGREGATE_EPOCHS="auto"
+AGGREGATE_EPOCH_COUNT="720"
+AGGREGATE_EPOCH_COUNT_EXPLICIT="0"
+EPOCH_SAMPLE_COUNT="1"
 EPOCH_SELECTION_STRATEGIES="random"
 EPOCH_SEED="random"
 EPOCH_SELECTION_FILE=""
@@ -32,8 +34,10 @@ EPOCH_XML_PATHS=()
 RNG_SEED="1"
 RNG_RUN="1"
 FLOW_START_MODE="random"
-FLOW_START_MEAN_US="auto"
-MATRIX_MODE="oversubscribed_dst"
+FLOW_START_MEAN_US="20"
+FLOW_START_MEAN_EXPLICIT="0"
+MATRIX_MODE="group_weighted"
+MATRIX_MODE_EXPLICIT="0"
 ZIPF_ALPHA="0.8"
 GROUP_HASH_MODE="direct"
 GROUP_HASH_BUCKETS="256"
@@ -63,10 +67,10 @@ ENABLE_BASELINE_PLOT="0"
 ENABLE_ABLATION_PLOT="0"
 ENABLE_THEMIS_VARIENTS_PLOT="0"
 ENABLE_TRAFFIC_ANALYSIS_PLOT="0"
-NO_SUMMARY_DATA="0"
+NO_SUMMARY_DATA="auto"
 PLOT_ONLY="0"
 FORCE_RERUN="0"
-PARALLEL="2"
+PARALLEL="$DEFAULT_SIMULATION_PARALLEL"
 MATRIX_PREPARE_PARALLEL="2"
 SUMMARY_PARALLEL="2"
 PLOT_PARALLEL="2"
@@ -85,7 +89,8 @@ usage: $0 [options]
 
 Options:
   --kind KIND               all, brain, geant22, germany17, or germany50. Default: $KIND
-  --enable-baseline         Run the BMs listed by --baseline-bm.
+  --enable-baseline         Run the BMs listed by --baseline-bm. Default when no other
+                            simulation group is selected.
   --enable-ablation         Run the BMs listed by --ablation-bm.
   --enable-themis-varients  Run the BMs listed by --themis-varients-bm.
   --baseline-bm "BM..."      BMs for the baseline run. Default: "$BASELINE_BMS"
@@ -104,8 +109,11 @@ Options:
   --reduction-method MODE   drop-coldest removes the lowest-heat nodes; aggregate preserves the legacy communication-aware merge. Default: $REDUCTION_METHOD
   --epoch-duration-us US    Matrix epoch duration. Default: $EPOCH_DURATION_US
   --epochs-per-output N     XML epochs per converted matrix file. Default: $EPOCHS_PER_OUTPUT
-  --aggregate-epochs        Sum consecutive raw OD demands and rescale each merged epoch. Disabled by default.
-  --aggregate-epoch-count N Number of raw epochs summed per output matrix; requires --aggregate-epochs. Default: $AGGREGATE_EPOCH_COUNT
+  --aggregate-epochs        Sum consecutive raw OD demands and rescale each merged epoch.
+                            Enabled by default for --kind brain only.
+  --no-aggregate-epochs     Use one raw XML per epoch without aggregation.
+  --aggregate-epoch-count N Raw epochs per output matrix. A count above 1 enables aggregation.
+                            Default when aggregating: $AGGREGATE_EPOCH_COUNT
   --epoch-sample-count N    Number of random epoch samples per kind/strategy. With --aggregate-epochs,
                             each sample is built from a contiguous aggregate-epoch-count XML window. Default: $EPOCH_SAMPLE_COUNT
   --epoch-selection-strategy "NAME..."
@@ -113,10 +121,14 @@ Options:
   --epoch-seed N|random     Deterministic epoch-selection seed, or random for a new selection each run. Default: $EPOCH_SEED
   --epoch-selection-file FILE
                             Reuse newline-delimited XML paths instead of sampling; relative paths resolve from the script invocation directory. FILE may contain {kind}; with --kind all, use {kind} or a directory containing <kind>.txt.
-  --epoch-xml PATH          Add one XML epoch directly. Repeatable; relative paths resolve from the script invocation directory. With --aggregate-epochs, each PATH is a contiguous-window start. Cannot be combined with --epoch-selection-file or --kind all.
+  --epoch-xml PATH          Select an XML epoch or the start of a contiguous window when
+                            aggregating. Repeatable. Relative paths resolve from the invocation
+                            directory. Cannot be combined with --epoch-selection-file or --kind all.
   --rng-seed N              ns-3 global RNG seed. Default: $RNG_SEED
   --rng-run N               ns-3 global RNG run/substream. Default: $RNG_RUN
-  --flow-start-mean-us US   Random-mode exponential mean or load-aware total idle budget in microseconds, or auto. Incast requires auto and passes 0 internally. Default: $FLOW_START_MEAN_US
+  --flow-start-mean-us US   Random-mode exponential offset mean in microseconds, or auto.
+                            Default: $FLOW_START_MEAN_US in random mode, auto in other modes.
+                            Both load-aware modes require auto.
   --flow-start-mode MODE    Flow start mode: random, load-aware, load-aware-incast, or zero.
                             load-aware uses sampled matrix duration times the idle fraction as the
                             total idle budget; load-aware-incast derives a safe-window mean, gives
@@ -124,6 +136,7 @@ Options:
                             0 internally. Default: $FLOW_START_MODE
   --matrix-mode MODE        feasible, oversubscribed_dst, balanced_incast, demand_weighted,
                             demand_fitted, zipf_incast, or group_weighted. Default: $MATRIX_MODE
+                            for --kind brain, oversubscribed_dst for other kinds including all.
   --zipf-alpha A           Zipf alpha for zipf_incast. Default: $ZIPF_ALPHA
   --group-hash-mode MODE    direct, direct-no-source-prefix, direct-source-prefix, or buckets.
                             The direct variants process each epoch's raw ODs from small to large
@@ -155,11 +168,13 @@ Options:
   --enable-traffic-analysis-plot
                             Render flow-size CDF, traffic heatmap, and hotspot plots once under
                             plots/traffic-analysis.
-  --no-summary-data         Skip the default summary CSV generation.
+  --summary-data            Generate summary CSVs. Enabled by default when plotting new runs.
+  --no-summary-data         Skip summary CSV generation (default for simulation without plots).
   --plot-only               Re-render requested plots from existing summary CSVs only.
   --force-rerun             Replace existing BM/load data instead of reusing a completed case.
   --parallel N              Maximum concurrent ns-3 cases for the current kind across loads,
                             BMs, and epoch-selection strategies. Default: $PARALLEL
+  --max-parallel N          Alias for --parallel.
   --matrix-prepare-parallel N
                             Concurrent load conversions during matrix preparation. Default: $MATRIX_PREPARE_PARALLEL
   --summary-parallel N      Workers used for summary CSV data processing. Default: $SUMMARY_PARALLEL
@@ -170,8 +185,20 @@ Options:
 EOF
 }
 
+# A scheduled worker replays the CLI options to reconstruct the same validated
+# configuration, then runs just one case against an already prepared matrix.
+RUNNER_ARGS=("$@")
+MATRIX_CASE_ARGS=()
 while [[ $# -gt 0 ]]; do
   case "$1" in
+    --internal-matrix-case)
+      if [[ $# -ne 8 ]]; then
+        echo "invalid internal matrix case arguments" >&2
+        exit 1
+      fi
+      MATRIX_CASE_ARGS=("${@:2}")
+      break
+      ;;
     --kind)
       KIND="$2"
       shift 2
@@ -249,8 +276,13 @@ while [[ $# -gt 0 ]]; do
       AGGREGATE_EPOCHS="1"
       shift
       ;;
+    --no-aggregate-epochs)
+      AGGREGATE_EPOCHS="0"
+      shift
+      ;;
     --aggregate-epoch-count)
       AGGREGATE_EPOCH_COUNT="$2"
+      AGGREGATE_EPOCH_COUNT_EXPLICIT="1"
       shift 2
       ;;
     --epoch-sample-count)
@@ -287,10 +319,12 @@ while [[ $# -gt 0 ]]; do
       ;;
     --flow-start-mean-us)
       FLOW_START_MEAN_US="$2"
+      FLOW_START_MEAN_EXPLICIT="1"
       shift 2
       ;;
     --matrix-mode)
       MATRIX_MODE="$2"
+      MATRIX_MODE_EXPLICIT="1"
       shift 2
       ;;
     --zipf-alpha)
@@ -367,6 +401,10 @@ while [[ $# -gt 0 ]]; do
       ENABLE_TRAFFIC_ANALYSIS_PLOT="1"
       shift
       ;;
+    --summary-data)
+      NO_SUMMARY_DATA="0"
+      shift
+      ;;
     --no-summary-data)
       NO_SUMMARY_DATA="1"
       shift
@@ -379,7 +417,15 @@ while [[ $# -gt 0 ]]; do
       FORCE_RERUN="1"
       shift
       ;;
-    --parallel)
+    --parallel=*|--max-parallel=*)
+      PARALLEL="${1#*=}"
+      shift
+      ;;
+    --parallel|--max-parallel)
+      if (( $# < 2 )); then
+        echo "$1 requires a value" >&2
+        exit 1
+      fi
       PARALLEL="$2"
       shift 2
       ;;
@@ -519,6 +565,10 @@ if [[ ${#baseline_bms[@]} -eq 0 || ${#ablation_bms[@]} -eq 0 ||
   exit 1
 fi
 
+if [[ "$PLOT_ONLY" == "0" && "$ENABLE_ABLATION" == "0" && "$ENABLE_THEMIS_VARIENTS" == "0" ]]; then
+  ENABLE_BASELINE="1"
+fi
+
 run_bms=()
 if [[ "$ENABLE_BASELINE" == "1" ]]; then
   for bm in "${baseline_bms[@]}"; do append_unique_bm run_bms "$bm"; done
@@ -539,6 +589,13 @@ if [[ "$ENABLE_ABLATION_PLOT" == "1" ]]; then
 fi
 if [[ "$ENABLE_THEMIS_VARIENTS_PLOT" == "1" ]]; then
   for bm in "${themis_varients_bms[@]}"; do append_unique_bm plot_bms "$bm"; done
+fi
+
+if [[ "$NO_SUMMARY_DATA" == "auto" ]]; then
+  NO_SUMMARY_DATA="1"
+  if [[ "$PLOT_ONLY" == "0" && ( ${#plot_bms[@]} -gt 0 || "$ENABLE_TRAFFIC_ANALYSIS_PLOT" == "1" ) ]]; then
+    NO_SUMMARY_DATA="0"
+  fi
 fi
 
 case "$ENABLE_TRACING" in
@@ -575,10 +632,7 @@ if [[ "$PLOT_ONLY" == "1" && "$PREPARE_ONLY" == "1" ]]; then
   exit 1
 fi
 
-if ! [[ "$PARALLEL" =~ ^[0-9]+$ ]] || [[ "$PARALLEL" -lt 1 ]]; then
-  echo "--parallel must be a positive integer" >&2
-  exit 1
-fi
+PARALLEL=$(normalize_simulation_parallelism "$PARALLEL")
 
 if ! [[ "$MATRIX_PREPARE_PARALLEL" =~ ^[0-9]+$ ]] ||
    [[ "$MATRIX_PREPARE_PARALLEL" -lt 1 ]]; then
@@ -606,17 +660,21 @@ if ! [[ "$EPOCHS_PER_OUTPUT" =~ ^[0-9]+$ ]] || [[ "$EPOCHS_PER_OUTPUT" -lt 1 ]];
   exit 1
 fi
 
-case "$AGGREGATE_EPOCHS" in
-  0|1) ;;
-  *)
-    echo "--aggregate-epochs is a flag and cannot take a value" >&2
-    exit 1
-    ;;
-esac
-
 if ! [[ "$AGGREGATE_EPOCH_COUNT" =~ ^[0-9]+$ ]] || [[ "$AGGREGATE_EPOCH_COUNT" -lt 1 ]]; then
   echo "--aggregate-epoch-count must be a positive integer" >&2
   exit 1
+fi
+
+# The 30-day BRAIN window exceeds the length of the one-day Germany traces.
+if [[ "$AGGREGATE_EPOCHS" == "auto" ]]; then
+  AGGREGATE_EPOCHS="0"
+  if [[ "$AGGREGATE_EPOCH_COUNT" -gt 1 &&
+        ( "$KIND" == "brain" || "$AGGREGATE_EPOCH_COUNT_EXPLICIT" == "1" ) ]]; then
+    AGGREGATE_EPOCHS="1"
+  fi
+fi
+if [[ "$AGGREGATE_EPOCHS" == "0" && "$AGGREGATE_EPOCH_COUNT_EXPLICIT" == "0" ]]; then
+  AGGREGATE_EPOCH_COUNT="1"
 fi
 
 if [[ "$AGGREGATE_EPOCHS" == "1" && "$AGGREGATE_EPOCH_COUNT" -lt 2 ]]; then
@@ -625,7 +683,7 @@ if [[ "$AGGREGATE_EPOCHS" == "1" && "$AGGREGATE_EPOCH_COUNT" -lt 2 ]]; then
 fi
 
 if [[ "$AGGREGATE_EPOCHS" == "0" && "$AGGREGATE_EPOCH_COUNT" -ne 1 ]]; then
-  echo "--aggregate-epoch-count requires --aggregate-epochs" >&2
+  echo "--aggregate-epoch-count must be 1 with --no-aggregate-epochs" >&2
   exit 1
 fi
 
@@ -657,6 +715,9 @@ case "$FLOW_START_MODE" in
     ;;
 esac
 
+if [[ "$FLOW_START_MODE" != "random" && "$FLOW_START_MEAN_EXPLICIT" == "0" ]]; then
+  FLOW_START_MEAN_US="auto"
+fi
 FLOW_START_MEAN_US_VALUE="0"
 if [[ "$FLOW_START_MEAN_US" != "auto" ]]; then
   if ! [[ "$FLOW_START_MEAN_US" =~ ^([0-9]+([.][0-9]*)?|[.][0-9]+)([eE][-+]?[0-9]+)?$ ]] ||
@@ -703,6 +764,10 @@ if ! [[ "$PORT_COUNT" =~ ^[0-9]+$ ]]; then
   exit 1
 fi
 
+# Only BRAIN has the numbered host IDs required by group_weighted.
+if [[ "$KIND" != "brain" && "$MATRIX_MODE_EXPLICIT" == "0" ]]; then
+  MATRIX_MODE="oversubscribed_dst"
+fi
 case "$MATRIX_MODE" in
   feasible|oversubscribed_dst|balanced_incast|demand_weighted|demand_fitted|zipf_incast|group_weighted)
     ;;
@@ -809,11 +874,7 @@ if [[ "$PLOT_ONLY" == "1" && ${#run_bms[@]} -eq 0 ]]; then
   fi
 fi
 if [[ ${#run_bms[@]} -eq 0 ]]; then
-  if [[ "$PLOT_ONLY" == "1" ]]; then
-    echo "--plot-only requires at least one --enable-*-plot option" >&2
-  else
-    echo "at least one of --enable-baseline, --enable-ablation, or --enable-themis-varients is required" >&2
-  fi
+  echo "--plot-only requires at least one --enable-*-plot option" >&2
   exit 1
 fi
 
@@ -2403,50 +2464,28 @@ target_root_dir_for_group() {
   echo "$(strategy_results_root "$kind" "$selection_strategy" "$run_group")/data/runs/${bm,,}/$(rate_load_dir_name "$load")"
 }
 
-selected_bms_for_group() {
-  case "$1" in
-    unified)
-      printf '%s\n' "${run_bms[@]}"
-      ;;
-    *)
-      echo "unsupported run group: $1" >&2
-      return 1
-      ;;
-  esac
-}
-
-prepare_case_output_dirs_for_group() {
-  local kind="$1"
-  local load="$2"
-  local selection_file="$3"
-  local selection_strategy="$4"
-  local run_group="$5"
-  : "$load" "$selection_file"
-  mkdir -p "$(strategy_results_root "$kind" "$selection_strategy" "$run_group")/data/runs"
-}
-
 run_one_case() {
   local kind="$1"
   local load="$2"
-  local input_dir="$3"
-  local test_name="$4"
-  local matrix_kind="$5"
-  local trace_port_count="$6"
-  local selection_strategy="$7"
-  local topology_yaml="$8"
-  local run_group="$9"
-  local case_id="${10}"
+  local selection_strategy="$3"
+  local run_group="$4"
+  local case_id="$5"
+  local matrix_dir="$6"
+  local binary_path="$7"
+  local test_name matrix_kind trace_port_count topology_yaml
   local bm
   local themis_swap_out_alpha=""
   local themis_swap_in_alpha=""
-  local shared_selection_key
-  local shared_xml_selection_file
-  local matrix_dir
   local selection_file
   local matrix_file
   local target_dir
   local sim_name
 
+  validate_bm "$case_id"
+  test_name=$(test_name_for_kind "$kind")
+  matrix_kind=$(matrix_kind_arg_for_kind "$kind")
+  trace_port_count=$(trace_port_count_for_kind "$kind")
+  topology_yaml=$(topology_yaml_for_kind "$kind")
   bm="$case_id"
   if is_themis_portwise_case "$case_id"; then
     themis_swap_out_alpha=$(themis_sweep_value_for_case "$case_id" out)
@@ -2454,13 +2493,6 @@ run_one_case() {
   fi
 
   ACTIVE_RUN_GROUP="$run_group"
-  shared_selection_key=$(shared_epoch_selection_key "$kind" "$selection_strategy")
-  shared_xml_selection_file="${SHARED_XML_SELECTION_FILES[$shared_selection_key]-}"
-  if [[ -z "$shared_xml_selection_file" ]]; then
-    echo "missing prepared shared XML selection for $kind $selection_strategy" >&2
-    return 1
-  fi
-  matrix_dir=$(matrix_dir_for_kind_load "$kind" "$load" "$shared_xml_selection_file")
   load_prebuilt_sampled_matrix "$matrix_dir" "$selection_strategy"
   selection_file="$SAMPLED_PARTS_FILE"
   matrix_file=$(cd "$(dirname "$SAMPLED_MATRIX_FILE")" && pwd)/$(basename "$SAMPLED_MATRIX_FILE")
@@ -2470,7 +2502,7 @@ run_one_case() {
   printf '[run] group=%s scenario=%s kind=%s strategy=%s bm=%s case_id=%s load=%s%% target=%sGbps epochs=%s output=%s\n' \
     "$run_group" "$kind" "$kind" "$selection_strategy" "$bm" "$case_id" "$load" \
     "$(load_target_gbps "$load")" "${#SAMPLED_MATRIX_FILES[@]}" "$target_dir"
-  run_case "$BINARY_PATH" "$sim_name" "$target_dir" "$matrix_file" "$matrix_kind" "$bm" \
+  run_case "$binary_path" "$sim_name" "$target_dir" "$matrix_file" "$matrix_kind" "$bm" \
     "$trace_port_count" "$selection_file" "$selection_strategy" "$topology_yaml" "$kind" "$load" \
     "$case_id" "$themis_swap_out_alpha" "$themis_swap_in_alpha"
 }
@@ -2486,11 +2518,11 @@ write_scenario_epoch_manifests() {
   local part_name
   local load
 
-  mkdir -p "$scenario_root"
-  cp "$shared_selection_file" "$scenario_root/selected-epochs.txt"
-  cp "$shared_selection_file" "$scenario_root/selected-epochs-${selection_strategy}.txt"
-  cp "$shared_xml_selection_file" "$scenario_root/selected-xml-files.txt"
-  printf "%s\n" "$selection_strategy" > "$scenario_root/epoch-selection-strategy.txt"
+  mkdir -p "$scenario_root" || return 1
+  cp "$shared_selection_file" "$scenario_root/selected-epochs.txt" || return 1
+  cp "$shared_selection_file" "$scenario_root/selected-epochs-${selection_strategy}.txt" || return 1
+  cp "$shared_xml_selection_file" "$scenario_root/selected-xml-files.txt" || return 1
+  printf "%s\n" "$selection_strategy" > "$scenario_root/epoch-selection-strategy.txt" || return 1
 
   {
     echo "scenario=$scenario"
@@ -2526,7 +2558,7 @@ write_scenario_epoch_manifests() {
     echo "epoch_count=$(grep -cve '^[[:space:]]*$' "$shared_selection_file")"
     echo "selected_epochs=$(tr '\n' ' ' < "$shared_selection_file" | sed 's/[[:space:]]*$//')"
     echo "selected_xml_files=$(tr '\n' ' ' < "$shared_xml_selection_file" | sed 's/[[:space:]]*$//')"
-  } > "$scenario_root/selected-epochs-summary.txt"
+  } > "$scenario_root/selected-epochs-summary.txt" || return 1
 
   {
     printf "load\tepoch\tmatrix_file\n"
@@ -2541,19 +2573,6 @@ write_scenario_epoch_manifests() {
     done
   } > "$scenario_root/selected-epochs-by-load.tsv"
 }
-
-declare -A PID_TO_CASE_LOG=()
-declare -A PID_TO_CASE_PIPELINE_LOG=()
-declare -A PID_TO_CASE_LABEL=()
-
-drain_running_jobs() {
-  local pid=""
-  for pid in "${!PID_TO_CASE_LABEL[@]}"; do
-    kill "$pid" 2>/dev/null || true
-  done
-}
-
-trap 'drain_running_jobs' INT TERM
 
 initialize_strategy_pipeline() {
   local kind="$1"
@@ -2582,7 +2601,7 @@ initialize_strategy_pipeline() {
     return 1
   fi
 
-  mkdir -p "$sim_output_root" "$(dirname "$pipeline_log")"
+  mkdir -p "$sim_output_root" "$(dirname "$pipeline_log")" || return 1
   write_scenario_epoch_manifests \
     "$sim_output_root/data/runs" \
     "$scenario" \
@@ -2590,7 +2609,7 @@ initialize_strategy_pipeline() {
     "$selection_strategy" \
     "$shared_selection_file" \
     "$shared_xml_selection_file" \
-    "$shared_xml_selection_source"
+    "$shared_xml_selection_source" || return 1
   {
     printf '[run] group=%s scenario=%s\n' "$run_group" "$scenario"
     printf '  function=run_one_case kind=%s strategy=%s\n' "$kind" "$selection_strategy"
@@ -2598,146 +2617,50 @@ initialize_strategy_pipeline() {
     printf '  parallel=%s\n' "$PARALLEL"
     printf '[stage:scenario-pipeline] group=%s scenario=%s status=start log=%s\n' \
       "$run_group" "$scenario" "$pipeline_log"
-  } > "$pipeline_log"
+  } > "$pipeline_log" || return 1
   printf '[stage:simulation] group=%s scenario=%s status=start runs=%s parallel=%s output=%s\n' \
     "$run_group" "$scenario" \
     "$(( $(wc -w <<< "$LOADS") * $(wc -w <<< "$TEST_BMS") ))" "$PARALLEL" "$sim_output_root" >> "$pipeline_log"
 }
 
-launch_case_job() {
+enumerate_matrix_cases() {
   local kind="$1"
-  local load="$2"
-  local input_dir="$3"
-  local test_name="$4"
-  local matrix_kind="$5"
-  local trace_port_count="$6"
-  local selection_strategy="$7"
-  local topology_yaml="$8"
-  local run_group="$9"
-  local bm="${10}"
-  local target_dir
-  local case_log
-  local label
-  local pipeline_log
+  local scenario="$2"
+  local selection_strategy run_group load bm
+  local sim_output_root pipeline_log shared_selection_key shared_xml_selection_file
+  local matrix_dir case_log label
 
-  target_dir=$(target_root_dir_for_group "$kind" "$bm" "$load" "$selection_strategy" "$run_group")
-  case_log="$(strategy_results_root "$kind" "$selection_strategy" "$run_group")/logs/simulation/${bm,,}/$(rate_load_dir_name "$load").log"
-  label="$run_group/$kind/$selection_strategy/$bm/$(format_number "$load")pct"
-  pipeline_log="$(strategy_results_root "$kind" "$selection_strategy" "$run_group")/logs/pipeline-unified.log"
-  mkdir -p "$(dirname "$case_log")"
-  printf '[run] group=%s kind=%s strategy=%s bm=%s load=%s%% target=%sGbps output=%s log=%s\n' \
-    "$run_group" "$kind" "$selection_strategy" "$bm" "$load" \
-    "$(load_target_gbps "$load")" "$target_dir" "$case_log" >> "$pipeline_log"
-  (
-    set -euo pipefail
-    run_one_case "$kind" "$load" "$input_dir" "$test_name" "$matrix_kind" "$trace_port_count" \
-      "$selection_strategy" "$topology_yaml" "$run_group" "$bm"
-  ) > "$case_log" 2>&1 &
-  local pid=$!
-  PID_TO_CASE_LOG["$pid"]="$case_log"
-  PID_TO_CASE_PIPELINE_LOG["$pid"]="$pipeline_log"
-  PID_TO_CASE_LABEL["$pid"]="$label"
-}
+  for selection_strategy in $EPOCH_SELECTION_STRATEGIES; do
+    for run_group in "${run_groups[@]}"; do
+      sim_output_root=$(strategy_results_root "$kind" "$selection_strategy" "$run_group") || return 1
+      initialize_strategy_pipeline "$kind" "$scenario" "$selection_strategy" "$run_group" \
+        "$sim_output_root" || return 1
+      pipeline_log="$sim_output_root/logs/pipeline-unified.log"
+      shared_selection_key=$(shared_epoch_selection_key "$kind" "$selection_strategy")
+      shared_xml_selection_file="${SHARED_XML_SELECTION_FILES[$shared_selection_key]}"
 
-wait_for_one_case() {
-  local pid=""
-  local status=0
-  while true; do
-    if wait -n -p pid; then
-      status=0
-    else
-      status=$?
-    fi
-    if [[ -z "$pid" ]]; then
-      echo "wait returned without a case child pid" >&2
-      return "$status"
-    fi
-    if [[ -z "${PID_TO_CASE_LABEL[$pid]+x}" ]]; then
-      continue
-    fi
-    break
+      for load in $LOADS; do
+        matrix_dir=$(matrix_dir_for_kind_load "$kind" "$load" "$shared_xml_selection_file") || return 1
+        printf '[stage:simulation-load] group=%s scenario=%s status=start kind=%s strategy=%s load=%s%% parallel=%s\n' \
+          "$run_group" "$scenario" "$kind" "$selection_strategy" "$load" "$PARALLEL" >> "$pipeline_log" || return 1
+        for bm in "${run_bms[@]}"; do
+          case_log="$sim_output_root/logs/simulation/${bm,,}/$(rate_load_dir_name "$load").log"
+          label="$run_group/$kind/$selection_strategy/$bm/$(format_number "$load")pct"
+          queue_simulation "$label" "$case_log" "$pipeline_log" \
+            bash "$REPO_ROOT/run-star-sim-backbone-traffic-matrix.sh" "${RUNNER_ARGS[@]}" \
+            --internal-matrix-case "$kind" "$load" "$selection_strategy" "$run_group" "$bm" \
+            "$matrix_dir" "$BINARY_PATH" || return 1
+        done
+      done
+    done
   done
-
-  local case_log="${PID_TO_CASE_LOG[$pid]}"
-  local pipeline_log="${PID_TO_CASE_PIPELINE_LOG[$pid]}"
-  local label="${PID_TO_CASE_LABEL[$pid]}"
-  unset "PID_TO_CASE_LOG[$pid]"
-  unset "PID_TO_CASE_PIPELINE_LOG[$pid]"
-  unset "PID_TO_CASE_LABEL[$pid]"
-  if [[ -f "$case_log" ]]; then
-    cat "$case_log" >> "$pipeline_log"
-  fi
-  if [[ "$status" -ne 0 ]]; then
-    printf '[fail] case=%s log=%s\n' "$label" "$case_log" >> "$pipeline_log"
-    return "$status"
-  fi
-  printf '[done] case=%s log=%s\n' "$label" "$case_log" >> "$pipeline_log"
-  return 0
 }
 
 run_kind_simulation() {
   local kind="$1"
-  local input_dir="$2"
-  local test_name="$3"
-  local matrix_kind="$4"
-  local trace_port_count="$5"
-  local topology_yaml="$6"
-  local scenario
-  local selection_strategy
-  local run_group
-  local load
-  local bm
-  local sim_output_root
-  local shared_selection_key
-  local shared_selection_file
-  local failed=0
-  local pipeline_log
-  local pid
-
-  for selection_strategy in $EPOCH_SELECTION_STRATEGIES; do
-    for run_group in "${run_groups[@]}"; do
-      scenario=$(scenario_name_for_kind "$kind")
-      sim_output_root=$(strategy_results_root "$kind" "$selection_strategy" "$run_group")
-      initialize_strategy_pipeline "$kind" "$scenario" "$selection_strategy" "$run_group" "$sim_output_root"
-      pipeline_log="$sim_output_root/logs/pipeline-unified.log"
-      shared_selection_key=$(shared_epoch_selection_key "$kind" "$selection_strategy")
-      shared_selection_file="${SHARED_EPOCH_SELECTION_FILES[$shared_selection_key]-}"
-      if [[ -z "$shared_selection_file" ]]; then
-        echo "missing prepared shared epoch selection for $kind $selection_strategy" >&2
-        return 1
-      fi
-
-      for load in $LOADS; do
-        prepare_case_output_dirs_for_group "$kind" "$load" "$shared_selection_file" "$selection_strategy" "$run_group"
-        printf '[stage:simulation-load] group=%s scenario=%s status=start kind=%s strategy=%s load=%s%% parallel=%s\n' \
-          "$run_group" "$scenario" "$kind" "$selection_strategy" "$load" "$PARALLEL" >> "$pipeline_log"
-        while IFS= read -r bm; do
-          [[ -n "$bm" ]] || continue
-          launch_case_job "$kind" "$load" "$input_dir" "$test_name" "$matrix_kind" "$trace_port_count" \
-            "$selection_strategy" "$topology_yaml" "$run_group" "$bm"
-          while [[ "${#PID_TO_CASE_LABEL[@]}" -ge "$PARALLEL" ]]; do
-            if ! wait_for_one_case; then
-              failed=1
-              break 3
-            fi
-          done
-        done < <(selected_bms_for_group "$run_group")
-        [[ "$failed" -eq 0 ]] || break 2
-      done
-      [[ "$failed" -eq 0 ]] || break 2
-    done
-    [[ "$failed" -eq 0 ]] || break
-  done
-
-  while [[ "${#PID_TO_CASE_LABEL[@]}" -gt 0 ]]; do
-    if ! wait_for_one_case; then
-      failed=1
-      drain_running_jobs
-    fi
-  done
-  if [[ "$failed" -ne 0 ]]; then
-    return 1
-  fi
+  local scenario selection_strategy run_group sim_output_root pipeline_log
+  scenario=$(scenario_name_for_kind "$kind")
+  run_simulation_batch "$PARALLEL" enumerate_matrix_cases "$kind" "$scenario" || return 1
 
   for selection_strategy in $EPOCH_SELECTION_STRATEGIES; do
     for run_group in "${run_groups[@]}"; do
@@ -2745,7 +2668,7 @@ run_kind_simulation() {
       pipeline_log="$sim_output_root/logs/pipeline-unified.log"
       printf '[stage:simulation] group=%s scenario=%s status=done runs=%s output=%s\n' \
         "$run_group" "$scenario" \
-        "$(( $(wc -w <<< "$LOADS") * $(wc -w <<< "$(selected_bms_for_group "$run_group")") ))" \
+        "$(( $(wc -w <<< "$LOADS") * ${#run_bms[@]} ))" \
         "$sim_output_root" >> "$pipeline_log"
       printf '[stage:scenario-pipeline] group=%s scenario=%s status=done log=%s\n' \
         "$run_group" "$scenario" "$pipeline_log" >> "$pipeline_log"
@@ -3069,6 +2992,11 @@ report_unfinished_foreground_stage() {
   return "$status"
 }
 
+if (( ${#MATRIX_CASE_ARGS[@]} )); then
+  run_one_case "${MATRIX_CASE_ARGS[@]}"
+  exit 0
+fi
+
 trap report_unfinished_foreground_stage EXIT
 
 pipeline_started_at="$EPOCHREALTIME"
@@ -3183,17 +3111,13 @@ for kind in "${kinds_to_run[@]}"; do
     "$scenario_label" "$kind_preparation_elapsed" "$preparation_log" >> "$preparation_log"
   print_terminal_stage "matrix-preparation" "shared" "done" "$kind_preparation_elapsed"
 
-  input_test_name=$(test_name_for_kind "$kind")
-  input_matrix_kind=$(matrix_kind_arg_for_kind "$kind")
-  input_trace_port_count=$(trace_port_count_for_kind "$kind")
   if [[ "$PREPARE_ONLY" == "1" ]]; then
     record_prepare_only_simulation "$kind"
     run_prepare_only_heatmaps "$kind" "$input_dir"
   else
     kind_simulation_started_at="$EPOCHREALTIME"
     print_terminal_stage "simulation" "$kind" "start"
-    if ! run_kind_simulation "$kind" "$input_dir" "$input_test_name" "$input_matrix_kind" \
-      "$input_trace_port_count" "$topology_yaml"; then
+    if ! run_kind_simulation "$kind"; then
       print_terminal_stage "simulation" "$kind" "failed" "$(stage_elapsed_s "$kind_simulation_started_at")" >&2
       print_terminal_stage "all-pipelines" "unified" "failed" \
         "$(stage_elapsed_s "$pipeline_started_at")" >&2

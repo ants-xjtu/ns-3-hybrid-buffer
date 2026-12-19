@@ -23,6 +23,7 @@ bash "$RUNNER" \
   --ablation-bm "dt bbm dt-spill" \
   --enable-baseline-plot \
   --enable-ablation-plot \
+  --link-gbps 100 \
   --start-load-percent 20 \
   --end-load-percent 20 \
   --step-load-percent 10 \
@@ -33,6 +34,7 @@ bash "$RUNNER" \
   --hash-time-slice-us 100 \
   --flow-start-mode load-aware \
   --flow-start-mean-us auto \
+  --max-parallel=04 \
   --summary-parallel 3 \
   --plot-parallel 5 \
   --enable-traffic-analysis-plot \
@@ -126,11 +128,16 @@ if grep -Fq -- '--auto-summary' "$all_log"; then
   exit 1
 fi
 grep -Fq -- '--enable-traffic-analysis-plot' "$all_log"
+if grep -Fq -- '--no-summary-data' "$all_log"; then
+  echo "plotting new simulations requires summary CSVs by default" >&2
+  exit 1
+fi
 grep -Eq -- '--destination-key +prefix-ecmp' "$all_log"
 grep -Eq -- '--ecmp-width +8' "$all_log"
 grep -Eq -- '--hash-time-slice-us +100' "$all_log"
 grep -Eq -- '--flow-start-mode +load-aware' "$all_log"
 grep -Eq -- '--flow-start-mean-us +auto' "$all_log"
+grep -Eq -- '--parallel +4' "$all_log"
 grep -Eq -- '--summary-parallel +3' "$all_log"
 grep -Eq -- '--plot-parallel +5' "$all_log"
 grep -Eq -- "--topology-yaml +$TOPOLOGY_YAML" "$all_log"
@@ -243,6 +250,7 @@ grep -Fq -- '--flow-start-mean-us' <<< "$help_output"
 grep -Fq -- '95% completion target' <<< "$help_output"
 grep -Fq -- '--summary-parallel' <<< "$help_output"
 grep -Fq -- '--plot-parallel' <<< "$help_output"
+grep -Fq -- '--summary-data' <<< "$help_output"
 grep -Fq -- '--no-summary-data' <<< "$help_output"
 grep -Fq -- '--plot-only' <<< "$help_output"
 grep -Fq -- '--force-rerun' <<< "$help_output"
@@ -415,17 +423,30 @@ grep -Fq 'enable_baseline=0 enable_ablation=0 enable_themis_varients=0 enable_ba
 grep -Fq 'run_bms=bbm,dt,occamy,pushout,themis,themis-sbm-o4-i0p125' \
   "$TEST_ROOT/plot-only.stdout"
 
-if bash "$RUNNER" \
-    --run-root "$TEST_ROOT/no-enable-results" \
-    --binary-dir "$TEST_ROOT/bin" \
-    --dry-run \
-    >"$TEST_ROOT/no-enable.stdout" \
-    2>"$TEST_ROOT/no-enable.stderr"; then
-  echo "PCAP runner accepted a non-plot invocation without an enabled data set" >&2
+default_args=(--run-root "$TEST_ROOT/default-results" --binary-dir "$TEST_ROOT/bin" --dry-run)
+default_log="$TEST_ROOT/default-results/50G-400us-400us-timeslice-400us/prefix-ecmp-8way/logs/pipeline-unified.log"
+bash "$RUNNER" "${default_args[@]}" >"$TEST_ROOT/default.stdout"
+grep -Fq 'enable_baseline=1 enable_ablation=0 enable_themis_varients=0' "$TEST_ROOT/default.stdout"
+grep -Fq 'bms=bbm,dt,occamy,pushout,themis,themis-sbm-o4-i0p125 parallel=24' "$default_log"
+cp "$default_log" "$TEST_ROOT/default-plan.log"
+
+# Supplying all the defaults explicitly must produce the same pipeline command.
+bash "$RUNNER" "${default_args[@]}" \
+  --skip-generate 1 --destination-key prefix-ecmp --ecmp-width 8 --hash-time-slice-us 400 \
+  --segment-us 400 --input-bin-us 400 --link-gbps 50 --num-segments 128 \
+  --start-load-percent 20 --end-load-percent 90 --step-load-percent 10 \
+  --enable-baseline --no-summary-data --parallel 24 --port-count 128 \
+  --flow-start-mode random --flow-start-mean-us 20 --enable-tracing 1 --pkt-size 996 \
+  >"$TEST_ROOT/explicit.stdout"
+diff -u "$TEST_ROOT/default-plan.log" "$default_log"
+
+bash "$RUNNER" "${default_args[@]}" --enable-ablation --ablation-bm dt-spill --summary-data \
+  >"$TEST_ROOT/ablation.stdout"
+grep -Fq 'bms=dt-spill parallel=24' "$default_log"
+if grep -Fq -- '--no-summary-data' "$default_log"; then
+  echo "--summary-data did not restore CSV generation" >&2
   exit 1
 fi
-grep -Fq -- 'at least one of --enable-baseline, --enable-ablation, or --enable-themis-varients is required' \
-  "$TEST_ROOT/no-enable.stderr"
 
 for value in 0 -1 nan inf bad; do
   if bash "$RUNNER" --flow-start-mean-us "$value" \

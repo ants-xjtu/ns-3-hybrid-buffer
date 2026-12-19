@@ -36,8 +36,15 @@ class MotivationScenariosTest(unittest.TestCase):
                 self.assertEqual(tm["dramBufferSize"], channels * tm["wcacheChunkSize"])
                 self.assertEqual(channels, 8)
 
-    def run_batch(self, root, **overrides):
+    def install_runner(self, root):
         shutil.copy2(ROOT / "run-motivation.sh", root / "run-motivation.sh")
+        tools = Path("examples/hybrid-buffer/tools")
+        (root / tools).mkdir(parents=True)
+        for filename in ("simulation_scheduler.sh", "simulation_scheduler.py"):
+            shutil.copy2(ROOT / tools / filename, root / tools / filename)
+
+    def run_batch(self, root, **overrides):
+        self.install_runner(root)
         ns3 = root / "ns3"
         ns3.write_text("#!/usr/bin/env bash\nexit 0\n")
         ns3.chmod(0o755)
@@ -66,7 +73,7 @@ class MotivationScenariosTest(unittest.TestCase):
 
     def prepare_cli_repo(self, root):
         """Create a fake repository that records builds without running ns-3."""
-        shutil.copy2(ROOT / "run-motivation.sh", root / "run-motivation.sh")
+        self.install_runner(root)
         calls = root / "ns3.calls"
         build_marker = root / "ns3.build"
         ns3 = root / "ns3"
@@ -87,9 +94,9 @@ class MotivationScenariosTest(unittest.TestCase):
             binary.write_text(
                 "#!/usr/bin/env python3\n"
                 "import json, os, pathlib, sys\n"
-                "if os.environ.get('MOTIVATION_TEST_FAIL_SIM') == '1':\n"
-                "    raise SystemExit(17)\n"
                 "args = dict(arg[2:].split('=', 1) for arg in sys.argv[1:])\n"
+                "if os.environ.get('MOTIVATION_TEST_FAIL_SIM') == args['bm']:\n"
+                "    raise SystemExit(17)\n"
                 "output_dir = pathlib.Path(args['OutputDir'])\n"
                 "output_dir.mkdir(parents=True, exist_ok=True)\n"
                 "(output_dir / 'args.json').write_text(json.dumps(args))\n"
@@ -412,20 +419,22 @@ class MotivationScenariosTest(unittest.TestCase):
     def test_simulation_failure_prevents_post_processing(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            completed, _, _, build_marker = self.run_cli(
+            completed, outputs, _, build_marker = self.run_cli(
                 root,
                 [
                     "--programs",
                     "star-sim-motivation-01",
                     "--bms",
                     "dt bbm",
+                    "--parallel=1",
                     "--summary",
                     "--post-process",
                 ],
-                MOTIVATION_TEST_FAIL_SIM="1",
+                MOTIVATION_TEST_FAIL_SIM="dt",
             )
             self.assertNotEqual(completed.returncode, 0)
             self.assertTrue(build_marker.exists())
+            self.assertEqual([output.parent.name for output in outputs], ["bbm"])
             self.assertEqual(self.read_plot_calls(root), [])
 
     def test_cli_supports_both_value_syntaxes_and_space_paths(self):
@@ -486,6 +495,7 @@ class MotivationScenariosTest(unittest.TestCase):
                 completed, outputs, calls, build_marker = self.run_cli(root, [option])
                 self.assertEqual(completed.returncode, 0, completed.stderr)
                 self.assertIn("--programs", completed.stdout)
+                self.assertIn("Maximum concurrent simulations (default: 24)", completed.stdout)
                 self.assertFalse(outputs)
                 self.assertFalse(build_marker.exists())
                 self.assertFalse(calls.exists())
@@ -506,6 +516,7 @@ class MotivationScenariosTest(unittest.TestCase):
             ["--max-parallel", ""],
             ["--max-parallel", "0"],
             ["--max-parallel", "-1"],
+            ["--parallel", "0"],
             ["--topology-yaml"],
             ["--topology-yaml", ""],
         )
