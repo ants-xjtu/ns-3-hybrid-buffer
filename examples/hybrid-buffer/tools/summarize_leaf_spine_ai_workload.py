@@ -64,6 +64,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
              "its own CSV under <AI workload root>/<topology>/summary/.",
     )
     parser.add_argument("--summary-csv", default=WORKLOAD_SUMMARY, help="Output CSV filename.")
+    parser.add_argument("--bm", nargs="+", action="extend", help="Include only these exact BM names.")
     parser.add_argument("--name-filter", default="", help="Only include run paths containing TEXT.")
     parser.add_argument("--topology-regex", type=re.compile, help="Filter topology names.")
     parser.add_argument("--scenario-regex", type=re.compile, help="Filter scenario names.")
@@ -200,6 +201,8 @@ def main(argv: list[str] | None = None) -> int:
     runs = []
     for run in root.glob("*/alltoallv-*/*"):
         if not run.is_dir() or args.name_filter not in str(run):
+            continue
+        if args.bm and run.name not in args.bm:
             continue
         if args.topology_regex and not args.topology_regex.search(run.parent.parent.name):
             continue

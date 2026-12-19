@@ -249,6 +249,13 @@ class TrafficMatrixSummaryDataTest(unittest.TestCase):
             )
             second = {path.relative_to(output): path.read_bytes() for path in output.rglob("*.csv")}
             self.assertEqual(first, second)
+            flat = Path(tmpdir) / "flat"
+            self.assertEqual(module.run_data_stage(root, flat, bms=["bbm", "dt"],
+                                                   test_name="star-sim-backbone-matrix",
+                                                   summary_only=True), 0)
+            self.assertEqual(list(flat.iterdir()), [flat / "bm-summary.csv"])
+            self.assertEqual((flat / "bm-summary.csv").read_bytes(),
+                             first[Path("across-load/bm-summary.csv")])
 
     def test_missing_optional_inputs_still_writes_required_csvs(self):
         module = load_module()

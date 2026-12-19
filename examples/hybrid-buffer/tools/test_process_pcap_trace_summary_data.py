@@ -179,6 +179,27 @@ def write_run(root: Path, bm: str, load: int, flow_sizes: list[int], offset: int
 
 
 class PcapTraceSummaryDataTest(unittest.TestCase):
+    def test_summary_only_writes_the_selected_bms_without_auxiliary_tables(self):
+        module = load_module()
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir) / "runs"
+            full = Path(tmpdir) / "full"
+            flat = Path(tmpdir) / "flat"
+            for load in (100, 20):
+                for bm in ("bbm", "dt", "themis"):
+                    write_run(root, bm, load, [120, 240], load)
+            args = ["--results-root", str(root), "--bm", "themis", "bbm", "--parallel", "2",
+                    "--segment-us", "400", "--link-gbps", "50"]
+            self.assertEqual(module.main([*args, "--output-dir", str(full)]), 0)
+            # An unusable auxiliary trace must not affect BM-only aggregation.
+            (root / "bbm/20%/tm-congested-voq-star-sim-backbone-trace.csv").write_text(
+                "time,congested_voq_count\ninvalid,invalid\n", encoding="ascii"
+            )
+            self.assertEqual(module.main([*args, "--output-dir", str(flat), "--summary-only"]), 0)
+            self.assertEqual(list(flat.iterdir()), [flat / "bm-summary.csv"])
+            self.assertEqual((flat / "bm-summary.csv").read_bytes(),
+                             (full / "across-load/bm-summary.csv").read_bytes())
+
     def test_hit_rate_summary_is_packet_weighted_and_keeps_each_voq(self):
         module = load_module()
         with tempfile.TemporaryDirectory() as tmpdir:

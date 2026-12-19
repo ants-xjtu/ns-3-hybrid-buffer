@@ -174,6 +174,18 @@ class AiWorkloadSummaryTest(unittest.TestCase):
         self.assertEqual([(row["topology"], row["bm"]) for row in rows], [(TOPOLOGY, "bbm")])
         self.assertFalse((self.root / "1x1x4-2g" / "summary").exists())
 
+    def test_bm_filter_matches_exact_names_before_reading_runs(self) -> None:
+        self.write_run("bbm")
+        self.write_run("themis")
+        self.write_run("themis-sbm-o8-i0p25", jct=None)
+        self.write_run("dt")
+        output = self.results / "selected" / "ai-workload-summary.csv"
+
+        rows = self.invoke("--bm", "themis", "bbm", output=output)
+
+        self.assertEqual([row["bm"] for row in rows], ["bbm", "themis"])
+        self.assertEqual(list(output.parent.iterdir()), [output])
+
     def test_invalid_run_is_retained_and_returns_failure(self) -> None:
         self.write_run()
         self.write_run("missing", jct=None)
