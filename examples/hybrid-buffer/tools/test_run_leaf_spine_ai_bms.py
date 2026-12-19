@@ -10,9 +10,10 @@ from pathlib import Path
 
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
+RUNNER_8X16X8 = REPO_ROOT / "run-leaf-spine-ai-workload-8x16x8-400g.sh"
 RUNNERS = (
     REPO_ROOT / "run-leaf-spine-ai-workload-16x8x16-400g.sh",
-    REPO_ROOT / "run-leaf-spine-ai-workload-8x16x8-400g.sh",
+    RUNNER_8X16X8,
 )
 PROGRAM = "hybrid-buffer-test-leaf-spine-ai-workload"
 
@@ -114,6 +115,8 @@ class FakeRunner:
             "GROUP_MODE",
             "GROUP_MODE_LIST",
             "MESSAGE_SIZE_MB",
+            "NUM_ROUNDS",
+            "ALLTOALLV_SKEW",
             "MAX_PARALLEL",
             "BM_PROFILES",
             "RDMA_DATA_TC",
@@ -167,6 +170,40 @@ def _run_options(*extra: str) -> tuple[str, ...]:
 
 
 class LeafSpineAiBmRunnerTest(unittest.TestCase):
+    def test_8x16x8_default_sweep(self):
+        with FakeRunner(RUNNER_8X16X8) as fake:
+            help_result = fake.run("--help")
+            self.assertRegex(help_result.stdout, r"--max-parallel .*Default: 16\b")
+            result = fake.run()
+            self.assertEqual(result.returncode, 0, result.stderr)
+            cases = [record["options"] for record in fake.binary_records()]
+            self.assertCountEqual(
+                [int(case["MessageSizeBytes"]) for case in cases],
+                [size * 1024 * 1024 for size in (32, 64, 128, 256)],
+            )
+            for case in cases:
+                self.assertEqual(case["Workload"], "alltoallv")
+                self.assertEqual(case["GroupMode"], "leaf-balanced64")
+                self.assertEqual(case["AllToAllVSkew"], "0.8")
+                self.assertEqual(case["NumRounds"], "1")
+                self.assertEqual(case["EnableTracing"], "0")
+                self.assertEqual(case["LeafBm"], "dt-sram")
+                self.assertEqual(case["SpineBm"], "dt-sram")
+                self.assertEqual(Path(case["OutputDir"]).name, "dt-sram")
+
+    def test_8x16x8_default_group_can_be_replaced_with_a_list(self):
+        with FakeRunner(RUNNER_8X16X8) as fake:
+            result = fake.run(
+                "--group-mode-list",
+                "leaf-balanced16 leaf-balanced32",
+                environment={"MESSAGE_SIZE_MB": "1"},
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertCountEqual(
+                [call["options"]["GroupMode"] for call in fake.binary_records()],
+                ["leaf-balanced16", "leaf-balanced32"],
+            )
+
     def test_mixed_bms_and_custom_themis_are_forwarded_without_profile_suffix(self):
         requested = (
             "DT-SRAM",
@@ -252,20 +289,22 @@ class LeafSpineAiBmRunnerTest(unittest.TestCase):
                 self.assertEqual(calls[0]["options"]["SpineBm"], "dt-sram")
 
     def test_enable_tracing_defaults_and_respects_cli_environment_precedence(self):
-        cases = (
-            ("default", (), {}, "1"),
-            ("space-separated", ("--enable-tracing", "0"), {}, "0"),
-            ("equals", ("--enable-tracing=0",), {}, "0"),
-            ("environment", (), {"ENABLE_TRACING": "0"}, "0"),
-            (
-                "cli-over-environment",
-                ("--enable-tracing", "1"),
-                {"ENABLE_TRACING": "0"},
-                "1",
-            ),
-        )
-        for name, arguments, environment, expected in cases:
-            for runner in RUNNERS:
+        for runner in RUNNERS:
+            default = "0" if runner == RUNNER_8X16X8 else "1"
+            cases = (
+                ("default", (), {}, default),
+                ("space-separated", ("--enable-tracing", "0"), {}, "0"),
+                ("equals", ("--enable-tracing=0",), {}, "0"),
+                ("environment-off", (), {"ENABLE_TRACING": "0"}, "0"),
+                ("environment-on", (), {"ENABLE_TRACING": "1"}, "1"),
+                (
+                    "cli-over-environment",
+                    ("--enable-tracing", "1"),
+                    {"ENABLE_TRACING": "0"},
+                    "1",
+                ),
+            )
+            for name, arguments, environment, expected in cases:
                 with self.subTest(runner=runner.name, case=name), FakeRunner(
                     runner
                 ) as fake:
