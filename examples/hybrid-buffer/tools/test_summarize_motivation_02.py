@@ -1,4 +1,4 @@
-"""Check the motivation-02 Crosscheck tables without running the simulator."""
+"""Check the motivation-02 summary tables without running the simulator."""
 
 import csv
 from pathlib import Path
@@ -9,10 +9,10 @@ import unittest
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import summarize_motivation_crosscheck as crosscheck
+import summarize_motivation_02 as summary
 
 
-class CrosscheckSummaryTests(unittest.TestCase):
+class Motivation02SummaryTests(unittest.TestCase):
     def setUp(self):
         tmp = TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
@@ -38,7 +38,7 @@ class CrosscheckSummaryTests(unittest.TestCase):
     def test_cli_preserves_events_and_integrates_partial_bins(self):
         (self.source / "bbm/run.log").write_text("Simulation Done at sim time: 1 ms\n")
         self.dt_usage.write_text("time,allocated_dram_bytes\n0,8\n300e-6,16\n")
-        subprocess.run([sys.executable, "-B", crosscheck.__file__, self.source,
+        subprocess.run([sys.executable, "-B", summary.__file__, self.source,
                         "--output-dir", self.output], cwd=self.output, check=True)
         self.assertEqual(set(self.output.iterdir()), {self.occupancy, self.throughput})
         with self.occupancy.open() as stream:
@@ -60,7 +60,7 @@ class CrosscheckSummaryTests(unittest.TestCase):
 
     def test_long_interval_crosses_multiple_complete_bins(self):
         self.dt_rate.write_text("start,end,read_rate,write_rate\n1e-6,20e-6,1e9,0\n")
-        crosscheck.summarize(self.source, self.output)
+        summary.summarize(self.source, self.output)
         with self.throughput.open() as stream:
             reads = [row["dt_dram_read_gbps"] for row in csv.DictReader(stream)]
         self.assertEqual(reads[:5], ["0.8", "1", "1", "1", "0"])
@@ -70,10 +70,10 @@ class CrosscheckSummaryTests(unittest.TestCase):
         inputs = [root / "sram/sram-buffer-usage-star-sim-test-05-dt.csv",
                   self.dt_usage, self.dt_rate]
         (root / "unrelated.csv").write_text("ignored\n")
-        self.assertCountEqual(crosscheck.read_run(root).files, inputs)
+        self.assertCountEqual(summary.read_run(root).files, inputs)
         log = root / "run.log"
         log.write_text("Simulation Done at sim time: 1 ms\n")
-        self.assertCountEqual(crosscheck.read_run(root).files, [*inputs, log])
+        self.assertCountEqual(summary.read_run(root).files, [*inputs, log])
 
     def test_invalid_inputs_leave_both_tables_untouched(self):
         self.occupancy.write_text("old events")
@@ -101,7 +101,7 @@ class CrosscheckSummaryTests(unittest.TestCase):
                 else:
                     path.write_text(content)
                 with self.assertRaises((FileNotFoundError, ValueError)):
-                    crosscheck.summarize(self.source, self.output)
+                    summary.summarize(self.source, self.output)
                 self.assertEqual(self.occupancy.read_text(), "old events")
                 self.assertEqual(self.throughput.read_text(), "old rates")
                 self.assertEqual(set(self.output.iterdir()), {self.occupancy, self.throughput})
@@ -124,7 +124,7 @@ class CrosscheckSummaryTests(unittest.TestCase):
                     self.occupancy.write_text("old events")
                     self.throughput.write_text("old rates")
                 with patch.object(Path, "replace", fail_second), self.assertRaisesRegex(OSError, "rates"):
-                    crosscheck.summarize(self.source, self.output)
+                    summary.summarize(self.source, self.output)
                 if previous_pair:
                     self.assertEqual(self.occupancy.read_text(), "old events")
                     self.assertEqual(self.throughput.read_text(), "old rates")
@@ -135,7 +135,7 @@ class CrosscheckSummaryTests(unittest.TestCase):
         self.occupancy.write_text("old events")
         self.throughput.symlink_to(self.dt_rate)
         with self.assertRaisesRegex(ValueError, "regular output file"):
-            crosscheck.summarize(self.source, self.output)
+            summary.summarize(self.source, self.output)
         self.assertEqual(self.occupancy.read_text(), "old events")
         self.assertTrue(self.throughput.is_symlink())
 

@@ -16,7 +16,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 
-CROSSCHECK_METHODS = ("bbm", "dt")
+METHODS = ("bbm", "dt")
 WINDOW_US = 300
 BIN_US = 5
 TIMES = range(0, WINDOW_US, BIN_US)
@@ -143,7 +143,7 @@ def summarize(source: Path, output: Path) -> None:
         with (stage / OCCUPANCY).open("w", newline="", encoding="utf-8") as stream:
             writer = csv.writer(stream, lineterminator="\n")
             writer.writerow(("method", "memory", "time_us", "allocated_bytes"))
-            for method in CROSSCHECK_METHODS:
+            for method in METHODS:
                 run = read_run(source / method)
                 for memory, events in run.occupancy.items():
                     writer.writerows((method, memory, t, n) for t, n in events.items())
@@ -151,10 +151,10 @@ def summarize(source: Path, output: Path) -> None:
 
         with (stage / THROUGHPUT).open("w", newline="", encoding="utf-8") as stream:
             writer = csv.writer(stream, lineterminator="\n")
-            fields = [f"{bm}_dram_{op}_gbps" for bm in CROSSCHECK_METHODS for op in ("read", "write")]
+            fields = [f"{bm}_dram_{op}_gbps" for bm in METHODS for op in ("read", "write")]
             writer.writerow(["time_us", *fields])
             for i, t in enumerate(TIMES):
-                values = [format(v.normalize(), "f") for bm in CROSSCHECK_METHODS for v in rates[bm][i]]
+                values = [format(v.normalize(), "f") for bm in METHODS for v in rates[bm][i]]
                 writer.writerow([t, *values])
         _publish(stage, output)
 
