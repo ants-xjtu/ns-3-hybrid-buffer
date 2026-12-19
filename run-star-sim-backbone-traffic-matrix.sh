@@ -11,6 +11,7 @@ TOPOLOGY_YAML="$REPO_ROOT/examples/hybrid-buffer/star-sim-backbone-tests/scenari
 RESULT_BASE="$REPO_ROOT/results/star-sim-backbone/traffic-matrix"
 RUN_ROOT="$RESULT_BASE"
 MATRIX_BASE="$REPO_ROOT/examples/hybrid-buffer/star-sim-backbone-tests/traffic-matrix"
+BUNDLED_MATRIX_DIR="$REPO_ROOT/examples/hybrid-buffer/star-sim-backbone-tests/matrices/brain-201209"
 PRECOMPUTED_MATRIX_DIR=""
 KIND="brain"
 BASELINE_BMS="bbm dt occamy pushout themis themis-sbm-o4-i0p125"
@@ -30,6 +31,7 @@ AGGREGATE_EPOCH_COUNT_EXPLICIT="0"
 EPOCH_SAMPLE_COUNT="1"
 EPOCH_SELECTION_STRATEGIES="random"
 EPOCH_SEED="random"
+XML_SELECTION_EXPLICIT="0"
 EPOCH_SELECTION_FILE=""
 EPOCH_XML_PATHS=()
 RNG_SEED="1"
@@ -88,6 +90,10 @@ usage() {
   cat <<EOF
 usage: $0 [options]
 
+The default BRAIN run reads the September 2012 matrices in $BUNDLED_MATRIX_DIR.
+Use --epoch-xml, --epoch-selection-file or --epoch-seed to build matrices from XML.
+Other networks and nonstandard matrix settings also use XML.
+
 Options:
   --kind KIND               all, brain, geant22, germany17, or germany50. Default: $KIND
   --enable-baseline         Run the BMs listed by --baseline-bm. Default when no other
@@ -103,7 +109,7 @@ Options:
   --loads "PERCENT..."      Space-separated target load percentages. Actual per-port bandwidth is port-rate-gbps × load / 100. Default: "$LOADS"
   --result-base DIR         Root for per-scenario outputs. Default: $RESULT_BASE
   --run-root DIR            Root for per-scenario simulation outputs. Default: $RUN_ROOT
-  --matrix-base DIR         Matrix cache root. Default: $MATRIX_BASE
+  --matrix-base DIR         Cache root for XML conversion. Default: $MATRIX_BASE
   --precomputed-matrix-dir DIR
                             Read the September 2012 BRAIN matrices directly from
                             DIR/50G-<load>%/matrix.txt. Skips XML selection and conversion.
@@ -164,7 +170,7 @@ Options:
   --measure-window-us US    Trace measure window. Default: $MEASURE_WINDOW_US
   --trace-port-count N|auto Number of initial switch ports to trace. Default: $TRACE_PORT_COUNT
   --enable-tracing 0|1      Enable scenario tracing. Default: $ENABLE_TRACING
-  --prepare-only 0|1        Generate missing matrix files without running ns-3. Default: $PREPARE_ONLY
+  --prepare-only 0|1        Validate prepared matrices or convert XML without running ns-3. Default: $PREPARE_ONLY
   --enable-baseline-plot    Render plots for the baseline BM view.
   --enable-ablation-plot    Render plots for the ablation BM view and its six four-BM comparisons.
   --enable-themis-varients-plot
@@ -307,14 +313,17 @@ while [[ $# -gt 0 ]]; do
       ;;
     --epoch-seed)
       EPOCH_SEED="$2"
+      XML_SELECTION_EXPLICIT="1"
       shift 2
       ;;
     --epoch-selection-file)
       EPOCH_SELECTION_FILE="$2"
+      XML_SELECTION_EXPLICIT="1"
       shift 2
       ;;
     --epoch-xml)
       EPOCH_XML_PATHS+=("$2")
+      XML_SELECTION_EXPLICIT="1"
       shift 2
       ;;
     --rng-seed)
@@ -842,6 +851,7 @@ if ! awk -v rate="$PORT_RATE_GBPS" 'BEGIN { exit !(rate > 0) }'; then
 fi
 
 declare -A seen_loads=()
+bundled_loads=1
 for load in $LOADS; do
   if ! awk -v percent="$load" 'BEGIN { exit !(percent > 0 && percent <= 100) }'; then
     echo "--loads values must be percentages in (0, 100]: $load" >&2
@@ -853,6 +863,7 @@ for load in $LOADS; do
     exit 1
   fi
   load_key=$(awk -v percent="$load" 'BEGIN { printf "%.12g", percent }')
+  [[ "$load_key" =~ ^[2-9]0$ ]] || bundled_loads=0
   if [[ -n "${seen_loads[$load_key]+x}" ]]; then
     echo "--loads must not contain duplicate percentages: $load" >&2
     exit 1
@@ -877,14 +888,19 @@ if [[ "${#EPOCH_XML_PATHS[@]}" -gt 0 && "${#kinds_to_run[@]}" -ne 1 ]]; then
   echo "--epoch-xml requires a single --kind" >&2
   exit 1
 fi
+
+matches_bundled_settings() {
+  [[ "$KIND" == brain && "$MATRIX_MODE" == group_weighted && "$GROUP_HASH_MODE" == direct &&
+     "$PORT_COUNT" == 128 && "$PORT_RATE_GBPS" == 50 && "$EPOCH_DURATION_US" == 400 &&
+     "$AGGREGATE_EPOCH_COUNT" == 720 && "$EPOCH_SAMPLE_COUNT" == 1 && "$EPOCHS_PER_OUTPUT" == 1 ]]
+}
+
 if [[ -n "$PRECOMPUTED_MATRIX_DIR" ]]; then
-  if [[ "${#EPOCH_XML_PATHS[@]}" -gt 0 || -n "$EPOCH_SELECTION_FILE" ]]; then
+  if [[ "$XML_SELECTION_EXPLICIT" == 1 ]]; then
     echo "--precomputed-matrix-dir cannot be combined with XML selection options" >&2
     exit 1
   fi
-  if [[ "$KIND" != brain || "$MATRIX_MODE" != group_weighted || "$GROUP_HASH_MODE" != direct ||
-        "$PORT_COUNT" != 128 || "$PORT_RATE_GBPS" != 50 || "$EPOCH_DURATION_US" != 400 ||
-        "$AGGREGATE_EPOCH_COUNT" != 720 || "$EPOCH_SAMPLE_COUNT" != 1 || "$EPOCHS_PER_OUTPUT" != 1 ]]; then
+  if ! matches_bundled_settings; then
     echo "--precomputed-matrix-dir requires the default September 2012 BRAIN matrix settings" >&2
     exit 1
   fi
@@ -892,6 +908,9 @@ if [[ -n "$PRECOMPUTED_MATRIX_DIR" ]]; then
     echo "Raw traffic heatmaps require XML input. Omit --precomputed-matrix-dir." >&2
     exit 1
   fi
+elif matches_bundled_settings && [[ "$bundled_loads" == 1 && "$XML_SELECTION_EXPLICIT" == 0 &&
+      ! ( "$PREPARE_ONLY" == 1 && "$ENABLE_TRAFFIC_ANALYSIS_PLOT" == 1 ) ]]; then
+  PRECOMPUTED_MATRIX_DIR="$BUNDLED_MATRIX_DIR"
 fi
 
 if [[ "$PLOT_ONLY" == "1" && ${#run_bms[@]} -eq 0 ]]; then

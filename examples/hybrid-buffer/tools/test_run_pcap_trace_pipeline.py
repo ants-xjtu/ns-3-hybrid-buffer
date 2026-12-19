@@ -333,7 +333,7 @@ class RunPcapTracePipelineTest(unittest.TestCase):
             self.assertIn("--FlowStartMode=random", cmd)
             self.assertIn("--FlowStartMeanUs=0", cmd)
 
-    def test_parse_args_defaults_use_scenario_local_trace_and_run_roots(self):
+    def test_parse_args_keeps_generated_traces_separate_from_bundled_inputs(self):
         module = load_script_module()
         with mock.patch.object(module.sys, "argv", ["run_pcap_trace_pipeline.py"]):
             args = module.parse_args()
@@ -348,7 +348,9 @@ class RunPcapTracePipelineTest(unittest.TestCase):
             / "pcap-trace"
             / module.TEST_NAME
         )
-        self.assertEqual(args.results_root, expected_trace_root)
+        self.assertEqual(args.results_root, expected_output_root.parent / "generated-traces")
+        with mock.patch.object(module.sys, "argv", ["run_pcap_trace_pipeline.py", "--skip-generate"]):
+            self.assertEqual(module.parse_args().results_root, expected_trace_root)
         self.assertEqual(args.sim_output_root, expected_output_root)
         self.assertEqual(args.bm, list(module.BASELINE_BMS))
         self.assertEqual(args.flow_start_mode, "random")

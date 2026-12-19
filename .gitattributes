@@ -1,2 +1,6 @@
 src/*/bindings/* linguist-generated=true
 
+# Preserve the exact bytes used to fingerprint the two simulator inputs.
+examples/hybrid-buffer/star-sim-backbone-tests/traces/**/trace-*.csv -text whitespace=cr-at-eol
+examples/hybrid-buffer/star-sim-backbone-tests/matrices/**/matrix.txt -text
+

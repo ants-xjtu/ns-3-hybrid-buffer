@@ -52,13 +52,14 @@ OD 快照：节点集合定义矩阵坐标，`source -> target` demand 定义非
 
 ### 2.2 Epoch 选择和时间压缩
 
-标准流程先为一个场景选择 XML 快照，再对所有负载档位转换同一组快照。默认只支持
-随机 epoch 选择，也可以显式指定 XML 或复用选择清单。选择结果在不同 load 和
-buffer-management 算法之间共享，从而保证比较的是同一批 BRAIN 流量形状。
+The default BRAIN run reads one [prepared matrix per load](../../examples/hybrid-buffer/star-sim-backbone-tests/matrices/brain-201209/).
+Each matrix sums the 720 hourly snapshots from September 2012 before mapping
+and scaling the demands to a single 400 µs epoch. Every policy uses the same
+matrix at a given load.
 
-每个选中的 XML 通常转换成一个仿真 epoch。也可以先把若干连续原始快照逐项求和，
-再作为一个合并 epoch 统一缩放。转换文件中的 `epoch_duration_us` 是仿真时间，和
-XML 的小时级 granularity 不等价；标准 runner 默认把一个 epoch 压缩到 1000 us。
+To repeat the offline conversion, specify the first XML snapshot with
+`--epoch-xml`, supply a selection with `--epoch-selection-file`, or use
+`--epoch-seed` for random selection. The runner shares the selection across loads.
 
 ### 2.3 `group_weighted` 的目标
 
@@ -273,9 +274,9 @@ Traffic Matrix 的关键配置可以分成四层：
 | 空间与负载 | port count、port rate、load、`group_weighted` | 决定逻辑矩阵规模、总发送速率和组端口配额 |
 | 映射与启动 | direct 变体（含 source-prefix 变体）/`buckets`、bucket 数、flow-start、ns-3 RNG | 决定组内 OD 如何落到端口以及有限流何时并发 |
 
-标准入口会把矩阵选择、转换参数和缓存配置写在 matrix cache 中，再把同一个 sampled
-matrix 交给不同 BM。`prepare-only` 只完成选择、转换和可视化输入准备，不启动 ns-3；
-正常模式再按 BM × load 展开仿真。
+`--prepare-only 1` validates the bundled matrices without running ns-3.
+In XML mode it prepares a separate `traffic-matrix/` cache, leaving the
+bundled matrices unchanged.
 
 PCAP 的配置也分为四层：
 
@@ -292,10 +293,10 @@ PCAP 的配置也分为四层：
 目标 load 分别缩放成不同子目录；同一 load 的 trace 子目录再由不同容量配置和 BM
 复用。
 
-不要依赖脚本默认值来表达 prefix-ECMP：顶层 runner 默认是 `destination-only + ip`，
-原始 PCAP 转换包装器的默认 destination key 又是 `prefix`。完整实验配置应显式记录
-`source-destination`、`prefix-ecmp`、port count、ECMP width、input bin 和可选的
-hash time slice，并让 packet CSV、宽表与 trace-generation 使用同一组参数。
+The MAWI runner defaults to the [bundled per-port traces](../../examples/hybrid-buffer/star-sim-backbone-tests/traces/)
+with `prefix-ecmp`, eight candidate ports and a 400 µs time slice.
+`--skip-generate 0` writes fresh samples to `<run-root>/generated-traces/`
+unless an explicit `--trace-root` is supplied.
 
 ## 5. 两条 workload 应如何比较
 
@@ -306,8 +307,8 @@ prefix 候选集合制造受控的 egress 聚集。
 
 需要避免三种常见误读：
 
-- BRAIN XML 的一小时 granularity 不等于一小时仿真，也不等于默认 1000 us epoch
-  内维持原始绝对速率；转换会重新缩放总负载。
+- The XML sampling interval describes the source data. The converter scales
+  the offered load independently of the simulation epoch duration.
 - sampled traffic matrix 在当前 backbone runner 中决定有限 UDP 流的总字节数，
   并不是按 epoch 原样切换发送速率。
 - PCAP trace 不是 packet-accurate replay；`prefix-ecmp` 也不是仿真中的多跳 ECMP，

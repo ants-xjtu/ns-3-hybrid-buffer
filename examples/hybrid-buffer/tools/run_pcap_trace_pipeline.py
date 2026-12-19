@@ -23,7 +23,7 @@ REPO_ROOT = Path(__file__).resolve().parents[3]
 TEST_NAME = "star-sim-backbone-trace"
 DEFAULT_RESULT_BASE = REPO_ROOT / "results" / "star-sim-backbone" / "pcap-trace"
 DEFAULT_TRACE_ROOT = REPO_ROOT / "examples" / "hybrid-buffer" / "star-sim-backbone-tests" / "traces"
-DEFAULT_RESULTS_ROOT = DEFAULT_TRACE_ROOT
+DEFAULT_RESULTS_ROOT = DEFAULT_RESULT_BASE / "generated-traces"
 DEFAULT_SIM_OUTPUT_ROOT = DEFAULT_RESULT_BASE / TEST_NAME
 TRACE_BATCH_SCRIPT = REPO_ROOT / "examples/hybrid-buffer/tools/batch_sample_single_node_backbone_segments.py"
 SUMMARY_DATA_SCRIPT = Path(__file__).with_name("process_backbone_summary_data.py")
@@ -550,8 +550,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--results-root",
         type=Path,
-        default=DEFAULT_RESULTS_ROOT,
-        help="Root for generated trace directories",
+        help="Trace directory root. Generation uses results by default and --skip-generate uses bundled traces.",
     )
     parser.add_argument(
         "--sim-output-root",
@@ -739,6 +738,8 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--dry-run", action="store_true", help="Print commands without executing them")
     parser.add_argument("--progress", action="store_true", help="Pass progress through to trace generation")
     args = parser.parse_args()
+    if args.results_root is None:
+        args.results_root = DEFAULT_TRACE_ROOT if args.skip_generate or args.plot_only else DEFAULT_RESULTS_ROOT
     if args.bm is None:
         args.bm = default_bm_set_for_args(args)
     return args

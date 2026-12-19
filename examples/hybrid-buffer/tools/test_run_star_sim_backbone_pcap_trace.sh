@@ -428,6 +428,7 @@ default_log="$TEST_ROOT/default-results/50G-400us-400us-timeslice-400us/prefix-e
 bash "$RUNNER" "${default_args[@]}" >"$TEST_ROOT/default.stdout"
 grep -Fq 'enable_baseline=1 enable_ablation=0 enable_themis_varients=0' "$TEST_ROOT/default.stdout"
 grep -Fq 'bms=bbm,dt,occamy,pushout,themis,themis-sbm-o4-i0p125 parallel=24' "$default_log"
+grep -Fq -- "--results-root  $REPO_ROOT/examples/hybrid-buffer/star-sim-backbone-tests/traces" "$default_log"
 cp "$default_log" "$TEST_ROOT/default-plan.log"
 
 # Supplying all the defaults explicitly must produce the same pipeline command.
@@ -439,6 +440,12 @@ bash "$RUNNER" "${default_args[@]}" \
   --flow-start-mode random --flow-start-mean-us 20 --enable-tracing 1 --pkt-size 996 \
   >"$TEST_ROOT/explicit.stdout"
 diff -u "$TEST_ROOT/default-plan.log" "$default_log"
+
+# New samples must not overwrite the bundled MAWI inputs.
+touch "$TEST_ROOT/input.csv"
+bash "$RUNNER" "${default_args[@]}" --skip-generate 0 --input "$TEST_ROOT/input.csv" \
+  >"$TEST_ROOT/generate.stdout"
+grep -Fq -- "--results-root  $TEST_ROOT/default-results/generated-traces" "$default_log"
 
 bash "$RUNNER" "${default_args[@]}" --enable-ablation --ablation-bm dt-spill --summary-data \
   >"$TEST_ROOT/ablation.stdout"

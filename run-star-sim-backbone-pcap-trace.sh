@@ -9,7 +9,8 @@ PIPELINE_SCRIPT="$REPO_ROOT/examples/hybrid-buffer/tools/run_pcap_trace_pipeline
 TRACE_SCRIPT="$REPO_ROOT/examples/hybrid-buffer/tools/batch_sample_single_node_backbone_segments.py"
 DEFAULT_INPUT=""
 RESULT_BASE="$REPO_ROOT/results/star-sim-backbone/pcap-trace"
-TRACE_ROOT="$REPO_ROOT/examples/hybrid-buffer/star-sim-backbone-tests/traces"
+BUNDLED_TRACE_ROOT="$REPO_ROOT/examples/hybrid-buffer/star-sim-backbone-tests/traces"
+TRACE_ROOT=""
 RUN_ROOT="$RESULT_BASE"
 BINARY_DIR="$REPO_ROOT/build/examples/hybrid-buffer"
 PROGRAM="star-sim-backbone-trace"
@@ -70,13 +71,14 @@ usage() {
   cat <<EOF
 usage: $0 [options]
 
-Generate pcap-trace traces once, then run all selected backbone scenario variants by reusing
-examples/hybrid-buffer/tools/run_pcap_trace_pipeline.py underneath.
+Run the selected backbone scenarios using the bundled MAWI traces by default.
 
 Options:
   --input FILE              Wide backbone CSV input. Only used when --skip-generate=0.
   --result-base DIR         Base root; destination subdirectory is appended to each config directory. Default: $RESULT_BASE
-  --trace-root DIR          Base for <link-feature>/<variant>/<load%> traces. Default: $TRACE_ROOT
+  --trace-root DIR          Base for <link-feature>/<variant>/<load%> traces.
+                            Replay defaults to $BUNDLED_TRACE_ROOT
+                            Generation defaults to <run-root>/generated-traces.
   --run-root DIR            Simulation root; config directories are created directly beneath it. Default: $RESULT_BASE
   --binary-dir DIR          Directory containing built scenario binaries. Default: $BINARY_DIR
   --topology-yaml FILE       Topology YAML passed to the scenario. Default: $TOPOLOGY_YAML
@@ -599,6 +601,8 @@ if [[ "$FLOW_START_MODE" == "load-aware" || "$FLOW_START_MODE" == "load-aware-in
 fi
 
 if [[ "$SKIP_GENERATE" == "0" ]]; then
+  # Keep newly sampled traces separate from the checked-in inputs.
+  TRACE_ROOT=${TRACE_ROOT:-"$RUN_ROOT/generated-traces"}
   if [[ -z "$INPUT" && -z "$PACKET_INPUT" ]]; then
     echo "--input or --packet-input is required when --skip-generate=0" >&2
     exit 1
@@ -612,7 +616,8 @@ if [[ "$SKIP_GENERATE" == "0" ]]; then
     exit 1
   fi
 else
-  if [[ -n "${TRACE_ROOT:-}" && ! -d "$TRACE_ROOT" && "$DRY_RUN" != "1" &&
+  TRACE_ROOT=${TRACE_ROOT:-"$BUNDLED_TRACE_ROOT"}
+  if [[ ! -d "$TRACE_ROOT" && "$DRY_RUN" != "1" &&
         "$PLOT_ONLY" != "1" ]]; then
     echo "trace root does not exist: $TRACE_ROOT" >&2
     echo "pass --trace-root or rerun with --skip-generate 0 --input /path/to/backbone.csv" >&2

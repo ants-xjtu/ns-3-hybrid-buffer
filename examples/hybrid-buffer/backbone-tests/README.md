@@ -1,5 +1,28 @@
 # Backbone UDP Traffic Matrix
 
+## Run the bundled workloads
+
+After configuring ns-3 with examples enabled, run either command from the ns-3
+repository root. Each command runs DT at 20% load using the checked-in inputs.
+
+```bash
+./run-star-sim-backbone-pcap-trace.sh --baseline-bm dt --start-load-percent 20 --end-load-percent 20
+./run-star-sim-backbone-traffic-matrix.sh --baseline-bm dt --loads 20
+```
+
+Both runners support eight loads from 20% to 90% in steps of 10 percentage points.
+They share a 128-port, 50 Gbps topology and a 400 µs traffic window.
+
+- [MAWI traces](../star-sim-backbone-tests/traces/) contain one CSV per source port
+  at each load. Use `--trace-root DIR` to replay a different trace tree.
+  With `--skip-generate 0`, new traces go to `<run-root>/generated-traces/` unless
+  you supply a trace root.
+- [SNDlib matrices](../star-sim-backbone-tests/matrices/brain-201209/) contain one
+  `50G-<load>%/matrix.txt` per load. Each combines the 720 hourly BRAIN demand
+  matrices from September 2012. Use `--precomputed-matrix-dir DIR` to supply
+  another prepared directory or `--epoch-xml PATH` to rebuild from XML.
+  Conversion writes to the separate `star-sim-backbone-tests/traffic-matrix/` cache.
+
 ## What This Adds
 
 This directory contains a file-driven backbone traffic-matrix workflow for single-switch UDP experiments.
@@ -225,14 +248,15 @@ other destinations.
 `--uniform-mix` defaults to `0`, which preserves the raw demand proportions. Use
 `--uniform-mix 0.5` for an equal blend of raw demand proportions and uniform traffic.
 
-For a prefix-aware synthetic star matrix, use `group_weighted`. It aggregates the raw OD matrix
+To rebuild the September 2012 BRAIN matrices, place the 720 hourly XML files in
+the directory below. The `group_weighted` mode aggregates the raw OD matrix
 by the alphabetic node-name prefix, assigns independent logical ports to each prefix group, and
 hashes raw OD flows onto the source and destination groups' logical ports:
 
 ```bash
-./run-star-sim-backbone-traffic-matrix.sh --kind brain \
-  --topology-yaml examples/hybrid-buffer/star-sim-backbone-tests/scenarios/topologyBackBoneStar128x50G.yaml \
-  --enable-baseline --port-count 128 --matrix-mode group_weighted
+brain=examples/hybrid-buffer/sndlib/directed-brain-1hour-over-375day
+./run-star-sim-backbone-traffic-matrix.sh --kind brain --prepare-only 1 \
+  --epoch-xml "$brain/demandMatrix_1min_20120901-0000_brain.xml"
 ```
 
 Group-to-group and group-internal totals are preserved, every source port remains at or below its
