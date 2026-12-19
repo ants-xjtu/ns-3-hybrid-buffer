@@ -10,21 +10,22 @@ TOPOLOGY_YAML="$REPO_ROOT/examples/hybrid-buffer/star-sim-backbone-tests/scenari
 RESULT_BASE="$REPO_ROOT/results/star-sim-backbone/traffic-matrix"
 RUN_ROOT="$RESULT_BASE"
 MATRIX_BASE="$REPO_ROOT/examples/hybrid-buffer/star-sim-backbone-tests/traffic-matrix"
-KIND="all"
+KIND="brain"
 BASELINE_BMS="bbm dt occamy pushout themis themis-sbm-o4-i0p125"
 ABLATION_BMS="dt dt-spill dt-bandwidth-aware dt-proactive bbm bbm-reactive bbm-pushout bbm-bandwidth-agnostic"
 THEMIS_VARIENTS_BMS="themis themis-sbm-o16-i1 themis-sbm-o16-i0p5 themis-sbm-o16-i0p25 themis-sbm-o16-i0p125 themis-sbm-o8-i1 themis-sbm-o8-i0p5 themis-sbm-o8-i0p25 themis-sbm-o8-i0p125 themis-sbm-o4-i1 themis-sbm-o4-i0p5 themis-sbm-o4-i0p25 themis-sbm-o4-i0p125 themis-sbm-o2-i1 themis-sbm-o2-i0p5 themis-sbm-o2-i0p25 themis-sbm-o2-i0p125"
 ACTIVE_RUN_GROUP="unified"
 TEST_BMS=""
 BM_PROFILES="dt-sram=dt-2,dt=dt-2,bbm=dt-2,bbm-reactive=dt-2,bbm-pushout=dt-2,bbm-bandwidth-agnostic=dt-2,occamy=dt-8,pushout=dt-2,dt-spill=dt-2,dt-bandwidth-aware=dt-2,dt-proactive=dt-2,themis=dt-2,themis-sbm-o16-i1=dt-2,themis-sbm-o16-i0p5=dt-2,themis-sbm-o16-i0p25=dt-2,themis-sbm-o16-i0p125=dt-2,themis-sbm-o8-i1=dt-2,themis-sbm-o8-i0p5=dt-2,themis-sbm-o8-i0p25=dt-2,themis-sbm-o8-i0p125=dt-2,themis-sbm-o4-i1=dt-2,themis-sbm-o4-i0p5=dt-2,themis-sbm-o4-i0p25=dt-2,themis-sbm-o4-i0p125=dt-2,themis-sbm-o2-i1=dt-2,themis-sbm-o2-i0p5=dt-2,themis-sbm-o2-i0p25=dt-2,themis-sbm-o2-i0p125=dt-2"
-LOADS="30 40 50 60 70 80 90"
-PORT_RATE_GBPS="100"
-PORT_COUNT="0"
-EPOCH_DURATION_US="1000"
+LOADS="20 30 40 50 60 70 80 90"
+PORT_RATE_GBPS="50"
+PORT_COUNT="128"
+EPOCH_DURATION_US="400"
 EPOCHS_PER_OUTPUT="1"
-AGGREGATE_EPOCHS="0"
-AGGREGATE_EPOCH_COUNT="1"
-EPOCH_SAMPLE_COUNT="10"
+AGGREGATE_EPOCHS="auto"
+AGGREGATE_EPOCH_COUNT="720"
+AGGREGATE_EPOCH_COUNT_EXPLICIT="0"
+EPOCH_SAMPLE_COUNT="1"
 EPOCH_SELECTION_STRATEGIES="random"
 EPOCH_SEED="random"
 EPOCH_SELECTION_FILE=""
@@ -32,8 +33,10 @@ EPOCH_XML_PATHS=()
 RNG_SEED="1"
 RNG_RUN="1"
 FLOW_START_MODE="random"
-FLOW_START_MEAN_US="auto"
-MATRIX_MODE="oversubscribed_dst"
+FLOW_START_MEAN_US="20"
+FLOW_START_MEAN_EXPLICIT="0"
+MATRIX_MODE="group_weighted"
+MATRIX_MODE_EXPLICIT="0"
 ZIPF_ALPHA="0.8"
 GROUP_HASH_MODE="direct"
 GROUP_HASH_BUCKETS="256"
@@ -63,10 +66,10 @@ ENABLE_BASELINE_PLOT="0"
 ENABLE_ABLATION_PLOT="0"
 ENABLE_THEMIS_VARIENTS_PLOT="0"
 ENABLE_TRAFFIC_ANALYSIS_PLOT="0"
-NO_SUMMARY_DATA="0"
+NO_SUMMARY_DATA="auto"
 PLOT_ONLY="0"
 FORCE_RERUN="0"
-PARALLEL="2"
+PARALLEL="16"
 MATRIX_PREPARE_PARALLEL="2"
 SUMMARY_PARALLEL="2"
 PLOT_PARALLEL="2"
@@ -85,7 +88,8 @@ usage: $0 [options]
 
 Options:
   --kind KIND               all, brain, geant22, germany17, or germany50. Default: $KIND
-  --enable-baseline         Run the BMs listed by --baseline-bm.
+  --enable-baseline         Run the BMs listed by --baseline-bm. Default when no other
+                            simulation group is selected.
   --enable-ablation         Run the BMs listed by --ablation-bm.
   --enable-themis-varients  Run the BMs listed by --themis-varients-bm.
   --baseline-bm "BM..."      BMs for the baseline run. Default: "$BASELINE_BMS"
@@ -104,8 +108,11 @@ Options:
   --reduction-method MODE   drop-coldest removes the lowest-heat nodes; aggregate preserves the legacy communication-aware merge. Default: $REDUCTION_METHOD
   --epoch-duration-us US    Matrix epoch duration. Default: $EPOCH_DURATION_US
   --epochs-per-output N     XML epochs per converted matrix file. Default: $EPOCHS_PER_OUTPUT
-  --aggregate-epochs        Sum consecutive raw OD demands and rescale each merged epoch. Disabled by default.
-  --aggregate-epoch-count N Number of raw epochs summed per output matrix; requires --aggregate-epochs. Default: $AGGREGATE_EPOCH_COUNT
+  --aggregate-epochs        Sum consecutive raw OD demands and rescale each merged epoch.
+                            Enabled by default for --kind brain only.
+  --no-aggregate-epochs     Use one raw XML per epoch without aggregation.
+  --aggregate-epoch-count N Raw epochs per output matrix. A count above 1 enables aggregation.
+                            Default when aggregating: $AGGREGATE_EPOCH_COUNT
   --epoch-sample-count N    Number of random epoch samples per kind/strategy. With --aggregate-epochs,
                             each sample is built from a contiguous aggregate-epoch-count XML window. Default: $EPOCH_SAMPLE_COUNT
   --epoch-selection-strategy "NAME..."
@@ -113,10 +120,14 @@ Options:
   --epoch-seed N|random     Deterministic epoch-selection seed, or random for a new selection each run. Default: $EPOCH_SEED
   --epoch-selection-file FILE
                             Reuse newline-delimited XML paths instead of sampling; relative paths resolve from the script invocation directory. FILE may contain {kind}; with --kind all, use {kind} or a directory containing <kind>.txt.
-  --epoch-xml PATH          Add one XML epoch directly. Repeatable; relative paths resolve from the script invocation directory. With --aggregate-epochs, each PATH is a contiguous-window start. Cannot be combined with --epoch-selection-file or --kind all.
+  --epoch-xml PATH          Select an XML epoch or the start of a contiguous window when
+                            aggregating. Repeatable. Relative paths resolve from the invocation
+                            directory. Cannot be combined with --epoch-selection-file or --kind all.
   --rng-seed N              ns-3 global RNG seed. Default: $RNG_SEED
   --rng-run N               ns-3 global RNG run/substream. Default: $RNG_RUN
-  --flow-start-mean-us US   Random-mode exponential mean or load-aware total idle budget in microseconds, or auto. Incast requires auto and passes 0 internally. Default: $FLOW_START_MEAN_US
+  --flow-start-mean-us US   Random-mode exponential offset mean in microseconds, or auto.
+                            Default: $FLOW_START_MEAN_US in random mode, auto in other modes.
+                            Both load-aware modes require auto.
   --flow-start-mode MODE    Flow start mode: random, load-aware, load-aware-incast, or zero.
                             load-aware uses sampled matrix duration times the idle fraction as the
                             total idle budget; load-aware-incast derives a safe-window mean, gives
@@ -124,6 +135,7 @@ Options:
                             0 internally. Default: $FLOW_START_MODE
   --matrix-mode MODE        feasible, oversubscribed_dst, balanced_incast, demand_weighted,
                             demand_fitted, zipf_incast, or group_weighted. Default: $MATRIX_MODE
+                            for --kind brain, oversubscribed_dst for other kinds including all.
   --zipf-alpha A           Zipf alpha for zipf_incast. Default: $ZIPF_ALPHA
   --group-hash-mode MODE    direct, direct-no-source-prefix, direct-source-prefix, or buckets.
                             The direct variants process each epoch's raw ODs from small to large
@@ -155,7 +167,8 @@ Options:
   --enable-traffic-analysis-plot
                             Render flow-size CDF, traffic heatmap, and hotspot plots once under
                             plots/traffic-analysis.
-  --no-summary-data         Skip the default summary CSV generation.
+  --summary-data            Generate summary CSVs. Enabled by default when plotting new runs.
+  --no-summary-data         Skip summary CSV generation (default for simulation without plots).
   --plot-only               Re-render requested plots from existing summary CSVs only.
   --force-rerun             Replace existing BM/load data instead of reusing a completed case.
   --parallel N              Maximum concurrent ns-3 cases for the current kind across loads,
@@ -249,8 +262,13 @@ while [[ $# -gt 0 ]]; do
       AGGREGATE_EPOCHS="1"
       shift
       ;;
+    --no-aggregate-epochs)
+      AGGREGATE_EPOCHS="0"
+      shift
+      ;;
     --aggregate-epoch-count)
       AGGREGATE_EPOCH_COUNT="$2"
+      AGGREGATE_EPOCH_COUNT_EXPLICIT="1"
       shift 2
       ;;
     --epoch-sample-count)
@@ -287,10 +305,12 @@ while [[ $# -gt 0 ]]; do
       ;;
     --flow-start-mean-us)
       FLOW_START_MEAN_US="$2"
+      FLOW_START_MEAN_EXPLICIT="1"
       shift 2
       ;;
     --matrix-mode)
       MATRIX_MODE="$2"
+      MATRIX_MODE_EXPLICIT="1"
       shift 2
       ;;
     --zipf-alpha)
@@ -365,6 +385,10 @@ while [[ $# -gt 0 ]]; do
       ;;
     --enable-traffic-analysis-plot)
       ENABLE_TRAFFIC_ANALYSIS_PLOT="1"
+      shift
+      ;;
+    --summary-data)
+      NO_SUMMARY_DATA="0"
       shift
       ;;
     --no-summary-data)
@@ -519,6 +543,10 @@ if [[ ${#baseline_bms[@]} -eq 0 || ${#ablation_bms[@]} -eq 0 ||
   exit 1
 fi
 
+if [[ "$PLOT_ONLY" == "0" && "$ENABLE_ABLATION" == "0" && "$ENABLE_THEMIS_VARIENTS" == "0" ]]; then
+  ENABLE_BASELINE="1"
+fi
+
 run_bms=()
 if [[ "$ENABLE_BASELINE" == "1" ]]; then
   for bm in "${baseline_bms[@]}"; do append_unique_bm run_bms "$bm"; done
@@ -539,6 +567,13 @@ if [[ "$ENABLE_ABLATION_PLOT" == "1" ]]; then
 fi
 if [[ "$ENABLE_THEMIS_VARIENTS_PLOT" == "1" ]]; then
   for bm in "${themis_varients_bms[@]}"; do append_unique_bm plot_bms "$bm"; done
+fi
+
+if [[ "$NO_SUMMARY_DATA" == "auto" ]]; then
+  NO_SUMMARY_DATA="1"
+  if [[ "$PLOT_ONLY" == "0" && ( ${#plot_bms[@]} -gt 0 || "$ENABLE_TRAFFIC_ANALYSIS_PLOT" == "1" ) ]]; then
+    NO_SUMMARY_DATA="0"
+  fi
 fi
 
 case "$ENABLE_TRACING" in
@@ -606,17 +641,21 @@ if ! [[ "$EPOCHS_PER_OUTPUT" =~ ^[0-9]+$ ]] || [[ "$EPOCHS_PER_OUTPUT" -lt 1 ]];
   exit 1
 fi
 
-case "$AGGREGATE_EPOCHS" in
-  0|1) ;;
-  *)
-    echo "--aggregate-epochs is a flag and cannot take a value" >&2
-    exit 1
-    ;;
-esac
-
 if ! [[ "$AGGREGATE_EPOCH_COUNT" =~ ^[0-9]+$ ]] || [[ "$AGGREGATE_EPOCH_COUNT" -lt 1 ]]; then
   echo "--aggregate-epoch-count must be a positive integer" >&2
   exit 1
+fi
+
+# The 30-day BRAIN window exceeds the length of the one-day Germany traces.
+if [[ "$AGGREGATE_EPOCHS" == "auto" ]]; then
+  AGGREGATE_EPOCHS="0"
+  if [[ "$AGGREGATE_EPOCH_COUNT" -gt 1 &&
+        ( "$KIND" == "brain" || "$AGGREGATE_EPOCH_COUNT_EXPLICIT" == "1" ) ]]; then
+    AGGREGATE_EPOCHS="1"
+  fi
+fi
+if [[ "$AGGREGATE_EPOCHS" == "0" && "$AGGREGATE_EPOCH_COUNT_EXPLICIT" == "0" ]]; then
+  AGGREGATE_EPOCH_COUNT="1"
 fi
 
 if [[ "$AGGREGATE_EPOCHS" == "1" && "$AGGREGATE_EPOCH_COUNT" -lt 2 ]]; then
@@ -625,7 +664,7 @@ if [[ "$AGGREGATE_EPOCHS" == "1" && "$AGGREGATE_EPOCH_COUNT" -lt 2 ]]; then
 fi
 
 if [[ "$AGGREGATE_EPOCHS" == "0" && "$AGGREGATE_EPOCH_COUNT" -ne 1 ]]; then
-  echo "--aggregate-epoch-count requires --aggregate-epochs" >&2
+  echo "--aggregate-epoch-count must be 1 with --no-aggregate-epochs" >&2
   exit 1
 fi
 
@@ -657,6 +696,9 @@ case "$FLOW_START_MODE" in
     ;;
 esac
 
+if [[ "$FLOW_START_MODE" != "random" && "$FLOW_START_MEAN_EXPLICIT" == "0" ]]; then
+  FLOW_START_MEAN_US="auto"
+fi
 FLOW_START_MEAN_US_VALUE="0"
 if [[ "$FLOW_START_MEAN_US" != "auto" ]]; then
   if ! [[ "$FLOW_START_MEAN_US" =~ ^([0-9]+([.][0-9]*)?|[.][0-9]+)([eE][-+]?[0-9]+)?$ ]] ||
@@ -703,6 +745,10 @@ if ! [[ "$PORT_COUNT" =~ ^[0-9]+$ ]]; then
   exit 1
 fi
 
+# Only BRAIN has the numbered host IDs required by group_weighted.
+if [[ "$KIND" != "brain" && "$MATRIX_MODE_EXPLICIT" == "0" ]]; then
+  MATRIX_MODE="oversubscribed_dst"
+fi
 case "$MATRIX_MODE" in
   feasible|oversubscribed_dst|balanced_incast|demand_weighted|demand_fitted|zipf_incast|group_weighted)
     ;;
@@ -809,11 +855,7 @@ if [[ "$PLOT_ONLY" == "1" && ${#run_bms[@]} -eq 0 ]]; then
   fi
 fi
 if [[ ${#run_bms[@]} -eq 0 ]]; then
-  if [[ "$PLOT_ONLY" == "1" ]]; then
-    echo "--plot-only requires at least one --enable-*-plot option" >&2
-  else
-    echo "at least one of --enable-baseline, --enable-ablation, or --enable-themis-varients is required" >&2
-  fi
+  echo "--plot-only requires at least one --enable-*-plot option" >&2
   exit 1
 fi
 
