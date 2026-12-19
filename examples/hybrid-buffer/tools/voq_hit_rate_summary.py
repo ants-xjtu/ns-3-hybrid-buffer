@@ -144,6 +144,19 @@ def _rate(sram: int, dram: int, bm: str) -> tuple[float, str]:
     return (sram / total, "ok") if total else (math.nan, "no_dequeues")
 
 
+def worst_port_sram_hit_rate(rows: Iterable[dict[str, Any]], bm: str) -> float:
+    """Combine final VOQ counters across priorities and epochs before taking the minimum."""
+    totals: dict[int, list[int]] = {}
+    for row in rows:
+        if row["port"] < 0 or row["hit_rate_status"] not in ("ok", "no_dequeues"):
+            return math.nan
+        counters = totals.setdefault(row["port"], [0, 0])
+        counters[0] += row[SRAM]
+        counters[1] += row[DRAM]
+    return min((_rate(sram, dram, bm)[0] for sram, dram in totals.values() if sram or dram),
+               default=math.nan)
+
+
 def read_voq_hit_rates(
     run_dir: Path, test_name: str | None, bm: str
 ) -> list[dict[str, Any]]:

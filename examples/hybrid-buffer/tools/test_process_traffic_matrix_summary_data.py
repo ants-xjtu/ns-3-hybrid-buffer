@@ -266,6 +266,7 @@ class TrafficMatrixSummaryDataTest(unittest.TestCase):
                 rows = list(csv.DictReader(handle))
             self.assertEqual(rows[0]["status"], "OK")
             self.assertEqual(rows[0]["hit_rate_status"], "missing")
+            self.assertTrue(math.isnan(float(rows[0]["worst_port_sram_hit_rate"])))
             self.assertEqual(rows[0]["sram_unique_dequeue_pkts"], "")
             with (load_dir / "flow-size-cdf.csv").open(newline="", encoding="ascii") as handle:
                 self.assertEqual(list(csv.DictReader(handle)), [])
@@ -323,6 +324,7 @@ class TrafficMatrixSummaryDataTest(unittest.TestCase):
             self.assertEqual(int(summary["sram_unique_dequeue_pkts"]), 140)
             self.assertEqual(int(summary["dram_unique_dequeue_pkts"]), 30)
             self.assertAlmostEqual(float(summary["sram_hit_rate"]), 1.0 - 30.0 / 140.0)
+            self.assertEqual(float(summary["worst_port_sram_hit_rate"]), 0.75)
             self.assertEqual(summary["hit_rate_status"], "ok")
             with (load_dir / "buffer-usage-timeseries.csv").open(
                 newline="", encoding="ascii"
@@ -379,6 +381,9 @@ class TrafficMatrixSummaryDataTest(unittest.TestCase):
             self.assertEqual(int(summary["dram_unique_dequeue_pkts"]), 1)
             self.assertEqual(int(summary["observed_voq_count"]), 1)
             self.assertAlmostEqual(float(summary["sram_hit_rate"]), 100.0 / 101.0)
+            self.assertAlmostEqual(float(summary["worst_port_sram_hit_rate"]), 100.0 / 101.0)
+            with (output / "across-load/bm-summary.csv").open(newline="", encoding="ascii") as handle:
+                self.assertEqual(list(csv.DictReader(handle)), [summary])
             with (load_dir / "epoch-summary.csv").open(newline="", encoding="ascii") as handle:
                 epochs = list(csv.DictReader(handle))
             self.assertEqual([row["epoch_label"] for row in epochs], ["part-001", "part-002"])
@@ -434,6 +439,7 @@ class TrafficMatrixSummaryDataTest(unittest.TestCase):
                 summary = list(csv.DictReader(handle))[0]
             self.assertEqual(summary["hit_rate_status"], "missing_columns")
             self.assertTrue(math.isnan(float(summary["sram_hit_rate"])))
+            self.assertTrue(math.isnan(float(summary["worst_port_sram_hit_rate"])))
 
     def test_raw_matrix_is_added_when_selected_xml_maps_one_to_one(self):
         module = load_module()

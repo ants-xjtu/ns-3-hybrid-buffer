@@ -33,6 +33,7 @@ from voq_hit_rate_summary import (  # noqa: E402
     VOQ_FIELDS as HIT_RATE_VOQ_FIELDS,
     read_voq_hit_rates,
     summarize_hit_rates,
+    worst_port_sram_hit_rate,
 )
 
 
@@ -40,7 +41,7 @@ LOGGER = logging.getLogger("backbone_summary_data")
 DEFAULT_PARALLEL = 2
 FLOW_CSV_NAME = "generated-traffic-flows.csv"
 
-SUMMARY_FIELDS = (
+EPOCH_FIELDS = (
     "bm",
     "run_name",
     "load",
@@ -75,7 +76,7 @@ SUMMARY_FIELDS = (
     "peak_wcache_bytes",
     *HIT_RATE_SUMMARY_FIELDS,
 )
-EPOCH_FIELDS = SUMMARY_FIELDS
+SUMMARY_FIELDS = (*EPOCH_FIELDS, "worst_port_sram_hit_rate")
 USAGE_FIELDS = ("bm", "usage_key", "time", "value")
 VOQ_FIELDS = ("bm", "time", "congested_voq_count")
 VOQ_HIT_RATE_FIELDS = ("bm", "run_name", "epoch_label", *HIT_RATE_VOQ_FIELDS)
@@ -680,6 +681,10 @@ def _aggregate_hit_rates(task: RunTask, run_results: list[RunResult]) -> dict[st
         # partial epoch set as a complete 100% (or otherwise valid) result.
         summary["sram_hit_rate"] = math.nan
         summary["hit_rate_status"] = "missing_columns"
+    summary["worst_port_sram_hit_rate"] = (
+        worst_port_sram_hit_rate(all_rows, task.bm)
+        if summary["hit_rate_status"] == "ok" else math.nan
+    )
     return summary
 
 

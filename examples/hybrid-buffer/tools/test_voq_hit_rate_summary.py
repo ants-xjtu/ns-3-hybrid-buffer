@@ -11,6 +11,7 @@ from voq_hit_rate_summary import (
     read_port_hit_summary,
     read_voq_hit_rates,
     summarize_hit_rates,
+    worst_port_sram_hit_rate,
 )
 
 
@@ -77,6 +78,23 @@ class VoqHitRateSummaryTest(unittest.TestCase):
     def test_same_timestamp_last_event_wins(self):
         self.write([self.row(10, 1), self.row(20, 1)])
         self.assertEqual(read_voq_hit_rates(self.root, None, "themis")[0][SRAM], 20)
+
+    def test_worst_port_combines_priorities_and_epochs_and_omits_idle_ports(self):
+        bm = "themis-sbm-o8-i0p25"
+        self.write([self.row(100, 20), {**self.row(50, 25), "priority": 6},
+                    self.row(0, 0, port=1), self.row(100, 10, port=2)])
+        first = read_voq_hit_rates(self.root, "test", bm)
+        self.write([self.row(25, 5)])
+        second = read_voq_hit_rates(self.root, "test", bm)
+        self.assertEqual(worst_port_sram_hit_rate(first + second, bm), 1 - 50 / 175)
+
+    def test_worst_port_requires_complete_active_counters(self):
+        for counters in ([self.row(0, 0)], [self.row(100, 20, buffered=1)],
+                         [self.row(100, 0), self.row(1, 2, port=1)]):
+            with self.subTest(counters=counters):
+                self.write(counters)
+                rows = read_voq_hit_rates(self.root, "test", "themis")
+                self.assertTrue(math.isnan(worst_port_sram_hit_rate(rows, "themis")))
 
     def test_unsplit_preferred_over_split_and_split_only_fallback(self):
         self.write([self.row(100, 20)])

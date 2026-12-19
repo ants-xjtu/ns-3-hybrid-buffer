@@ -531,6 +531,12 @@ this layout:
   logs/summary/*.log
 ```
 
+Each `bm-summary.csv` reports `worst_port_sram_hit_rate` as a fraction from 0 to 1.
+For each policy and load, the postprocessor sums final dequeue counters by
+output port across priorities and sampled epochs. It uses the policy's SRAM
+hit-rate formula and takes the minimum over active ports. If the counters
+are incomplete or no port is active, the value is `NaN`.
+
 The runner-facing name for the portwise Themis SBM variant includes both DT
 thresholds: `themis-sbm-o<swap-out-alpha>-i<swap-in-alpha>`. Decimal points use
 `p` so the value is safe in directory names; for example, the default portwise

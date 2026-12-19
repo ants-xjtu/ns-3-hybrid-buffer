@@ -4,6 +4,7 @@ import contextlib
 import csv
 import importlib.util
 import io
+import math
 import tempfile
 import sys
 import unittest
@@ -231,8 +232,11 @@ class PcapTraceSummaryDataTest(unittest.TestCase):
             self.assertEqual(summary[0]["sram_unique_dequeue_pkts"], "100")
             self.assertEqual(summary[0]["dram_unique_dequeue_pkts"], "2")
             self.assertEqual(summary[0]["sram_hit_rate"], "0.98")
+            self.assertEqual(summary[0]["worst_port_sram_hit_rate"], "0.8")
             self.assertEqual(summary[0]["hit_rate_status"], "ok")
             self.assertEqual(summary[0]["observed_voq_count"], "2")
+            with (output / "across-load/bm-summary.csv").open(newline="", encoding="ascii") as handle:
+                self.assertEqual(list(csv.DictReader(handle)), summary)
 
             with (output / "by-load" / "20%" / "voq-hit-rate-summary.csv").open(
                 newline="", encoding="ascii"
@@ -318,6 +322,7 @@ class PcapTraceSummaryDataTest(unittest.TestCase):
             self.assertEqual(old_summary["sram_unique_dequeue_pkts"], "2")
             self.assertEqual(old_summary["dram_unique_dequeue_pkts"], "1")
             self.assertEqual(old_summary["sram_hit_rate"], "0.6666666666666666")
+            self.assertEqual(old_summary["worst_port_sram_hit_rate"], old_summary["sram_hit_rate"])
             self.assertEqual(old_summary["hit_rate_status"], "ok")
 
             with (output / "by-load" / "40%" / "bm-summary.csv").open(
@@ -327,6 +332,7 @@ class PcapTraceSummaryDataTest(unittest.TestCase):
             self.assertEqual(missing_summary["sram_unique_dequeue_pkts"], "")
             self.assertEqual(missing_summary["dram_unique_dequeue_pkts"], "")
             self.assertEqual(missing_summary["hit_rate_status"], "missing_columns")
+            self.assertTrue(math.isnan(float(missing_summary["worst_port_sram_hit_rate"])))
             self.assertTrue((output / "by-load" / "40%" / "voq-hit-rate-summary.csv").is_file())
 
     def test_unified_layout_writes_by_load_and_across_load_summary(self):
