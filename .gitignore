@@ -263,12 +263,5 @@ AGENTS.md
 results/
 
 examples/hybrid-buffer/star-sim-backbone-tests/traffic-matrix/
+examples/hybrid-buffer/star-sim-backbone-tests/traces/
 examples/hybrid-buffer/sndlib
-
-# Keep only the prepared backbone inputs. Ignore other traces and conversion outputs.
-examples/hybrid-buffer/star-sim-backbone-tests/traces/**
-!examples/hybrid-buffer/star-sim-backbone-tests/traces/**/
-!examples/hybrid-buffer/star-sim-backbone-tests/traces/50G-400us-400us/prefix-ecmp-8way-timeslice-400us/[2-9]0%/trace-*.csv
-examples/hybrid-buffer/star-sim-backbone-tests/matrices/**
-!examples/hybrid-buffer/star-sim-backbone-tests/matrices/**/
-!examples/hybrid-buffer/star-sim-backbone-tests/matrices/brain-201209/50G-[2-9]0%/matrix.txt

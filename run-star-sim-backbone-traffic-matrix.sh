@@ -11,8 +11,6 @@ TOPOLOGY_YAML="$REPO_ROOT/examples/hybrid-buffer/star-sim-backbone-tests/scenari
 RESULT_BASE="$REPO_ROOT/results/star-sim-backbone/traffic-matrix"
 RUN_ROOT="$RESULT_BASE"
 MATRIX_BASE="$REPO_ROOT/examples/hybrid-buffer/star-sim-backbone-tests/traffic-matrix"
-BUNDLED_MATRIX_DIR="$REPO_ROOT/examples/hybrid-buffer/star-sim-backbone-tests/matrices/brain-201209"
-PRECOMPUTED_MATRIX_DIR=""
 KIND="brain"
 BASELINE_BMS="bbm dt occamy pushout themis themis-sbm-o4-i0p125"
 ABLATION_BMS="dt dt-spill dt-bandwidth-aware dt-proactive bbm bbm-reactive bbm-pushout bbm-bandwidth-agnostic"
@@ -31,7 +29,6 @@ AGGREGATE_EPOCH_COUNT_EXPLICIT="0"
 EPOCH_SAMPLE_COUNT="1"
 EPOCH_SELECTION_STRATEGIES="random"
 EPOCH_SEED="random"
-XML_SELECTION_EXPLICIT="0"
 EPOCH_SELECTION_FILE=""
 EPOCH_XML_PATHS=()
 RNG_SEED="1"
@@ -90,10 +87,6 @@ usage() {
   cat <<EOF
 usage: $0 [options]
 
-The default BRAIN run reads the September 2012 matrices in $BUNDLED_MATRIX_DIR.
-Use --epoch-xml, --epoch-selection-file or --epoch-seed to build matrices from XML.
-Other networks and nonstandard matrix settings also use XML.
-
 Options:
   --kind KIND               all, brain, geant22, germany17, or germany50. Default: $KIND
   --enable-baseline         Run the BMs listed by --baseline-bm. Default when no other
@@ -109,10 +102,7 @@ Options:
   --loads "PERCENT..."      Space-separated target load percentages. Actual per-port bandwidth is port-rate-gbps × load / 100. Default: "$LOADS"
   --result-base DIR         Root for per-scenario outputs. Default: $RESULT_BASE
   --run-root DIR            Root for per-scenario simulation outputs. Default: $RUN_ROOT
-  --matrix-base DIR         Cache root for XML conversion. Default: $MATRIX_BASE
-  --precomputed-matrix-dir DIR
-                            Read the September 2012 BRAIN matrices directly from
-                            DIR/50G-<load>%/matrix.txt. Skips XML selection and conversion.
+  --matrix-base DIR         Matrix cache root. Default: $MATRIX_BASE
   --topology-yaml FILE      Topology YAML passed to every selected scenario. Default: $TOPOLOGY_YAML
   --port-rate-gbps RATE     Matrix port rate. Default: $PORT_RATE_GBPS
   --port-count N            Target logical-port count. Smaller values use --reduction-method; larger values split hot nodes. 0 keeps all original ports. Default: $PORT_COUNT
@@ -170,7 +160,7 @@ Options:
   --measure-window-us US    Trace measure window. Default: $MEASURE_WINDOW_US
   --trace-port-count N|auto Number of initial switch ports to trace. Default: $TRACE_PORT_COUNT
   --enable-tracing 0|1      Enable scenario tracing. Default: $ENABLE_TRACING
-  --prepare-only 0|1        Validate prepared matrices or convert XML without running ns-3. Default: $PREPARE_ONLY
+  --prepare-only 0|1        Generate missing matrix files without running ns-3. Default: $PREPARE_ONLY
   --enable-baseline-plot    Render plots for the baseline BM view.
   --enable-ablation-plot    Render plots for the ablation BM view and its six four-BM comparisons.
   --enable-themis-varients-plot
@@ -258,14 +248,6 @@ while [[ $# -gt 0 ]]; do
       MATRIX_BASE="$2"
       shift 2
       ;;
-    --precomputed-matrix-dir)
-      if [[ -z "${2:-}" ]]; then
-        echo "--precomputed-matrix-dir requires a directory" >&2
-        exit 1
-      fi
-      PRECOMPUTED_MATRIX_DIR=$(realpath -m -- "$2")
-      shift 2
-      ;;
     --topology-yaml)
       TOPOLOGY_YAML="$2"
       shift 2
@@ -313,17 +295,14 @@ while [[ $# -gt 0 ]]; do
       ;;
     --epoch-seed)
       EPOCH_SEED="$2"
-      XML_SELECTION_EXPLICIT="1"
       shift 2
       ;;
     --epoch-selection-file)
       EPOCH_SELECTION_FILE="$2"
-      XML_SELECTION_EXPLICIT="1"
       shift 2
       ;;
     --epoch-xml)
       EPOCH_XML_PATHS+=("$2")
-      XML_SELECTION_EXPLICIT="1"
       shift 2
       ;;
     --rng-seed)
@@ -851,7 +830,6 @@ if ! awk -v rate="$PORT_RATE_GBPS" 'BEGIN { exit !(rate > 0) }'; then
 fi
 
 declare -A seen_loads=()
-bundled_loads=1
 for load in $LOADS; do
   if ! awk -v percent="$load" 'BEGIN { exit !(percent > 0 && percent <= 100) }'; then
     echo "--loads values must be percentages in (0, 100]: $load" >&2
@@ -863,7 +841,6 @@ for load in $LOADS; do
     exit 1
   fi
   load_key=$(awk -v percent="$load" 'BEGIN { printf "%.12g", percent }')
-  [[ "$load_key" =~ ^[2-9]0$ ]] || bundled_loads=0
   if [[ -n "${seen_loads[$load_key]+x}" ]]; then
     echo "--loads must not contain duplicate percentages: $load" >&2
     exit 1
@@ -887,30 +864,6 @@ fi
 if [[ "${#EPOCH_XML_PATHS[@]}" -gt 0 && "${#kinds_to_run[@]}" -ne 1 ]]; then
   echo "--epoch-xml requires a single --kind" >&2
   exit 1
-fi
-
-matches_bundled_settings() {
-  [[ "$KIND" == brain && "$MATRIX_MODE" == group_weighted && "$GROUP_HASH_MODE" == direct &&
-     "$PORT_COUNT" == 128 && "$PORT_RATE_GBPS" == 50 && "$EPOCH_DURATION_US" == 400 &&
-     "$AGGREGATE_EPOCH_COUNT" == 720 && "$EPOCH_SAMPLE_COUNT" == 1 && "$EPOCHS_PER_OUTPUT" == 1 ]]
-}
-
-if [[ -n "$PRECOMPUTED_MATRIX_DIR" ]]; then
-  if [[ "$XML_SELECTION_EXPLICIT" == 1 ]]; then
-    echo "--precomputed-matrix-dir cannot be combined with XML selection options" >&2
-    exit 1
-  fi
-  if ! matches_bundled_settings; then
-    echo "--precomputed-matrix-dir requires the default September 2012 BRAIN matrix settings" >&2
-    exit 1
-  fi
-  if [[ "$PREPARE_ONLY" == 1 && "$ENABLE_TRAFFIC_ANALYSIS_PLOT" == 1 ]]; then
-    echo "Raw traffic heatmaps require XML input. Omit --precomputed-matrix-dir." >&2
-    exit 1
-  fi
-elif matches_bundled_settings && [[ "$bundled_loads" == 1 && "$XML_SELECTION_EXPLICIT" == 0 &&
-      ! ( "$PREPARE_ONLY" == 1 && "$ENABLE_TRAFFIC_ANALYSIS_PLOT" == 1 ) ]]; then
-  PRECOMPUTED_MATRIX_DIR="$BUNDLED_MATRIX_DIR"
 fi
 
 if [[ "$PLOT_ONLY" == "1" && ${#run_bms[@]} -eq 0 ]]; then
@@ -1242,10 +1195,6 @@ epoch_selection_dir_name() {
   local selection_strategy="$1"
   local xml_name
 
-  if [[ -n "$PRECOMPUTED_MATRIX_DIR" ]]; then
-    echo "20120901-0000"
-    return
-  fi
   if [[ "${#EPOCH_XML_PATHS[@]}" -eq 0 ]]; then
     printf "%s\n" "$selection_strategy"
     return
@@ -2038,46 +1987,7 @@ matrix_dir_for_kind_load() {
   local load="$2"
   local input_file_list="$3"
 
-  if [[ -n "$PRECOMPUTED_MATRIX_DIR" ]]; then
-    echo "$PRECOMPUTED_MATRIX_DIR/$(rate_load_dir_name "$load")"
-    return
-  fi
   echo "$MATRIX_BASE/$kind/$(matrix_variant_dir_name "$kind" "$input_file_list")/$(rate_load_dir_name "$load")"
-}
-
-validate_precomputed_matrices() {
-  local load file
-  for load in $LOADS; do
-    file="$(matrix_dir_for_kind_load "$KIND" "$load" "")/matrix.txt"
-    if [[ ! -f "$file" || ! -s "$file" ]]; then
-      echo "missing or empty precomputed matrix: $file" >&2
-      return 1
-    fi
-    # Check the single epoch and total offered rate before scheduling any BM.
-    if ! LC_ALL=C awk -v percent="$load" '
-      NR == 1 && $0 != "num_ports 128" { exit 1 }
-      NR == 2 && $0 != "port_rate_gbps 50" { exit 1 }
-      NR == 3 && $0 != "num_epochs 1" { exit 1 }
-      NR == 4 && $0 != "epoch_duration_us 400" { exit 1 }
-      NR == 5 && $0 != "mode group_weighted" { exit 1 }
-      NR == 6 && NF { exit 1 }
-      NR == 7 && $0 != "epoch 0" { exit 1 }
-      NR > 7 {
-        if (NF != 128) exit 1
-        for (i = 1; i <= NF; i++) {
-          if ($i !~ /^[0-9]+([.][0-9]+)?$/) exit 1
-          total += $i
-        }
-      }
-      END {
-        delta = total - 128 * 50 * percent / 100
-        if (NR != 135 || delta < -1e-6 || delta > 1e-6) exit 1
-      }
-    ' "$file"; then
-      echo "invalid precomputed matrix for load $load%: $file" >&2
-      return 1
-    fi
-  done
 }
 
 prepare_matrix_files() {
@@ -2307,23 +2217,13 @@ prepare_shared_epoch_selection() {
   local pid_loads=()
   local pid_logs=()
 
-  key=$(shared_epoch_selection_key "$kind" "$selection_strategy")
-  scenario_root=$(scenario_results_root "$kind" "$selection_strategy")
-  if [[ -n "$PRECOMPUTED_MATRIX_DIR" ]]; then
-    # Keep the usual per-load manifests, with an empty list of raw XML inputs.
-    selection_file="$scenario_root/logs/precomputed-epochs.txt"
-    echo "matrix.txt" > "$selection_file"
-    SHARED_EPOCH_SELECTION_FILES["$key"]="$selection_file"
-    SHARED_XML_SELECTION_FILES["$key"]=/dev/null
-    SHARED_XML_SELECTION_SOURCES["$key"]="precomputed"
-    echo "using precomputed BRAIN matrices in $PRECOMPUTED_MATRIX_DIR"
-    return 0
-  fi
   select_xml_files "$kind" "$input_dir"
   input_file_list="$SELECTED_XML_FILE_LIST"
+  key=$(shared_epoch_selection_key "$kind" "$selection_strategy")
   SHARED_XML_SELECTION_FILES["$key"]="$input_file_list"
   SHARED_XML_SELECTION_SOURCES["$key"]="$SELECTED_XML_SELECTION_SOURCE"
   reference_load=$(first_configured_load)
+  scenario_root=$(scenario_results_root "$kind" "$selection_strategy")
   echo "converting the shared XML selection for $kind and assembling each load"
   echo "matrix preparation parallelism: $MATRIX_PREPARE_PARALLEL"
 
@@ -2530,12 +2430,6 @@ load_prebuilt_sampled_matrix() {
   local selection_file="$matrix_dir/sampled-parts-${selection_strategy}.txt"
   local part_name
 
-  if [[ -n "$PRECOMPUTED_MATRIX_DIR" ]]; then
-    SAMPLED_MATRIX_FILE="$matrix_dir/matrix.txt"
-    SAMPLED_MATRIX_FILES=("$SAMPLED_MATRIX_FILE")
-    SAMPLED_PARTS_FILE="$(scenario_results_root "$KIND" "$selection_strategy")/data/runs/selected-epochs.txt"
-    return 0
-  fi
   if [[ ! -f "$selection_file" || ! -f "$matrix_dir/sampled-matrix.txt" ]]; then
     echo "missing prebuilt sampled matrix files in $matrix_dir" >&2
     exit 1
@@ -2993,7 +2887,7 @@ record_prepare_only_simulation() {
       for load in $LOADS; do
         matrix_dir=$(matrix_dir_for_kind_load "$kind" "$load" "$shared_xml_selection_file")
         load_prebuilt_sampled_matrix "$matrix_dir" "$selection_strategy" >> "$pipeline_log" 2>&1
-        resolve_flow_start_parameters "$SAMPLED_MATRIX_FILE" "$load"
+        resolve_flow_start_parameters "$matrix_dir/sampled-matrix.txt" "$load"
         printf '[flow-start] requested_mode=%s resolved_mode=%s load=%s%% matrix_duration_us=%s %s=%s\n' \
           "$FLOW_START_MODE" "$RESOLVED_FLOW_START_MODE" "$load" \
           "$RESOLVED_MATRIX_DURATION_US" "$(flow_start_value_label "$RESOLVED_FLOW_START_MODE")" \
@@ -3037,7 +2931,6 @@ write_run_configuration() {
     echo "run_root=$RUN_ROOT"
     echo "flow_start_mean_us=$FLOW_START_MEAN_US"
     echo "matrix_base=$MATRIX_BASE"
-    echo "precomputed_matrix_dir=${PRECOMPUTED_MATRIX_DIR:-<none>}"
     echo "port_count=$PORT_COUNT"
     echo "flow_start_mode=$FLOW_START_MODE"
     echo "port_rate_gbps=$PORT_RATE_GBPS"
@@ -3108,9 +3001,6 @@ trap report_unfinished_foreground_stage EXIT
 
 pipeline_started_at="$EPOCHREALTIME"
 print_experiment_info
-if [[ -n "$PRECOMPUTED_MATRIX_DIR" && "$PLOT_ONLY" == 0 ]]; then
-  validate_precomputed_matrices
-fi
 
 declare -a scenario_roots=()
 declare -A seen_scenario_roots=()
@@ -3191,7 +3081,7 @@ for kind in "${kinds_to_run[@]}"; do
     continue
   fi
 
-  if [[ -z "$PRECOMPUTED_MATRIX_DIR" && -z "$EPOCH_SELECTION_FILE" && ! -d "$input_dir" ]]; then
+  if [[ -z "$EPOCH_SELECTION_FILE" && ! -d "$input_dir" ]]; then
     echo "missing SNDlib input dir for $kind: $input_dir" >&2
     exit 1
   fi

@@ -1,27 +1,29 @@
 # Backbone UDP Traffic Matrix
 
-## Run the bundled workloads
+## Run the backbone workloads
 
-After configuring ns-3 with examples enabled, run either command from the ns-3
-repository root. Each command runs DT at 20% load using the checked-in inputs.
+Supply the traffic data locally under `examples/hybrid-buffer/`. Git ignores
+the inputs and the generated matrix cache.
+
+- **MAWI** reads 128 per-port CSVs per load from
+  `star-sim-backbone-tests/traces/50G-400us-400us/prefix-ecmp-8way-timeslice-400us/<load>%/`.
+  Use `--trace-root DIR` to select another trace tree.
+- **SNDlib** reads hourly XML files from `sndlib/directed-brain-1hour-over-375day/`.
+  For September 2012, supply 720 consecutive hours starting at midnight on September 1.
+  The runner caches converted matrices under `star-sim-backbone-tests/traffic-matrix/`.
+
+After configuring ns-3 with examples enabled, run either workload from the ns-3
+repository root. These examples run DT at 20% load.
 
 ```bash
 ./run-star-sim-backbone-pcap-trace.sh --baseline-bm dt --start-load-percent 20 --end-load-percent 20
-./run-star-sim-backbone-traffic-matrix.sh --baseline-bm dt --loads 20
+brain=examples/hybrid-buffer/sndlib/directed-brain-1hour-over-375day
+./run-star-sim-backbone-traffic-matrix.sh --baseline-bm dt --loads 20 \
+  --epoch-xml "$brain/demandMatrix_1min_20120901-0000_brain.xml"
 ```
 
 Both runners support eight loads from 20% to 90% in steps of 10 percentage points.
 They share a 128-port, 50 Gbps topology and a 400 µs traffic window.
-
-- [MAWI traces](../star-sim-backbone-tests/traces/) contain one CSV per source port
-  at each load. Use `--trace-root DIR` to replay a different trace tree.
-  With `--skip-generate 0`, new traces go to `<run-root>/generated-traces/` unless
-  you supply a trace root.
-- [SNDlib matrices](../star-sim-backbone-tests/matrices/brain-201209/) contain one
-  `50G-<load>%/matrix.txt` per load. Each combines the 720 hourly BRAIN demand
-  matrices from September 2012. Use `--precomputed-matrix-dir DIR` to supply
-  another prepared directory or `--epoch-xml PATH` to rebuild from XML.
-  Conversion writes to the separate `star-sim-backbone-tests/traffic-matrix/` cache.
 
 ## What This Adds
 
