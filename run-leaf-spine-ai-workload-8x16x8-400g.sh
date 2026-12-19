@@ -3,6 +3,7 @@
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+source "${ROOT_DIR}/examples/hybrid-buffer/tools/simulation_scheduler.sh"
 TOPOLOGY_NAME="8x16x8-400g"
 TOPOLOGY_YAML="${ROOT_DIR}/examples/hybrid-buffer/leaf-spine-ai-workload/scenarios/topology400GLeafSpine8x16x8.yaml"
 RESULTS_ROOT="${ROOT_DIR}/results/leaf-spine-ai-workload/${TOPOLOGY_NAME}"
@@ -16,7 +17,6 @@ DEFAULT_NUM_ROUNDS="1"
 DEFAULT_ALLTOALLV_SKEW="0.8"
 DEFAULT_ENABLE_TRACING="0"
 DEFAULT_BM_PROFILE_LABELS="0"
-DEFAULT_MAX_PARALLEL="16"
 SUPPORTED_BASE_BMS="dt-sram dt dt-evict dt-spill dt-bandwidth-aware dt-proactive bbm bbm-reactive bbm-pushout bbm-bandwidth-agnostic bbm-no-bandwidth occamy pushout themis"
 LIST_BMS=0
 
@@ -47,7 +47,7 @@ Options:
   --bm-profile-labels VALUE     Append threshold profile/TC to output BM labels, 0 or 1. Default: ${DEFAULT_BM_PROFILE_LABELS}
   --rdma-initial-rate VALUE     Optional RDMA initial rate, e.g. 400Gbps
   --list-bms                    Print supported base BMs and Themis SBM syntax, then exit
-  --max-parallel VALUE          Maximum parallel simulations. Default: ${DEFAULT_MAX_PARALLEL}
+  --max-parallel VALUE          Maximum parallel simulations. Default: ${DEFAULT_SIMULATION_PARALLEL}
   --parallel VALUE              Alias for --max-parallel
   -h, --help                    Show this help
 
@@ -422,9 +422,7 @@ RDMA_DATA_TC_STR="${RDMA_DATA_TC:-}"
 ENABLE_TRACING="${ENABLE_TRACING-${DEFAULT_ENABLE_TRACING}}"
 BM_PROFILE_LABELS="${BM_PROFILE_LABELS:-${DEFAULT_BM_PROFILE_LABELS}}"
 RDMA_INITIAL_RATE="${RDMA_INITIAL_RATE:-}"
-MAX_PARALLEL="${MAX_PARALLEL:-${DEFAULT_MAX_PARALLEL}}"
-
-source "${ROOT_DIR}/examples/hybrid-buffer/tools/simulation_scheduler.sh"
+MAX_PARALLEL="${MAX_PARALLEL:-${DEFAULT_SIMULATION_PARALLEL}}"
 MAX_PARALLEL=$(normalize_simulation_parallelism "$MAX_PARALLEL")
 
 mkdir -p "${RESULTS_ROOT}"

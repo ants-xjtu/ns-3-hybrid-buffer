@@ -3,10 +3,11 @@
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+source "${ROOT_DIR}/examples/hybrid-buffer/tools/simulation_scheduler.sh"
 RESULTS_ROOT="${ROOT_DIR}/results/star-sim-motivation"
 PROGRAMS_STR="${PROGRAMS:-star-sim-motivation-01 star-sim-motivation-02 star-sim-motivation-03 star-sim-motivation-04}"
 BMS_STR="${BMS:-}"
-MAX_PARALLEL="${MAX_PARALLEL:-35}"
+MAX_PARALLEL="${MAX_PARALLEL:-${DEFAULT_SIMULATION_PARALLEL}}"
 TOPOLOGY_YAML="${TOPOLOGY_YAML:-}"
 SUMMARY=0
 POST_PROCESS=0
@@ -14,7 +15,7 @@ PLOT_ONLY=0
 BIN_US=1
 
 usage() {
-  cat <<'EOF'
+  cat <<EOF
 Usage: ./run-motivation.sh [options]
 
 Build and run motivation scenarios from the repository root.
@@ -24,7 +25,7 @@ Options:
                         Default: star-sim-motivation-01 through -04.
   --bms LIST            Space-separated buffer management policies.
                         Default: each scenario's own policy list.
-  --max-parallel N      Maximum concurrent simulations (default: 35).
+  --max-parallel N      Maximum concurrent simulations (default: ${DEFAULT_SIMULATION_PARALLEL}).
   --parallel N          Alias for --max-parallel.
   --topology-yaml FILE  Use this topology/TM YAML for all selected scenarios.
                         Default: each scenario's own topologyMotivation0N.yaml.
@@ -120,7 +121,6 @@ declare -A DEFAULT_TOPOLOGY=(
   [star-sim-motivation-04]="${ROOT_DIR}/examples/hybrid-buffer/star-sim-motivation-tests/scenarios/topologyMotivation04.yaml"
 )
 
-source "${ROOT_DIR}/examples/hybrid-buffer/tools/simulation_scheduler.sh"
 MAX_PARALLEL=$(normalize_simulation_parallelism "$MAX_PARALLEL")
 [[ "${BIN_US}" =~ ^0*([1-9][0-9]*)$ ]] || fail "--bin-us must be a positive integer"
 BIN_US="${BASH_REMATCH[1]}"

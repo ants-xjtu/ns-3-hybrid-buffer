@@ -353,6 +353,7 @@ class RunPcapTracePipelineTest(unittest.TestCase):
         self.assertEqual(args.bm, list(module.BASELINE_BMS))
         self.assertEqual(args.flow_start_mode, "random")
         self.assertEqual(args.flow_start_mean_us, 0.0)
+        self.assertEqual(args.parallel, 24)
         self.assertEqual(args.summary_parallel, 2)
         self.assertEqual(args.plot_parallel, 2)
         self.assertFalse(hasattr(args, "ablation"))

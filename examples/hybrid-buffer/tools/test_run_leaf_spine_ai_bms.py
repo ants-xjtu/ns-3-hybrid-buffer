@@ -228,10 +228,14 @@ class LeafSpineAiBmRunnerTest(unittest.TestCase):
                 self.assertEqual(fake.binary_records(), [])
                 self.assertEqual(list(fake.root.rglob("reproducibility-config.txt")), [])
 
+    def test_default_simulation_parallelism(self):
+        for runner in RUNNERS:
+            with self.subTest(runner=runner.name), FakeRunner(runner) as fake:
+                help_result = fake.run("--help")
+                self.assertRegex(help_result.stdout, r"--max-parallel .*Default: 24\b")
+
     def test_8x16x8_default_sweep(self):
         with FakeRunner(RUNNER_8X16X8) as fake:
-            help_result = fake.run("--help")
-            self.assertRegex(help_result.stdout, r"--max-parallel .*Default: 16\b")
             result = fake.run()
             self.assertEqual(result.returncode, 0, result.stderr)
             cases = [record["options"] for record in fake.binary_records()]

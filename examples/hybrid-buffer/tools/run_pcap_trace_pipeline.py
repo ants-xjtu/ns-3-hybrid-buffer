@@ -579,8 +579,8 @@ def parse_args() -> argparse.Namespace:
         "--parallel",
         "--max-parallel",
         type=int,
-        default=35,
-        help="Maximum number of concurrent simulations across all selected BMs and loads",
+        default=24,
+        help="Maximum number of concurrent simulations across all selected BMs and loads. Default: %(default)s",
     )
     parser.add_argument("--port-count", type=int, default=32, help="Number of ports / hosts")
     parser.add_argument("--link-delay-us", type=int, default=1, help="One-way link delay in microseconds")

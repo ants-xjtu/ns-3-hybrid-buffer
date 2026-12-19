@@ -1,5 +1,7 @@
 # Bash adapter for simulation_scheduler.py. Enumerators write only queue_simulation
 # records to stdout. NUL delimiters preserve the original argv without shell parsing.
+DEFAULT_SIMULATION_PARALLEL=24
+
 normalize_simulation_parallelism() {
   if [[ ! "$1" =~ ^0*([1-9][0-9]*)$ ]]; then
     echo "--parallel / --max-parallel must be a positive integer" >&2

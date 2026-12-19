@@ -3,6 +3,7 @@
 set -euo pipefail
 
 REPO_ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+source "$REPO_ROOT/examples/hybrid-buffer/tools/simulation_scheduler.sh"
 RUNNER="$REPO_ROOT/run-star-sim-backbone-traffic-matrix.sh"
 BRAIN_INPUT_DIR="$REPO_ROOT/examples/hybrid-buffer/sndlib/directed-brain-1hour-over-375day"
 
@@ -29,7 +30,7 @@ AGGREGATE_EPOCH_COUNT="720"
 EPOCH_SAMPLE_COUNT="1"
 RNG_SEED="1"
 RNG_RUN="1"
-PARALLEL="64"
+PARALLEL="$DEFAULT_SIMULATION_PARALLEL"
 MATRIX_PREPARE_PARALLEL="64"
 SUMMARY_PARALLEL="64"
 PLOT_PARALLEL="64"

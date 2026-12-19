@@ -495,6 +495,7 @@ class MotivationScenariosTest(unittest.TestCase):
                 completed, outputs, calls, build_marker = self.run_cli(root, [option])
                 self.assertEqual(completed.returncode, 0, completed.stderr)
                 self.assertIn("--programs", completed.stdout)
+                self.assertIn("Maximum concurrent simulations (default: 24)", completed.stdout)
                 self.assertFalse(outputs)
                 self.assertFalse(build_marker.exists())
                 self.assertFalse(calls.exists())

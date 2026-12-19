@@ -48,7 +48,7 @@ wcache 单元满足 `dramChannelNum * wcacheChunkSize == dramBufferSize`。
 | --- | --- | --- |
 | `--programs LIST` | 选择场景，默认四个全部运行 | `PROGRAMS` |
 | `--bms LIST` | 选择策略，默认使用各场景的策略列表 | `BMS` |
-| `--max-parallel N` | 仿真并发数，默认 35 | `MAX_PARALLEL` |
+| `--max-parallel N` 或 `--parallel N` | 仿真并发数，默认 24 | `MAX_PARALLEL` |
 | `--topology-yaml FILE` | 为所有选中场景指定同一拓扑配置 | `TOPOLOGY_YAML` |
 | `--summary` | 仿真后绘制同一场景下不同 BM 的对比图 | — |
 | `--post-process` | 仿真后绘制每个 BM 的详细图 | — |

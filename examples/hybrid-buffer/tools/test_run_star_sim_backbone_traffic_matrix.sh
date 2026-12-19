@@ -337,7 +337,7 @@ run_build_log_location_test() {
   grep -Fq 'epoch_duration_us=400 epochs_per_output=1 aggregate_epochs=1 aggregate_epoch_count=720 epoch_sample_count=1 ' "$stdout_log"
   grep -Fq 'flow_start_mode=random flow_start_value_us=20 tracing=1 ' "$stdout_log"
   grep -Fq 'no_summary_data=1 ' "$stdout_log"
-  grep -Fq ' parallel=16 matrix_prepare_parallel=2 ' "$stdout_log"
+  grep -Fq ' parallel=24 matrix_prepare_parallel=2 ' "$stdout_log"
 
   if [[ -e "$run_root/build.log" || -e "$run_root/brain/build.log" ]]; then
     echo "build.log was written above the concrete scenario directory" >&2

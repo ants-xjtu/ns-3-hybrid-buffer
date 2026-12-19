@@ -4,6 +4,7 @@ set -euo pipefail
 shopt -s nullglob
 
 REPO_ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+source "$REPO_ROOT/examples/hybrid-buffer/tools/simulation_scheduler.sh"
 PIPELINE_SCRIPT="$REPO_ROOT/examples/hybrid-buffer/tools/run_pcap_trace_pipeline.py"
 TRACE_SCRIPT="$REPO_ROOT/examples/hybrid-buffer/tools/batch_sample_single_node_backbone_segments.py"
 DEFAULT_INPUT=""
@@ -40,7 +41,7 @@ SEED="11"
 FLOW_START_MODE="random"
 FLOW_START_MEAN_US="20"
 FLOW_START_MEAN_EXPLICIT="0"
-PARALLEL="16"
+PARALLEL="$DEFAULT_SIMULATION_PARALLEL"
 SUMMARY_PARALLEL="2"
 PLOT_PARALLEL="2"
 PORT_COUNT="128"
@@ -553,7 +554,6 @@ case "$SKIP_GENERATE" in
     ;;
 esac
 
-source "$REPO_ROOT/examples/hybrid-buffer/tools/simulation_scheduler.sh"
 PARALLEL=$(normalize_simulation_parallelism "$PARALLEL")
 
 for numeric_name in LINK_GBPS START_LOAD_PERCENT END_LOAD_PERCENT STEP_LOAD_PERCENT NUM_SEGMENTS SEGMENTS_PER_TRACE SEGMENT_US INPUT_BIN_US SCALE_WINDOW_US MIN_TOTAL_BYTES SEED SUMMARY_PARALLEL PLOT_PARALLEL PORT_COUNT ECMP_WIDTH LINK_DELAY_US MTU PKT_SIZE HOST_QUEUE_MB DRAIN_GUARD_US; do

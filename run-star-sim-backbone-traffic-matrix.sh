@@ -4,6 +4,7 @@ set -euo pipefail
 shopt -s nullglob
 
 REPO_ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+source "$REPO_ROOT/examples/hybrid-buffer/tools/simulation_scheduler.sh"
 RUN_CWD=$(pwd -P)
 TEST_NAME="star-sim-backbone-matrix"
 TOPOLOGY_YAML="$REPO_ROOT/examples/hybrid-buffer/star-sim-backbone-tests/scenarios/topologyBackBoneStar128x50G.yaml"
@@ -69,7 +70,7 @@ ENABLE_TRAFFIC_ANALYSIS_PLOT="0"
 NO_SUMMARY_DATA="auto"
 PLOT_ONLY="0"
 FORCE_RERUN="0"
-PARALLEL="16"
+PARALLEL="$DEFAULT_SIMULATION_PARALLEL"
 MATRIX_PREPARE_PARALLEL="2"
 SUMMARY_PARALLEL="2"
 PLOT_PARALLEL="2"
@@ -631,7 +632,6 @@ if [[ "$PLOT_ONLY" == "1" && "$PREPARE_ONLY" == "1" ]]; then
   exit 1
 fi
 
-source "$REPO_ROOT/examples/hybrid-buffer/tools/simulation_scheduler.sh"
 PARALLEL=$(normalize_simulation_parallelism "$PARALLEL")
 
 if ! [[ "$MATRIX_PREPARE_PARALLEL" =~ ^[0-9]+$ ]] ||

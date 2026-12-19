@@ -68,7 +68,7 @@ grep -Fq -- '--flow-start-mode random --flow-start-mean-us 20' "$default_output"
 grep -Fq -- '--epoch-duration-us 400' "$default_output"
 grep -Fq -- '--aggregate-epochs --aggregate-epoch-count 720' "$default_output"
 grep -Fq -- '--epoch-sample-count 1 --rng-seed 1 --rng-run 1' "$default_output"
-grep -Fq -- '--parallel 64 --matrix-prepare-parallel 64 --summary-parallel 64 --plot-parallel 64' \
+grep -Fq -- '--parallel 24 --matrix-prepare-parallel 64 --summary-parallel 64 --plot-parallel 64' \
   "$default_output"
 grep -Fq -- '--enable-baseline-plot --enable-ablation-plot' "$default_output"
 grep -Fq -- '--enable-traffic-analysis-plot' "$default_output"
@@ -104,7 +104,8 @@ fake_repo="$TEST_ROOT/fake-repo"
 fake_input="$fake_repo/examples/hybrid-buffer/sndlib/directed-brain-1hour-over-375day"
 fake_log="$TEST_ROOT/fake-runner.log"
 fake_lock="$TEST_ROOT/fake-runner.lock"
-mkdir -p "$fake_input"
+mkdir -p "$fake_input" "$fake_repo/examples/hybrid-buffer/tools"
+cp "$SCRIPT_DIR/simulation_scheduler.sh" "$fake_repo/examples/hybrid-buffer/tools/"
 cp "$RUNNER" "$fake_repo/run-star-sim-backbone-traffic-matrix-monthly.sh"
 
 touch "$fake_input/demandMatrix_1min_20120401-0000_brain.xml"

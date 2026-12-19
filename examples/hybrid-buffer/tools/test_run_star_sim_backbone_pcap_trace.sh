@@ -427,7 +427,7 @@ default_args=(--run-root "$TEST_ROOT/default-results" --binary-dir "$TEST_ROOT/b
 default_log="$TEST_ROOT/default-results/50G-400us-400us-timeslice-400us/prefix-ecmp-8way/logs/pipeline-unified.log"
 bash "$RUNNER" "${default_args[@]}" >"$TEST_ROOT/default.stdout"
 grep -Fq 'enable_baseline=1 enable_ablation=0 enable_themis_varients=0' "$TEST_ROOT/default.stdout"
-grep -Fq 'bms=bbm,dt,occamy,pushout,themis,themis-sbm-o4-i0p125 parallel=16' "$default_log"
+grep -Fq 'bms=bbm,dt,occamy,pushout,themis,themis-sbm-o4-i0p125 parallel=24' "$default_log"
 cp "$default_log" "$TEST_ROOT/default-plan.log"
 
 # Supplying all the defaults explicitly must produce the same pipeline command.
@@ -435,14 +435,14 @@ bash "$RUNNER" "${default_args[@]}" \
   --skip-generate 1 --destination-key prefix-ecmp --ecmp-width 8 --hash-time-slice-us 400 \
   --segment-us 400 --input-bin-us 400 --link-gbps 50 --num-segments 128 \
   --start-load-percent 20 --end-load-percent 90 --step-load-percent 10 \
-  --enable-baseline --no-summary-data --parallel 16 --port-count 128 \
+  --enable-baseline --no-summary-data --parallel 24 --port-count 128 \
   --flow-start-mode random --flow-start-mean-us 20 --enable-tracing 1 --pkt-size 996 \
   >"$TEST_ROOT/explicit.stdout"
 diff -u "$TEST_ROOT/default-plan.log" "$default_log"
 
 bash "$RUNNER" "${default_args[@]}" --enable-ablation --ablation-bm dt-spill --summary-data \
   >"$TEST_ROOT/ablation.stdout"
-grep -Fq 'bms=dt-spill parallel=16' "$default_log"
+grep -Fq 'bms=dt-spill parallel=24' "$default_log"
 if grep -Fq -- '--no-summary-data' "$default_log"; then
   echo "--summary-data did not restore CSV generation" >&2
   exit 1
