@@ -265,3 +265,6 @@ results/
 examples/hybrid-buffer/star-sim-backbone-tests/traffic-matrix/
 examples/hybrid-buffer/star-sim-backbone-tests/traces/
 examples/hybrid-buffer/sndlib
+
+# Track the prepared MAWI inputs only in the reproduction archive.
+!examples/hybrid-buffer/star-sim-backbone-tests/workload-archive/mawi-trace/**/trace-*.csv

@@ -1,9 +1,30 @@
 # Backbone UDP Traffic Matrix
 
-## Run the backbone workloads
+## Reproduce the archived workloads
 
-Supply the traffic data locally under `examples/hybrid-buffer/`. Git ignores
-the inputs and the generated matrix cache.
+The [workload archive](../star-sim-backbone-tests/workload-archive/) contains
+the simulator inputs for eight loads from 20% to 90%. Each load uses 128 ports
+at 50 Gbps and a 400 µs traffic window. The artifact's `run.py` selects this
+archive for the main evaluation, ablation and Themis sweep.
+
+After configuring ns-3 with examples enabled, run these examples from the
+ns-3 repository root to replay DT at 20% load.
+
+```bash
+archive=examples/hybrid-buffer/star-sim-backbone-tests/workload-archive
+./run-star-sim-backbone-pcap-trace.sh --baseline-bm dt --start-load-percent 20 \
+  --end-load-percent 20 --trace-root "$archive/mawi-trace" --skip-generate 1
+./run-star-sim-backbone-traffic-matrix.sh --baseline-bm dt --loads 20 \
+  --precomputed-matrix-dir "$archive/sndlib"
+```
+
+The MAWI runner reads 128 per-port CSVs for each load. The SNDlib runner
+reads `50G-<load>%/matrix.txt` directly and skips XML selection and conversion.
+
+## Run with local inputs
+
+Without these archive options, the standalone scripts use local data under
+`examples/hybrid-buffer/`. Git ignores the working directories and conversion cache.
 
 - **MAWI** reads 128 per-port CSVs per load from
   `star-sim-backbone-tests/traces/50G-400us-400us/prefix-ecmp-8way-timeslice-400us/<load>%/`.

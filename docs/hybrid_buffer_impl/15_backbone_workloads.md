@@ -52,13 +52,14 @@ OD 快照：节点集合定义矩阵坐标，`source -> target` demand 定义非
 
 ### 2.2 Epoch 选择和时间压缩
 
-The BRAIN runner selects 720 consecutive hourly XML snapshots from the local
-SNDlib dataset. It sums the demands before mapping and scaling them to a single
-400 µs epoch for each load. Every policy uses the same matrix at a given load.
+The artifact replays [archived SNDlib matrices](../../examples/hybrid-buffer/star-sim-backbone-tests/workload-archive/sndlib/)
+with `--precomputed-matrix-dir`. Each matrix sums the 720 hourly BRAIN snapshots
+starting September 1, 2012 at 00:00 before mapping and scaling the demands to
+one 400 µs epoch. Every policy uses the same matrix at a given load.
 
-The runner selects a random window by default. Use `--epoch-xml` to specify
-the first snapshot or `--epoch-selection-file` to reuse a selection. The
-artifact pins the start to September 1, 2012 at 00:00.
+For local XML conversion the standalone runner selects a random window by
+default. Use `--epoch-xml` to specify the first snapshot or
+`--epoch-selection-file` to reuse a selection.
 
 ### 2.3 `group_weighted` 的目标
 
@@ -273,8 +274,8 @@ Traffic Matrix 的关键配置可以分成四层：
 | 空间与负载 | port count、port rate、load、`group_weighted` | 决定逻辑矩阵规模、总发送速率和组端口配额 |
 | 映射与启动 | direct 变体（含 source-prefix 变体）/`buckets`、bucket 数、flow-start、ns-3 RNG | 决定组内 OD 如何落到端口以及有限流何时并发 |
 
-`--prepare-only 1` converts XML into the local `traffic-matrix/` cache without
-running ns-3. Subsequent runs reuse matching matrices.
+`--prepare-only 1` validates archived matrices or converts local XML into the
+`traffic-matrix/` cache without running ns-3.
 
 PCAP 的配置也分为四层：
 
@@ -291,9 +292,10 @@ PCAP 的配置也分为四层：
 目标 load 分别缩放成不同子目录；同一 load 的 trace 子目录再由不同容量配置和 BM
 复用。
 
-The MAWI runner reads local per-port CSVs from `star-sim-backbone-tests/traces/`
-with `prefix-ecmp`, eight candidate ports and a 400 µs time slice.
-Use `--trace-root` to choose a different directory for replay or generation.
+The artifact passes the [archived MAWI inputs](../../examples/hybrid-buffer/star-sim-backbone-tests/workload-archive/mawi-trace/)
+to `--trace-root` with `--skip-generate 1`. The standalone runner defaults to
+`star-sim-backbone-tests/traces/` for local replay and generation. Both use
+`prefix-ecmp`, eight candidate ports and a 400 µs time slice.
 
 ## 5. 两条 workload 应如何比较
 

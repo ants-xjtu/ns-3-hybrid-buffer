@@ -1,2 +1,6 @@
 src/*/bindings/* linguist-generated=true
 
+# Preserve the exact bytes used by the workload fingerprints.
+examples/hybrid-buffer/star-sim-backbone-tests/workload-archive/mawi-trace/**/trace-*.csv -text whitespace=cr-at-eol
+examples/hybrid-buffer/star-sim-backbone-tests/workload-archive/sndlib/**/matrix.txt -text
+
