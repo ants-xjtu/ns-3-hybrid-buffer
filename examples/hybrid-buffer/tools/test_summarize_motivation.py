@@ -9,10 +9,10 @@ import unittest
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import summarize_motivation_02 as summary
+import summarize_motivation as summary
 
 
-class Motivation02SummaryTests(unittest.TestCase):
+class MotivationSummaryTests(unittest.TestCase):
     def setUp(self):
         tmp = TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
